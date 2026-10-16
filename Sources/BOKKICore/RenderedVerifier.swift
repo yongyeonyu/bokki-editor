@@ -24,7 +24,9 @@ extension CutVerifier {
             kept = []
             while case let i = Renderer.keptIndex(kept.count, speed: segment.speed), i < inRange.count { kept.append(i) }
         }
-        let expected = kept.map { CMTimeSubtract(inRange[$0], range.start).seconds / segment.speed }
+        // the rendered length is a whole number of ticks, so the effective speed differs from the nominal one by a hair
+        let effective = segment.sourceDuration.seconds / segment.duration.seconds
+        let expected = kept.map { CMTimeSubtract(inRange[$0], range.start).seconds / effective }
         let mapping = try await outputTrack.load(.segments)
         let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping)
         guard read.shown.count == expected.count else {
@@ -78,7 +80,8 @@ extension CutVerifier {
             // Length: the sound must fill the same time as the picture.
             let outSeconds = Double(eb.samples) / rate
             let delta = outSeconds - segment.duration.seconds
-            let allowed = speed == 1 ? 0.002 : 0.03
+            // the time stretcher can leave a short silent tail; it grows with the slow-down factor
+            let allowed = speed == 1 ? 0.002 : 0.03 * max(1, 1 / speed)
             if abs(delta) > allowed {
                 return .failed(String(format: tr("sound length is off by %+.1f ms", "소리 길이가 %+.1fms 어긋남"), delta * 1000))
             }

@@ -100,7 +100,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     private var speedPermille: Int32 { Int32(max(1, (speed * 1000).rounded())) }
 
     /// Length of the piece on the TIMELINE (shorter when sped up, longer when slowed down).
-    public var timelineDuration: CMTime { speed == 1 ? duration : CMTimeMultiplyByRatio(duration, multiplier: 1000, divisor: speedPermille) }
+    public var timelineDuration: CMTime { speed == 1 ? duration : retimedLength(duration, speed: speed) }
 
     /// Source time that corresponds to `offset` on the timeline, measured from the piece's start.
     public func sourceOffset(forTimelineOffset offset: CMTime) -> CMTime {

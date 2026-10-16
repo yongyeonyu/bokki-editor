@@ -82,8 +82,8 @@ struct TimelineView: View {
 
         for cut in project.cuts {
             let startX = center + (cursor.seconds - time.seconds) * pps
-            let width = cut.duration.seconds * pps
-            cursor = cursor + cut.duration
+            let width = cut.timelineDuration.seconds * pps
+            cursor = cursor + cut.timelineDuration
             guard startX + width >= 0, startX <= size.width, width > 0.5 else { continue }
             guard let clip = project.clip(cut.clipID) else { continue }
 
@@ -109,6 +109,8 @@ struct TimelineView: View {
                 }
             }
 
+            if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
+
             if cut.id == selected {
                 var lifted = false
                 var activeEdge: EditProject.Edge?
@@ -127,6 +129,20 @@ struct TimelineView: View {
         }
     }
 
+    /// Marks a cut that will be re-encoded: an orange base line plus its speed and volume.
+    private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect) {
+        context.fill(Path(CGRect(x: rect.minX + 2, y: rect.maxY - 2.5, width: max(rect.width - 4, 0), height: 2.5)), with: .color(.orange))
+        guard rect.width > 30 else { return }
+        var parts: [String] = []
+        if cut.speed != 1 { parts.append(String(format: cut.speed == cut.speed.rounded() ? "%.0f×" : "%.2g×", cut.speed)) }
+        if cut.isMuted { parts.append("🔇") } else if cut.volume != 1 { parts.append(String(format: "%.0f%%", cut.volume * 100)) }
+        let text = Text(parts.joined(separator: " ")).font(.system(size: 10, weight: .bold)).foregroundColor(.white)
+        let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 6.2 + 10, height: 15)
+        let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(size.width, rect.width - 8), height: size.height)
+        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+        context.draw(text, at: CGPoint(x: badge.midX, y: badge.midY))
+    }
+
     private static func drawThumbnails(
         _ layer: inout GraphicsContext, cut: Cut, clip: ClipRef, rect: CGRect, pps: Double, canvasWidth: CGFloat, set: ThumbnailSet?
     ) {
@@ -139,7 +155,7 @@ struct TimelineView: View {
         let total = clip.duration.seconds
         for k in first..<last {
             let tile = CGRect(x: rect.minX + CGFloat(k) * tileWidth, y: rect.minY, width: tileWidth, height: rect.height)
-            let sourceSeconds = cut.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps
+            let sourceSeconds = cut.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps * cut.speed
             let index = min(max(Int((sourceSeconds / total) * Double(set.images.count)), 0), set.images.count - 1)
             guard let image = nearestImage(set.images, around: index) else { continue }
             layer.drawLayer { tl in
@@ -172,8 +188,8 @@ struct TimelineView: View {
         let endX = min(rect.maxX, canvasWidth)
         var path = Path()
         while x < endX {
-            let t0 = cut.start.seconds + Double(x - rect.minX) / pps
-            let t1 = t0 + Double(step) / pps
+            let t0 = cut.start.seconds + Double(x - rect.minX) / pps * cut.speed
+            let t1 = t0 + Double(step) / pps * cut.speed
             let i0 = min(max(Int(t0 * perSecond), 0), peaks.count - 1)
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0

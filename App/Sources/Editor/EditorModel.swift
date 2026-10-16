@@ -14,6 +14,7 @@ final class EditorModel {
     enum LoadState: Equatable { case loading, ready, failed(String) }
     enum ExportStage: Equatable {
         case idle
+        case confirm
         case exporting(Double)
         case verifying(Double)
         case saving
@@ -32,6 +33,10 @@ final class EditorModel {
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
     var exportStage: ExportStage = .idle
+    /// What the pending (or just finished) export copies and re-encodes; shown before and after.
+    var exportPreview: ExportPreview?
+    /// The last export failed verification as a plain copy; a render fallback may still work.
+    var canFallBack = false
     var toast: String?
     var errorMessage: String?
     /// While a trim or reorder is being dragged, the project as it would look if released now.
@@ -147,15 +152,29 @@ final class EditorModel {
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         var cursor = CMTime.zero
+        let gain = audio.map { AVMutableAudioMixInputParameters(track: $0) }
         for cut in project.cuts where !(kept && cut.isDeleted) {
             let range = CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
             if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
-            cursor = cursor + range.duration
+            if cut.speed != 1 {   // the preview retimes the piece the same way the export does
+                let placed = CMTimeRange(start: cursor, duration: range.duration)
+                video.scaleTimeRange(placed, toDuration: cut.timelineDuration)
+                audio?.scaleTimeRange(placed, toDuration: cut.timelineDuration)
+            }
+            gain?.setVolume(Float(cut.effectiveVolume), at: cursor)
+            cursor = cursor + cut.timelineDuration
         }
         guard cursor > .zero else { return nil }
         video.preferredTransform = transform
-        return AVPlayerItem(asset: composition)
+        let item = AVPlayerItem(asset: composition)
+        item.audioTimePitchAlgorithm = .spectral
+        if let gain {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [gain]
+            item.audioMix = mix
+        }
+        return item
     }
 
     private func rebuildItems() {
@@ -278,6 +297,16 @@ final class EditorModel {
         if let loc = project.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
     }
 
+    /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
+    func adjustTarget(speed: Double, volume: Double, muted: Bool) {
+        guard let id = targetCut?.id else { return }
+        perform { p in
+            try p.setSpeed(speed, cutID: id)
+            try p.setVolume(volume, cutID: id)
+            try p.setMuted(muted, cutID: id)
+        }
+    }
+
     func toggleDeleteOfTarget() {
         guard let cut = targetCut else { return }
         selectedCutID = cut.id
@@ -352,15 +381,32 @@ final class EditorModel {
 
     // MARK: - Export (lossless, verified before it reaches the album)
 
-    func export() async {
+    /// Shows what the export will copy and what it will re-encode, before anything is written.
+    func requestExport() async {
+        guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
+        if isPlaying { pause() }
+        do {
+            let plan = try project.editPlan { self.videos[$0.id]!.url }
+            exportPreview = try await CutExporter.preview(plan: plan, options: exportOptions())
+            canFallBack = false
+            exportStage = .confirm
+        } catch {
+            flash(error.localizedDescription)
+        }
+    }
+
+    func export(fallback: Bool = false) async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
+        canFallBack = false
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             let plan = try project.editPlan { self.videos[$0.id]!.url }
-            let options = exportOptions()
+            var options = exportOptions()
+            if fallback { options.forceRender = Set(plan.segments.indices) }
+            exportPreview = try await CutExporter.preview(plan: plan, options: options)
             let notes = try await CutExporter.export(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
                 Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
             }
@@ -369,6 +415,7 @@ final class EditorModel {
                 Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
             }
             guard report.ok else {
+                canFallBack = !fallback
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
             exportStage = .saving
@@ -493,13 +540,23 @@ extension EditorModel {
 }
 
 extension EditorModel {
+    /// `-speed2`: first kept cut at 2x, the last kept cut at half volume (export test of the re-encode path).
+    func applyDemoAdjustments() {
+        let kept = project.cuts.filter { !$0.isDeleted }
+        guard let first = kept.first, let last = kept.last else { return }
+        selectedCutID = first.id
+        adjustTarget(speed: 2, volume: 1, muted: false)
+        selectedCutID = last.id
+        adjustTarget(speed: 1, volume: 0.5, muted: false)
+    }
+
     /// Plays from the start and logs the playhead; a jump over the deleted cut proves playback skips it.
     func runPlayTest() async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         scrub(to: .zero)
         var lines = ["playtest: timeline \(String(format: "%.3f", duration.seconds))s kept \(String(format: "%.3f", project.keptDuration.seconds))s"]
         for (i, c) in project.cuts.enumerated() {
-            lines.append(String(format: "  cut %d: %.3f..%.3f deleted=%@", i, project.timelineStart(ofCutAt: i).seconds, project.timelineStart(ofCutAt: i).seconds + c.duration.seconds, c.isDeleted ? "Y" : "N"))
+            lines.append(String(format: "  cut %d: %.3f..%.3f deleted=%@", i, project.timelineStart(ofCutAt: i).seconds, project.timelineStart(ofCutAt: i).seconds + c.timelineDuration.seconds, c.isDeleted ? "Y" : "N"))
         }
         play()
         var last = time.seconds, maxJump = 0.0, jumpFrom = 0.0, jumpTo = 0.0
@@ -509,7 +566,7 @@ extension EditorModel {
             let t = time.seconds; samples += 1
             if t - last > maxJump { maxJump = t - last; jumpFrom = last; jumpTo = t }
             last = t
-            if project.cuts.enumerated().contains(where: { i, c in c.isDeleted && t > project.timelineStart(ofCutAt: i).seconds + 0.02 && t < project.timelineStart(ofCutAt: i).seconds + c.duration.seconds - 0.02 }) { inDeleted += 1 }
+            if project.cuts.enumerated().contains(where: { i, c in c.isDeleted && t > project.timelineStart(ofCutAt: i).seconds + 0.02 && t < project.timelineStart(ofCutAt: i).seconds + c.timelineDuration.seconds - 0.02 }) { inDeleted += 1 }
             if !isPlaying { break }
         }
         lines.append(String(format: "samples=%d, playhead inside a deleted cut: %d samples, biggest jump %.3fs (%.3f -> %.3f), still playing=%@, end time=%.3f", samples, inDeleted, maxJump, jumpFrom, jumpTo, isPlaying ? "Y" : "N", time.seconds))
@@ -614,7 +671,7 @@ extension EditorModel {
             perform { p in
                 for (clip, _) in added {
                     let id = try p.insertClip(clip, atTimeline: at, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t })
-                    if let i = p.cuts.firstIndex(where: { $0.id == id }) { at = p.timelineStart(ofCutAt: i) + p.cuts[i].duration }
+                    if let i = p.cuts.firstIndex(where: { $0.id == id }) { at = p.timelineStart(ofCutAt: i) + p.cuts[i].timelineDuration }
                 }
             }
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
@@ -714,6 +771,6 @@ extension EditorModel {
     /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;cuts=%@", pointsPerSecond, time.seconds, cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, cuts)
     }
 }

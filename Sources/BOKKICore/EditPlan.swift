@@ -62,8 +62,10 @@ public struct CutSegment: Codable, Hashable, Sendable {
     public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }
     public var sourceDuration: CMTime { range.duration }
     /// Length in the OUTPUT (the source range divided by the speed).
+    /// A retimed length is rounded to a whole 1/600 s (the movie timescale of iPhone files), because every
+    /// segment boundary of the output is stored in that unit; the speed is adjusted by under 0.05% to match.
     public var duration: CMTime {
-        speed == 1 ? sourceDuration : CMTimeMultiplyByRatio(sourceDuration, multiplier: 1000, divisor: Int32(max(1, (speed * 1000).rounded())))
+        speed == 1 ? sourceDuration : retimedLength(sourceDuration, speed: speed)
     }
     /// True when the segment cannot be a plain copy.
     public var needsRender: Bool { speed != 1 || volume != 1 }
@@ -96,4 +98,11 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public static func load(from url: URL) throws -> EditPlan {
         try JSONDecoder().decode(EditPlan.self, from: Data(contentsOf: url))
     }
+}
+
+/// `length / speed`, rounded to a whole number of 1/600 s (never below one tick).
+func retimedLength(_ length: CMTime, speed: Double) -> CMTime {
+    let exact = CMTimeMultiplyByRatio(length, multiplier: 1000, divisor: Int32(max(1, (speed * 1000).rounded())))
+    let rounded = CMTimeConvertScale(exact, timescale: 600, method: .roundHalfAwayFromZero)
+    return CMTimeCompare(rounded, .zero) > 0 ? rounded : CMTime(value: 1, timescale: 600)
 }

@@ -9,6 +9,7 @@ struct EditorView: View {
 
     @State private var confirmDiscard = false
     @State private var showAddClips = false
+    @State private var showAdjust = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var viewportWidth: CGFloat = 0
@@ -33,6 +34,7 @@ struct EditorView: View {
             await model.load()
             let args = CommandLine.arguments
             if args.contains("-demo") { await model.runDemo() }
+            if args.contains("-speed2") { model.applyDemoAdjustments() }
             if args.contains("-playtest") { await model.runPlayTest() }
             if args.contains("-touchtest") { await model.runTouchTest() }
             if args.contains("-export") { await model.export() }
@@ -54,6 +56,9 @@ struct EditorView: View {
             AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets, atPlayhead in
                 Task { await model.insertClips(assets, atPlayhead: atPlayhead) }
             }
+        }
+        .sheet(isPresented: $showAdjust) {
+            if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted in model.adjustTarget(speed: speed, volume: volume, muted: muted) } }
         }
         .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.exportStage = .idle } })) {
             ExportSheet(model: model).interactiveDismissDisabled(model.isExporting)
@@ -90,7 +95,7 @@ struct EditorView: View {
                 .accessibilityLabel(model.isMuted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
                 Spacer()
                 Menu {
-                    Button { Task { await model.export() } } label: { Label(tr("Export to Photos", "앨범에 내보내기"), systemImage: "square.and.arrow.up") }
+                    Button { Task { await model.requestExport() } } label: { Label(tr("Export to Photos", "앨범에 내보내기"), systemImage: "square.and.arrow.up") }
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
@@ -173,6 +178,7 @@ struct EditorView: View {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
             tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                  model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+            tool("speedometer", tr("Adjust", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             tool("chevron.left", tr("−1 frame", "이전 프레임"), disabled: false) { model.stepFrame(-1) }
             tool("chevron.right", tr("+1 frame", "다음 프레임"), disabled: false) { model.stepFrame(1) }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
@@ -213,6 +219,68 @@ private extension View {
     }
 }
 
+// MARK: - Adjust (speed, volume)
+
+struct AdjustSheet: View {
+    let cut: Cut
+    let apply: (Double, Double, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var speed: Double
+    @State private var volume: Double
+    @State private var muted: Bool
+
+    private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+
+    init(cut: Cut, apply: @escaping (Double, Double, Bool) -> Void) {
+        self.cut = cut
+        self.apply = apply
+        _speed = State(initialValue: cut.speed)
+        _volume = State(initialValue: cut.volume)
+        _muted = State(initialValue: cut.isMuted)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(tr("Speed", "속도")) {
+                    Picker(tr("Speed", "속도"), selection: $speed) {
+                        ForEach(Self.speeds, id: \.self) { Text(label($0)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("speedPicker")
+                }
+                Section(tr("Volume", "볼륨")) {
+                    Toggle(tr("Mute this cut", "이 컷 음소거"), isOn: $muted)
+                    Slider(value: $volume, in: Cut.volumeRange, step: 0.05)
+                        .disabled(muted)
+                    Text(muted ? tr("Muted", "음소거") : "\(Int((volume * 100).rounded()))%")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if speed != 1 || muted || volume != 1 {
+                    Section {
+                        Label(speed != 1
+                              ? tr("This cut will be re-encoded at the original quality settings. The rest stays an exact copy.", "이 컷은 원본과 같은 화질 설정으로 재인코딩되고, 나머지는 그대로 복사됩니다.")
+                              : tr("Only this cut's sound will be re-encoded. The picture stays an exact copy.", "이 컷의 소리만 재인코딩되고 영상은 그대로 복사됩니다."),
+                              systemImage: "info.circle")
+                            .font(.footnote)
+                    }
+                }
+            }
+            .navigationTitle(tr("Speed and volume", "속도와 볼륨"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Apply", "적용")) { apply(speed, volume, muted); dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }
+}
+
 // MARK: - Export progress
 
 struct ExportSheet: View {
@@ -223,8 +291,12 @@ struct ExportSheet: View {
             switch model.exportStage {
             case .idle:
                 EmptyView()
+            case .confirm:
+                if let preview = model.exportPreview { confirmation(preview) }
             case .exporting(let p):
-                step(tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
+                step(model.exportPreview?.isFullyLossless == false
+                     ? tr("Exporting (copy + re-encode where needed)", "내보내는 중 (복사 + 필요한 부분만 재인코딩)")
+                     : tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
             case .verifying(let p):
                 step(tr("Verifying every frame and sample against the original", "원본과 한 프레임·한 샘플까지 같은지 검증하는 중"), progress: p)
             case .saving:
@@ -232,18 +304,71 @@ struct ExportSheet: View {
             case .done(let notes):
                 Image(systemName: "checkmark.seal.fill").font(.system(size: 54)).foregroundStyle(.green)
                 Text(tr("Saved to your library", "앨범에 저장했습니다")).font(.title3).fontWeight(.semibold)
-                Text(tr("Verified lossless. Your original is untouched.", "검증을 통과한 무손실 영상입니다. 원본은 그대로 남아 있어요.")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if let preview = model.exportPreview { report(preview) }
+                ScrollView { VStack(spacing: 6) { ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) } } }
+                    .frame(maxHeight: 110)
                 Button(tr("OK", "확인")) { model.exportStage = .idle }.buttonStyle(.borderedProminent)
             case .failed(let message):
                 Image(systemName: "xmark.octagon.fill").font(.system(size: 48)).foregroundStyle(.red)
                 Text(tr("Export failed", "내보내지 못했습니다")).font(.title3).fontWeight(.semibold)
-                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                ScrollView { Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }.frame(maxHeight: 130)
+                if model.canFallBack {
+                    // TODO(M7): Pro feature — free users see the paywall here instead.
+                    Text(tr("A re-encode at the original quality settings can be tried instead. It is verified the same way, but it is not a lossless copy.", "원본과 같은 화질 설정의 재인코딩으로 다시 시도할 수 있습니다. 같은 방식으로 검증하지만 무손실 복사는 아닙니다."))
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button(tr("Re-encode instead", "재인코딩으로 다시 시도")) { Task { await model.export(fallback: true) } }.buttonStyle(.borderedProminent)
+                }
                 Button(tr("Close", "닫기")) { model.exportStage = .idle }.buttonStyle(.bordered)
             }
         }
         .padding(28)
-        .presentationDetents([.height(320)])
+        .presentationDetents([.height(model.exportStage == .confirm ? 460 : 380)])
+    }
+
+    private func confirmation(_ preview: ExportPreview) -> some View {
+        VStack(spacing: 12) {
+            Text(tr("Export to Photos", "앨범에 내보내기")).font(.title3).fontWeight(.semibold)
+            if preview.isFullyLossless {
+                Label(tr("Exact copy of the original frames and sound. Nothing is re-encoded.", "원본 프레임과 소리를 그대로 복사합니다. 재인코딩하지 않습니다."), systemImage: "checkmark.seal")
+                    .font(.footnote).foregroundStyle(.green).multilineTextAlignment(.leading)
+            } else {
+                report(preview)
+                ForEach(Array(preview.items.enumerated()), id: \.offset) { _, item in
+                    Text("• " + describe(item)).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ForEach(preview.warnings, id: \.self) { Text("⚠︎ " + $0).font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            Text(tr("The result is checked against the original before it is saved. Your original is never changed.", "저장하기 전에 원본과 대조해 검증합니다. 원본은 바뀌지 않습니다."))
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack {
+                Button(tr("Cancel", "취소")) { model.exportStage = .idle }.buttonStyle(.bordered)
+                Button(tr("Export", "내보내기")) { Task { await model.export() } }.buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("confirmExport")
+            }
+        }
+    }
+
+    /// "12.3 s exact copy, 1.0 s re-encoded"
+    private func report(_ preview: ExportPreview) -> some View {
+        let video = preview.reencodedVideoSeconds, audio = preview.reencodedAudioSeconds
+        let text: String
+        if preview.isFullyLossless {
+            text = tr("Verified lossless. Your original is untouched.", "검증을 통과한 무손실 영상입니다. 원본은 그대로 남아 있어요.")
+        } else {
+            text = tr(String(format: "Exact copy: %.1f s · Re-encoded picture: %.1f s · Re-encoded sound: %.1f s (%.0f%% of the video). Verified; the original is untouched.", preview.copiedSeconds, video, audio, preview.reencodedFraction * 100),
+                      String(format: "그대로 복사 %.1f초 · 재인코딩 영상 %.1f초 · 재인코딩 소리 %.1f초 (전체의 %.0f%%). 검증을 통과했고 원본은 그대로입니다.", preview.copiedSeconds, video, audio, preview.reencodedFraction * 100))
+        }
+        return Text(text).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    }
+
+    private func describe(_ item: ExportPreview.Item) -> String {
+        let s = String(format: "%.1f", item.seconds)
+        switch item.reason {
+        case .privacyCut: return tr("\(s) s at a cut start re-encoded so deleted footage isn't left in the file", "컷 시작 \(s)초를 재인코딩해 지운 장면이 파일에 남지 않게 합니다")
+        case .speed: return tr("\(s) s re-encoded for the speed change", "속도 변경으로 \(s)초를 재인코딩합니다")
+        case .volume: return tr("\(s) s: sound re-encoded for the volume change (picture is copied)", "볼륨 변경으로 \(s)초의 소리를 재인코딩합니다 (영상은 복사)")
+        case .fallback: return tr("\(s) s re-encoded (fallback)", "\(s)초를 재인코딩합니다 (대체 경로)")
+        }
     }
 
     private func step(_ title: String, progress: Double?) -> some View {

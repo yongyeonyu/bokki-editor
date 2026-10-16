@@ -18,12 +18,12 @@ final class TimelineGestureUITests: XCTestCase {
     var timeline: XCUIElement { app.descendants(matching: .any)["timeline"].firstMatch }
     var cutlist: XCUIElement { app.descendants(matching: .any)["cutlist"].firstMatch }
 
-    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double }
+    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double; var total: Double }
 
     func state() -> State {
         let text = cutlist.label
         // format: "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x,..."
-        var pps = 0.0, playhead = 0.0
+        var pps = 0.0, playhead = 0.0, total = 0.0
         var cuts: [(Double, Double, Bool)] = []
         for part in text.split(separator: ";") {
             let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
@@ -31,6 +31,7 @@ final class TimelineGestureUITests: XCTestCase {
             switch kv[0] {
             case "pps": pps = Double(kv[1]) ?? 0
             case "playhead": playhead = Double(kv[1]) ?? 0
+            case "total": total = Double(kv[1]) ?? 0
             case "cuts":
                 for c in kv[1].split(separator: ",") {
                     let deleted = c.hasSuffix("x")
@@ -40,7 +41,7 @@ final class TimelineGestureUITests: XCTestCase {
             default: break
             }
         }
-        return State(cuts: cuts, pps: pps, playhead: playhead)
+        return State(cuts: cuts, pps: pps, playhead: playhead, total: total)
     }
 
     func waitForTimeline() {
@@ -105,6 +106,19 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(after.cuts.count, 2)
         XCTAssertEqual(after.cuts[0].0, before.cuts[1].0, accuracy: 1e-6, "the right piece now comes first")
         XCTAssertEqual(after.cuts[1].0, before.cuts[0].0, accuracy: 1e-6)
+    }
+
+    func testSpeedAdjustShortensTheTimelineAndUndoRestoresIt() {
+        waitForTimeline()
+        point(width * 0.3).tap()                         // select the cut
+        let before = state().total
+        app.buttons["Adjust"].tap()
+        XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 10))
+        app.buttons["2×"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertEqual(state().total, before / 2, accuracy: 0.05, "2x speed should halve the timeline length")
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
     func testPinchZoomsTheTimeline() {
