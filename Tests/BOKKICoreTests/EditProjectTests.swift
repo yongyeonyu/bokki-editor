@@ -214,4 +214,94 @@ final class EditProjectTests: XCTestCase {
         let again = try JSONDecoder().decode(EditPlan.self, from: JSONEncoder().encode(plan))
         XCTAssertEqual(again, plan)
     }
+
+    // MARK: - Trim, reorder, insert
+
+    func testTrimSlidesTheSharedBoundaryOfContiguousPieces() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)                      // pieces 0..5 s | 5..10 s
+        let changed = try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3600), snap: snap60)   // end -> 6 s
+        XCTAssertTrue(changed)
+        XCTAssertEqual(p.cuts[0].end.seconds, 6)
+        XCTAssertEqual(p.cuts[1].start.seconds, 6, "the neighbour's start moves with it")
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0, "total length is unchanged")
+        // the other direction, from the right piece's start
+        try p.trim(cutID: p.cuts[1].id, edge: .start, to: t(1200), snap: snap60)               // start -> 2 s
+        XCTAssertEqual(p.cuts[0].end.seconds, 2)
+        XCTAssertEqual(p.cuts[1].start.seconds, 2)
+    }
+
+    func testTrimOuterEdgesOnlyChangeThatCut() throws {
+        var p = project(clip("a"))
+        try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(600), snap: snap60)        // 1 s
+        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3000), snap: snap60)         // 5 s
+        XCTAssertEqual(p.cuts[0].start.seconds, 1)
+        XCTAssertEqual(p.cuts[0].end.seconds, 5)
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(2400)), 0)
+        // it can grow back up to the clip's limits, not beyond
+        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(6000), snap: snap60)
+        XCTAssertEqual(p.cuts[0].end.seconds, 10)
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(6600), snap: { _, x in x }), "past the end of the clip")
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(-60), snap: { _, x in x }), "before the start of the clip")
+    }
+
+    func testTrimCannotCrossTheOppositeEdgeOrANeighbour() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(0), snap: snap60), "to its own start")
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(6000), snap: snap60), "onto the neighbour's end")
+        XCTAssertFalse(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3000), snap: snap60), "no change is not an error")
+    }
+
+    func testTrimWithADeletedNeighbourStillTilesAndKeepsStates() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(2400), snap: snap60)
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [false, true])
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(2400)), 0)
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0)
+    }
+
+    func testMoveCutReordersTheTimelineAndThePlan() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(2400), snap: snap60)          // 0..4 | 4..10
+        let first = p.cuts[0].id
+        XCTAssertTrue(try p.moveCut(cutID: first, toIndex: 1))
+        XCTAssertEqual(p.cuts[1].id, first)
+        XCTAssertEqual(p.cuts[0].start.seconds, 4)
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments.count, 2, "no longer contiguous, so no merge")
+        XCTAssertEqual(plan.segments[0].start.seconds, 4)
+        XCTAssertFalse(try p.moveCut(cutID: first, toIndex: 1), "already there")
+        XCTAssertEqual(try p.moveCut(cutID: first, toIndex: 99), false, "clamped to the last index it already has")
+        XCTAssertThrowsError(try p.moveCut(cutID: UUID(), toIndex: 0))
+    }
+
+    func testInsertClipAtBoundaryStartEndAndInsideACut() throws {
+        let a = clip("a"), b = clip("b", seconds: 3), c = clip("c", seconds: 2), d = clip("d", seconds: 1)
+        var p = project(a)
+        try p.insertClip(b, atTimeline: .zero, snap: snap60)                  // at the start
+        XCTAssertEqual(p.cuts.map(\.clipID), [b.id, a.id])
+        try p.insertClip(c, atTimeline: p.timelineDuration, snap: snap60)     // at the end
+        XCTAssertEqual(p.cuts.map(\.clipID), [b.id, a.id, c.id])
+        // inside a: 3 s (b) + 5 s => source 5 s of a; the cut of a splits around the new clip
+        let before = p.timelineDuration
+        let newCut = try p.insertClip(d, atTimeline: t(3 * 600 + 5 * 600), snap: snap60)
+        XCTAssertEqual(p.cuts.map(\.clipID), [b.id, a.id, d.id, a.id, c.id])
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, before + t(600)), 0, "adds exactly the clip's length")
+        XCTAssertEqual(p.cuts[1].end, p.cuts[3].start, "the two pieces of a meet at the split point")
+        XCTAssertEqual(p.cuts[2].id, newCut)
+        XCTAssertEqual(p.clips.count, 4)
+    }
+
+    func testInsertSnapsTheSplitToAFrameAndKeepsDeletedState() throws {
+        let a = clip("a"), b = clip("b", seconds: 2)
+        var p = project(a)
+        try p.setDeleted(true, cutID: p.cuts[0].id)
+        try p.insertClip(b, atTimeline: CMTime(seconds: 4.004, preferredTimescale: 600), snap: snap60)
+        XCTAssertEqual(p.cuts.count, 3)
+        XCTAssertEqual(p.cuts[0].end, RationalTime(value: 2400, timescale: 600), "snapped to 4.000 s")
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [true, false, true])
+    }
 }

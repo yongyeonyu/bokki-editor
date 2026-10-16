@@ -260,6 +260,87 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         touch()
     }
 
+    // MARK: - Trim, reorder, insert
+
+    public enum Edge: String, Codable, Sendable { case start, end }
+
+    /// Moves the start or end of a cut to `sourceTime` (snapped to a frame by `snap`).
+    /// When the neighbouring cut is the contiguous piece of the same clip, the shared boundary moves for both
+    /// so the pieces keep tiling the clip; otherwise only this cut changes, limited by the clip's length.
+    /// Returns false when nothing changed (the target is the current edge).
+    @discardableResult
+    public mutating func trim(cutID: UUID, edge: Edge, to sourceTime: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }), let clip = clip(cuts[i].clipID) else { throw EditError.cutNotFound }
+        let cut = cuts[i]
+        let target = snap(clip, sourceTime)
+        let zero = CMTime.zero
+        switch edge {
+        case .end:
+            if CMTimeCompare(target, cut.end.cmTime) == 0 { return false }
+            let next = cuts[safe: i + 1]
+            let tiles = next.map { $0.clipID == cut.clipID && $0.start == cut.end } ?? false
+            let upper = tiles ? next!.end.cmTime : clip.duration.cmTime
+            guard CMTimeCompare(target, cut.start.cmTime) > 0, tiles ? CMTimeCompare(target, upper) < 0 : CMTimeCompare(target, upper) <= 0 else { throw EditError.onBoundary }
+            cuts[i].end = RationalTime(target)
+            if tiles { cuts[i + 1].start = RationalTime(target) }
+        case .start:
+            if CMTimeCompare(target, cut.start.cmTime) == 0 { return false }
+            let prev = i > 0 ? cuts[i - 1] : nil
+            let tiles = prev.map { $0.clipID == cut.clipID && $0.end == cut.start } ?? false
+            let lower = tiles ? prev!.start.cmTime : zero
+            guard CMTimeCompare(target, cut.end.cmTime) < 0, tiles ? CMTimeCompare(target, lower) > 0 : CMTimeCompare(target, lower) >= 0 else { throw EditError.onBoundary }
+            cuts[i].start = RationalTime(target)
+            if tiles { cuts[i - 1].end = RationalTime(target) }
+        }
+        touch()
+        return true
+    }
+
+    /// Moves a cut so it ends up at `index` in the cut list (the index it has once it is removed from its old place).
+    @discardableResult
+    public mutating func moveCut(cutID: UUID, toIndex index: Int) throws -> Bool {
+        guard let from = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        let destination = max(0, min(index, cuts.count - 1))
+        if destination == from { return false }
+        let cut = cuts.remove(at: from)
+        cuts.insert(cut, at: destination)
+        touch()
+        return true
+    }
+
+    /// Puts a whole clip at timeline position `t`: at an existing boundary, or by splitting the cut under `t`.
+    /// `snap` snaps the split point to a frame of the clip that is being split.
+    @discardableResult
+    public mutating func insertClip(_ clip: ClipRef, atTimeline t: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> UUID {
+        let inserted = Cut(clipID: clip.id, start: RationalTime(value: 0, timescale: clip.duration.timescale), end: clip.duration)
+        var index = cuts.count
+        var replacement: [Cut]?
+        var replaced: Int?
+        if cuts.isEmpty || CMTimeCompare(t, timelineDuration) >= 0 {
+            index = cuts.count
+        } else if CMTimeCompare(t, .zero) <= 0 {
+            index = 0
+        } else if let loc = location(atTimeline: t) {
+            let cut = cuts[loc.index]
+            guard let owner = self.clip(cut.clipID) else { throw EditError.cutNotFound }
+            let at = snap(owner, loc.sourceTime)
+            if CMTimeCompare(at, cut.start.cmTime) <= 0 { index = loc.index }
+            else if CMTimeCompare(at, cut.end.cmTime) >= 0 { index = loc.index + 1 }
+            else {
+                replaced = loc.index
+                replacement = [
+                    Cut(clipID: cut.clipID, start: cut.start, end: RationalTime(at), isDeleted: cut.isDeleted),
+                    inserted,
+                    Cut(clipID: cut.clipID, start: RationalTime(at), end: cut.end, isDeleted: cut.isDeleted),
+                ]
+            }
+        }
+        if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
+        if let replaced, let replacement { cuts.replaceSubrange(replaced...replaced, with: replacement) } else { cuts.insert(inserted, at: index) }
+        touch()
+        return inserted.id
+    }
+
     // MARK: - Playback (skip deleted cuts)
 
     /// Timeline ranges that are played, in order, with touching neighbours merged.

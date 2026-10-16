@@ -78,6 +78,10 @@ struct AssetCell: View {
             .overlay { if dimmed { Color(.systemBackground).opacity(0.65) } }
             .clipped()
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("asset-cell")
+            .accessibilityLabel(tr("Video, \(formatDuration(asset.duration))", "비디오, \(formatDuration(asset.duration))") + (edited ? tr(", edited", ", 편집됨") : ""))
+            .accessibilityAddTraits(.isButton)
             .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 300) }
     }
 }
@@ -85,21 +89,31 @@ struct AssetCell: View {
 struct AddClipsSheet: View {
     let library: PhotoLibrary
     let exclude: Set<String>
-    let onAdd: ([PHAsset]) -> Void
+    let onAdd: ([PHAsset], Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(ProjectStore.self) private var store
     @State private var selection: [String] = []
+    @State private var atPlayhead = false
 
     var body: some View {
         NavigationStack {
-            AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
+            VStack(spacing: 0) {
+                Picker(tr("Position", "위치"), selection: $atPlayhead) {
+                    Text(tr("Add to the end", "끝에 추가")).tag(false)
+                    Text(tr("Insert at playhead", "재생헤드에 끼우기")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
+            }
                 .navigationTitle(tr("Add videos", "영상 추가"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(tr("Add (\(selection.count))", "추가 (\(selection.count))")) {
-                            onAdd(selection.compactMap { library.asset(id: $0) })
+                            onAdd(selection.compactMap { library.asset(id: $0) }, atPlayhead)
                             dismiss()
                         }
                         .disabled(selection.isEmpty)

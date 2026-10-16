@@ -34,6 +34,7 @@ struct EditorView: View {
             let args = CommandLine.arguments
             if args.contains("-demo") { await model.runDemo() }
             if args.contains("-playtest") { await model.runPlayTest() }
+            if args.contains("-touchtest") { await model.runTouchTest() }
             if args.contains("-export") { await model.export() }
             if args.contains("-save") { _ = model.save() }
         }
@@ -50,8 +51,8 @@ struct EditorView: View {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $showAddClips) {
-            AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in
-                Task { await model.addClips(assets) }
+            AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets, atPlayhead in
+                Task { await model.insertClips(assets, atPlayhead: atPlayhead) }
             }
         }
         .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.exportStage = .idle } })) {
@@ -86,16 +87,19 @@ struct EditorView: View {
                     Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 44, height: 44)
                 }
                 .glassCircle()
+                .accessibilityLabel(model.isMuted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
                 Spacer()
                 Menu {
                     Button { Task { await model.export() } } label: { Label(tr("Export to Photos", "앨범에 내보내기"), systemImage: "square.and.arrow.up") }
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
+                    Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                     Button { newName = model.project.name; renaming = true } label: { Label(tr("Rename", "이름 변경"), systemImage: "pencil") }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
                 .glassCircle()
+                .accessibilityLabel(tr("More", "더 보기"))
             }
         }
         .padding(.horizontal, 16)
@@ -140,10 +144,22 @@ struct EditorView: View {
                     .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
             }
             .tint(.primary)
+            .accessibilityLabel(model.isPlaying ? tr("Pause", "일시정지") : tr("Play", "재생"))
             TimelineView(model: model)
+                .overlay(alignment: .topLeading) { uiTestProbe }
         }
         .padding(.horizontal, 12)
         .background(GeometryReader { geo in Color.clear.onAppear { fitOnce(geo.size.width) } })
+    }
+
+    /// Exposes exact numbers to XCUITest (only with `-ui-test`); invisible and ignored otherwise.
+    @ViewBuilder private var uiTestProbe: some View {
+        if CommandLine.arguments.contains("-ui-test") {
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("cutlist")
+                .accessibilityLabel(model.uiTestState)
+        }
     }
 
     private func fitOnce(_ width: CGFloat) {

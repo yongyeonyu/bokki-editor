@@ -34,6 +34,11 @@ final class EditorModel {
     var exportStage: ExportStage = .idle
     var toast: String?
     var errorMessage: String?
+    /// While a trim or reorder is being dragged, the project as it would look if released now.
+    var previewProject: EditProject?
+    /// What the current touch is doing (for highlighting handles and the lifted cut).
+    var dragMode: TimelineInteraction.Mode = .idle
+    var viewportWidth: Double = 0
     private(set) var hasUnsavedChanges = false
 
     let player = AVPlayer()
@@ -54,6 +59,8 @@ final class EditorModel {
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
+    @ObservationIgnored private var touch = TimelineInteraction()
+    @ObservationIgnored private var holdTask: Task<Void, Never>?
     @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
@@ -309,6 +316,9 @@ final class EditorModel {
         apply(copy)
     }
 
+    /// Applies a project change that already has its undo entry.
+    fileprivate func commit(_ newProject: EditProject) { apply(newProject) }
+
     private func apply(_ newProject: EditProject) {
         project = newProject
         hasUnsavedChanges = true
@@ -509,5 +519,201 @@ extension EditorModel {
     func writeDebug(_ name: String, _ text: String) {
         guard let dir = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return }
         try? text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+}
+
+
+// MARK: - Timeline touches (scrub, trim, reorder, tap)
+
+extension EditorModel {
+    /// What the timeline draws: the live drag preview when there is one.
+    var displayProject: EditProject { previewProject ?? project }
+
+    var geometry: TimelineGeometry {
+        TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds)
+    }
+
+    func touchBegan(x: Double) {
+        if isPlaying { pause() }
+        touch = TimelineInteraction()
+        touch.begin(x: x, geometry: geometry, project: project, selected: selectedCutID)
+        dragMode = touch.mode
+        holdTask?.cancel()
+        holdTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            self?.touchHeld()
+        }
+    }
+
+    private func touchHeld() {
+        guard touch.longPress() else { return }
+        dragMode = touch.mode
+        if case .reorder(let i) = touch.mode { selectedCutID = project.cuts[i].id }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    func touchMoved(x: Double) {
+        if touch.update(x: x) { holdTask?.cancel() }
+        guard touch.moved || { if case .reorder = touch.mode { return true }; return false }() else { return }
+        switch touch.mode {
+        case .scrub:
+            if let seconds = touch.scrubbedPlayhead(x: x, pointsPerSecond: pointsPerSecond) {
+                scrub(to: CMTime(seconds: seconds, preferredTimescale: 600))
+            }
+        case .trim(let i, let edge, _):
+            guard let seconds = touch.trimmedSource(x: x, pointsPerSecond: pointsPerSecond), project.cuts.indices.contains(i) else { return }
+            var copy = project
+            if (try? copy.trim(cutID: project.cuts[i].id, edge: edge, to: CMTime(seconds: seconds, preferredTimescale: 600), snap: snapToGrid)) != nil { previewProject = copy }
+        case .reorder(let i):
+            guard project.cuts.indices.contains(i) else { return }
+            let destination = project.reorderDestination(draggingIndex: i, x: x, geometry: geometry)
+            var copy = project
+            _ = try? copy.moveCut(cutID: project.cuts[i].id, toIndex: destination)
+            previewProject = copy
+        case .idle: break
+        }
+    }
+
+    func touchEnded(x: Double) {
+        holdTask?.cancel()
+        defer { touch.end(); dragMode = .idle; previewProject = nil }
+        switch touch.mode {
+        case .scrub:
+            if touch.isTap { selectCut(atTimeline: CMTime(seconds: geometry.seconds(forX: x), preferredTimescale: 600)) }
+        case .trim, .reorder:
+            if let preview = previewProject, preview != project {
+                undoStack.append(project)
+                redoStack.removeAll()
+                commit(preview)
+            }
+        case .idle: break
+        }
+    }
+
+    // MARK: Insert at the playhead, save frame
+
+    /// Adds videos, either after the last cut or at the playhead (splitting the cut under it).
+    func insertClips(_ assets: [PHAsset], atPlayhead: Bool) async {
+        guard atPlayhead else { await addClips(assets); return }
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            let existing = project.clips.compactMap { videos[$0.id]?.url }
+            let issues = try await Compatibility.check(existing + added.map { $0.1.url })
+            guard issues.isEmpty else {
+                throw PhotoError.unsupported(tr("Some videos can't be joined without re-encoding, so nothing was added.\n", "무손실로 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n") + issues.joined(separator: "\n"))
+            }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+            }
+            var at = time
+            perform { p in
+                for (clip, _) in added {
+                    let id = try p.insertClip(clip, atTimeline: at, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t })
+                    if let i = p.cuts.firstIndex(where: { $0.id == id }) { at = p.timelineStart(ofCutAt: i) + p.cuts[i].duration }
+                }
+            }
+            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Saves the frame under the playhead as a photo (exact frame of the source video).
+    func saveCurrentFrame() async {
+        guard let loc = project.location(atTimeline: time) else { return }
+        let cut = project.cuts[loc.index]
+        guard let video = videos[cut.clipID] else { return }
+        let generator = AVAssetImageGenerator(asset: video)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        do {
+            let (image, _) = try await generator.image(at: loc.sourceTime)
+            let original = project.clip(cut.clipID).flatMap { library.asset(id: $0.assetIdentifier) }
+            try await library.savePhoto(UIImage(cgImage: image), like: original)
+            flash(tr("Frame saved to your library", "현재 프레임을 사진으로 저장했습니다"))
+        } catch {
+            flash(tr("Couldn't save the frame", "프레임을 저장하지 못했습니다"))
+        }
+    }
+
+    var accessibilitySummary: String {
+        let p = project
+        let deleted = p.cuts.filter(\.isDeleted).count
+        return tr("Playhead \(formatTime(time)) of \(formatTime(duration)), \(p.cuts.count) cuts, \(deleted) deleted",
+                  "재생헤드 \(formatTime(time)) / \(formatTime(duration)), 컷 \(p.cuts.count)개, 삭제 \(deleted)개")
+    }
+
+    private func snapToGrid(_ clip: ClipRef, _ t: CMTime) -> CMTime { grids[clip.id]?.nearest(t) ?? t }
+}
+
+
+// MARK: - Debug: replay touch events through the same entry points the timeline gesture uses
+
+extension EditorModel {
+    func runTouchTest() async {
+        var out: [String] = []
+        func log(_ text: String) { out.append(text) }
+        func edges() -> String { project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: " | ") }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let d = duration.seconds
+        scrub(to: CMTime(seconds: d * 0.3, preferredTimescale: 600)); split()
+        scrub(to: CMTime(seconds: d * 0.62, preferredTimescale: 600)); split()
+        log("viewport \(viewportWidth) pps \(String(format: "%.1f", pointsPerSecond)) cuts: \(edges())")
+
+        // 1) tap selects
+        scrub(to: .zero)
+        var spans = displayProject.cutSpans(geometry)
+        let mid = (spans[1].lowerBound + spans[1].upperBound) / 2
+        touchBegan(x: mid); touchEnded(x: mid)
+        log("tap on cut 1 -> selected cut index \(project.cuts.firstIndex { $0.id == selectedCutID } ?? -1)")
+
+        // 2) drag the end handle of the selected cut 60 pt to the right
+        spans = displayProject.cutSpans(geometry)
+        let handleX = spans[1].upperBound - 2
+        let before = edges()
+        touchBegan(x: handleX)
+        log("touch on handle -> mode \(dragMode)")
+        for step in stride(from: 10.0, through: 60.0, by: 10.0) { touchMoved(x: handleX + step); try? await Task.sleep(nanoseconds: 30_000_000) }
+        let live = displayProject.cuts.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: " | ")
+        touchEnded(x: handleX + 60)
+        log("trim end handle +60pt\n   before: \(before)\n   live:   \(live)\n   after:  \(edges())  total \(String(format: "%.3f", duration.seconds)) s (unchanged)")
+        undo()
+        log("undo -> \(edges()) (== before: \(edges() == before))")
+
+        // 3) long press then drag the first cut to the far right = reorder
+        spans = displayProject.cutSpans(geometry)
+        let firstX = (spans[0].lowerBound + spans[0].upperBound) / 2
+        touchBegan(x: firstX)
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        log("held 0.7 s -> mode \(dragMode)")
+        let farRight = spans[2].upperBound + 80
+        touchMoved(x: firstX + 40); touchMoved(x: farRight)
+        touchEnded(x: farRight)
+        log("reorder first cut to the end -> \(edges())")
+        undo()
+        log("undo -> \(edges())")
+
+        // 4) a plain drag scrubs
+        let t0 = time.seconds
+        selectedCutID = nil; touchBegan(x: 120); touchMoved(x: 70); touchMoved(x: 20); touchEnded(x: 20)
+        log(String(format: "drag 100 pt left -> playhead %.3f s -> %.3f s (expected about +%.2f s)", t0, time.seconds, 100 / pointsPerSecond))
+        log("accessibility value: \(accessibilitySummary)")
+        writeDebug("touchtest.log", out.joined(separator: "\n"))
+    }
+}
+
+
+extension EditorModel {
+    /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
+    var uiTestState: String {
+        let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
+        return String(format: "pps=%.4f;playhead=%.4f;cuts=%@", pointsPerSecond, time.seconds, cuts)
     }
 }

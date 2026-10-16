@@ -1,5 +1,6 @@
 import AVFoundation
 import BOKKICore
+import ImageIO
 import Photos
 import UIKit
 
@@ -126,5 +127,27 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return id
     }
 
+    /// Adds a still image as a NEW photo, keeping the video's date and location.
+    func savePhoto(_ image: UIImage, like original: PHAsset?) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            if let data = image.heicData() ?? image.jpegData(compressionQuality: 0.95) {
+                request.addResource(with: .photo, data: data, options: nil)
+            }
+            request.creationDate = original?.creationDate
+            request.location = original?.location
+        }
+    }
+
     final class IDBox: @unchecked Sendable { var id: String? }
+}
+
+private extension UIImage {
+    func heicData() -> Data? {
+        guard let cg = cgImage else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, "public.heic" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
 }

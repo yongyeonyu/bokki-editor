@@ -8,22 +8,23 @@ struct TimelineView: View {
     let model: EditorModel
     static let stripHeight: CGFloat = 60
 
-    @State private var dragStartTime: CMTime?
+    @State private var touching = false
     @State private var zoomStart: Double?
 
     var body: some View {
         // Read everything the drawing needs here so any change re-renders the Canvas.
         let time = model.time
         let pps = model.pointsPerSecond
-        let project = model.project
+        let project = model.displayProject
         let selected = model.selectedCutID
+        let dragMode = model.dragMode
         let thumbnails = model.thumbnails
         let peaks = model.peaks
 
         GeometryReader { geo in
             ZStack {
                 Canvas { context, size in
-                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, thumbnails: thumbnails, peaks: peaks)
+                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks)
                 }
                 .frame(width: geo.size.width, height: Self.stripHeight)
 
@@ -35,14 +36,19 @@ struct TimelineView: View {
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
+            .onAppear { model.viewportWidth = Double(geo.size.width) }
+            .onChange(of: geo.size.width) { _, width in model.viewportWidth = Double(width) }
             .gesture(
-                DragGesture(minimumDistance: 1)
+                // One drag gesture feeds the touch state machine: scrub, trim a boundary, long-press to reorder, tap to select.
+                DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if dragStartTime == nil { dragStartTime = model.time }
-                        let delta = -Double(value.translation.width) / model.pointsPerSecond
-                        model.scrub(to: dragStartTime! + CMTime(seconds: delta, preferredTimescale: 600))
+                        if !touching { touching = true; model.touchBegan(x: Double(value.startLocation.x)) }
+                        model.touchMoved(x: Double(value.location.x))
                     }
-                    .onEnded { _ in dragStartTime = nil }
+                    .onEnded { value in
+                        touching = false
+                        model.touchEnded(x: Double(value.location.x))
+                    }
             )
             .simultaneousGesture(
                 MagnifyGesture()
@@ -52,12 +58,13 @@ struct TimelineView: View {
                     }
                     .onEnded { _ in zoomStart = nil }
             )
-            .simultaneousGesture(
-                SpatialTapGesture().onEnded { tap in
-                    let offset = (Double(tap.location.x) - Double(geo.size.width) / 2) / model.pointsPerSecond
-                    model.selectCut(atTimeline: model.time + CMTime(seconds: offset, preferredTimescale: 600))
-                }
-            )
+            .accessibilityElement()
+            .accessibilityIdentifier("timeline")
+            .accessibilityLabel(tr("Timeline", "타임라인"))
+            .accessibilityValue(model.accessibilitySummary)
+            .accessibilityAdjustableAction { direction in model.stepFrame(direction == .increment ? 1 : -1) }
+            .accessibilityAction(named: tr("Split", "분할")) { model.split() }
+            .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
         }
         .frame(height: Self.stripHeight + 12)
     }
@@ -66,7 +73,7 @@ struct TimelineView: View {
 
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject,
-        selected: UUID?, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]]
+        selected: UUID?, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]]
     ) {
         let h = stripHeight
         let originY = (size.height - h) / 2
@@ -103,9 +110,18 @@ struct TimelineView: View {
             }
 
             if cut.id == selected {
-                context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(.yellow), lineWidth: 3)
-                for x in [inner.minX + 1.5, inner.maxX - 1.5] {
-                    context.fill(Path(roundedRect: CGRect(x: x - 3, y: originY + h / 2 - 11, width: 6, height: 22), cornerRadius: 3), with: .color(.yellow))
+                var lifted = false
+                var activeEdge: EditProject.Edge?
+                if case .reorder = dragMode { lifted = true }
+                if case .trim(_, let edge, _) = dragMode { activeEdge = edge }
+                let color: Color = lifted ? .accentColor : .yellow
+                context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(color), lineWidth: lifted ? 4 : 3)
+                for (edge, x) in [(EditProject.Edge.start, inner.minX + 1.5), (.end, inner.maxX - 1.5)] {
+                    let active = activeEdge == edge
+                    let size = CGSize(width: active ? 10 : 6, height: active ? 34 : 22)
+                    context.fill(Path(roundedRect: CGRect(x: x - size.width / 2, y: originY + h / 2 - size.height / 2, width: size.width, height: size.height), cornerRadius: 3),
+                                 with: .color(active ? .white : color))
+                    if active { context.stroke(Path(roundedRect: CGRect(x: x - size.width / 2, y: originY + h / 2 - size.height / 2, width: size.width, height: size.height), cornerRadius: 3), with: .color(.black.opacity(0.4)), lineWidth: 0.5) }
                 }
             }
         }

@@ -1,0 +1,158 @@
+import XCTest
+
+/// Drives the real timeline with real touches (drag, tap, long press, pinch) through the simulator.
+/// State is read back from two accessibility elements: "timeline" (value = playhead/cut summary) and the
+/// test-only "cutlist" (exact cut boundaries and zoom), rendered only with the `-ui-test` launch argument.
+final class TimelineGestureUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test"]
+        app.launch()
+    }
+
+    // MARK: helpers
+
+    var timeline: XCUIElement { app.descendants(matching: .any)["timeline"].firstMatch }
+    var cutlist: XCUIElement { app.descendants(matching: .any)["cutlist"].firstMatch }
+
+    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double }
+
+    func state() -> State {
+        let text = cutlist.label
+        // format: "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x,..."
+        var pps = 0.0, playhead = 0.0
+        var cuts: [(Double, Double, Bool)] = []
+        for part in text.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            switch kv[0] {
+            case "pps": pps = Double(kv[1]) ?? 0
+            case "playhead": playhead = Double(kv[1]) ?? 0
+            case "cuts":
+                for c in kv[1].split(separator: ",") {
+                    let deleted = c.hasSuffix("x")
+                    let range = c.replacingOccurrences(of: "x", with: "").split(separator: "-").compactMap { Double($0) }
+                    if range.count == 2 { cuts.append((range[0], range[1], deleted)) }
+                }
+            default: break
+            }
+        }
+        return State(cuts: cuts, pps: pps, playhead: playhead)
+    }
+
+    func waitForTimeline() {
+        XCTAssertTrue(timeline.waitForExistence(timeout: 60), "the editor never appeared")
+        XCTAssertTrue(cutlist.waitForExistence(timeout: 10))
+    }
+
+    /// A point on the timeline at x points from its left edge (the playhead is at the middle).
+    func point(_ x: Double) -> XCUICoordinate {
+        timeline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: timeline.frame.height / 2))
+    }
+
+    var width: Double { Double(timeline.frame.width) }
+
+    func splitAtPlayhead() { app.buttons["Split"].tap() }
+
+    // MARK: tests
+
+    func testScrubSplitDeleteAndUndo() {
+        waitForTimeline()
+        let start = state()
+        XCTAssertEqual(start.cuts.count, 1)
+        // dragging the film left moves the playhead forward
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.4))
+        let moved = state()
+        XCTAssertGreaterThan(moved.playhead, start.playhead + 0.5, "scrub did not move the playhead")
+        splitAtPlayhead()
+        XCTAssertEqual(state().cuts.count, 2)
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(state().cuts.contains { $0.2 }, "a cut should be marked deleted")
+        app.buttons["Undo"].tap()
+        XCTAssertFalse(state().cuts.contains { $0.2 })
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(state().cuts.count, 1)
+    }
+
+    func testTrimDraggingABoundaryHandle() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))   // somewhere inside the clip
+        splitAtPlayhead()
+        let before = state()
+        XCTAssertEqual(before.cuts.count, 2)
+        // select the LEFT cut by tapping it, then drag its end handle (at the playhead, x = width / 2) to the right
+        point(width * 0.3).tap()
+        point(width * 0.5 - 2).press(forDuration: 0.05, thenDragTo: point(width * 0.5 + 60))
+        let after = state()
+        let delta = after.cuts[0].1 - before.cuts[0].1
+        XCTAssertEqual(delta, 60 / before.pps, accuracy: 0.05, "the boundary should follow the finger (frame-snapped)")
+        XCTAssertEqual(after.cuts[1].0, after.cuts[0].1, accuracy: 1e-6, "neighbour moves with the shared boundary")
+        XCTAssertEqual(after.cuts.last!.1, before.cuts.last!.1, accuracy: 1e-6, "total length unchanged")
+    }
+
+    func testLongPressAndDragReordersACut() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
+        splitAtPlayhead()
+        let before = state()
+        XCTAssertEqual(before.cuts.count, 2)
+        // long press the left cut, drag it past the right cut
+        point(width * 0.3).press(forDuration: 0.8, thenDragTo: point(width * 0.95))
+        let after = state()
+        XCTAssertEqual(after.cuts.count, 2)
+        XCTAssertEqual(after.cuts[0].0, before.cuts[1].0, accuracy: 1e-6, "the right piece now comes first")
+        XCTAssertEqual(after.cuts[1].0, before.cuts[0].0, accuracy: 1e-6)
+    }
+
+    func testPinchZoomsTheTimeline() {
+        waitForTimeline()
+        let before = state().pps
+        timeline.pinch(withScale: 2.0, velocity: 1.5)
+        XCTAssertGreaterThan(state().pps, before * 1.3, "pinch out should zoom in")
+        timeline.pinch(withScale: 0.4, velocity: -1.5)
+        XCTAssertLessThan(state().pps, before * 1.3 * 2, "pinch in should zoom back out")
+    }
+
+    // MARK: menu flows
+
+    func testInsertAnotherVideoAtThePlayhead() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // park the playhead inside the clip
+        let before = state()
+        XCTAssertEqual(before.cuts.count, 1)
+
+        app.buttons["More"].tap()
+        app.buttons["Add videos"].tap()
+        XCTAssertTrue(app.buttons["Insert at playhead"].waitForExistence(timeout: 10))
+        app.buttons["Insert at playhead"].tap()
+        // any other video of the library (the one being edited is dimmed and ignored); the first enabled cell is fine
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertGreaterThan(cells.count, 1)
+        var picked = false
+        for i in 0..<cells.count where !picked {
+            let cell = cells.element(boundBy: i)
+            cell.tap()
+            if app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.isEnabled { picked = true }
+        }
+        XCTAssertTrue(picked, "no video could be selected")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.tap()
+
+        let deadline = Date().addingTimeInterval(40)
+        while Date() < deadline && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
+        let after = state()
+        XCTAssertEqual(after.cuts.count, 3, "the cut under the playhead should split around the new video")
+        XCTAssertEqual(after.cuts[0].1, after.cuts[2].0, accuracy: 1e-6, "the two halves of the original meet at the split point")
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(state().cuts.count, 1, "one undo removes the insertion")
+    }
+
+    func testSaveCurrentFrameShowsConfirmation() {
+        waitForTimeline()
+        app.buttons["More"].tap()
+        app.buttons["Save frame as photo"].tap()
+        XCTAssertTrue(app.staticTexts["Frame saved to your library"].waitForExistence(timeout: 20))
+    }
+}

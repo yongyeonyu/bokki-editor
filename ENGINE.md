@@ -21,6 +21,21 @@
 - **언어**: `AppLanguage.current`(기본값은 기기 언어, CLI는 `BOKKI_LANG`). 엔진은 설정을 저장하지 않으므로 앱이 선택을 저장하고 `AppLanguage.current`에 대입하세요. 메시지는 `tr("English", "한국어")` 쌍입니다.
 - **프로젝트 JSON**: `EditProject.decode`는 `version`을 검사해 더 새로운 형식은 `EditError.newerVersion`으로 거부하고, 옛 형식은 `migrate`를 거칩니다. 형식을 바꿀 때는 `Tests/BOKKICoreTests/Fixtures`에 새 골든 파일을 **추가**하고 기존 파일은 유지하세요. `ClipRef`는 지문 필드(`modificationDate`, `fileSize`)로 기기 복원 후 다시 연결할 수 있습니다.
 
+## 프라이버시 컷 (v0.3.0, 기본 켜짐)
+무손실 컷은 컷 시작점 앞의 키프레임부터 샘플을 보관하고 재생만 숨깁니다. 즉 사용자가 지운 앞부분(최대 약 1초)이 파일에 남아, 편집 리스트를 무시하는 도구에서는 보일 수 있습니다. `ExportOptions(privacyCut: true)`는 이를 막습니다.
+- `ExportPlanner`가 컷 시작이 키프레임이 아니면 구간을 **재인코딩 머리**(시작~다음 키프레임 직전, 최대 약 1 GOP)와 **복사 꼬리**로 나눕니다. 키프레임 시작이면 순수 복사입니다.
+- 머리는 `Reencoder`가 원본과 같은 코덱·해상도·색·비트심도로 높은 품질(원본 비트레이트 ×2, 필요하면 ×3으로 1회 재시도)로 인코딩합니다. VideoToolbox가 Dolby Vision RPU를 보존합니다(macOS 27 확인, 실기기 확인 필요).
+- `QualityVerifier`가 머리를 PSNR로 확인합니다(평균 ≥ 45 dB, 최저 ≥ 40 dB). 못 미치면 내보내지 않습니다.
+- 결과 파일의 영상 트랙은 샘플 설명이 2개가 됩니다(카메라 인코더 + 재인코딩). ffmpeg·AVFoundation에서 정상 재생을 확인했고, **사진 앱/실기기 재생은 M4에서 확인**합니다.
+- **프레임이 순서대로 저장되지 않은 원본(B프레임)은 접합하지 않습니다**: 합성한 x264 B프레임 영상에서 ffmpeg가 접합부를 디코딩하지 못했습니다. 이런 원본은 무손실로 내보내고 `프라이버시 컷을 적용하지 못했다`는 노트를 냅니다. 실제 iPhone 영상(HEVC/H.264)은 B프레임이 없어 해당되지 않습니다.
+- 오디오는 항상 그대로 복사됩니다. 컷 앞쪽 AAC 패킷 하나(약 21 ms)가 숨은 채 남을 수 있습니다.
+- 사용자에게 알릴 문구: "무손실 우선: 컷 시작의 약 1초만 재인코딩해 지운 장면이 파일에 남지 않게 하고, 나머지는 원본 그대로 복사합니다."
+
+## 편집 모델과 타임라인 로직 (v0.3.0)
+- `EditProject.trim(cutID:edge:to:snap:)`: 컷 경계 조절. 같은 클립의 이어진 조각이면 공유 경계가 함께 움직여 클립을 빈틈없이 덮습니다.
+- `EditProject.moveCut(cutID:toIndex:)`, `insertClip(_:atTimeline:snap:)`(경계에 넣거나 재생헤드 아래 컷을 분할해 끼움).
+- `TimelineGeometry`(좌표↔시간), `EditProject.hitTest`(컷/경계 핸들 판정), `reorderDestination`, `TimelineInteraction`(스크럽·트림·길게 눌러 순서 이동·탭 상태 머신)은 UI와 분리된 순수 로직이라 `swift test`로 검증합니다.
+
 ## 호출 흐름 (UI 기준)
 1. 타임라인 위치 → `FrameGrid.load(url)` → `grid.nearest(t)`로 분할 위치를 프레임 경계로 스냅 (한 번 로드해서 캐시)
 2. 삭제되지 않은 컷들을 `EditPlan(segments:)`로 변환 (삭제된 구간은 목록에서 제외, 앱 쪽 프로젝트 JSON에는 남겨 둠)

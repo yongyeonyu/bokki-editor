@@ -31,3 +31,9 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 - `완료`를 눌러야 저장되고, `취소`는 변경을 버립니다(확인 창).
 - 내보내기는 `CutVerifier`가 영상 바이트·표시 시각·오디오 PCM까지 계획과 일치함을 확인한 뒤에만 앨범에 저장합니다.
 - 서로 다른 설정의 영상은 무손실로 이어붙일 수 없어 추가 단계에서 사유와 함께 거부합니다.
+
+## 테스트
+- 엔진·모델·타임라인 로직: 저장소 루트에서 `swift test` (macOS) 또는 `xcodebuild test -scheme BOKKIEditor-Package -destination 'platform=iOS Simulator,id=<UDID>'`.
+- **실제 터치 테스트(XCUITest)**: `xcodebuild test -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'platform=iOS Simulator,id=<UDID>' -only-testing:BOKKIUITests`
+  드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장을 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고 `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다.
+- 추가 디버그 인자: `-touchtest`(터치 이벤트를 같은 진입점으로 재생해 로그 출력), `-lang en|ko`, `-settings`.

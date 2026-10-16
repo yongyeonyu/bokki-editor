@@ -10,7 +10,11 @@ I = dict(build_core="A00000000000000000000001", ref_app="A0000000000000000000000
          target="A00000000000000000000007", project="A00000000000000000000008", phase_resources="A00000000000000000000009",
          phase_sources="A0000000000000000000000A", cfg_proj_debug="A0000000000000000000000B", cfg_proj_release="A0000000000000000000000C",
          cfg_tgt_debug="A0000000000000000000000D", cfg_tgt_release="A0000000000000000000000E", list_proj="A0000000000000000000000F",
-         list_tgt="A00000000000000000000010", pkg_ref="A00000000000000000000011", pkg_dep="A00000000000000000000012")
+         list_tgt="A00000000000000000000010", pkg_ref="A00000000000000000000011", pkg_dep="A00000000000000000000012",
+         ref_uitests="A00000000000000000000013", group_uitests="A00000000000000000000014", phase_ui_sources="A00000000000000000000015",
+         phase_ui_frameworks="A00000000000000000000016", phase_ui_resources="A00000000000000000000017", target_ui="A00000000000000000000018",
+         cfg_ui_debug="A00000000000000000000019", cfg_ui_release="A0000000000000000000001A", list_ui="A0000000000000000000001B",
+         proxy_ui="A0000000000000000000001C", dep_ui="A0000000000000000000001D")
 
 common = {"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "SDKROOT": "iphoneos", "ALWAYS_SEARCH_USER_PATHS": "NO", "SWIFT_VERSION": "5.0",
           "CLANG_ENABLE_MODULES": "YES", "ENABLE_STRICT_OBJC_MSGSEND": "YES", "GCC_C_LANGUAGE_STANDARD": "gnu17"}
@@ -24,6 +28,10 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait", "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
           "MARKETING_VERSION": "0.1", "CURRENT_PROJECT_VERSION": "1", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
+
+ui_target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests", "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
+             "TEST_TARGET_NAME": NAME, "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "SWIFT_EMIT_LOC_STRINGS": "NO",
+             "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks @loader_path/Frameworks"'}
 
 def settings(d, indent):
     return "".join(f"{indent}{k} = {v};\n" for k, v in sorted(d.items()))
@@ -42,10 +50,12 @@ out = f'''// !$*UTF8*$!
 
 /* Begin PBXFileReference section */
 		{I["ref_app"]} /* {NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};
+		{I["ref_uitests"]} /* BOKKIUITests.xctest */ = {{isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BOKKIUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; }};
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		{I["group_sources"]} /* Sources */ = {{isa = PBXFileSystemSynchronizedRootGroup; path = Sources; sourceTree = "<group>"; }};
+		{I["group_uitests"]} /* UITests */ = {{isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; }};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,6 +67,13 @@ out = f'''// !$*UTF8*$!
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
+		{I["phase_ui_frameworks"]} /* Frameworks */ = {{
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -64,6 +81,7 @@ out = f'''// !$*UTF8*$!
 			isa = PBXGroup;
 			children = (
 				{I["group_sources"]} /* Sources */,
+				{I["group_uitests"]} /* UITests */,
 				{I["group_products"]} /* Products */,
 			);
 			sourceTree = "<group>";
@@ -72,6 +90,7 @@ out = f'''// !$*UTF8*$!
 			isa = PBXGroup;
 			children = (
 				{I["ref_app"]} /* {NAME}.app */,
+				{I["ref_uitests"]} /* BOKKIUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -102,7 +121,46 @@ out = f'''// !$*UTF8*$!
 			productReference = {I["ref_app"]} /* {NAME}.app */;
 			productType = "com.apple.product-type.application";
 		}};
+		{I["target_ui"]} /* BOKKIUITests */ = {{
+			isa = PBXNativeTarget;
+			buildConfigurationList = {I["list_ui"]};
+			buildPhases = (
+				{I["phase_ui_sources"]} /* Sources */,
+				{I["phase_ui_frameworks"]} /* Frameworks */,
+				{I["phase_ui_resources"]} /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				{I["dep_ui"]} /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				{I["group_uitests"]} /* UITests */,
+			);
+			name = BOKKIUITests;
+			productName = BOKKIUITests;
+			productReference = {I["ref_uitests"]} /* BOKKIUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		}};
 /* End PBXNativeTarget section */
+
+/* Begin PBXContainerItemProxy section */
+		{I["proxy_ui"]} /* PBXContainerItemProxy */ = {{
+			isa = PBXContainerItemProxy;
+			containerPortal = {I["project"]} /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = {I["target"]};
+			remoteInfo = {NAME};
+		}};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		{I["dep_ui"]} /* PBXTargetDependency */ = {{
+			isa = PBXTargetDependency;
+			target = {I["target"]} /* {NAME} */;
+			targetProxy = {I["proxy_ui"]} /* PBXContainerItemProxy */;
+		}};
+/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 		{I["project"]} /* Project object */ = {{
@@ -131,6 +189,7 @@ out = f'''// !$*UTF8*$!
 			projectRoot = "";
 			targets = (
 				{I["target"]} /* {NAME} */,
+				{I["target_ui"]} /* BOKKIUITests */,
 			);
 		}};
 /* End PBXProject section */
@@ -143,10 +202,24 @@ out = f'''// !$*UTF8*$!
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
+		{I["phase_ui_resources"]} /* Resources */ = {{
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		{I["phase_sources"]} /* Sources */ = {{
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		}};
+		{I["phase_ui_sources"]} /* Sources */ = {{
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -180,6 +253,18 @@ out = f'''// !$*UTF8*$!
 {settings(target, "				")}			}};
 			name = Release;
 		}};
+		{I["cfg_ui_debug"]} /* Debug */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+{settings(ui_target, "				")}			}};
+			name = Debug;
+		}};
+		{I["cfg_ui_release"]} /* Release */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+{settings(ui_target, "				")}			}};
+			name = Release;
+		}};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -197,6 +282,15 @@ out = f'''// !$*UTF8*$!
 			buildConfigurations = (
 				{I["cfg_tgt_debug"]} /* Debug */,
 				{I["cfg_tgt_release"]} /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		}};
+		{I["list_ui"]} /* Build configuration list for PBXNativeTarget "BOKKIUITests" */ = {{
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				{I["cfg_ui_debug"]} /* Debug */,
+				{I["cfg_ui_release"]} /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -224,3 +318,38 @@ out = f'''// !$*UTF8*$!
 os.makedirs(f"{NAME}.xcodeproj", exist_ok=True)
 open(f"{NAME}.xcodeproj/project.pbxproj", "w").write(out)
 print("wrote", f"{NAME}.xcodeproj/project.pbxproj")
+
+
+# Shared scheme: build the app, run the UI tests from the Test action.
+scheme_dir = f"{NAME}.xcodeproj/xcshareddata/xcschemes"
+os.makedirs(scheme_dir, exist_ok=True)
+def ref(ident, product, name):
+    return f'<BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "{ident}" BuildableName = "{product}" BlueprintName = "{name}" ReferencedContainer = "container:{NAME}.xcodeproj"></BuildableReference>'
+scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion = "2700" version = "1.7">
+   <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
+            {ref(I["target"], NAME + ".app", NAME)}
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES">
+      <Testables>
+         <TestableReference skipped = "NO" parallelizable = "NO">
+            {ref(I["target_ui"], "BOKKIUITests.xctest", "BOKKIUITests")}
+         </TestableReference>
+      </Testables>
+   </TestAction>
+   <LaunchAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">
+      <BuildableProductRunnable runnableDebuggingMode = "0">
+         {ref(I["target"], NAME + ".app", NAME)}
+      </BuildableProductRunnable>
+   </LaunchAction>
+   <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES"></ProfileAction>
+   <AnalyzeAction buildConfiguration = "Debug"></AnalyzeAction>
+   <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES"></ArchiveAction>
+</Scheme>
+'''
+open(f"{scheme_dir}/{NAME}.xcscheme", "w").write(scheme)
+print("wrote shared scheme")
