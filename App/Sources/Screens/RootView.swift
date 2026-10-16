@@ -63,10 +63,19 @@ struct RootView: View {
             let args = CommandLine.arguments
             if args.contains("-verifyrun"), !didCorpus { didCorpus = true; await VerifyRunner.run(library: library, saveClips: args.contains("-verifysave")); return }
             if args.contains("-corpus"), library.hasAccess, !didCorpus { didCorpus = true; await CorpusRunner.run(library: library); return }
+            // `-openverify k`: the k-th test clip made by -verifysave (1280x720, 12 s, oldest first)
+            if launch == nil, let i = args.firstIndex(of: "-openverify"), i + 1 < args.count, let k = Int(args[i + 1]), library.hasAccess, !didAutoOpen {
+                var matches: [PHAsset] = []
+                library.videos.enumerateObjects { a, _, _ in if a.pixelWidth == 1280, a.pixelHeight == 720, abs(a.duration - 12) < 0.2 { matches.append(a) } }
+                matches.sort { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
+                if k < matches.count { didAutoOpen = true; await start(with: [matches[k]]) }
+                return
+            }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
-                  library.hasAccess, n < library.videos.count, !didAutoOpen else { return }
+                  library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }
             didAutoOpen = true
-            await start(with: [library.videos.object(at: n)])
+            // a negative number counts from the newest video (-3 = third newest)
+            await start(with: [library.videos.object(at: n < 0 ? library.videos.count + n : n)])
         }
         .overlay {
             if busy {

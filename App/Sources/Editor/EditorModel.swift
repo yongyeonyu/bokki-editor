@@ -1,4 +1,5 @@
 import AVFoundation
+import BOKKIVerifyKit
 import BOKKICore
 import Observation
 import Photos
@@ -441,7 +442,14 @@ final class EditorModel {
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
             exportStage = .done(notes: notes + report.notes)
-            if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)") }
+            if CommandLine.arguments.contains("-export") {
+                var text = "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)"
+                // read the saved video back from Photos and look at its content (frame numbers and tone bursts of the test clips)
+                if let saved = library.asset(id: id), let url = try? await library.localVideo(for: saved).url, let result = try? await ContentAnalyzer.analyze(url) {
+                    text += "\nREAD BACK FROM PHOTOS: " + ContentAnalyzer.summary(result)
+                }
+                writeDebug("export.log", text)
+            }
         } catch is CancellationError {
             exportStage = .idle
         } catch {

@@ -110,4 +110,24 @@ public enum ContentAnalyzer {
         }
         return result
     }
+
+    /// A human-readable summary: which frame numbers appear in which runs, and how well the tone bursts line up with them.
+    public static func summary(_ r: Result) -> String {
+        var runs: [String] = []
+        var i = 0
+        while i < r.frames.count {
+            var j = i
+            while j + 1 < r.frames.count, r.frames[j + 1].clip == r.frames[i].clip, r.frames[j + 1].index == r.frames[j].index + 1 { j += 1 }
+            runs.append("clip \(r.frames[i].clip) #\(r.frames[i].index)-\(r.frames[j].index) (\(j - i + 1) frames, from \(String(format: "%.3f", r.frames[i].time)) s)")
+            i = j + 1
+        }
+        var offsets: [Double] = []
+        for burst in r.bursts {
+            if let frame = r.frames.min(by: { abs($0.time - burst.time) < abs($1.time - burst.time) }), frame.index % VerifyVideoMaker.burstEvery == 0,
+               (frame.index / VerifyVideoMaker.burstEvery) % 8 == burst.burst { offsets.append(burst.time - frame.time) }
+        }
+        let mean = offsets.isEmpty ? 0 : offsets.reduce(0, +) / Double(offsets.count)
+        let spread = (offsets.max() ?? 0) - (offsets.min() ?? 0)
+        return String(format: "duration %.3f s, %d frames, %d bursts; sound vs picture: mean %.3f ms, spread %.3f ms over %d bursts\n  ", r.duration, r.frames.count, r.bursts.count, mean * 1000, spread * 1000, offsets.count) + runs.joined(separator: "\n  ")
+    }
 }

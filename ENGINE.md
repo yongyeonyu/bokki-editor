@@ -72,3 +72,17 @@ bokki-cli <입력> -o <출력> --verify                       # 컷 없는 스�
 `CutVerifier` checks rendered cuts without hashes: exact frame count, display times within 2 ms of `(t - start) / speed`, no hidden frames, PSNR floor, sound length (±2 ms normal speed, ±30 ms retimed), level against the set volume (±1.5 dB, ±10 dB retimed, silent when muted) and alignment (sample-level cross-correlation at normal speed, ≤ 2 samples; envelope correlation ≤ 10 ms when retimed). Total length is allowed to differ by one video media tick when a segment is retimed.
 
 CLI: `bokki-cli plan <src> "2-8x2,10-12v0.5,14-16x0.5v0"` (`x` speed, `v` volume), `cut ... --render-all` forces the fallback path.
+
+## Real-device findings (v0.4.3)
+
+Found by running the engine on an iPhone 11 Pro against its own library (`-corpus`) and against generated clips (`bokki-verify`, `-verifyrun`):
+
+- The exporter always writes a movie timescale of 1/600 s. Audio that starts a fraction of a tick after the picture (iPhone files with a 48000 timescale) is placed on the nearest tick and the verifier reports the constant offset (≤ half a tick, 0.83 ms; it never grows). Gaps shorter than a tick are dropped by `AVAssetExportSession`, so each segment's sound is filled up to the segment end.
+- `FrameGrid` is in movie time (edit list applied); a leading edit of 25 ms used to shift cuts by one frame.
+- Sound that ends before the picture (screen recordings) is valid: no audio track in the result when the kept part has no sound; no audio render for such cuts.
+- `CutExporter.exportAdaptive` retries a cut whose privacy-cut head cannot reach the quality floor with that head copied as is; pass the returned options to `CutVerifier.verify`.
+- The deprecated async `AVAssetExportSession.export()` can trap on iOS 27 ("more than once"); the exporter uses `export(to:as:)` (iOS 18+) or one `exportAsynchronously` call.
+- AAC refuses PCM-sized bitrates: render bitrate is capped per channel. The last picture of a retimed cut is held to the cut's end.
+- Pitch-preserving time stretching starts the sound 3–25 ms early (longer stretch, larger offset); frames and lengths stay exact.
+
+Verification instruments: `Sources/BOKKIVerifyKit` makes clips whose frames carry a barcode (clip id + frame index) and whose sound has a tone burst on every 15th frame, then checks any result for the exact frame sequence, display times (0.2 ms) and burst-vs-frame alignment (1.5 ms), with negative controls that must be rejected.
