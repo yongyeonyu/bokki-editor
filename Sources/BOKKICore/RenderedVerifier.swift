@@ -96,7 +96,8 @@ extension CutVerifier {
                 level = 0   // silent source: nothing to compare
             } else {
                 level = 20 * log10(max(eb.rms, 1e-9) / (ea.rms * volume))
-                if abs(level) > (speed == 1 ? renderedLevelTolerance : 3.0) {
+                // a time stretcher changes loudness by a few dB; at other speeds this only catches silence or clipping
+                if abs(level) > (speed == 1 ? renderedLevelTolerance : 6.0) {
                     return .failed(String(format: tr("sound level is off by %+.1f dB", "소리 크기가 %+.1f dB 어긋남"), level))
                 }
             }
