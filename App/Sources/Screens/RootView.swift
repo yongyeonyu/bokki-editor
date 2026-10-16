@@ -13,6 +13,7 @@ struct EditorLaunch: Identifiable {
 struct RootView: View {
     let library: PhotoLibrary
     let store: ProjectStore
+    @Environment(AppSettings.self) private var settings
 
     @State private var launch: EditorLaunch?
     @State private var tab = CommandLine.arguments.contains("-settings") ? 2 : (CommandLine.arguments.contains("-projects") ? 1 : 0)
@@ -41,7 +42,8 @@ struct RootView: View {
         }
         .fullScreenCover(item: $launch) { item in
             EditorView(
-                model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched),
+                model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
+                            exportOptions: { [settings] in settings.exportOptions }),
                 library: library
             ) { launch = nil }
         }

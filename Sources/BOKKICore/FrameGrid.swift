@@ -4,6 +4,10 @@ import AVFoundation
 /// grid: the engine keeps whole frames only, so a cut between two frames is exact and lossless.
 public struct FrameGrid: Sendable {
     public let times: [CMTime]
+    /// Presentation times of the key (sync) frames: the only places a copy can start without hidden lead-in frames.
+    public let syncTimes: [CMTime]
+    /// True when frames are stored out of display order (B-frames). Such sources are not spliced with re-encoded video.
+    public let hasReordering: Bool
     /// End of the last frame (the video track's end).
     public let end: CMTime
 
@@ -24,15 +28,24 @@ public struct FrameGrid: Sendable {
             output.alwaysCopiesSampleData = false
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
-            var times: [CMTime] = []
+            var times: [CMTime] = [], sync: [CMTime] = []
+            var reordered = false
             while let sample = output.copyNextSampleBuffer() {
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                let notDisplayed = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
-                    as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
-                if !notDisplayed { times.append(CMSampleBufferGetPresentationTimeStamp(sample)) }
+                let attachments = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]])?.first
+                let notDisplayed = attachments?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
+                let notSync = attachments?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false
+                if !notDisplayed {
+                    let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                    let dts = CMSampleBufferGetDecodeTimeStamp(sample)
+                    if dts.isValid, CMTimeCompare(dts, pts) != 0 { reordered = true }
+                    times.append(pts)
+                    if !notSync { sync.append(pts) }
+                }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
-            return FrameGrid(times: times.sorted { CMTimeCompare($0, $1) < 0 }, end: end)
+            let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
+            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end)
         }.value
     }
 

@@ -1,0 +1,104 @@
+import AVFoundation
+import VideoToolbox
+
+/// Re-encodes a short video range with the SAME codec, size, frame rate, colour and bit depth as the source,
+/// at a high bitrate. Used where copying is impossible or undesirable (the privacy cut's first GOP).
+/// The output keeps the source's presentation times (shifted to start at zero) and starts on an IDR frame.
+/// VideoToolbox carries Dolby Vision RPU and HDR metadata of the decoded frames into the new stream.
+public enum Reencoder {
+    /// Bitrate multiples tried in order; the last one is the "retry at higher quality" step.
+    public static let bitrateLadder: [Double] = [2.0, 3.0]
+
+    public static func render(
+        asset: AVAsset,
+        range: CMTimeRange,
+        to url: URL,
+        bitrateScale: Double
+    ) async throws {
+        guard let video = try await asset.loadTracks(withMediaType: .video).first,
+              let format = try await video.load(.formatDescriptions).first else {
+            throw CoreError(tr("No video track to re-encode.", "재인코딩할 영상 트랙이 없습니다."))
+        }
+        let size = try await video.load(.naturalSize)
+        let transform = try await video.load(.preferredTransform)
+        let fps = try await video.load(.nominalFrameRate)
+        let sourceRate = try await video.load(.estimatedDataRate)
+        let timescale = try await video.load(.naturalTimeScale)
+
+        let subtype = CMFormatDescriptionGetMediaSubType(format)
+        let codec: AVVideoCodecType
+        switch fourCC(subtype) {
+        case "hvc1", "hev1": codec = .hevc
+        case "avc1": codec = .h264
+        default: throw CoreError(tr("Re-encoding \(fourCC(subtype)) video isn't supported.", "\(fourCC(subtype)) 영상의 재인코딩은 지원하지 않습니다."))
+        }
+        func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
+        let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
+        let tenBit = codec == .hevc && (bits >= 10 || (ext(kCMFormatDescriptionExtension_TransferFunction)?.contains("HLG") ?? false)
+                                        || (ext(kCMFormatDescriptionExtension_TransferFunction)?.contains("2084") ?? false))
+
+        let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = range
+        let pixel = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixel])
+        reader.add(output)
+
+        let bitrate = Int(max(Double(sourceRate), 8_000_000) * bitrateScale)
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: bitrate,
+            AVVideoAllowFrameReorderingKey: false,
+            AVVideoMaxKeyFrameIntervalKey: 600,
+        ]
+        if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
+        compression[AVVideoProfileLevelKey] = codec == .hevc
+            ? (tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel) as String
+            : kVTProfileLevel_H264_High_AutoLevel as String
+        var settings: [String: Any] = [
+            AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: compression,
+        ]
+        if let p = ext(kCMFormatDescriptionExtension_ColorPrimaries), let t = ext(kCMFormatDescriptionExtension_TransferFunction), let m = ext(kCMFormatDescriptionExtension_YCbCrMatrix) {
+            settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: p, AVVideoTransferFunctionKey: t, AVVideoYCbCrMatrixKey: m]
+        }
+
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.transform = transform
+        input.expectsMediaDataInRealTime = false
+        if timescale > 0 { input.mediaTimeScale = timescale }
+        writer.add(input)
+        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
+        guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
+        writer.startSession(atSourceTime: .zero)
+
+        let frames = FrameCounter()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.reencode")) {
+                while input.isReadyForMoreMediaData {
+                    guard let sample = output.copyNextSampleBuffer() else { input.markAsFinished(); done.resume(); return }
+                    guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                    // shift so the range starts at 0; it is placed back at the right output time by the composition
+                    var timing = CMSampleTimingInfo()
+                    CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
+                    timing.presentationTimeStamp = CMTimeSubtract(timing.presentationTimeStamp, range.start)
+                    if timing.decodeTimeStamp.isValid { timing.decodeTimeStamp = CMTimeSubtract(timing.decodeTimeStamp, range.start) }
+                    var shifted: CMSampleBuffer?
+                    CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &shifted)
+                    if let shifted, input.append(shifted) { frames.increment() }
+                }
+            }
+        }
+        if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Re-encoding failed.", "재인코딩에 실패했습니다.")) }
+        guard frames.count > 0 else { throw CoreError(tr("Re-encoding produced no frames.", "재인코딩 결과에 프레임이 없습니다.")) }
+    }
+
+    final class FrameCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func increment() { lock.lock(); value += 1; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+    }
+}

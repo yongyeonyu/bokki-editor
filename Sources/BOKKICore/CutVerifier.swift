@@ -20,6 +20,7 @@ public enum CutVerifier {
     public static func verify(
         plan: EditPlan,
         output: URL,
+        options: ExportOptions = ExportOptions(),
         provider: SourceAssetProvider = FileSourceProvider(),
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> VerifyReport {
@@ -40,6 +41,8 @@ public enum CutVerifier {
         try await inventory(plan: plan, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
+        let grids = try await CutExporter.loadGrids(plan, assets: sources)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
         for (i, segment) in plan.segments.enumerated() {
             let src = try await sources.asset(for: segment.source)
             let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
@@ -51,15 +54,58 @@ public enum CutVerifier {
             if let sv = srcVideo.first, let ov = outVideo.first {
                 // Both sides are mapped through their own edit list, so a source that stores a B-frame
                 // delay as an edit-list offset is compared on the same (movie) timeline as the output.
-                let a = try await videoFrames(asset: src, track: sv, range: segment.range, origin: segment.range.start, mapping: try await sv.load(.segments))
-                let mapping = try await ov.load(.segments)
-                let b = try await videoFrames(asset: outAsset, track: ov, range: outRange, origin: outRange.start, mapping: mapping)
-                if let problem = compareVideo(a, b) {
-                    fail("\(label) \(tr("video", "영상")): \(tr("mismatch", "불일치")) — \(problem)")
-                } else {
-                    ok("\(label) \(tr("video", "영상")): " + tr(
-                        "\(a.shown.count) shown frames match in data and display time (\(a.hiddenHashes.count) hidden lead-in frames kept)",
-                        "보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치 (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)"))
+                let srcMapping = try await sv.load(.segments)
+                let outMapping = try await ov.load(.segments)
+                let item = resolved[i]
+                let videoLabel = "\(label) \(tr("video", "영상"))"
+
+                // The copied part must be byte-identical and appear at exactly the same times.
+                if let copy = item.copy {
+                    let outCopy = CMTimeRange(start: CMTimeAdd(starts[i], item.headDuration), duration: copy.duration)
+                    let a = try await videoFrames(asset: src, track: sv, range: copy, origin: copy.start, mapping: srcMapping)
+                    let b = try await videoFrames(asset: outAsset, track: ov, range: outCopy, origin: outCopy.start, mapping: outMapping)
+                    if let problem = compareVideo(a, b) {
+                        fail("\(videoLabel): \(tr("mismatch", "불일치")) — \(problem)")
+                    } else {
+                        ok("\(videoLabel): " + tr(
+                            "\(a.shown.count) shown frames match in data and display time" + (a.hiddenHashes.isEmpty ? "" : " (\(a.hiddenHashes.count) hidden lead-in frames kept)"),
+                            "보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치" + (a.hiddenHashes.isEmpty ? "" : " (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)")))
+                    }
+                }
+
+                // The re-encoded head: same frames at the same times, nothing hidden, picture quality above the floor.
+                if let head = item.head {
+                    let outHead = CMTimeRange(start: starts[i], duration: head.duration)
+                    let expected = grids[segment.source]!.times
+                        .filter { CMTimeCompare($0, head.start) >= 0 && CMTimeCompare($0, head.end) < 0 }
+                        .map { CMTimeSubtract($0, head.start) }
+                    let b = try await videoFrames(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
+                    if b.shown.count != expected.count {
+                        fail("\(videoLabel): " + tr("re-encoded start has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 시작 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
+                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { CMTimeCompare($0.element.0, $0.element.1.time) != 0 }) {
+                        fail("\(videoLabel): " + String(format: tr("re-encoded frame %d display time is off by %+.4f ms", "재인코딩한 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))
+                    } else if !b.hiddenHashes.isEmpty {
+                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenHashes.count)프레임)"))
+                    } else {
+                        let stats = try await QualityVerifier.psnr(source: src, sourceRange: head, output: outAsset, outputRange: outHead)
+                        let text = "\(videoLabel): " + String(format: tr(
+                            "first %.2f s re-encoded to remove deleted footage: %d frames, display times exact, PSNR avg %.1f dB (min %.1f dB)",
+                            "처음 %.2f초를 재인코딩해 지운 장면을 제거함: %d프레임, 표시 시각 정확, PSNR 평균 %.1f dB (최저 %.1f dB)"),
+                            head.duration.seconds, stats.frames, stats.averagePSNR, stats.minimumPSNR)
+                        if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
+                    }
+                }
+
+                // Privacy: reading the whole segment from its first frame must yield no hidden lead-in frames.
+                if options.privacyCut {
+                    if item.privacyUnavailable {
+                        note(videoLabel + ": " + tr("privacy cut not applied (frames are stored out of order); footage before the cut may stay hidden in the file", "프라이버시 컷을 적용하지 못했습니다 (프레임이 순서대로 저장되지 않음). 컷 앞 장면이 파일에 숨은 채 남을 수 있습니다"))
+                    } else {
+                        let hidden = try await hiddenFrameCount(asset: outAsset, track: ov, range: outRange)
+                        if hidden > 0 {
+                            fail(videoLabel + ": " + tr("deleted footage remains hidden in the file (\(hidden) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(hidden)프레임)"))
+                        }
+                    }
                 }
             } else {
                 fail("\(label) \(tr("video: no video track", "영상 트랙 없음"))")
@@ -158,6 +204,27 @@ public enum CutVerifier {
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return VideoRead(shown: shown, hiddenHashes: hidden)
+        }.value
+    }
+
+    /// Number of frames the reader must supply only for decoding (flagged DoNotDisplay) when reading `range`.
+    static func hiddenFrameCount(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) async throws -> Int {
+        try await Task.detached(priority: .utility) {
+            let reader = try AVAssetReader(asset: asset)
+            reader.timeRange = range
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            output.alwaysCopiesSampleData = false
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
+            var hidden = 0
+            while let sample = output.copyNextSampleBuffer() {
+                guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                    as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
+                if notShown { hidden += 1 }
+            }
+            if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
+            return hidden
         }.value
     }
 

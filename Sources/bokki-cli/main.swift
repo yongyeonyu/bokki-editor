@@ -24,28 +24,17 @@ case "plan":
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     print(String(decoding: try encoder.encode(EditPlan(segments: segments)), as: UTF8.self))
     exit(0)
-case "spike-splice":
-    // bokki-cli spike-splice <in.mov> -o <out.mov> [--from 3] [--to 5] [--mbps 80]
-    var rest = Array(args.dropFirst())
-    func opt(_ name: String, _ fallback: Double) -> Double {
-        if let i = rest.firstIndex(of: name), i + 1 < rest.count, let v = Double(rest[i + 1]) { rest.removeSubrange(i...i + 1); return v }
-        return fallback
-    }
-    let from = opt("--from", 3), to = opt("--to", 5), mbps = opt("--mbps", 80)
-    guard let o = rest.firstIndex(of: "-o"), o + 1 < rest.count, let inPath = rest.first else { fatalError("usage: bokki-cli spike-splice <in> -o <out>") }
-    try await SpliceSpike.run(input: URL(fileURLWithPath: inPath), output: URL(fileURLWithPath: rest[o + 1]), reStart: from, reEnd: to, bitrate: Int(mbps * 1_000_000))
-    exit(0)
 case "frames":
     let grid = try await FrameGrid.load(URL(fileURLWithPath: args[1]))
     print("frames: \(grid.count)  end: \(grid.end.seconds)s")
     print("first 5:", grid.times.prefix(5).map { String(format: "%.5f", $0.seconds) }.joined(separator: " "))
     exit(0)
 case "verifycut":
-    var rest = Array(args.dropFirst()); let snap = rest.contains("--snap"); rest.removeAll { $0 == "--snap" }
+    var rest = Array(args.dropFirst()); let snap = rest.contains("--snap"); let options = ExportOptions(privacyCut: !rest.contains("--no-privacy")); rest.removeAll { $0 == "--snap" || $0 == "--no-privacy" }
     guard rest.count == 2 else { fatalError("usage: bokki-cli verifycut <plan.json> <output> [--snap]") }
     var plan = try EditPlan.load(from: URL(fileURLWithPath: rest[0]))
     if snap { plan = try await plan.snappedToFrames() }
-    let report = try await CutVerifier.verify(plan: plan, output: URL(fileURLWithPath: rest[1])) { _ in }
+    let report = try await CutVerifier.verify(plan: plan, output: URL(fileURLWithPath: rest[1]), options: options) { _ in }
     report.details.forEach { print("  \($0)") }
     print(report.ok ? "CUT VERIFIED" : "CUT MISMATCH")
     exit(report.ok ? 0 : 1)
@@ -56,24 +45,27 @@ case "compat":
 case "cut":
     var rest = Array(args.dropFirst())
     let snap = rest.contains("--snap"), doVerify = rest.contains("--verify")
-    rest.removeAll { $0 == "--snap" || $0 == "--verify" }
+    let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"))
+    rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--no-privacy" }
     guard rest.count >= 3, let flag = rest.firstIndex(of: "-o"), flag + 1 < rest.count else { fatalError("usage: bokki-cli cut <plan.json> -o <out> [--snap] [--verify]") }
     let dest = URL(fileURLWithPath: rest[flag + 1])
     do {
         var plan = try EditPlan.load(from: URL(fileURLWithPath: rest[0]))
         if snap { plan = try await plan.snappedToFrames() }
         try? FileManager.default.removeItem(at: dest)
-        let notes = try await CutExporter.export(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov) { _ in }
+        let notes = try await CutExporter.export(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov, options: options) { _ in }
         notes.forEach { print("note: \($0)") }
         print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")
         if doVerify {
-            let report = try await CutVerifier.verify(plan: plan, output: dest) { _ in }
+            let report = try await CutVerifier.verify(plan: plan, output: dest, options: options) { _ in }
             report.details.forEach { print("  \($0)") }
             print(report.ok ? "CUT VERIFIED" : "CUT MISMATCH")
             exit(report.ok ? 0 : 1)
         }
     } catch {
-        print("error: \(error.localizedDescription)"); exit(1)
+        print("error: \(error.localizedDescription)")
+        if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { print("debug: \(error)") }
+        exit(1)
     }
     exit(0)
 default:

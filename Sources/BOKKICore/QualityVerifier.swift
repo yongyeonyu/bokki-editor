@@ -1,0 +1,108 @@
+import AVFoundation
+
+/// Measures how close a re-encoded range is to its source (luma PSNR on the stored bit depth, sampled).
+/// Re-encoded video can never be bit-identical, so this is the lossless check's counterpart: frame count and
+/// display times are still verified exactly elsewhere; this adds a numeric picture-quality floor.
+public enum QualityVerifier {
+    public struct Stats: Sendable {
+        public var frames: Int
+        public var averagePSNR: Double
+        public var minimumPSNR: Double
+    }
+
+    /// Default floor: average PSNR in dB, and no single frame below `minimumFloor`.
+    public static let averageFloor = 45.0
+    public static let minimumFloor = 40.0
+
+    public static func passes(_ stats: Stats) -> Bool {
+        stats.averagePSNR >= averageFloor && stats.minimumPSNR >= minimumFloor
+    }
+
+    /// Compares `sourceRange` of the source with `outputRange` of the output, frame by frame in display order.
+    /// `stride` samples every n-th pixel in both directions to keep 4K affordable.
+    public static func psnr(
+        source: AVAsset, sourceRange: CMTimeRange,
+        output: AVAsset, outputRange: CMTimeRange,
+        stride: Int = 2
+    ) async throws -> Stats {
+        guard let sv = try await source.loadTracks(withMediaType: .video).first,
+              let ov = try await output.loadTracks(withMediaType: .video).first,
+              let format = try await sv.load(.formatDescriptions).first else {
+            throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다."))
+        }
+        let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
+        let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String ?? ""
+        let tenBit = bits >= 10 || transfer.contains("HLG") || transfer.contains("2084")
+
+        return try await Task.detached(priority: .utility) {
+            let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
+            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
+            let peak = tenBit ? 1023.0 : 255.0
+            var sum = 0.0, minimum = Double.infinity, count = 0
+            while let x = a.next(), let y = b.next() {
+                let value = Self.lumaPSNR(x, y, peak: peak, tenBit: tenBit, stride: max(stride, 1))
+                sum += value; minimum = min(minimum, value); count += 1
+            }
+            if a.next() != nil || b.next() != nil || count == 0 {
+                throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
+            }
+            return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum)
+        }.value
+    }
+
+    private static func lumaPSNR(_ a: CVPixelBuffer, _ b: CVPixelBuffer, peak: Double, tenBit: Bool, stride: Int) -> Double {
+        CVPixelBufferLockBaseAddress(a, .readOnly); CVPixelBufferLockBaseAddress(b, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly); CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let w = min(CVPixelBufferGetWidthOfPlane(a, 0), CVPixelBufferGetWidthOfPlane(b, 0))
+        let h = min(CVPixelBufferGetHeightOfPlane(a, 0), CVPixelBufferGetHeightOfPlane(b, 0))
+        guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0), let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return 0 }
+        let ra = CVPixelBufferGetBytesPerRowOfPlane(a, 0), rb = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        var se = 0.0, n = 0.0
+        for y in Swift.stride(from: 0, to: h, by: stride) {
+            if tenBit {
+                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt16.self), lb = pb.advanced(by: y * rb).assumingMemoryBound(to: UInt16.self)
+                for x in Swift.stride(from: 0, to: w, by: stride) {
+                    let d = Double(Int(la[x] >> 6) - Int(lb[x] >> 6))   // 10-bit samples are stored in the high bits
+                    se += d * d; n += 1
+                }
+            } else {
+                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt8.self), lb = pb.advanced(by: y * rb).assumingMemoryBound(to: UInt8.self)
+                for x in Swift.stride(from: 0, to: w, by: stride) {
+                    let d = Double(Int(la[x]) - Int(lb[x]))
+                    se += d * d; n += 1
+                }
+            }
+        }
+        let mse = se / max(n, 1)
+        return mse == 0 ? 99.0 : min(99.0, 10 * log10(peak * peak / mse))
+    }
+
+    /// Decoded frames of a range in display order. The reader returns decode order, so frames are re-sorted
+    /// by presentation time in small windows (B-frame reorder depth is tiny).
+    private final class Frames {
+        private let reader: AVAssetReader
+        private let output: AVAssetReaderTrackOutput
+        private var window: [(CMTime, CVPixelBuffer)] = []
+        private var ended = false
+
+        init(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, tenBit: Bool) throws {
+            reader = try AVAssetReader(asset: asset)
+            reader.timeRange = range
+            let pixel = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixel])
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video for the quality check.", "화질 확인을 위해 영상을 읽지 못했습니다.")) }
+        }
+
+        func next() -> CVPixelBuffer? {
+            while window.count < 8, !ended {
+                guard let sample = output.copyNextSampleBuffer() else { ended = true; break }
+                guard CMSampleBufferGetNumSamples(sample) > 0, let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+                window.append((CMSampleBufferGetPresentationTimeStamp(sample), buffer))
+            }
+            guard !window.isEmpty else { return nil }
+            let i = window.indices.min { CMTimeCompare(window[$0].0, window[$1].0) < 0 }!
+            return window.remove(at: i).1
+        }
+    }
+}

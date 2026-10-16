@@ -14,6 +14,7 @@ public enum CutExporter {
         plan: EditPlan,
         destination: URL,
         container: OutputContainer = .mov,
+        options: ExportOptions = ExportOptions(),
         provider: SourceAssetProvider = FileSourceProvider(),
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [String] {
@@ -34,9 +35,38 @@ public enum CutExporter {
         guard issues.isEmpty else {
             throw CoreError(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 조합입니다.\n") + issues.map(\.message).joined(separator: "\n"))
         }
-        try await requireFrameAligned(plan, assets: assets)
+        let grids = try await loadGrids(plan, assets: assets)
+        try requireFrameAligned(plan, grids: grids)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
 
+        // Privacy cut: render the first GOP of each mid-GOP cut with the same codec/colour at high quality.
+        var headFiles: [Int: URL] = [:]
+        var headAssets: [Int: AVURLAsset] = [:]   // kept alive until the export finishes: composition tracks reference them
+        defer { for url in headFiles.values { try? FileManager.default.removeItem(at: url) } }
         var notes: [String] = []
+        var reencodedSeconds = 0.0
+        for (index, item) in resolved.enumerated() {
+            guard let head = item.head else { continue }
+            let source = try await assets.asset(for: item.segment.source)
+            debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
+            let (url, stats, scale) = try await renderHead(source: source, head: head)
+            debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale)")
+            headFiles[index] = url
+            headAssets[index] = AVURLAsset(url: url)
+            reencodedSeconds += head.duration.seconds
+            if scale > Reencoder.bitrateLadder[0] {
+                notes.append(String(format: tr("A cut start needed a higher re-encode quality (PSNR %.1f dB).", "컷 시작 부분은 더 높은 화질로 재인코딩했습니다 (PSNR %.1f dB)."), stats.averagePSNR))
+            }
+        }
+        let unavailable = Set(resolved.filter(\.privacyUnavailable).map { $0.segment.source.displayName })
+        if !unavailable.isEmpty {
+            let names = unavailable.sorted().joined(separator: ", ")
+            notes.append(tr("Privacy cut isn't available for \(names) (its frames are stored out of order). Footage just before a cut may remain hidden in the file.", "\(names)에는 프라이버시 컷을 적용할 수 없습니다 (프레임이 순서대로 저장되지 않음). 컷 바로 앞 장면이 파일에 숨은 채 남아 있을 수 있습니다."))
+        }
+        if reencodedSeconds > 0 {
+            notes.append(String(format: tr("Privacy cut: %.2f s at the start of cuts was re-encoded so deleted footage doesn't stay in the file; the rest is an exact copy.", "프라이버시 컷: 지운 장면이 파일에 남지 않도록 컷 시작 %.2f초를 재인코딩했고, 나머지는 그대로 복사했습니다."), reencodedSeconds))
+        }
+
         let copyMetadataTracks: Bool
         if container == .mov {
             copyMetadataTracks = try await Compatibility.sameMetadataLayout(sources, provider: provider)
@@ -80,17 +110,34 @@ public enum CutExporter {
         }
 
         var cursor = CMTime.zero
-        for segment in plan.segments {
+        for (index, item) in resolved.enumerated() {
+            let segment = item.segment
             let byType = tracksBySource[segment.source]!
             for pair in pairs {
                 guard let source = byType[pair.type]?[safe: pair.index] else {
                     throw CoreError(tr("\(segment.source.displayName) has no \(pair.type.rawValue) track \(pair.index + 1).", "\(segment.source.displayName)에 \(pair.type.rawValue) 트랙 \(pair.index + 1)이 없습니다."))
                 }
-                try pair.track.insertTimeRange(segment.range, of: source, at: cursor)
+                if pair.type == .video && pair.index == 0 {
+                    var at = cursor
+                    if let head = item.head, let asset = headAssets[index] {
+                        let rendered = try await asset.loadTracks(withMediaType: .video)[0]
+                        let available = try await rendered.load(.timeRange).duration
+                        debugLog("insert head: available \(available.seconds) head \(head.duration.seconds) at \(at.seconds)")
+                        try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(head.duration, available)), of: rendered, at: at)
+                        at = CMTimeAdd(at, head.duration)
+                    }
+                    if let copy = item.copy {
+                        debugLog("insert copy \(copy.start.seconds)..\(copy.end.seconds) at \(at.seconds)")
+                        try pair.track.insertTimeRange(copy, of: source, at: at)
+                    }
+                } else {
+                    try pair.track.insertTimeRange(segment.range, of: source, at: cursor)
+                }
             }
             cursor = CMTimeAdd(cursor, segment.duration)
         }
 
+        debugLog("composition built: \(composition.tracks.map { $0.mediaType.rawValue }) duration \(composition.duration.seconds)")
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw CoreError(tr("Couldn't create the export session.", "내보내기 세션을 만들 수 없습니다."))
         }
@@ -163,10 +210,14 @@ public enum CutExporter {
         }
     }
 
-    /// Every cut-in/out must sit exactly on a video frame boundary (use `FrameGrid` to place cuts).
-    static func requireFrameAligned(_ plan: EditPlan, assets: SourceAssets) async throws {
+    static func loadGrids(_ plan: EditPlan, assets: SourceAssets) async throws -> [SourceRef: FrameGrid] {
         var grids: [SourceRef: FrameGrid] = [:]
         for source in plan.sources { grids[source] = try await FrameGrid.load(try await assets.asset(for: source), name: source.displayName) }
+        return grids
+    }
+
+    /// Every cut-in/out must sit exactly on a video frame boundary (use `FrameGrid` to place cuts).
+    static func requireFrameAligned(_ plan: EditPlan, grids: [SourceRef: FrameGrid]) throws {
         for s in plan.segments {
             let grid = grids[s.source]!
             let startOK = CMTimeCompare(s.start.cmTime, .zero) == 0 || grid.times.contains { CMTimeCompare($0, s.start.cmTime) == 0 }
@@ -175,6 +226,21 @@ public enum CutExporter {
                 throw CoreError(tr("A cut isn't on a frame boundary (\(s.source.displayName)). Snap it with FrameGrid and try again.", "컷 위치가 프레임 경계가 아닙니다 (\(s.source.displayName)). FrameGrid로 위치를 맞춘 뒤 다시 시도하세요."))
             }
         }
+    }
+
+    /// Renders one head, checking its quality against the source; one retry at a higher bitrate, then fail.
+    static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-head-\(UUID().uuidString).mov")
+        var last: QualityVerifier.Stats?
+        for scale in Reencoder.bitrateLadder {
+            try await Reencoder.render(asset: source, range: head, to: url, bitrateScale: scale)
+            let stats = try await QualityVerifier.psnr(source: source, sourceRange: head,
+                                                      output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: head.duration))
+            last = stats
+            if QualityVerifier.passes(stats) { return (url, stats, scale) }
+        }
+        try? FileManager.default.removeItem(at: url)
+        throw CoreError(String(format: tr("The re-encoded start of a cut didn't reach the quality floor (PSNR %.1f dB, minimum %.1f dB), so nothing was exported.", "컷 시작 부분의 재인코딩 화질이 기준에 못 미쳐(PSNR %.1f dB, 최저 %.1f dB) 내보내지 않았습니다."), last?.averagePSNR ?? 0, last?.minimumPSNR ?? 0))
     }
 }
 

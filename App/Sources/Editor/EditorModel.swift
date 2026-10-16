@@ -54,9 +54,12 @@ final class EditorModel {
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
+    @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
 
-    init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:]) {
+    init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
+         exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() }) {
         self.project = project
+        self.exportOptions = exportOptions
         self.isNewProject = isNew
         self.library = library
         self.store = store
@@ -347,11 +350,12 @@ final class EditorModel {
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             let plan = try project.editPlan { self.videos[$0.id]!.url }
-            let notes = try await CutExporter.export(plan: plan, destination: temp, container: .mov) { [weak self] p in
+            let options = exportOptions()
+            let notes = try await CutExporter.export(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
                 Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
             }
             exportStage = .verifying(0)
-            let report = try await CutVerifier.verify(plan: plan, output: temp) { [weak self] p in
+            let report = try await CutVerifier.verify(plan: plan, output: temp, options: options) { [weak self] p in
                 Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
             }
             guard report.ok else {
@@ -363,7 +367,7 @@ final class EditorModel {
             let id = try await library.saveVideo(at: temp, like: original)
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
-            exportStage = .done(notes: notes)
+            exportStage = .done(notes: notes + report.notes)
             if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)") }
         } catch is CancellationError {
             exportStage = .idle

@@ -30,3 +30,8 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 public func tr(_ english: String, _ korean: String) -> String {
     AppLanguage.current == .ko ? korean : english
 }
+
+/// Stage trace for diagnosing failures; silent unless `BOKKI_DEBUG` is set in the environment.
+func debugLog(_ message: @autoclosure () -> String) {
+    if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { FileHandle.standardError.write(Data(("[bokki] " + message() + "\n").utf8)) }
+}
