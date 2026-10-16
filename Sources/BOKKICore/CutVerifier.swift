@@ -112,7 +112,7 @@ public enum CutVerifier {
                 let atStart = grids[segment.source]?.times.first.map { CMTimeCompare(segment.range.start, $0) <= 0 } ?? false
                 if options.privacyCut && !item.renderAll && !atStart {
                     if item.privacyUnavailable {
-                        note(videoLabel + ": " + tr("privacy cut not applied (frames are stored out of order); footage before the cut may stay hidden in the file", "프라이버시 컷을 적용하지 못했습니다 (프레임이 순서대로 저장되지 않음). 컷 앞 장면이 파일에 숨은 채 남을 수 있습니다"))
+                        note(videoLabel + ": " + tr("privacy cut not applied (the frames are stored out of order, or the re-encode could not match the original quality); footage before the cut may stay hidden in the file", "프라이버시 컷을 적용하지 못했습니다 (프레임이 순서대로 저장되지 않았거나 원본 화질로 재인코딩하지 못함). 컷 앞 장면이 파일에 숨은 채 남을 수 있습니다"))
                     } else {
                         let hidden = try await hiddenFrameCount(asset: outAsset, track: ov, range: outRange)
                         if hidden > 0 {
@@ -127,6 +127,7 @@ public enum CutVerifier {
             // Audio
             let srcAudio = try await src.loadTracks(withMediaType: .audio)
             let outAudio = try await outAsset.loadTracks(withMediaType: .audio)
+            if try await !hasSound(in: src, range: segment.range) { progress(Double(i + 1) / Double(plan.segments.count)); continue }
             if srcAudio.count != outAudio.count {
                 fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
             }
@@ -138,7 +139,9 @@ public enum CutVerifier {
                     guard n == 0 else { continue }
                     switch try await checkRenderedAudio(src: src, srcTrack: pair.0, out: outAsset, outTrack: pair.1, segment: segment, outRange: outRange) {
                     case .checked(let level, let lag, let delta):
-                        var text = name + ": " + String(format: tr("re-encoded sound: length %+.2f ms, level %+.2f dB vs. the set volume", "재인코딩한 소리: 길이 %+.2fms, 설정 볼륨 대비 %+.2f dB"), delta * 1000, level)
+                        var text = name + ": " + String(format: tr("re-encoded sound: length %+.2f ms", "재인코딩한 소리: 길이 %+.2fms"), delta * 1000)
+                        if level.isNaN { text += tr(", too quiet to compare level and alignment", ", 소리가 너무 작아 크기와 정렬은 비교하지 않았습니다") }
+                        else { text += String(format: tr(", level %+.2f dB vs. the set volume", ", 설정 볼륨 대비 %+.2f dB"), level) }
                         if let lag { text += tr(", alignment \(lag) samples", ", 정렬 오차 \(lag)샘플") }
                         note(text)
                     case .failed(let why):
@@ -171,6 +174,15 @@ public enum CutVerifier {
         return VerifyReport(findings: findings)
     }
 
+    /// Whether the source has any sound inside `range` (a screen recording's sound may end before its picture does).
+    static func hasSound(in asset: AVAsset, range: CMTimeRange) async throws -> Bool {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return false }
+        let mapped = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let present = mapped.isEmpty ? try await track.load(.timeRange) : CMTimeRange(start: mapped.first!.start, end: mapped.last!.end)
+        let overlap = range.intersection(present)
+        return !overlap.isEmpty && CMTimeCompare(overlap.duration, CMTime(value: 1, timescale: 1000)) > 0
+    }
+
     // MARK: - Track inventory
 
     /// Reports tracks the output does not carry (or carries in a different form) compared with the first source.
@@ -180,7 +192,13 @@ public enum CutVerifier {
     ) async throws {
         guard let first = plan.sources.first else { return }
         let src = try await sources.asset(for: first)
+        var soundExpected = false
+        for segment in plan.segments { if try await hasSound(in: try await sources.asset(for: segment.source), range: segment.range) { soundExpected = true } }
         for (type, name) in [(AVMediaType.video, tr("video", "영상")), (.audio, tr("audio", "오디오")), (.metadata, tr("metadata", "메타데이터"))] {
+            if type == .audio, !soundExpected {
+                let b = try await output.loadTracks(withMediaType: .audio).count
+                if b == 0 { note(tr("The original has no sound in the kept part, so the result has none either.", "남긴 구간에는 원본에 소리가 없어 결과에도 소리가 없습니다.")); continue }
+            }
             let a = try await src.loadTracks(withMediaType: type).count
             let b = try await output.loadTracks(withMediaType: type).count
             if a != b {

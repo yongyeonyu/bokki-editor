@@ -52,6 +52,8 @@ public enum Reencoder {
             }
         }
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
+        // The last frame is held until the end of the range (screen recordings keep a frame on screen for seconds).
+        writer.endSession(atSourceTime: range.duration)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Re-encoding failed.", "재인코딩에 실패했습니다.")) }
         guard frames.count > 0 else { throw CoreError(tr("Re-encoding produced no frames.", "재인코딩 결과에 프레임이 없습니다.")) }

@@ -7,10 +7,14 @@ public struct ExportOptions: Sendable, Equatable {
     /// Segments (by index in the plan) that must be rendered even though they could be copied. Used as the
     /// fallback after a lossless copy failed verification.
     public var forceRender: Set<Int>
+    /// Segments whose privacy-cut head could not be re-encoded at the required quality (see `exportAdaptive`):
+    /// they are copied with their hidden lead-in frames instead, and reported.
+    public var skipPrivacy: Set<Int>
 
-    public init(privacyCut: Bool = true, forceRender: Set<Int> = []) {
+    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = []) {
         self.privacyCut = privacyCut
         self.forceRender = forceRender
+        self.skipPrivacy = skipPrivacy
     }
 }
 
@@ -40,23 +44,24 @@ enum ExportPlanner {
             if segment.speed != 1 || options.forceRender.contains(index) {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
             }
-            var resolved = resolveCopy(segment, grids: grids, options: options)
+            var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
             resolved.renderAudio = segment.volume != 1 && (grids[segment.source]?.hasAudio ?? true)
             return resolved
         }
     }
 
-    private static func resolveCopy(_ segment: CutSegment, grids: [SourceRef: FrameGrid], options: ExportOptions) -> ResolvedSegment {
+    private static func resolveCopy(_ segment: CutSegment, grids: [SourceRef: FrameGrid], options: ExportOptions, index: Int) -> ResolvedSegment {
         do {
             let range = segment.range
             guard options.privacyCut, let grid = grids[segment.source] else { return ResolvedSegment(segment: segment, head: nil, copy: range) }
+            let skipped = options.skipPrivacy.contains(index)
 
             // A copy may start where a key frame starts (or at the very beginning of the track): nothing earlier
             // has to be stored to decode it.
             let startsOnKeyFrame = grid.syncTimes.first.map { CMTimeCompare(range.start, $0) <= 0 } ?? true
                 || grid.syncTimes.contains { CMTimeCompare($0, range.start) == 0 }
             if startsOnKeyFrame { return ResolvedSegment(segment: segment, head: nil, copy: range) }
-            if grid.hasReordering { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
+            if grid.hasReordering || skipped { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
 
             if let next = grid.syncTimes.first(where: { CMTimeCompare($0, range.start) > 0 }), CMTimeCompare(next, range.end) < 0 {
                 return ResolvedSegment(segment: segment,

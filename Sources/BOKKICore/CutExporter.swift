@@ -55,7 +55,9 @@ public enum CutExporter {
             let source = try await assets.asset(for: item.segment.source)
             if let head = item.head {
                 debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
-                let (url, stats, scale) = try await renderHead(source: source, head: head)
+                let url: URL, stats: QualityVerifier.Stats, scale: Double
+                do { (url, stats, scale) = try await renderHead(source: source, head: head) }
+                catch let error as CoreError { throw PrivacyHeadError(segment: index, detail: error.message) }
                 debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale)")
                 tempFiles.append(url)
                 headAssets[index] = AVURLAsset(url: url)
@@ -214,26 +216,18 @@ public enum CutExporter {
             session.metadata = try await assets.asset(for: sources[0]).load(.metadata)
         }
 
-        let poller = Task.detached {
-            while !Task.isCancelled {
-                progress(Double(session.progress))
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
-        }
-        await withTaskCancellationHandler {
-            await session.export()
-        } onCancel: {
-            session.cancelExport()
-        }
-        poller.cancel()
-
-        if Task.isCancelled || session.status == .cancelled {
+        do {
+            try await runExport(session, to: destination, as: container.fileType, progress: progress)
+        } catch is CancellationError {
             try? FileManager.default.removeItem(at: destination)
             throw CancellationError()
-        }
-        guard session.status == .completed else {
+        } catch {
             try? FileManager.default.removeItem(at: destination)
-            throw session.error ?? CoreError(tr("Export failed.", "내보내기에 실패했습니다."))
+            throw error
+        }
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: destination)
+            throw CancellationError()
         }
 
         // Keep Finder's dates from the first source clip when it is a file.
@@ -245,6 +239,39 @@ public enum CutExporter {
         }
         progress(1)
         return notes
+    }
+
+    /// Runs the export once. iOS 18 and later use the throwing `export(to:as:)`; the older completion-handler API is
+    /// called exactly once through a continuation (the deprecated async wrapper can trap with "more than once").
+    private static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
+        try? FileManager.default.removeItem(at: url)
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let watcher = Task.detached {
+                for await state in session.states(updateInterval: 0.1) {
+                    if case .exporting(let p) = state { progress(p.fractionCompleted) }
+                }
+            }
+            defer { watcher.cancel() }
+            try await withTaskCancellationHandler {
+                try await session.export(to: url, as: type)
+            } onCancel: {
+                session.cancelExport()
+            }
+        } else {
+            session.outputURL = url
+            session.outputFileType = type
+            let poller = Task.detached {
+                while !Task.isCancelled { progress(Double(session.progress)); try? await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            defer { poller.cancel() }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in session.exportAsynchronously { done.resume() } }
+            } onCancel: {
+                session.cancelExport()
+            }
+            if session.status == .cancelled { throw CancellationError() }
+            guard session.status == .completed else { throw session.error ?? CoreError(tr("Export failed.", "내보내기에 실패했습니다.")) }
+        }
     }
 
     /// Rough size of the output: each segment's share of its source file. Unknown (0) for sources without a file.
@@ -310,6 +337,40 @@ public enum CutExporter {
     }
 
     /// Renders one head, checking its quality against the source; one retry at a higher bitrate, then fail.
+    /// A privacy-cut head could not be re-encoded at the required quality. `exportAdaptive` handles this by
+    /// copying that cut with its hidden lead-in frames and saying so.
+    public struct PrivacyHeadError: Error, LocalizedError {
+        public var segment: Int
+        public var detail: String
+        public var errorDescription: String? { detail }
+    }
+
+    /// Like `export`, but when a privacy-cut head misses the quality floor, retries with that cut copied as is
+    /// (its lead-in frames stay hidden in the file). Returns the notes and the options actually used: pass the
+    /// same options to `CutVerifier.verify`.
+    public static func exportAdaptive(
+        plan: EditPlan,
+        destination: URL,
+        container: OutputContainer = .mov,
+        options: ExportOptions = ExportOptions(),
+        provider: SourceAssetProvider = FileSourceProvider(),
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (notes: [String], options: ExportOptions) {
+        var used = options
+        var extra: [String] = []
+        for _ in 0...plan.segments.count {
+            do {
+                let notes = try await export(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress)
+                return (notes + extra, used)
+            } catch let error as PrivacyHeadError {
+                try? FileManager.default.removeItem(at: destination)
+                used.skipPrivacy.insert(error.segment)
+                extra.append(tr("The start of cut \(error.segment + 1) couldn't be re-encoded at the original quality, so it was copied as is; footage just before it may stay hidden in the file.", "컷 \(error.segment + 1)의 시작 부분을 원본 화질로 재인코딩하지 못해 그대로 복사했습니다. 컷 바로 앞 장면이 파일에 숨은 채 남을 수 있습니다."))
+            }
+        }
+        throw CoreError(tr("Export failed.", "내보내기에 실패했습니다."))
+    }
+
     static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-head-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?

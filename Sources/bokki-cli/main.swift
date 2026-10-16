@@ -58,11 +58,11 @@ case "cut":
         var plan = try EditPlan.load(from: URL(fileURLWithPath: rest[0]))
         if snap { plan = try await plan.snappedToFrames() }
         try? FileManager.default.removeItem(at: dest)
-        let notes = try await CutExporter.export(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov, options: options) { _ in }
+        let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov, options: options) { _ in }
         notes.forEach { print("note: \($0)") }
         print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")
         if doVerify {
-            let report = try await CutVerifier.verify(plan: plan, output: dest, options: options) { _ in }
+            let report = try await CutVerifier.verify(plan: plan, output: dest, options: used) { _ in }
             report.details.forEach { print("  \($0)") }
             print(report.ok ? "CUT VERIFIED" : "CUT MISMATCH")
             exit(report.ok ? 0 : 1)

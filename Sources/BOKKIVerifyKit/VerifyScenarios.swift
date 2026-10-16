@@ -101,9 +101,10 @@ public enum VerifyScenarios {
         let plan: EditPlan
         do { plan = try await EditPlan(segments: segments).snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
 
+        var used = ExportOptions()
         if !prebuilt {
             do {
-                _ = try await CutExporter.export(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in }
+                used = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in }.options
             } catch {
                 if scenario.expectRefusal { return [] }
                 return ["export failed: \(error.localizedDescription)"]
@@ -113,7 +114,7 @@ public enum VerifyScenarios {
 
         // 1. the engine's own verification
         do {
-            let report = try await CutVerifier.verify(plan: plan, output: output, options: ExportOptions()) { _ in }
+            let report = try await CutVerifier.verify(plan: plan, output: output, options: used) { _ in }
             if !report.ok { problems.append(contentsOf: report.failures.map { "engine verifier: \($0)" }) }
         } catch { problems.append("engine verifier threw: \(error.localizedDescription)") }
 
@@ -273,7 +274,7 @@ public enum VerifyScenarios {
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { return false }
         session.outputURL = destination
         session.outputFileType = .mov
-        await session.export()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in session.exportAsynchronously { done.resume() } }
         return session.status == .completed
     }
 }

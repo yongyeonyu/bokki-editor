@@ -421,12 +421,12 @@ final class EditorModel {
             var options = exportOptions()
             if fallback { options.forceRender = Set(plan.segments.indices) }
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
-            let notes = try await CutExporter.export(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
+            let (notes, usedOptions) = try await CutExporter.exportAdaptive(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
                 Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
             }
             try Task.checkCancellation()
             exportStage = .verifying(0)
-            let report = try await CutVerifier.verify(plan: plan, output: temp, options: options) { [weak self] p in
+            let report = try await CutVerifier.verify(plan: plan, output: temp, options: usedOptions) { [weak self] p in
                 Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
             }
             guard report.ok else {

@@ -83,8 +83,9 @@ public enum Renderer {
                 return index == Renderer.keptIndex(next, speed: speed)
             }
         }
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep)
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
+        writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
@@ -147,7 +148,8 @@ public enum Renderer {
         let sourceBitrate = Int(try await track.load(.estimatedDataRate))
         let aac: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
-            AVEncoderBitRateKey: max(sourceBitrate, 128_000 * channels / 2),
+            // AAC accepts only a range per channel; a PCM source reports megabits that AAC would refuse
+            AVEncoderBitRateKey: min(max(sourceBitrate, 128_000 * channels / 2), 160_000 * channels),
         ]
         return (pcm, aac)
     }
@@ -161,24 +163,51 @@ public enum Renderer {
     }
 
     /// Feeds every output into its input on its own queue and returns when all are finished.
+    /// A copy of `sample` whose duration runs to `end` (never shorter than before): the last picture of a cut stays
+    /// on screen until the cut ends, as it does in the source (screen recordings hold a frame for seconds).
+    static func holding(_ sample: CMSampleBuffer, until end: CMTime) -> CMSampleBuffer {
+        var timing = CMSampleTimingInfo()
+        guard CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing) == noErr else { return sample }
+        let wanted = CMTimeSubtract(end, timing.presentationTimeStamp)
+        guard CMTimeCompare(wanted, timing.duration.isValid ? timing.duration : .zero) > 0 else { return sample }
+        timing.duration = wanted
+        var copy: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+        return copy ?? sample
+    }
+
     /// `keepVideo(sourceIndex, nextOutputIndex)` decides which video frames are written (nil = all).
+    /// `holdLastVideoFrameUntil` stretches the last video frame to that time.
     private static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
-                             keepVideo: (@Sendable (Int, Int) -> Bool)?) async {
+                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
             for (input, output) in pairs {
                 group.enter()
                 var sourceIndex = 0, written = 0
+                var held: CMSampleBuffer?
+                var ended = false
+                let isVideo = input === videoInput
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.\(input.mediaType.rawValue)")) {
                     while input.isReadyForMoreMediaData {
-                        guard let sample = output.copyNextSampleBuffer() else { input.markAsFinished(); group.leave(); return }
+                        if ended {   // the held last frame was waiting for room
+                            if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
+                            held = nil; input.markAsFinished(); group.leave(); return
+                        }
+                        guard let sample = output.copyNextSampleBuffer() else {
+                            if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
+                            input.markAsFinished(); group.leave(); return
+                        }
                         guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                        if input === videoInput, let keepVideo {
+                        if isVideo, let keepVideo {
                             defer { sourceIndex += 1 }
                             guard keepVideo(sourceIndex, written) else { continue }
                             written += 1
                         }
-                        if input.append(sample), input === videoInput { counter.increment() }
+                        if isVideo, holdLastVideoFrameUntil != nil {
+                            if let previous = held, input.append(previous) { counter.increment() }
+                            held = sample
+                        } else if input.append(sample), isVideo { counter.increment() }
                     }
                 }
             }

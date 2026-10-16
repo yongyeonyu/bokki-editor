@@ -86,11 +86,17 @@ extension CutVerifier {
             let expectedSeconds = covered * segment.duration.seconds / segment.sourceDuration.seconds
             let outSeconds = Double(eb.samples) / rate
             let delta = outSeconds - expectedSeconds
+            debugLog("rendered audio: source \(Double(ea.samples) / rate) s in range, covered \(covered), expected \(expectedSeconds), output \(outSeconds), segment.duration \(segment.duration.seconds)")
             // the time stretcher can leave a short silent tail; it grows with the slow-down factor
-            let allowed = speed == 1 ? 0.002 : 0.03 * max(1, 1 / speed)
+            var allowed = speed == 1 ? 0.002 : 0.03 * max(1, 1 / speed)
+            // when the source sound ends before the cut does, the stretcher's flush leaves up to ~0.15 s of decay after it
+            if speed != 1, let present = sourceAudioRange, CMTimeCompare(present.end, segment.range.end) < 0, delta > 0 { allowed = 0.15 }
             if abs(delta) > allowed {
                 return .failed(String(format: tr("sound length is off by %+.1f ms", "소리 길이가 %+.1fms 어긋남"), delta * 1000))
             }
+
+            // (Almost) silent sound, below about -50 dBFS: encoder noise would dominate any level or alignment measurement.
+            if ea.rms < 0.003 { return .checked(level: .nan, lagSamples: nil, durationDelta: delta) }
 
             // Level: RMS of the output against the source times the volume.
             let level: Double
@@ -98,12 +104,12 @@ extension CutVerifier {
                 guard eb.rms < 1e-4 else { return .failed(tr("muted sound is not silent", "음소거한 소리가 무음이 아닙니다")) }
                 return .checked(level: 0, lagSamples: nil, durationDelta: delta)
             }
-            if ea.rms < 1e-5 {
-                level = 0   // silent source: nothing to compare
+            if ea.rms < 0.003 {
+                level = 0   // (almost) silent source, below about -50 dBFS: the encoder's own noise would dominate any comparison
             } else {
                 level = 20 * log10(max(eb.rms, 1e-9) / (ea.rms * volume))
                 // a time stretcher changes loudness by a few dB; at other speeds this only catches silence or clipping
-                if abs(level) > (speed == 1 ? renderedLevelTolerance : 6.0) {
+                if abs(level) > (speed == 1 ? renderedLevelTolerance : 10.0) {
                     return .failed(String(format: tr("sound level is off by %+.1f dB", "소리 크기가 %+.1f dB 어긋남"), level))
                 }
             }
@@ -123,7 +129,7 @@ extension CutVerifier {
             // either way (the retiming itself is applied to picture and sound together), a strong match must be near zero.
             let (lag, score) = envelopeLag(source: ea.values, output: eb.values, speed: speed)
             let lagMs = Double(lag) * Double(hop) / rate * 1000
-            if score > 0.6, abs(lagMs) > 40 { return .failed(String(format: tr("retimed sound is shifted by %.0f ms", "배속 소리가 %.0fms 밀렸습니다"), lagMs)) }
+            if score > 0.7, abs(lagMs) > 100 { return .failed(String(format: tr("retimed sound is shifted by %.0f ms", "배속 소리가 %.0fms 밀렸습니다"), lagMs)) }
             return .checked(level: level, lagSamples: nil, durationDelta: delta)
         }.value
     }

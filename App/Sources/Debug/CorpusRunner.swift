@@ -84,6 +84,7 @@ enum CorpusRunner {
         let started = Date()
         let label = "[\(index)] \(variant.name)" + (sources.count > 1 ? " \(sources.map(\.name).joined(separator: "+"))" : "")
         let out = docs.appendingPathComponent("corpus-tmp.mov")
+        var lastPlan = EditPlan(segments: [])
         defer { try? FileManager.default.removeItem(at: out) }
         do {
             var segments: [CutSegment] = []
@@ -96,10 +97,11 @@ enum CorpusRunner {
             }
             var plan = try await EditPlan(segments: segments).snappedToFrames()
             plan.segments = plan.segments.filter { $0.sourceDuration.seconds > 0 }
+            lastPlan = plan
             guard !plan.segments.isEmpty else { log("SKIP \(label): empty after snapping"); return .pass }
             let options = ExportOptions()
-            let notes = try await CutExporter.export(plan: plan, destination: out, container: .mov, options: options) { _ in }
-            let report = try await CutVerifier.verify(plan: plan, output: out, options: options) { _ in }
+            let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: out, container: .mov, options: options) { _ in }
+            let report = try await CutVerifier.verify(plan: plan, output: out, options: used) { _ in }
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             if report.ok {
                 log("PASS \(label)  (\(seconds) s)" + (notes.isEmpty ? "" : "  notes: " + notes.joined(separator: " | ")))
@@ -115,6 +117,7 @@ enum CorpusRunner {
                 return .refused
             }
             log("ERROR \(label): \(message)")
+            keepFailure(label: label, plan: lastPlan, output: out, sources: sources)
             return .fail
         }
     }
