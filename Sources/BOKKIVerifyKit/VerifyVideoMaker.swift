@@ -1,0 +1,148 @@
+import AVFoundation
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// Builds test movies whose content can be checked without looking at any source file:
+///  - every frame carries a 24-bit barcode (4 bits clip id, 20 bits frame index) and a readable number;
+///  - the sound is silent except for an 80 ms tone burst that starts exactly at every 15th frame (every 0.5 s);
+///    burst k of clip c has the frequency 500 + 60 * ((k % 8) + 8 * (c - 1)) Hz.
+/// So after any cut, join or speed change, the frames that are present and the beeps that line up with them
+/// prove which footage was kept and whether picture and sound still agree.
+public enum VerifyVideoMaker {
+    public static let width = 1280, height = 720, fps = 30
+    public static let cellWidth = 48, cellHeight = 96, bits = 24
+    public static let burstEvery = 15           // frames
+    public static let burstLength = 0.080       // seconds
+
+    public static func frequency(clip: Int, burst: Int) -> Double { 500 + 60 * Double((burst % 8) + 8 * (clip - 1)) }
+
+    public struct Spec {
+        public var clip: Int; public var hevc: Bool; public var sampleRate: Int; public var seconds: Int; public var name: String
+        public init(clip: Int, hevc: Bool, sampleRate: Int, seconds: Int, name: String) { self.clip = clip; self.hevc = hevc; self.sampleRate = sampleRate; self.seconds = seconds; self.name = name }
+    }
+
+    public static func make(_ spec: Spec, to url: URL) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: spec.hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+            AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 12_000_000, AVVideoMaxKeyFrameIntervalKey: 45, AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoAllowFrameReorderingKey: false,
+            ],
+        ])
+        videoIn.mediaTimeScale = 600
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: spec.sampleRate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000,
+        ])
+        writer.add(videoIn); writer.add(audioIn)
+        guard writer.startWriting() else { throw writer.error ?? NSError(domain: "verify", code: 1) }
+        writer.startSession(atSourceTime: .zero)
+
+        let frames = spec.seconds * fps
+        let total = spec.seconds * spec.sampleRate
+        var asbd = AudioStreamBasicDescription(mSampleRate: Double(spec.sampleRate), mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8, mFramesPerPacket: 1,
+                                               mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+
+        // Each input is fed from its own queue as the writer asks for data; feeding both from one loop can stall.
+        let chunk = 1024
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let group = DispatchGroup()
+            group.enter()
+            var frame = 0
+            videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "verify.video")) {
+                while videoIn.isReadyForMoreMediaData {
+                    guard frame < frames else { videoIn.markAsFinished(); group.leave(); return }
+                    guard let pool = adaptor.pixelBufferPool else { return }
+                    var buffer: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+                    guard let buffer else { return }
+                    draw(buffer, clip: spec.clip, index: frame)
+                    adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame) * 600 / Int64(fps), timescale: 600))
+                    frame += 1
+                }
+            }
+            group.enter()
+            var sample = 0
+            audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "verify.audio")) {
+                while audioIn.isReadyForMoreMediaData {
+                    guard sample < total, let format else { audioIn.markAsFinished(); group.leave(); return }
+                    let n = min(chunk, total - sample)
+                    guard let buffer = audioBuffer(clip: spec.clip, rate: spec.sampleRate, start: sample, count: n, format: format) else { audioIn.markAsFinished(); group.leave(); return }
+                    audioIn.append(buffer)
+                    sample += n
+                }
+            }
+            group.notify(queue: .global()) { done.resume() }
+        }
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? NSError(domain: "verify", code: 2) }
+    }
+
+    private static func rgb(_ h: CGFloat, _ s: CGFloat, _ v: CGFloat) -> CGColor {
+        let i = Int(h * 6) % 6, f = h * 6 - floor(h * 6)
+        let p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s)
+        let (r, g, b): (CGFloat, CGFloat, CGFloat) = [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i]
+        return CGColor(red: r, green: g, blue: b, alpha: 1)
+    }
+
+    private static func draw(_ buffer: CVPixelBuffer, clip: Int, index: Int) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer),
+              let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+        // moving background so compression has real work to do
+        ctx.setFillColor(rgb(CGFloat(index % 120) / 120, 0.35, 0.55))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // barcode in the top row (y grows upwards in CoreGraphics)
+        let value = (clip << 20) | (index & 0xFFFFF)
+        let left = (width - cellWidth * bits) / 2
+        for b in 0..<bits {
+            let on = (value >> (bits - 1 - b)) & 1 == 1
+            ctx.setFillColor(CGColor(gray: on ? 1 : 0, alpha: 1))
+            ctx.fill(CGRect(x: left + b * cellWidth, y: height - cellHeight, width: cellWidth, height: cellHeight))
+        }
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.8))
+        ctx.fill(CGRect(x: (index * 9) % (width - 80), y: 440, width: 80, height: 40))
+        let text = String(format: "clip %d  frame %d  t=%.3f s", clip, index, Double(index) / Double(fps))
+        let font = CTFontCreateWithName("Menlo-Bold" as CFString, 56, nil)
+        let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorFromContextAttributeName: true]
+        let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.textPosition = CGPoint(x: 40, y: 300)
+        CTLineDraw(line, ctx)
+    }
+
+    private static func audioBuffer(clip: Int, rate: Int, start: Int, count: Int, format: CMAudioFormatDescription) -> CMSampleBuffer? {
+        var samples = [Float](repeating: 0, count: count * 2)
+        let period = rate * burstEvery / fps                    // samples between bursts (exact for 44.1 k and 48 k)
+        let length = Int(Double(rate) * burstLength)
+        let attack = max(1, rate / 1000)
+        for i in 0..<count {
+            let n = start + i
+            let k = n / period, offset = n - k * period
+            guard offset < length else { continue }
+            let envelope = Float(min(1, Double(offset) / Double(attack)) * min(1, Double(length - offset) / Double(attack)))
+            let value = Float(0.8 * sin(2 * Double.pi * frequency(clip: clip, burst: k) * Double(offset) / Double(rate))) * envelope
+            samples[2 * i] = value; samples[2 * i + 1] = value
+        }
+        let bytes = samples.count * 4
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil,
+                                                 offsetToData: 0, dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr, let block else { return nil }
+        _ = samples.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes) }
+        var buffer: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+                                                             presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(rate)), packetDescriptions: nil, sampleBufferOut: &buffer)
+        return buffer
+    }
+}

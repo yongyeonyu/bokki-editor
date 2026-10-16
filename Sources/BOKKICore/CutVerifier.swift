@@ -107,7 +107,10 @@ public enum CutVerifier {
                 }
 
                 // Privacy: reading the whole segment from its first frame must yield no hidden lead-in frames.
-                if options.privacyCut && !item.renderAll {
+                // A cut that begins at the very first frame has no deleted footage before it; whatever the file
+                // itself stores ahead of the first picture (B-frame delay) belongs to the original.
+                let atStart = grids[segment.source]?.times.first.map { CMTimeCompare(segment.range.start, $0) <= 0 } ?? false
+                if options.privacyCut && !item.renderAll && !atStart {
                     if item.privacyUnavailable {
                         note(videoLabel + ": " + tr("privacy cut not applied (frames are stored out of order); footage before the cut may stay hidden in the file", "프라이버시 컷을 적용하지 못했습니다 (프레임이 순서대로 저장되지 않음). 컷 앞 장면이 파일에 숨은 채 남을 수 있습니다"))
                     } else {
@@ -146,9 +149,11 @@ public enum CutVerifier {
                     continue
                 }
                 switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange) {
-                case .match(let samples, let maxDiff, let rounding):
+                case .match(let samples, let maxDiff, let shift):
                     let text = String(format: tr("%@: decoded PCM, %d samples match (max error %.1e)", "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)"), name, samples, maxDiff)
-                    if rounding { note(text + tr(" · sample-boundary rounding within ±1 sample (20.8 µs)", " · 샘플 경계 반올림 ±1샘플(20.8µs) 이내")) } else { ok(text) }
+                    if shift != 0 {
+                        note(text + String(format: tr(" · constant offset of %.2f ms from the original (the output stores positions in 1/600 s; it does not grow)", " · 원본과 %.2fms 일정한 차이 (출력 파일은 1/600초 단위로 위치를 저장하며, 시간이 지나도 커지지 않습니다)"), shift * 1000))
+                    } else { ok(text) }
                 case .mismatch(let why):
                     fail("\(name): \(tr("mismatch", "불일치")) — \(why)")
                 case .notDecodable:
@@ -289,7 +294,8 @@ public enum CutVerifier {
     // MARK: - Audio
 
     enum PCMResult {
-        case match(samples: Int, maxDiff: Float, boundaryRounding: Bool)
+        /// `shift`: constant offset of the output against the source in seconds (0 = sample exact).
+        case match(samples: Int, maxDiff: Float, shift: Double)
         case mismatch(String)
         case notDecodable
     }
@@ -302,6 +308,7 @@ public enum CutVerifier {
         guard let format = try await srcTrack.load(.formatDescriptions).first,
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return .notDecodable }
         let channels = max(Int(asbd.mChannelsPerFrame), 1)
+        let asbdRate = asbd.mSampleRate
         let settings = pcmSettings(sampleRate: asbd.mSampleRate, channels: channels)
 
         return try await Task.detached(priority: .utility) { () -> PCMResult in
@@ -313,10 +320,14 @@ public enum CutVerifier {
             // that position differently. That is a physical limit of any cut, not a defect: accept an
             // alignment difference of at most one sample frame (20.8 us) but always report it. Anything
             // larger is a real shift and fails. For 600-timescale iPhone footage cuts land on exact samples.
-            let probe = 2048 * channels
-            let headA = a.take(probe + 2 * channels), headB = b.take(probe + 2 * channels)
+            // The output file stores positions in whole 1/600 s, so a source whose audio starts between two
+            // ticks (for example 1.396 ms after the picture) can only be matched to within half a tick.
+            let maxShift = Int((asbdRate / 1200).rounded(.up)) + 1
+            // Two seconds: the very start of a clip is often silent, and a silent window matches every shift.
+            let probe = Int(asbdRate * 2) * channels
+            let headA = a.take(probe + (maxShift + 1) * channels), headB = b.take(probe + (maxShift + 1) * channels)
             var bestShift = 0, bestDiff = Float.greatestFiniteMagnitude
-            for shift in [0, -1, 1] {
+            for shift in [0] + (1...maxShift).flatMap({ [-$0, $0] }) {
                 let offA = max(-shift, 0) * channels, offB = max(shift, 0) * channels
                 let n = min(headA.count - offA, headB.count - offB, probe)
                 guard n > 0 else { continue }
@@ -333,23 +344,25 @@ public enum CutVerifier {
             else if bestShift < 0 { a.pushFront(Array(headA.dropFirst(-bestShift * channels))); b.pushFront(headB) }
             else { a.pushFront(headA); b.pushFront(headB) }
 
+            debugLog("pcm: shift \(bestShift) samples, probe diff \(bestDiff)")
             var maxDiff: Float = 0, compared = 0
             let chunk = 48_000 * channels
             while true {
                 let x = a.take(chunk), y = b.take(chunk)
                 if x.isEmpty && y.isEmpty { break }
                 let n = min(x.count, y.count)
-                for k in 0..<n { maxDiff = max(maxDiff, abs(x[k] - y[k])) }
+                for k in 0..<n { let d = abs(x[k] - y[k]); if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }; maxDiff = max(maxDiff, d) }
                 compared += n
                 // one side ended: whatever is left over may be at most one sample frame
                 if x.count != y.count {
                     let leftover = abs(x.count - y.count) + (x.count > y.count ? a.remaining : b.remaining)
-                    guard leftover <= channels else { return .mismatch(tr("PCM sample count differs by \(leftover / channels) samples", "PCM 샘플 수가 \(leftover / channels)개 다름")) }
+                    // start and end each snap to a whole 1/600 s in the output file
+                    guard leftover <= (abs(bestShift) + Int(asbdRate / 600) + 2) * channels else { return .mismatch(tr("PCM sample count differs by \(leftover / channels) samples", "PCM 샘플 수가 \(leftover / channels)개 다름")) }
                     break
                 }
             }
             guard maxDiff <= pcmTolerance else { return .mismatch(String(format: tr("PCM max error %.2e", "PCM 최대 오차 %.2e"), maxDiff)) }
-            return .match(samples: compared / channels, maxDiff: maxDiff, boundaryRounding: bestShift != 0)
+            return .match(samples: compared / channels, maxDiff: maxDiff, shift: Double(bestShift) / asbdRate)
         }.value
     }
 

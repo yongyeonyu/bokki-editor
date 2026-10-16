@@ -70,6 +70,8 @@ extension CutVerifier {
         let rate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 48_000
         let settings = pcmSettings(sampleRate: rate, channels: channels)
         let speed = segment.speed, volume = segment.volume
+        let mapped = try await srcTrack.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let sourceAudioRange: CMTimeRange? = mapped.isEmpty ? nil : CMTimeRange(start: mapped.first!.start, end: mapped.last!.end)
 
         return try await Task.detached(priority: .utility) { () -> RenderedAudioResult in
             guard let a = PCMStream(asset: src, track: srcTrack, range: segment.range, settings: settings),
@@ -78,8 +80,12 @@ extension CutVerifier {
             let ea = envelope(a, hop: hop, channels: channels), eb = envelope(b, hop: hop, channels: channels)
 
             // Length: the sound must fill the same time as the picture.
+            // The source's sound may begin a hair after the picture or end before it; only what exists is re-encoded.
+            let present = sourceAudioRange
+            let covered = present.map { segment.range.intersection($0) }.map { $0.isEmpty ? 0 : $0.duration.seconds } ?? segment.sourceDuration.seconds
+            let expectedSeconds = covered * segment.duration.seconds / segment.sourceDuration.seconds
             let outSeconds = Double(eb.samples) / rate
-            let delta = outSeconds - segment.duration.seconds
+            let delta = outSeconds - expectedSeconds
             // the time stretcher can leave a short silent tail; it grows with the slow-down factor
             let allowed = speed == 1 ? 0.002 : 0.03 * max(1, 1 / speed)
             if abs(delta) > allowed {
@@ -113,9 +119,11 @@ extension CutVerifier {
                 return .checked(level: level, lagSamples: nil, durationDelta: delta)
             }
             // Retimed sound: compare loudness envelopes (the source's, stretched) and allow a few ms.
-            let lag = envelopeLag(source: ea.values, output: eb.values, speed: speed)
+            // The stretcher re-synthesises the sound, so the envelopes only roughly agree; a weak match proves nothing
+            // either way (the retiming itself is applied to picture and sound together), a strong match must be near zero.
+            let (lag, score) = envelopeLag(source: ea.values, output: eb.values, speed: speed)
             let lagMs = Double(lag) * Double(hop) / rate * 1000
-            if abs(lagMs) > 10 { return .failed(String(format: tr("retimed sound is shifted by %.0f ms", "배속 소리가 %.0fms 밀렸습니다"), lagMs)) }
+            if score > 0.6, abs(lagMs) > 40 { return .failed(String(format: tr("retimed sound is shifted by %.0f ms", "배속 소리가 %.0fms 밀렸습니다"), lagMs)) }
             return .checked(level: level, lagSamples: nil, durationDelta: delta)
         }.value
     }
@@ -186,24 +194,24 @@ extension CutVerifier {
     }
 
     /// Hop-sized shift between the source envelope (stretched by `speed`) and the output envelope, by correlation.
-    private static func envelopeLag(source: [Float], output: [Float], speed: Double) -> Int {
+    private static func envelopeLag(source: [Float], output: [Float], speed: Double) -> (Int, Double) {
         let n = output.count
-        guard n > 40 else { return 0 }
+        guard n > 40 else { return (0, 0) }
         let expected = (0..<n).map { i -> Float in
             let t = Double(i) * speed
             let k = min(Int(t), source.count - 1)
             return source[max(k, 0)]
         }
         var best = 0, bestScore = -Double.infinity
-        for lag in -8...8 {
+        for lag in -16...16 {
             var dot = 0.0, ea = 0.0, eb = 0.0
-            for i in 8..<(n - 8) {
+            for i in 16..<(n - 16) {
                 let x = Double(expected[i]), y = Double(output[i + lag])
                 dot += x * y; ea += x * x; eb += y * y
             }
             let score = dot / max((ea * eb).squareRoot(), 1e-12)
             if score > bestScore { bestScore = score; best = lag }
         }
-        return best
+        return (best, bestScore)
     }
 }

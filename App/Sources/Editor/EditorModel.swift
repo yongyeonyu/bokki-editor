@@ -37,6 +37,7 @@ final class EditorModel {
     var exportPreview: ExportPreview?
     /// The last export failed verification as a plain copy; a render fallback may still work.
     var canFallBack = false
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
     var toast: String?
     var errorMessage: String?
     /// While a trim or reorder is being dragged, the project as it would look if released now.
@@ -395,6 +396,19 @@ final class EditorModel {
         }
     }
 
+    /// Runs the export in a task the user can cancel.
+    func startExport(fallback: Bool = false) {
+        exportTask?.cancel()
+        exportTask = Task { await export(fallback: fallback) }
+    }
+
+    /// Stops a running export; nothing is saved to the library.
+    func cancelExport() {
+        exportTask?.cancel()
+        exportTask = nil
+        exportStage = .idle
+    }
+
     func export(fallback: Bool = false) async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
@@ -410,6 +424,7 @@ final class EditorModel {
             let notes = try await CutExporter.export(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
                 Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
             }
+            try Task.checkCancellation()
             exportStage = .verifying(0)
             let report = try await CutVerifier.verify(plan: plan, output: temp, options: options) { [weak self] p in
                 Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
@@ -418,6 +433,7 @@ final class EditorModel {
                 canFallBack = !fallback
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
+            try Task.checkCancellation()
             exportStage = .saving
             let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
             let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }

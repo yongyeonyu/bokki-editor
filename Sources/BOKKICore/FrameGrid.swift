@@ -10,8 +10,14 @@ public struct FrameGrid: Sendable {
     public let hasReordering: Bool
     /// End of the last frame (the video track's end).
     public let end: CMTime
+    /// False for silent files: a volume change on them has nothing to re-encode.
+    public let hasAudio: Bool
 
     public var count: Int { times.count }
+
+    init(times: [CMTime], syncTimes: [CMTime], hasReordering: Bool, end: CMTime, hasAudio: Bool = true) {
+        self.times = times; self.syncTimes = syncTimes; self.hasReordering = hasReordering; self.end = end; self.hasAudio = hasAudio
+    }
 
     public static func load(_ url: URL) async throws -> FrameGrid {
         try await load(AVURLAsset(url: url), name: url.lastPathComponent)
@@ -22,6 +28,10 @@ public struct FrameGrid: Sendable {
             throw CoreError(tr("No video track in \(name)", "영상 트랙이 없습니다: \(name)"))
         }
         let end = try await track.load(.timeRange).end
+        // Cut ranges are movie times; samples carry media times. A leading edit (iPhone files often start the
+        // picture 25 ms in) shifts one against the other, so every time is mapped through the edit list.
+        let edits = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
+        let hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
         return try await Task.detached(priority: .utility) {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -36,16 +46,20 @@ public struct FrameGrid: Sendable {
                 let notDisplayed = attachments?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
                 let notSync = attachments?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false
                 if !notDisplayed {
-                    let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                    var pts = CMSampleBufferGetPresentationTimeStamp(sample)
                     let dts = CMSampleBufferGetDecodeTimeStamp(sample)
                     if dts.isValid, CMTimeCompare(dts, pts) != 0 { reordered = true }
+                    if !edits.isEmpty {
+                        guard let edit = edits.first(where: { $0.source.containsTime(pts) }) else { continue }   // trimmed away by the edit list
+                        pts = CMTimeAdd(edit.target.start, CMTimeSubtract(pts, edit.source.start))
+                    }
                     times.append(pts)
                     if !notSync { sync.append(pts) }
                 }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
             let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
-            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end)
+            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end, hasAudio: hasAudio)
         }.value
     }
 

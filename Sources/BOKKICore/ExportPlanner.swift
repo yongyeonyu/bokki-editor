@@ -41,7 +41,7 @@ enum ExportPlanner {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
             }
             var resolved = resolveCopy(segment, grids: grids, options: options)
-            resolved.renderAudio = segment.volume != 1
+            resolved.renderAudio = segment.volume != 1 && (grids[segment.source]?.hasAudio ?? true)
             return resolved
         }
     }

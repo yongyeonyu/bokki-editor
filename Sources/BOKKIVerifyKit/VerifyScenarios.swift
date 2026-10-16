@@ -1,0 +1,279 @@
+import AVFoundation
+import BOKKICore
+import Foundation
+
+/// Cuts, joins, volume and speed changes on `VerifyVideoMaker` clips, each checked two ways:
+///  1. the engine's own `CutVerifier` (compares with the source), and
+///  2. `ContentAnalyzer`, which reads frame numbers and tone bursts out of the result and checks that exactly the
+///     expected frames are there at the expected times, and that every burst still starts when its frame is shown.
+public enum VerifyScenarios {
+    struct Part { var clip: String; var from: Int; var to: Int; var speed = 1.0; var volume = 1.0 }
+    struct Scenario { var name: String; var parts: [Part]; var expectRefusal = false }
+
+    static let specs = [
+        VerifyVideoMaker.Spec(clip: 1, hevc: false, sampleRate: 44100, seconds: 12, name: "A1"),
+        VerifyVideoMaker.Spec(clip: 2, hevc: false, sampleRate: 44100, seconds: 12, name: "A2"),
+        VerifyVideoMaker.Spec(clip: 3, hevc: true, sampleRate: 48000, seconds: 12, name: "B"),
+    ]
+
+    static let scenarios: [Scenario] = [
+        .init(name: "A1 whole", parts: [.init(clip: "A1", from: 0, to: 360)]),
+        .init(name: "A1 from start", parts: [.init(clip: "A1", from: 0, to: 180)]),
+        .init(name: "A1 middle (mid-GOP both ends)", parts: [.init(clip: "A1", from: 100, to: 250)]),
+        .init(name: "A1 tail", parts: [.init(clip: "A1", from: 200, to: 360)]),
+        .init(name: "A1 delete middle", parts: [.init(clip: "A1", from: 0, to: 100), .init(clip: "A1", from: 200, to: 360)]),
+        .init(name: "A1 three pieces", parts: [.init(clip: "A1", from: 10, to: 70), .init(clip: "A1", from: 130, to: 200), .init(clip: "A1", from: 260, to: 340)]),
+        .init(name: "A1+A2 join", parts: [.init(clip: "A1", from: 30, to: 150), .init(clip: "A2", from: 60, to: 200)]),
+        .init(name: "A2+A1 join, mid cuts", parts: [.init(clip: "A2", from: 7, to: 123), .init(clip: "A1", from: 211, to: 333)]),
+        .init(name: "A1 volume 50%", parts: [.init(clip: "A1", from: 60, to: 240, volume: 0.5)]),
+        .init(name: "A1 mute", parts: [.init(clip: "A1", from: 60, to: 240, volume: 0)]),
+        .init(name: "A1 speed 2x", parts: [.init(clip: "A1", from: 30, to: 330, speed: 2)]),
+        .init(name: "A1 speed 0.5x", parts: [.init(clip: "A1", from: 60, to: 180, speed: 0.5)]),
+        .init(name: "A1 speed 1.5x", parts: [.init(clip: "A1", from: 15, to: 345, speed: 1.5)]),
+        .init(name: "A1 mixed copy+2x+volume", parts: [.init(clip: "A1", from: 0, to: 60), .init(clip: "A1", from: 90, to: 210, speed: 2), .init(clip: "A2", from: 240, to: 360, volume: 0.5)]),
+        .init(name: "B whole", parts: [.init(clip: "B", from: 0, to: 360)]),
+        .init(name: "B middle", parts: [.init(clip: "B", from: 97, to: 263)]),
+        .init(name: "B delete middle", parts: [.init(clip: "B", from: 0, to: 120), .init(clip: "B", from: 240, to: 360)]),
+        .init(name: "B speed 2x", parts: [.init(clip: "B", from: 0, to: 300, speed: 2)]),
+        .init(name: "B volume 50%", parts: [.init(clip: "B", from: 40, to: 200, volume: 0.5)]),
+        .init(name: "A1+B join (must be refused)", parts: [.init(clip: "A1", from: 0, to: 100), .init(clip: "B", from: 0, to: 100)], expectRefusal: true),
+    ]
+
+    public static func run(workDir: URL, only: String? = nil, keepOutputs: Bool = false, log: @escaping (String) -> Void) async -> (pass: Int, fail: Int) {
+        try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        var urls: [String: URL] = [:]
+        var baseline: [String: Double] = [:]   // per clip: burst onset minus the time its frame is shown, in the source itself
+        for spec in specs {
+            let url = workDir.appendingPathComponent("\(spec.name).mov")
+            urls[spec.name] = url
+            if !FileManager.default.fileExists(atPath: url.path) {
+                do { try await VerifyVideoMaker.make(spec, to: url) } catch { log("FAIL could not create \(spec.name): \(error)"); return (0, 1) }
+            }
+            do {
+                let result = try await ContentAnalyzer.analyze(url)
+                let offsets = offsetsOfBursts(result)
+                baseline[spec.name] = offsets.isEmpty ? 0 : offsets.reduce(0, +) / Double(offsets.count)
+                let spread = (offsets.max() ?? 0) - (offsets.min() ?? 0)
+                log(String(format: "source %@: %d frames, %d bursts, burst-vs-frame offset %.3f ms (spread %.3f ms)", spec.name, result.frames.count, result.bursts.count, (baseline[spec.name] ?? 0) * 1000, spread * 1000))
+                if result.frames.count != spec.seconds * VerifyVideoMaker.fps || result.undecodableFrames > 0 { log("FAIL source \(spec.name) is not readable by the analyzer"); return (0, 1) }
+            } catch { log("FAIL analyzing source \(spec.name): \(error)"); return (0, 1) }
+        }
+
+        var pass = 0, fail = 0
+        for scenario in scenarios where only != "controls" && (only == nil || only == "controls" || scenario.name.localizedCaseInsensitiveContains(only!)) {
+            let output = workDir.appendingPathComponent("out-\(scenario.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "_", options: .regularExpression)).mov")
+            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
+            try? FileManager.default.removeItem(at: output)
+            let problems = await check(scenario, urls: urls, baseline: baseline, output: output, log: log)
+            if problems.isEmpty { pass += 1; log("PASS \(scenario.name)") } else { fail += 1; log("FAIL \(scenario.name)\n    " + problems.joined(separator: "\n    ")) }
+        }
+        // Negative controls: files that are wrong on purpose. The checks above must reject every one of them.
+        if only == nil || only == "controls" {
+            log("--- negative controls (each must be caught)")
+            let controls = await negativeControls(urls: urls, baseline: baseline, workDir: workDir, log: log)
+            for (name, caught) in controls {
+                if caught { pass += 1; log("PASS control: \(name) was caught") } else { fail += 1; log("FAIL control: \(name) was NOT caught — the check cannot be trusted") }
+            }
+        }
+        log("verification done: pass \(pass), fail \(fail)")
+        return (pass, fail)
+    }
+
+    // MARK: -
+
+    /// For every burst: when it starts minus when the frame at that moment is shown (frame index = 15 x burst number).
+    static func offsetsOfBursts(_ result: ContentAnalyzer.Result) -> [Double] {
+        result.bursts.compactMap { burst in
+            guard let frame = result.frames.min(by: { abs($0.time - burst.time) < abs($1.time - burst.time) }),
+                  frame.index % VerifyVideoMaker.burstEvery == 0, (frame.index / VerifyVideoMaker.burstEvery) % 8 == burst.burst else { return nil }
+            return burst.time - frame.time
+        }
+    }
+
+    static func check(_ scenario: Scenario, urls: [String: URL], baseline: [String: Double], output: URL, prebuilt: Bool = false, log: (String) -> Void) async -> [String] {
+        var problems: [String] = []
+        let fps = Double(VerifyVideoMaker.fps)
+        let clipIDs = Dictionary(uniqueKeysWithValues: specs.map { ($0.name, $0.clip) })
+        let segments = scenario.parts.map { part in
+            CutSegment(source: urls[part.clip]!, start: RationalTime(value: Int64(part.from) * 20, timescale: 600), end: RationalTime(value: Int64(part.to) * 20, timescale: 600),
+                       speed: part.speed, volume: part.volume)
+        }
+        let plan: EditPlan
+        do { plan = try await EditPlan(segments: segments).snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
+
+        if !prebuilt {
+            do {
+                _ = try await CutExporter.export(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in }
+            } catch {
+                if scenario.expectRefusal { return [] }
+                return ["export failed: \(error.localizedDescription)"]
+            }
+            if scenario.expectRefusal { return ["the export should have been refused"] }
+        }
+
+        // 1. the engine's own verification
+        do {
+            let report = try await CutVerifier.verify(plan: plan, output: output, options: ExportOptions()) { _ in }
+            if !report.ok { problems.append(contentsOf: report.failures.map { "engine verifier: \($0)" }) }
+        } catch { problems.append("engine verifier threw: \(error.localizedDescription)") }
+
+        // 2. independent content check
+        let result: ContentAnalyzer.Result
+        do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
+        if result.undecodableFrames > 0 { problems.append("\(result.undecodableFrames) frames have an unreadable barcode") }
+
+        // expected frames and their times
+        struct Expected { var clip: Int; var index: Int; var time: Double; var tolerance: Double }
+        var expected: [Expected] = []
+        let starts = plan.outputStarts
+        var windows: [(part: Int, from: Double, to: Double)] = []
+        for (i, segment) in plan.segments.enumerated() {
+            let part = scenario.parts[i]
+            let clip = clipIDs[part.clip]!
+            let outStart = starts[i].seconds
+            let effective = segment.sourceDuration.seconds / segment.duration.seconds
+            let first = Double(part.from) / fps
+            var indices = Array(part.from..<part.to)
+            if part.speed > 1 { indices = []; var n = 0; while part.from + Int((Double(n) * part.speed).rounded()) < part.to { indices.append(part.from + Int((Double(n) * part.speed).rounded())); n += 1 } }
+            for index in indices {
+                expected.append(Expected(clip: clip, index: index, time: outStart + (Double(index) / fps - first) / effective, tolerance: part.speed == 1 ? 0.0002 : 0.002))
+            }
+            windows.append((i, outStart, outStart + segment.duration.seconds))
+        }
+        if result.frames.count != expected.count {
+            problems.append("frame count \(result.frames.count), expected \(expected.count)")
+        } else {
+            var worst = 0.0
+            for (k, (got, want)) in zip(result.frames, expected).enumerated() {
+                if got.clip != want.clip || got.index != want.index { problems.append("frame \(k) is clip \(got.clip) #\(got.index), expected clip \(want.clip) #\(want.index)"); break }
+                let error = abs(got.time - want.time)
+                worst = max(worst, error)
+                if error > want.tolerance { problems.append(String(format: "frame %d (#%d) is shown at %.4f s, expected %.4f s (off by %.3f ms)", k, got.index, got.time, want.time, error * 1000)); break }
+            }
+            log(String(format: "    %@: %d frames exact, worst display-time error %.3f ms", scenario.name, expected.count, worst * 1000))
+        }
+
+        // bursts: each one that lies completely inside a kept stretch must start when its frame is shown
+        var matched = Set<Int>()
+        var worstBurst = 0.0
+        var retimedExpected = 0, retimedMatched = 0
+        for (i, segment) in plan.segments.enumerated() {
+            let part = scenario.parts[i], clip = clipIDs[part.clip]!
+            let outStart = starts[i].seconds
+            let effective = segment.sourceDuration.seconds / segment.duration.seconds
+            let first = Double(part.from) / fps, last = Double(part.to) / fps
+            let allowed = part.speed == 1 ? 0.0015 : 0.04 / min(part.speed, 1)   // the stretcher's pre-echo grows with the stretch
+            var deltas: [(Double, Double)] = []      // (output time, offset) of the retimed bursts, to look for drift
+            var k = 0
+            while Double(k) * 0.5 < last {
+                let t = Double(k) * 0.5
+                defer { k += 1 }
+                guard t >= first, t + VerifyVideoMaker.burstLength <= last else { continue }
+                let want = outStart + (t - first) / effective + (baseline[part.clip] ?? 0)
+                // After time-stretching, a burst is too short for a reliable pitch reading: match by time alone.
+                let candidates = result.bursts.enumerated().filter { _, b in (part.speed != 1 || (b.clip == clip && b.burst == k % 8)) && abs(b.time - want) < (part.speed == 1 ? 0.12 : 0.1) }
+                if part.volume == 0 {
+                    if !candidates.isEmpty { problems.append("muted cut \(i + 1) still has burst \(k)") }
+                    continue
+                }
+                if part.speed != 1 { retimedExpected += 1 }
+                guard let hit = candidates.min(by: { abs($0.element.time - want) < abs($1.element.time - want) }) else {
+                    // a time stretcher may smear an isolated tone burst away; only exact-speed sound must keep every one
+                    if part.speed == 1 { problems.append("cut \(i + 1): burst \(k) of \(part.clip) is missing") }
+                    continue
+                }
+                if part.speed != 1 { retimedMatched += 1 }
+                matched.insert(hit.offset)
+                let delta = hit.element.time - want
+                worstBurst = max(worstBurst, abs(delta))
+                if part.speed != 1 { deltas.append((want, delta)); if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { log(String(format: "        burst %d expected %.3f s, found %.3f s (%+.1f ms)", k, want, hit.element.time, delta * 1000)) } }
+                if abs(delta) > allowed { problems.append(String(format: "cut %d: burst %d starts %+.3f ms from its frame (allowed %.1f ms)", i + 1, k, delta * 1000, allowed * 1000)) }
+                if part.volume != 1, part.speed == 1, abs(Double(hit.element.peak) / (0.8 * part.volume) - 1) > 0.2 {
+                    problems.append(String(format: "cut %d: burst %d peak %.2f, expected about %.2f for volume %.2f", i + 1, k, hit.element.peak, 0.8 * part.volume, part.volume))
+                }
+            }
+            // Retimed sound may start a little early (the stretcher smears onsets) but must not drift:
+            // the offset may not grow with time. Slope in seconds of offset per second of output.
+            if deltas.count >= 4 {
+                let n = Double(deltas.count)
+                let mx = deltas.map(\.0).reduce(0, +) / n, my = deltas.map(\.1).reduce(0, +) / n
+                let slope = deltas.map { ($0.0 - mx) * ($0.1 - my) }.reduce(0, +) / max(deltas.map { ($0.0 - mx) * ($0.0 - mx) }.reduce(0, +), 1e-9)
+                log(String(format: "      cut %d (%.2gx): sound starts %.1f ms early on average, drift %+.2f ms per second, %d of %d bursts survived the stretching", i + 1, part.speed, -my * 1000, slope * 1000, deltas.count, retimedExpected))
+                if abs(slope) > 0.006 { problems.append(String(format: "cut %d: retimed sound drifts by %+.2f ms per second", i + 1, slope * 1000)) }
+            }
+        }
+        if retimedExpected >= 4, Double(retimedMatched) < 0.6 * Double(retimedExpected) { problems.append("retimed sound lost most of its bursts (\(retimedMatched) of \(retimedExpected))") }
+        // sound that is not an expected burst (apart from burst fragments right at a cut) means wrong audio was kept
+        for (n, burst) in result.bursts.enumerated() where !matched.contains(n) {
+            let nearCut = windows.contains { abs(burst.time - $0.from) < 0.1 || abs(burst.time - $0.to) < 0.1 || (burst.time > $0.from - 0.06 && burst.time < $0.from + 0.06) }
+            _ = nearCut
+            let silent = windows.contains { w in scenario.parts[w.part].volume == 0 && burst.time >= w.from - 0.05 && burst.time <= w.to + 0.05 }
+            if !nearCut, !silent { problems.append(String(format: "unexpected sound at %.3f s (clip %d burst %d)", burst.time, burst.clip, burst.burst)) }
+        }
+        log(String(format: "    %@: %d bursts matched their frames, worst start error %.3f ms", scenario.name, matched.count, worstBurst * 1000))
+        return problems
+    }
+
+    // MARK: - Negative controls
+
+    static func negativeControls(urls: [String: URL], baseline: [String: Double], workDir: URL, log: @escaping (String) -> Void) async -> [(String, Bool)] {
+        var results: [(String, Bool)] = []
+        let good = Scenario(name: "control base", parts: [.init(clip: "A1", from: 100, to: 250)])
+        let goodOutput = workDir.appendingPathComponent("control-good.mov")
+        try? FileManager.default.removeItem(at: goodOutput)
+        let plan = try? await EditPlan(segments: good.parts.map {
+            CutSegment(source: urls[$0.clip]!, start: RationalTime(value: Int64($0.from) * 20, timescale: 600), end: RationalTime(value: Int64($0.to) * 20, timescale: 600))
+        }).snappedToFrames()
+        guard let plan, (try? await CutExporter.export(plan: plan, destination: goodOutput, container: .mov, options: ExportOptions()) { _ in }) != nil else { return [("could not build the control file", false)] }
+        defer { try? FileManager.default.removeItem(at: goodOutput) }
+
+        // 1. the file is right but the expectation says the cut started one frame later
+        let shifted = Scenario(name: "control", parts: [.init(clip: "A1", from: 101, to: 251)])
+        results.append(("a cut that is one frame off", !(await check(shifted, urls: urls, baseline: baseline, output: goodOutput, prebuilt: true, log: { _ in })).isEmpty))
+
+        // 2. sound that is one video frame late / early (33 ms), everything else untouched
+        for (name, delay) in [("sound one frame late", 1.0 / 30), ("sound one frame early", -1.0 / 30), ("sound 5 ms late", 0.005)] {
+            let moved = workDir.appendingPathComponent("control-moved.mov")
+            try? FileManager.default.removeItem(at: moved)
+            if await remux(goodOutput, to: moved, audioDelay: delay) {
+                let problems = await check(good, urls: urls, baseline: baseline, output: moved, prebuilt: true, log: { _ in })
+                results.append((name, !problems.isEmpty))
+            } else { results.append((name + " (could not build)", false)) }
+            try? FileManager.default.removeItem(at: moved)
+        }
+
+        // 3. the right file but the plan says another volume
+        let loud = Scenario(name: "control", parts: [.init(clip: "A1", from: 100, to: 250, volume: 0.5)])
+        results.append(("full volume where half was expected", !(await check(loud, urls: urls, baseline: baseline, output: goodOutput, prebuilt: true, log: { _ in })).isEmpty))
+
+        // 4. a different clip's footage with the same cut points
+        let other = Scenario(name: "control", parts: [.init(clip: "A2", from: 100, to: 250)])
+        results.append(("footage from the wrong clip", !(await check(other, urls: urls, baseline: baseline, output: goodOutput, prebuilt: true, log: { _ in })).isEmpty))
+        return results
+    }
+
+    /// Copies `source` with the sound moved by `audioDelay` seconds (picture untouched).
+    static func remux(_ source: URL, to destination: URL, audioDelay: Double) async -> Bool {
+        let asset = AVURLAsset(url: source)
+        guard let duration = try? await asset.load(.duration),
+              let video = try? await asset.loadTracks(withMediaType: .video).first,
+              let audio = try? await asset.loadTracks(withMediaType: .audio).first else { return false }
+        let composition = AVMutableComposition()
+        guard let cv = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let ca = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return false }
+        let shift = CMTime(seconds: abs(audioDelay), preferredTimescale: 48000)
+        do {
+            try cv.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: video, at: .zero)
+            if audioDelay >= 0 {
+                try ca.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeSubtract(duration, shift)), of: audio, at: shift)
+            } else {
+                try ca.insertTimeRange(CMTimeRange(start: shift, duration: CMTimeSubtract(duration, shift)), of: audio, at: .zero)
+            }
+        } catch { return false }
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { return false }
+        session.outputURL = destination
+        session.outputFileType = .mov
+        await session.export()
+        return session.status == .completed
+    }
+}

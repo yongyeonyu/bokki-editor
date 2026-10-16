@@ -181,7 +181,23 @@ public enum CutExporter {
                         try pair.track.insertTimeRange(copy, of: source, at: at)
                     }
                 } else {
-                    try pair.track.insertTimeRange(segment.range, of: source, at: cursor)
+                    // A track may start a little after the segment (iPhone audio often begins ~1 ms after time 0).
+                    // Insert only what exists, shifted by the same amount, so the gap stays and sync is unchanged.
+                    // The track's own edit list says where its media really is on the movie timeline.
+                    let mapped = try await source.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+                    let present = mapped.isEmpty ? try await source.load(.timeRange)
+                        : CMTimeRange(start: mapped.first!.start, end: mapped.last!.end)
+                    let overlap = segment.range.intersection(present)
+                    guard !overlap.isEmpty else { continue }
+                    // The output stores gaps in whole 1/600 s; use the nearest tick (error at most 0.83 ms, constant, no drift).
+                    let offset = CMTimeConvertScale(CMTimeSubtract(overlap.start, segment.range.start), timescale: 600, method: .roundHalfAwayFromZero)
+                    let at = CMTimeAdd(cursor, offset)
+                    // Fill the whole stretch up to the segment end (the next segment starts there; a gap shorter than a tick
+                    // would be dropped and pull everything after it a tick early), using source sound just past the cut if needed.
+                    let room = CMTimeSubtract(CMTimeAdd(cursor, segment.duration), at)
+                    let length = CMTimeMinimum(room, CMTimeSubtract(present.end, overlap.start))
+                    guard CMTimeCompare(length, .zero) > 0 else { continue }
+                    try pair.track.insertTimeRange(CMTimeRange(start: overlap.start, duration: length), of: source, at: at)
                 }
             }
             cursor = CMTimeAdd(cursor, segment.duration)

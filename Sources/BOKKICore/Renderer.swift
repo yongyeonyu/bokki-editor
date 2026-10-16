@@ -57,7 +57,7 @@ public enum Renderer {
         if let ca, let sourceAudio {
             let (pcm, aac) = try await audioSettings(for: sourceAudio)
             let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
-            out.audioTimePitchAlgorithm = .spectral          // keep the voice's pitch when the speed changes
+            out.audioTimePitchAlgorithm = ProcessInfo.processInfo.environment["BOKKI_PITCH"] == "time" ? .timeDomain : .spectral          // keep the voice's pitch when the speed changes
             if segment.volume != 1 { out.audioMix = volumeMix(for: ca, volume: segment.volume) }
             reader.add(out)
             audioOut = out

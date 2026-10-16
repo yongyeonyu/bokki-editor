@@ -19,7 +19,10 @@ struct EditorView: View {
             Color(.systemBackground).ignoresSafeArea()
             switch model.loadState {
             case .loading:
-                ProgressView(tr("Loading video…", "영상을 불러오는 중…"))
+                VStack(spacing: 20) {
+                    ProgressView(tr("Loading video…", "영상을 불러오는 중…"))
+                    Button(tr("Cancel", "취소"), action: onClose).buttonStyle(.bordered)
+                }
             case .failed(let message):
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
@@ -60,7 +63,7 @@ struct EditorView: View {
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted in model.adjustTarget(speed: speed, volume: volume, muted: muted) } }
         }
-        .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.exportStage = .idle } })) {
+        .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.cancelExport() } })) {
             ExportSheet(model: model).interactiveDismissDisabled(model.isExporting)
         }
     }
@@ -297,8 +300,10 @@ struct ExportSheet: View {
                 step(model.exportPreview?.isFullyLossless == false
                      ? tr("Exporting (copy + re-encode where needed)", "내보내는 중 (복사 + 필요한 부분만 재인코딩)")
                      : tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
+                cancelButton
             case .verifying(let p):
                 step(tr("Verifying every frame and sample against the original", "원본과 한 프레임·한 샘플까지 같은지 검증하는 중"), progress: p)
+                cancelButton
             case .saving:
                 step(tr("Saving to your library", "앨범에 저장하는 중"), progress: nil)
             case .done(let notes):
@@ -316,13 +321,17 @@ struct ExportSheet: View {
                     // TODO(M7): Pro feature — free users see the paywall here instead.
                     Text(tr("A re-encode at the original quality settings can be tried instead. It is verified the same way, but it is not a lossless copy.", "원본과 같은 화질 설정의 재인코딩으로 다시 시도할 수 있습니다. 같은 방식으로 검증하지만 무손실 복사는 아닙니다."))
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button(tr("Re-encode instead", "재인코딩으로 다시 시도")) { Task { await model.export(fallback: true) } }.buttonStyle(.borderedProminent)
+                    Button(tr("Re-encode instead", "재인코딩으로 다시 시도")) { model.startExport(fallback: true) }.buttonStyle(.borderedProminent)
                 }
                 Button(tr("Close", "닫기")) { model.exportStage = .idle }.buttonStyle(.bordered)
             }
         }
         .padding(28)
         .presentationDetents([.height(model.exportStage == .confirm ? 460 : 380)])
+    }
+
+    private var cancelButton: some View {
+        Button(tr("Cancel export", "내보내기 취소")) { model.cancelExport() }.buttonStyle(.bordered)
     }
 
     private func confirmation(_ preview: ExportPreview) -> some View {
@@ -341,8 +350,8 @@ struct ExportSheet: View {
             Text(tr("The result is checked against the original before it is saved. Your original is never changed.", "저장하기 전에 원본과 대조해 검증합니다. 원본은 바뀌지 않습니다."))
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
-                Button(tr("Cancel", "취소")) { model.exportStage = .idle }.buttonStyle(.bordered)
-                Button(tr("Export", "내보내기")) { Task { await model.export() } }.buttonStyle(.borderedProminent)
+                Button(tr("Cancel", "취소")) { model.cancelExport() }.buttonStyle(.bordered)
+                Button(tr("Export", "내보내기")) { model.startExport() }.buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("confirmExport")
             }
         }

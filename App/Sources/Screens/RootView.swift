@@ -20,9 +20,11 @@ struct RootView: View {
     @State private var isSelecting = false
     @State private var selection: [String] = []
     @State private var busy = false
+    @State private var startGeneration = 0
     @State private var alertMessage: String?
     @State private var pendingAsset: PHAsset?
     @State private var didAutoOpen = false
+    @State private var didCorpus = false
 
     var body: some View {
         Group {
@@ -59,12 +61,24 @@ struct RootView: View {
         }
         .task(id: library.revision) {
             let args = CommandLine.arguments
+            if args.contains("-verifyrun"), !didCorpus { didCorpus = true; await VerifyRunner.run(library: library, saveClips: args.contains("-verifysave")); return }
+            if args.contains("-corpus"), library.hasAccess, !didCorpus { didCorpus = true; await CorpusRunner.run(library: library); return }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
                   library.hasAccess, n < library.videos.count, !didAutoOpen else { return }
             didAutoOpen = true
             await start(with: [library.videos.object(at: n)])
         }
-        .overlay { if busy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
+        .overlay {
+            if busy {
+                VStack(spacing: 14) {
+                    ProgressView().controlSize(.large)
+                    Text(tr("Preparing the video…", "영상을 준비하는 중…")).font(.footnote).foregroundStyle(.secondary)
+                    // Loading from iCloud can take long; there must always be a way out.
+                    Button(tr("Cancel", "취소")) { startGeneration += 1; busy = false }.buttonStyle(.bordered)
+                }
+                .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
     }
 
     private var albumTab: some View {
@@ -91,11 +105,14 @@ struct RootView: View {
     }
 
     private func start(with assets: [PHAsset]) async {
+        startGeneration += 1
+        let generation = startGeneration
         busy = true
-        defer { busy = false }
+        defer { if generation == startGeneration { busy = false } }
         do {
             var clips: [(ClipRef, AVURLAsset)] = []
             for asset in assets { clips.append(try await library.makeClip(for: asset)) }
+            guard generation == startGeneration else { return }   // cancelled while loading
             if clips.count > 1 {
                 let issues = try await Compatibility.check(clips.map { $0.1.url })
                 guard issues.isEmpty else {

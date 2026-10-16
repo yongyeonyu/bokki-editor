@@ -1,0 +1,158 @@
+import AVFoundation
+import BOKKICore
+import Photos
+
+/// `-corpus`: runs the engine over the videos of the device's library (cuts, deletes, joins, volume, speed),
+/// verifies every result with the engine's own verifier, and writes `Documents/corpus.log`. Nothing is saved to
+/// the library. Inputs and outputs of failed runs are kept in `Documents/failures/` for analysis on a Mac.
+@MainActor
+enum CorpusRunner {
+    private static var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+    private static func log(_ text: String) {
+        let url = docs.appendingPathComponent("corpus.log")
+        let line = text + "\n"
+        if let handle = try? FileHandle(forWritingTo: url) { handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close() }
+        else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+    }
+
+    struct Variant { var name: String; var parts: [(clip: Int, from: Double, to: Double, speed: Double, volume: Double)] }
+
+    static func run(library: PhotoLibrary, maxClips: Int = 30, maxSeconds: Double = 60, keepAll: Bool = false) async {
+        try? FileManager.default.removeItem(at: docs.appendingPathComponent("corpus.log"))
+        try? FileManager.default.removeItem(at: docs.appendingPathComponent("failures"))
+        log("corpus start \(Date()) — \(library.videos.count) videos in library")
+
+        var picked: [PHAsset] = []
+        library.videos.enumerateObjects { asset, _, _ in if asset.duration <= maxSeconds, asset.duration >= 1, asset.pixelWidth >= 480 || asset.pixelHeight >= 480 { picked.append(asset) } }
+        picked.sort { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }
+        picked = Array(picked.prefix(maxClips))
+        log("testing \(picked.count) videos up to \(Int(maxSeconds)) s")
+
+        var pass = 0, fail = 0, refused = 0
+        var loaded: [(name: String, url: URL, duration: Double)] = []
+        for (n, asset) in picked.enumerated() {
+            let name = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? "asset\(n)"
+            guard let (_, video) = try? await library.makeClip(for: asset) else { log("SKIP \(name): can't be read as a plain file (slow-motion, composed, or iCloud failure)"); continue }
+            let seconds = (try? await video.load(.duration).seconds) ?? asset.duration
+            loaded.append((name, video.url, seconds))
+            log("--- [\(n)] \(name)  \(String(format: "%.2f", seconds)) s  \(await describe(video))")
+
+            var variants = [
+                Variant(name: "whole", parts: [(0, 0, 1, 1, 1)]),
+                Variant(name: "from-start", parts: [(0, 0, 0.5, 1, 1)]),
+                Variant(name: "middle", parts: [(0, 0.25, 0.75, 1, 1)]),
+                Variant(name: "tail", parts: [(0, 0.6, 1, 1, 1)]),
+                Variant(name: "delete-middle", parts: [(0, 0, 0.3, 1, 1), (0, 0.5, 1, 1, 1)]),
+                Variant(name: "volume-50", parts: [(0, 0.2, 0.7, 1, 0.5)]),
+                Variant(name: "mute", parts: [(0, 0.2, 0.7, 1, 0)]),
+            ]
+            if seconds >= 1.5 {
+                variants.append(Variant(name: "speed-2x-mute", parts: [(0, 0.1, 0.6, 2, 0)]))
+                variants.append(Variant(name: "speed-0.5x", parts: [(0, 0.3, 0.5, 0.5, 1)]))
+                variants.append(Variant(name: "mixed", parts: [(0, 0, 0.25, 1, 1), (0, 0.4, 0.6, 2, 1), (0, 0.7, 1, 1, 0.5)]))
+            }
+            for variant in variants {
+                switch await runVariant(variant, sources: [(name, video.url, seconds)], index: n) {
+                case .pass: pass += 1
+                case .fail: fail += 1
+                case .refused: refused += 1
+                }
+            }
+        }
+
+        // joins of neighbouring clips (in length order)
+        if loaded.count >= 2 {
+            log("=== joins")
+            for i in 0..<(loaded.count - 1) {
+                let pair = [loaded[i], loaded[i + 1]]
+                let variant = Variant(name: "join", parts: [(0, 0.2, 0.8, 1, 1), (1, 0.1, 0.9, 1, 1)])
+                switch await runVariant(variant, sources: pair, index: 1000 + i) {
+                case .pass: pass += 1
+                case .fail: fail += 1
+                case .refused: refused += 1
+                }
+            }
+        }
+        log("corpus done \(Date()) — pass \(pass), fail \(fail), refused (incompatible join) \(refused)")
+        try? "done".write(to: docs.appendingPathComponent("corpus.done"), atomically: true, encoding: .utf8)
+    }
+
+    enum Outcome { case pass, fail, refused }
+
+    private static func runVariant(_ variant: Variant, sources: [(name: String, url: URL, duration: Double)], index: Int) async -> Outcome {
+        let started = Date()
+        let label = "[\(index)] \(variant.name)" + (sources.count > 1 ? " \(sources.map(\.name).joined(separator: "+"))" : "")
+        let out = docs.appendingPathComponent("corpus-tmp.mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        do {
+            var segments: [CutSegment] = []
+            for part in variant.parts {
+                let source = sources[part.clip]
+                segments.append(CutSegment(source: source.url,
+                                           start: RationalTime(value: Int64((part.from * source.duration * 60000).rounded()), timescale: 60000),
+                                           end: RationalTime(value: Int64((part.to * source.duration * 60000).rounded()), timescale: 60000),
+                                           speed: part.speed, volume: part.volume))
+            }
+            var plan = try await EditPlan(segments: segments).snappedToFrames()
+            plan.segments = plan.segments.filter { $0.sourceDuration.seconds > 0 }
+            guard !plan.segments.isEmpty else { log("SKIP \(label): empty after snapping"); return .pass }
+            let options = ExportOptions()
+            let notes = try await CutExporter.export(plan: plan, destination: out, container: .mov, options: options) { _ in }
+            let report = try await CutVerifier.verify(plan: plan, output: out, options: options) { _ in }
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            if report.ok {
+                log("PASS \(label)  (\(seconds) s)" + (notes.isEmpty ? "" : "  notes: " + notes.joined(separator: " | ")))
+                return .pass
+            }
+            log("FAIL \(label)  (\(seconds) s)\n    " + report.failures.joined(separator: "\n    "))
+            keepFailure(label: label, plan: plan, output: out, sources: sources)
+            return .fail
+        } catch {
+            let message = error.localizedDescription
+            if sources.count > 1, message.contains("without re-encoding") || message.lowercased().contains("can't be joined") || message.contains("이어붙") {
+                log("REFUSED \(label): \(message.replacingOccurrences(of: "\n", with: " / "))")
+                return .refused
+            }
+            log("ERROR \(label): \(message)")
+            return .fail
+        }
+    }
+
+    private static func keepFailure(label: String, plan: EditPlan, output: URL, sources: [(name: String, url: URL, duration: Double)]) {
+        let safe = label.replacingOccurrences(of: "[^A-Za-z0-9.+-]", with: "_", options: .regularExpression)
+        let dir = docs.appendingPathComponent("failures/\(safe)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: output, to: dir.appendingPathComponent("output.mov"))
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(plan) { try? data.write(to: dir.appendingPathComponent("plan.json")) }
+        for source in sources {
+            let target = dir.appendingPathComponent("source-\(source.name)")
+            let size = (try? source.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size < 400_000_000 { try? FileManager.default.copyItem(at: source.url, to: target) }
+        }
+    }
+
+    private static func describe(_ asset: AVURLAsset) async -> String {
+        var parts: [String] = []
+        if let v = try? await asset.loadTracks(withMediaType: .video).first,
+           let f = try? await v.load(.formatDescriptions).first {
+            let size = (try? await v.load(.naturalSize)) ?? .zero
+            let fps = (try? await v.load(.nominalFrameRate)) ?? 0
+            let codec = fourCC(CMFormatDescriptionGetMediaSubType(f))
+            parts.append("video \(codec) \(Int(size.width))x\(Int(size.height)) \(String(format: "%.2f", fps))fps ts \((try? await v.load(.naturalTimeScale)) ?? 0)")
+        }
+        for a in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
+            if let f = try? await a.load(.formatDescriptions).first, let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(f)?.pointee {
+                parts.append("audio \(fourCC(asbd.mFormatID)) \(Int(asbd.mSampleRate))Hz ch\(asbd.mChannelsPerFrame)")
+            }
+        }
+        let meta = ((try? await asset.loadTracks(withMediaType: .metadata)) ?? []).count
+        if meta > 0 { parts.append("\(meta) metadata tracks") }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func fourCC(_ code: FourCharCode) -> String {
+        String(bytes: [24, 16, 8, 0].map { UInt8((code >> UInt32($0)) & 0xFF) }, encoding: .macOSRoman) ?? "\(code)"
+    }
+}

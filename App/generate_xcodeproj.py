@@ -10,7 +10,7 @@ I = dict(build_core="A00000000000000000000001", ref_app="A0000000000000000000000
          target="A00000000000000000000007", project="A00000000000000000000008", phase_resources="A00000000000000000000009",
          phase_sources="A0000000000000000000000A", cfg_proj_debug="A0000000000000000000000B", cfg_proj_release="A0000000000000000000000C",
          cfg_tgt_debug="A0000000000000000000000D", cfg_tgt_release="A0000000000000000000000E", list_proj="A0000000000000000000000F",
-         list_tgt="A00000000000000000000010", pkg_ref="A00000000000000000000011", pkg_dep="A00000000000000000000012",
+         list_tgt="A00000000000000000000010", pkg_ref="A00000000000000000000011", pkg_dep="A00000000000000000000012", build_verify="A00000000000000000000F01", pkg_dep_verify="A00000000000000000000F02",
          ref_uitests="A00000000000000000000013", group_uitests="A00000000000000000000014", phase_ui_sources="A00000000000000000000015",
          phase_ui_frameworks="A00000000000000000000016", phase_ui_resources="A00000000000000000000017", target_ui="A00000000000000000000018",
          cfg_ui_debug="A00000000000000000000019", cfg_ui_release="A0000000000000000000001A", list_ui="A0000000000000000000001B",
@@ -26,11 +26,11 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait", "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
-          "MARKETING_VERSION": "0.1", "CURRENT_PROJECT_VERSION": "1", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic",
+          "MARKETING_VERSION": "0.1", "CURRENT_PROJECT_VERSION": "1", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 
 ui_target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests", "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
-             "TEST_TARGET_NAME": NAME, "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "SWIFT_EMIT_LOC_STRINGS": "NO",
+             "TEST_TARGET_NAME": NAME, "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7", "SWIFT_EMIT_LOC_STRINGS": "NO",
              "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks @loader_path/Frameworks"'}
 
 def settings(d, indent):
@@ -46,6 +46,7 @@ out = f'''// !$*UTF8*$!
 
 /* Begin PBXBuildFile section */
 		{I["build_core"]} /* BOKKICore in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep"]} /* BOKKICore */; }};
+		{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep_verify"]} /* BOKKIVerifyKit */; }};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -64,6 +65,7 @@ out = f'''// !$*UTF8*$!
 			buildActionMask = 2147483647;
 			files = (
 				{I["build_core"]} /* BOKKICore in Frameworks */,
+				{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -116,6 +118,7 @@ out = f'''// !$*UTF8*$!
 			name = {NAME};
 			packageProductDependencies = (
 				{I["pkg_dep"]} /* BOKKICore */,
+				{I["pkg_dep_verify"]} /* BOKKIVerifyKit */,
 			);
 			productName = {NAME};
 			productReference = {I["ref_app"]} /* {NAME}.app */;
@@ -309,6 +312,11 @@ out = f'''// !$*UTF8*$!
 			isa = XCSwiftPackageProductDependency;
 			package = {I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */;
 			productName = BOKKICore;
+		}};
+		{I["pkg_dep_verify"]} /* BOKKIVerifyKit */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */;
+			productName = BOKKIVerifyKit;
 		}};
 /* End XCSwiftPackageProductDependency section */
 	}};
