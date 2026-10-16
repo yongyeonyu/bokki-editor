@@ -3,7 +3,8 @@
 import os
 
 NAME = "BOKKI"; BUNDLE_ID = "com.bokki.editor"
-PHOTO_USAGE = "앨범의 영상을 불러와 편집하고, 편집한 영상을 앨범에 저장합니다."
+PHOTO_USAGE = "BOKKI Editor reads videos from your library so you can cut them, and saves your edited video back as a new item. Your originals are never changed."
+PHOTO_ADD_USAGE = "BOKKI Editor saves the videos you export to your photo library as new items."
 I = dict(build_core="A00000000000000000000001", ref_app="A00000000000000000000002", group_sources="A00000000000000000000003",
          phase_frameworks="A00000000000000000000004", group_main="A00000000000000000000005", group_products="A00000000000000000000006",
          target="A00000000000000000000007", project="A00000000000000000000008", phase_resources="A00000000000000000000009",
@@ -16,7 +17,9 @@ common = {"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "SDKROOT": "iphoneos", "ALWAYS_S
 proj_debug = dict(common, ONLY_ACTIVE_ARCH="YES", SWIFT_OPTIMIZATION_LEVEL='"-Onone"', SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG", GCC_OPTIMIZATION_LEVEL="0", DEBUG_INFORMATION_FORMAT="dwarf")
 proj_release = dict(common, SWIFT_COMPILATION_MODE="wholemodule", VALIDATE_PRODUCT="YES", DEBUG_INFORMATION_FORMAT='"dwarf-with-dsym"')
 target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
-          "INFOPLIST_KEY_CFBundleDisplayName": NAME, "INFOPLIST_KEY_NSPhotoLibraryUsageDescription": '"%s"' % PHOTO_USAGE,
+          "INFOPLIST_KEY_CFBundleDisplayName": '"BOKKI Editor"', "INFOPLIST_KEY_NSPhotoLibraryUsageDescription": '"%s"' % PHOTO_USAGE,
+          "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": '"%s"' % PHOTO_ADD_USAGE, "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption": "NO",
+          "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait", "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
           "MARKETING_VERSION": "0.1", "CURRENT_PROJECT_VERSION": "1", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic",
@@ -115,6 +118,7 @@ out = f'''// !$*UTF8*$!
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				ko,
 				Base,
 			);
 			mainGroup = {I["group_main"]};

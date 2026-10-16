@@ -24,6 +24,17 @@ case "plan":
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     print(String(decoding: try encoder.encode(EditPlan(segments: segments)), as: UTF8.self))
     exit(0)
+case "spike-splice":
+    // bokki-cli spike-splice <in.mov> -o <out.mov> [--from 3] [--to 5] [--mbps 80]
+    var rest = Array(args.dropFirst())
+    func opt(_ name: String, _ fallback: Double) -> Double {
+        if let i = rest.firstIndex(of: name), i + 1 < rest.count, let v = Double(rest[i + 1]) { rest.removeSubrange(i...i + 1); return v }
+        return fallback
+    }
+    let from = opt("--from", 3), to = opt("--to", 5), mbps = opt("--mbps", 80)
+    guard let o = rest.firstIndex(of: "-o"), o + 1 < rest.count, let inPath = rest.first else { fatalError("usage: bokki-cli spike-splice <in> -o <out>") }
+    try await SpliceSpike.run(input: URL(fileURLWithPath: inPath), output: URL(fileURLWithPath: rest[o + 1]), reStart: from, reEnd: to, bitrate: Int(mbps * 1_000_000))
+    exit(0)
 case "frames":
     let grid = try await FrameGrid.load(URL(fileURLWithPath: args[1]))
     print("frames: \(grid.count)  end: \(grid.end.seconds)s")
