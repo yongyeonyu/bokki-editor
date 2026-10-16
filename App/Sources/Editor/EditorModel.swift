@@ -222,7 +222,7 @@ final class EditorModel {
     func togglePlay() { isPlaying ? pause() : play() }
 
     func play() {
-        guard project.hasKeptCuts, let kept = keptItem else { flash("재생할 컷이 없습니다"); return }
+        guard project.hasKeptCuts, let kept = keptItem else { flash(tr("No cuts to play", "재생할 컷이 없습니다")); return }
         let start = project.playableTime(from: time) ?? project.keptTimelineRanges().first?.start ?? .zero
         time = snapped(start)
         isStartingPlayback = true
@@ -273,7 +273,7 @@ final class EditorModel {
         selectedCutID = cut.id
         let deleting = !cut.isDeleted
         perform { try $0.setDeleted(deleting, cutID: cut.id) }
-        flash(deleting ? "컷을 삭제했습니다. 다시 누르면 복원돼요" : "컷을 복원했습니다")
+        flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
     }
 
     func selectCut(atTimeline t: CMTime) {
@@ -331,7 +331,7 @@ final class EditorModel {
     func save() -> Bool {
         if isPlaying { pause() }
         project.playhead = RationalTime(time)
-        guard store.save(project) else { flash("저장하지 못했습니다"); return false }
+        guard store.save(project) else { flash(tr("Couldn't save", "저장하지 못했습니다")); return false }
         hasUnsavedChanges = false
         isNewProject = false
         return true
@@ -340,7 +340,7 @@ final class EditorModel {
     // MARK: - Export (lossless, verified before it reaches the album)
 
     func export() async {
-        guard project.hasKeptCuts else { flash("남아 있는 컷이 없습니다"); return }
+        guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
@@ -355,7 +355,7 @@ final class EditorModel {
                 Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
             }
             guard report.ok else {
-                throw PhotoError.unsupported("검증에 실패해 앨범에 저장하지 않았습니다.\n" + report.details.filter { $0.contains("불일치") }.joined(separator: "\n"))
+                throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
             exportStage = .saving
             let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
@@ -442,7 +442,7 @@ extension EditorModel {
             let existing = project.clips.compactMap { videos[$0.id]?.url }
             let issues = try await Compatibility.check(existing + added.map { $0.1.url })
             guard issues.isEmpty else {
-                throw PhotoError.unsupported("무손실로 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n" + issues.joined(separator: "\n"))
+                throw PhotoError.unsupported(tr("Some videos can't be joined without re-encoding, so nothing was added.\n", "무손실로 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n") + issues.joined(separator: "\n"))
             }
             for (clip, video) in added {
                 videos[clip.id] = video
@@ -453,7 +453,7 @@ extension EditorModel {
             let clips = added.map(\.0)
             perform { p in clips.forEach { p.addClip($0) } }
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
-            flash("영상 \(clips.count)개를 추가했습니다")
+            flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
         } catch {
             errorMessage = error.localizedDescription
         }

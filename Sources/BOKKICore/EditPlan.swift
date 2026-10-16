@@ -27,14 +27,19 @@ public struct RationalTime: Codable, Hashable, Sendable, Comparable {
 
 /// One kept range of one source video: [start, end) on the source's own timeline.
 public struct CutSegment: Codable, Hashable, Sendable {
-    public var source: URL
+    public var source: SourceRef
     public var start: RationalTime
     public var end: RationalTime
 
-    public init(source: URL, start: RationalTime, end: RationalTime) {
+    public init(source: SourceRef, start: RationalTime, end: RationalTime) {
         self.source = source
         self.start = start
         self.end = end
+    }
+
+    /// Convenience for a plain local file.
+    public init(source: URL, start: RationalTime, end: RationalTime) {
+        self.init(source: SourceRef(url: source), start: start, end: end)
     }
 
     public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }
@@ -48,8 +53,8 @@ public struct EditPlan: Codable, Hashable, Sendable {
 
     public init(segments: [CutSegment]) { self.segments = segments }
 
-    public var sources: [URL] {
-        var seen = Set<URL>(), result: [URL] = []
+    public var sources: [SourceRef] {
+        var seen = Set<SourceRef>(), result: [SourceRef] = []
         for s in segments where seen.insert(s.source).inserted { result.append(s.source) }
         return result
     }

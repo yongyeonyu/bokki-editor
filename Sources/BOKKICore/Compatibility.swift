@@ -1,44 +1,91 @@
 import AVFoundation
 import CoreGraphics
 
+/// Why one clip cannot share an output file with another without re-encoding.
+public enum CompatibilityIssue: Hashable, Sendable {
+    case noVideoTrack
+    case codec(String, String)
+    case resolution(Int, Int, Int, Int)
+    case frameRate(Double, Double)
+    /// Different media timescales make frame times round differently (the 600 vs 30000 pitfall).
+    case timescale(Int32, Int32)
+    case colorSpace(String, String)
+    case dolbyVision(Int?, Int?)
+    case rotation
+    case audioLayout(String, String)
+    /// Same codec but different parameter sets (hvcC/avcC); AVFoundation would write two sample descriptions.
+    case codecConfiguration
+
+    public var message: String {
+        switch self {
+        case .noVideoTrack: tr("No video track", "영상 트랙이 없습니다")
+        case .codec(let a, let b): tr("Codec differs (\(a) / \(b))", "코덱이 다릅니다 (\(a) / \(b))")
+        case .resolution(let w, let h, let ow, let oh): tr("Resolution differs (\(w)×\(h) / \(ow)×\(oh))", "해상도가 다릅니다 (\(w)×\(h) / \(ow)×\(oh))")
+        case .frameRate(let a, let b): String(format: tr("Frame rate differs (%.2f / %.2f fps)", "프레임레이트가 다릅니다 (%.2f / %.2f fps)"), a, b)
+        case .timescale(let a, let b): tr("Media timescale differs (\(a) / \(b))", "미디어 타임스케일이 다릅니다 (\(a) / \(b))")
+        case .colorSpace(let a, let b): tr("Color space / HDR differs (\(a) / \(b))", "색 공간/HDR 설정이 다릅니다 (\(a) / \(b))")
+        case .dolbyVision: tr("Dolby Vision settings differ", "Dolby Vision 설정이 다릅니다")
+        case .rotation: tr("Video rotation differs", "영상 회전 방향이 다릅니다")
+        case .audioLayout(let a, let b): tr("Audio layout differs (\(a) / \(b))", "오디오 구성이 다릅니다 (\(a) / \(b))")
+        case .codecConfiguration: tr("Encoder settings differ (parameter sets)", "인코더 설정(파라미터 세트)이 다릅니다")
+        }
+    }
+}
+
+/// The issues found for one source compared with the first one.
+public struct SourceIssues: Sendable {
+    public var source: SourceRef
+    public var issues: [CompatibilityIssue]
+    public var message: String { "\(source.displayName): " + issues.map(\.message).joined(separator: "; ") }
+}
+
 /// Everything that decides whether two clips can share one output file without re-encoding AND
 /// still play correctly in common players. AVFoundation can place different codecs in one track
 /// (multiple sample descriptions), but that is not reliably supported outside Apple's players, so
 /// anything that would need it is reported as incompatible.
 public struct FormatSignature: Equatable, Sendable {
-    struct Audio: Equatable, Sendable {
-        var codec: String
-        var sampleRate: Double
-        var channels: Int
+    public struct Audio: Equatable, Sendable {
+        public var codec: String
+        public var sampleRate: Double
+        public var channels: Int
+
+        public var summary: String { "\(codec) \(channels)ch" }
     }
 
-    var codec: String
-    var width: Int
-    var height: Int
-    var frameRate: Double
-    var transfer: String
-    var primaries: String
-    var matrix: String
-    var dolbyVisionProfile: Int?
-    var transform: [Double]
-    var audio: [Audio]
-    var metadataTracks: Int
+    public var codec: String
+    public var width: Int
+    public var height: Int
+    public var frameRate: Double
+    public var timescale: Int32
+    public var transfer: String
+    public var primaries: String
+    public var matrix: String
+    public var dolbyVisionProfile: Int?
+    public var transform: [Double]
+    public var codecConfiguration: Data?
+    public var audio: [Audio]
+    public var metadataTracks: Int
 
     public static func read(_ url: URL) async throws -> FormatSignature {
-        let asset = AVURLAsset(url: url)
+        try await read(AVURLAsset(url: url), name: url.lastPathComponent)
+    }
+
+    public static func read(_ asset: AVAsset, name: String = "") async throws -> FormatSignature {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first
-        else { throw CoreError(tr("No video track in \(url.lastPathComponent)", "영상 트랙이 없습니다: \(url.lastPathComponent)")) }
+        else { throw CoreError(tr("No video track in \(name)", "영상 트랙이 없습니다: \(name)")) }
 
         let size = try await video.load(.naturalSize)
         let fps = Double(try await video.load(.nominalFrameRate))
         let t = try await video.load(.preferredTransform)
+        let timescale = try await video.load(.naturalTimeScale)
 
         func ext(_ key: CFString) -> String { (CMFormatDescriptionGetExtension(format, extensionKey: key) as? String) ?? "-" }
         var dvProfile: Int?
-        if let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any],
-           let dv = (atoms["dvvC"] ?? atoms["dvcC"]) as? Data, dv.count > 3 {
-            dvProfile = Int(dv[2] >> 1)
+        var configuration: Data?
+        if let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any] {
+            if let dv = (atoms["dvvC"] ?? atoms["dvcC"]) as? Data, dv.count > 3 { dvProfile = Int(dv[2] >> 1) }
+            configuration = (atoms["hvcC"] ?? atoms["avcC"]) as? Data
         }
 
         var audio: [Audio] = []
@@ -51,54 +98,62 @@ public struct FormatSignature: Equatable, Sendable {
 
         return FormatSignature(
             codec: fourCC(CMFormatDescriptionGetMediaSubType(format)),
-            width: Int(size.width), height: Int(size.height), frameRate: fps,
+            width: Int(size.width), height: Int(size.height), frameRate: fps, timescale: timescale,
             transfer: ext(kCMFormatDescriptionExtension_TransferFunction),
             primaries: ext(kCMFormatDescriptionExtension_ColorPrimaries),
             matrix: ext(kCMFormatDescriptionExtension_YCbCrMatrix),
             dolbyVisionProfile: dvProfile,
             transform: [Double(t.a), Double(t.b), Double(t.c), Double(t.d)].map { (($0 * 1000).rounded()) / 1000 },
+            codecConfiguration: configuration,
             audio: audio, metadataTracks: meta
         )
     }
 
-    /// Human-readable reasons `other` cannot be appended to `self` losslessly. Empty means compatible.
-    public func differences(from other: FormatSignature) -> [String] {
-        var d: [String] = []
-        if codec != other.codec { d.append(tr("Codec differs (\(codec) / \(other.codec))", "코덱이 다릅니다 (\(codec) / \(other.codec))")) }
-        if width != other.width || height != other.height { d.append(tr("Resolution differs (\(width)×\(height) / \(other.width)×\(other.height))", "해상도가 다릅니다 (\(width)×\(height) / \(other.width)×\(other.height))")) }
-        if abs(frameRate - other.frameRate) > max(frameRate, other.frameRate) * 0.01 {
-            d.append(String(format: tr("Frame rate differs (%.2f / %.2f fps)", "프레임레이트가 다릅니다 (%.2f / %.2f fps)"), frameRate, other.frameRate))
-        }
-        if transfer != other.transfer || primaries != other.primaries || matrix != other.matrix {
-            d.append(tr("Color space / HDR differs (\(transfer) / \(other.transfer))", "색 공간/HDR 설정이 다릅니다 (\(transfer) / \(other.transfer))"))
-        }
-        if dolbyVisionProfile != other.dolbyVisionProfile { d.append(tr("Dolby Vision settings differ", "Dolby Vision 설정이 다릅니다")) }
-        if transform != other.transform { d.append(tr("Video rotation differs", "영상 회전 방향이 다릅니다")) }
-        if audio != other.audio {
-            let mine = audio.map { "\($0.codec) \($0.channels)ch" }.joined(separator: "+"), theirs = other.audio.map { "\($0.codec) \($0.channels)ch" }.joined(separator: "+")
-            d.append(tr("Audio layout differs (\(mine) / \(theirs))", "오디오 구성이 다릅니다 (\(mine) / \(theirs))"))
-        }
+    /// Typed reasons `other` cannot be appended to `self` losslessly. Empty means compatible.
+    public func issues(comparedWith other: FormatSignature) -> [CompatibilityIssue] {
+        var d: [CompatibilityIssue] = []
+        if codec != other.codec { d.append(.codec(codec, other.codec)) }
+        if width != other.width || height != other.height { d.append(.resolution(width, height, other.width, other.height)) }
+        // 0.2 %: frame rates measured from variable-rate iPhone footage wobble slightly, but 24/25/30/60 stay apart.
+        if abs(frameRate - other.frameRate) > max(frameRate, other.frameRate) * 0.002 { d.append(.frameRate(frameRate, other.frameRate)) }
+        if timescale != other.timescale { d.append(.timescale(timescale, other.timescale)) }
+        if transfer != other.transfer || primaries != other.primaries || matrix != other.matrix { d.append(.colorSpace(transfer, other.transfer)) }
+        if dolbyVisionProfile != other.dolbyVisionProfile { d.append(.dolbyVision(dolbyVisionProfile, other.dolbyVisionProfile)) }
+        if transform != other.transform { d.append(.rotation) }
+        if audio != other.audio { d.append(.audioLayout(audio.map(\.summary).joined(separator: "+"), other.audio.map(\.summary).joined(separator: "+"))) }
+        if codec == other.codec, let a = codecConfiguration, let b = other.codecConfiguration, a != b { d.append(.codecConfiguration) }
         return d
     }
 }
 
 public enum Compatibility {
-    /// Checks every source against the first. Returns one message per incompatible source (empty = all compatible).
-    public static func check(_ sources: [URL]) async throws -> [String] {
+    /// Compares every source with the first one.
+    public static func issues(
+        for sources: [SourceRef],
+        provider: SourceAssetProvider = FileSourceProvider()
+    ) async throws -> [SourceIssues] {
         guard let first = sources.first else { return [] }
-        let base = try await FormatSignature.read(first)
-        var issues: [String] = []
-        for url in sources.dropFirst() {
-            let reasons = base.differences(from: try await FormatSignature.read(url))
-            if !reasons.isEmpty { issues.append("\(url.lastPathComponent): " + reasons.joined(separator: "; ")) }
+        let base = try await FormatSignature.read(try await provider.asset(for: first), name: first.displayName)
+        var result: [SourceIssues] = []
+        for source in sources.dropFirst() {
+            let other = try await FormatSignature.read(try await provider.asset(for: source), name: source.displayName)
+            let found = base.issues(comparedWith: other)
+            if !found.isEmpty { result.append(SourceIssues(source: source, issues: found)) }
         }
-        return issues
+        return result
+    }
+
+    /// Same as `issues`, as one readable message per incompatible source (empty = all compatible).
+    public static func check(_ sources: [URL]) async throws -> [String] {
+        try await issues(for: sources.map { SourceRef(url: $0) }).map(\.message)
     }
 
     /// Metadata (mebx) tracks are copied only when every source has the same number of them.
-    static func sameMetadataLayout(_ sources: [URL]) async throws -> Bool {
+    static func sameMetadataLayout(_ sources: [SourceRef], provider: SourceAssetProvider) async throws -> Bool {
         var counts = Set<Int>()
-        for url in sources { counts.insert(try await FormatSignature.read(url).metadataTracks) }
+        for source in sources {
+            counts.insert(try await FormatSignature.read(try await provider.asset(for: source), name: source.displayName).metadataTracks)
+        }
         return counts.count <= 1
     }
 }

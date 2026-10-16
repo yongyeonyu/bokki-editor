@@ -17,8 +17,14 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
     public var pixelHeight: Int
     /// End of the video track (see `FrameGrid.end`).
     public var duration: RationalTime
+    /// Fingerprint fields (all optional so projects saved before they existed still load). They let the app
+    /// find the same video again when its `assetIdentifier` changed (device restore) or notice that the
+    /// video was edited in Photos after this project was made.
+    public var modificationDate: Date?
+    public var fileSize: Int64?
 
-    public init(id: UUID = UUID(), assetIdentifier: String, filename: String, creationDate: Date?, pixelWidth: Int, pixelHeight: Int, duration: RationalTime) {
+    public init(id: UUID = UUID(), assetIdentifier: String, filename: String, creationDate: Date?, pixelWidth: Int, pixelHeight: Int,
+                duration: RationalTime, modificationDate: Date? = nil, fileSize: Int64? = nil) {
         self.id = id
         self.assetIdentifier = assetIdentifier
         self.filename = filename
@@ -26,6 +32,21 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.duration = duration
+        self.modificationDate = modificationDate?.millisecondRounded
+        self.fileSize = fileSize
+    }
+
+    /// Whether a library item looks like the video this clip was made from (identifier-independent).
+    public func looksLike(creationDate other: Date?, pixelWidth w: Int, pixelHeight h: Int, duration seconds: Double) -> Bool {
+        guard pixelWidth == w, pixelHeight == h else { return false }
+        if let a = creationDate, let b = other, abs(a.timeIntervalSince(b)) > 1 { return false }
+        return abs(duration.seconds - seconds) < 0.5
+    }
+
+    /// True when the video changed (for example edited in Photos) since the project captured it.
+    public func isModified(since current: Date?) -> Bool {
+        guard let saved = modificationDate, let now = current else { return false }
+        return abs(saved.timeIntervalSince(now)) > 1
     }
 }
 
@@ -62,12 +83,14 @@ public struct ExportRecord: Codable, Hashable, Sendable {
 
 public enum EditError: LocalizedError {
     case cutNotFound
+    case newerVersion(Int)
     case outsideTimeline
     case onBoundary
     case noKeptCuts
     public var errorDescription: String? {
         switch self {
         case .cutNotFound: tr("Cut not found.", "컷을 찾을 수 없습니다.")
+        case .newerVersion(let v): tr("This project was saved by a newer version of the app (format \(v)). Update the app to open it.", "이 프로젝트는 더 새로운 버전의 앱에서 저장되었습니다 (형식 \(v)). 앱을 업데이트한 뒤 열어 주세요.")
         case .outsideTimeline: tr("That position is outside the timeline.", "타임라인 범위 밖입니다.")
         case .onBoundary: tr("Already at a cut boundary.", "이미 컷의 경계입니다.")
         case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
@@ -132,7 +155,22 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     public func jsonData() throws -> Data { try Self.makeEncoder().encode(self) }
-    public static func decode(_ data: Data) throws -> EditProject { try makeDecoder().decode(EditProject.self, from: data) }
+
+    /// Decodes a saved project. Files from newer app versions are refused with a clear error rather than
+    /// silently dropping fields; older formats go through `migrate` (add a step there whenever the format changes).
+    public static func decode(_ data: Data) throws -> EditProject {
+        struct Header: Decodable { var version: Int? }
+        let version = (try? JSONDecoder().decode(Header.self, from: data))?.version ?? 1
+        guard version <= currentVersion else { throw EditError.newerVersion(version) }
+        var project = try makeDecoder().decode(EditProject.self, from: data)
+        migrate(&project, from: version)
+        return project
+    }
+
+    /// Upgrade steps, oldest first. Version 1 is the current format, so there is nothing to do yet.
+    static func migrate(_ project: inout EditProject, from version: Int) {
+        if version < Self.currentVersion { project.version = Self.currentVersion }
+    }
 
     // MARK: - Clips
 
@@ -283,19 +321,24 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// The kept cuts as an `EditPlan`; contiguous cuts of the same clip are merged so an unedited split
     /// exports exactly like the original (one segment, no extra edit-list entries).
-    public func editPlan(sourceURL: (ClipRef) -> URL) throws -> EditPlan {
+    public func editPlan(source: (ClipRef) -> SourceRef) throws -> EditPlan {
         var segments: [CutSegment] = []
         for cut in cuts where !cut.isDeleted {
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
-            let url = sourceURL(clip)
-            if let last = segments.last, last.source == url, last.end == cut.start {
+            let ref = source(clip)
+            if let last = segments.last, last.source == ref, last.end == cut.start {
                 segments[segments.count - 1].end = cut.end
             } else {
-                segments.append(CutSegment(source: url, start: cut.start, end: cut.end))
+                segments.append(CutSegment(source: ref, start: cut.start, end: cut.end))
             }
         }
         guard !segments.isEmpty else { throw EditError.noKeptCuts }
         return EditPlan(segments: segments)
+    }
+
+    /// Convenience for plain local files.
+    public func editPlan(sourceURL: (ClipRef) -> URL) throws -> EditPlan {
+        try editPlan(source: { SourceRef(id: $0.assetIdentifier, url: sourceURL($0)) })
     }
 
     private mutating func touch(_ now: Date = Date()) { modifiedAt = now.millisecondRounded }

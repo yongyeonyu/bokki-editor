@@ -10,8 +10,8 @@ struct ProjectsTab: View {
         NavigationStack {
             Group {
                 if store.projects.isEmpty {
-                    ContentUnavailableView("편집한 프로젝트가 없습니다", systemImage: "scissors",
-                                           description: Text("앨범에서 영상을 골라 편집을 시작하면 여기에 저장돼요. 원본은 앨범에 그대로 남습니다."))
+                    ContentUnavailableView(tr("No projects yet", "편집한 프로젝트가 없습니다"), systemImage: "scissors",
+                                           description: Text(tr("Pick a video in Albums to start editing. Your originals stay untouched in your library.", "앨범에서 영상을 골라 편집을 시작하면 여기에 저장돼요. 원본은 앨범에 그대로 남습니다.")))
                 } else {
                     List {
                         ForEach(store.projects) { project in
@@ -23,7 +23,7 @@ struct ProjectsTab: View {
                     .listStyle(.plain)
                 }
             }
-            .navigationTitle("프로젝트")
+            .navigationTitle(tr("Projects", "프로젝트"))
         }
     }
 }
@@ -41,12 +41,14 @@ struct ProjectRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(project.name).fontWeight(.medium).lineLimit(1)
                 let deleted = project.cuts.filter(\.isDeleted).count
-                Text("영상 \(project.clips.count)개 · 컷 \(project.cuts.count)개" + (deleted > 0 ? " (삭제 \(deleted))" : "") + " · \(formatDuration(project.keptDuration.seconds))")
+                let n = project.clips.count, c = project.cuts.count
+                Text(tr("\(n) video\(n == 1 ? "" : "s") · \(c) cut\(c == 1 ? "" : "s")" + (deleted > 0 ? " (\(deleted) deleted)" : "") + " · \(formatDuration(project.keptDuration.seconds))",
+                        "영상 \(n)개 · 컷 \(c)개" + (deleted > 0 ? " (삭제 \(deleted))" : "") + " · \(formatDuration(project.keptDuration.seconds))"))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
-                    Text(project.modifiedAt.formatted(.relative(presentation: .named))).font(.caption2).foregroundStyle(.tertiary)
+                    Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.tertiary)
                     if project.lastExport != nil {
-                        Label("내보냄", systemImage: "checkmark.seal").font(.caption2).foregroundStyle(.green)
+                        Label(tr("Exported", "내보냄"), systemImage: "checkmark.seal").font(.caption2).foregroundStyle(.green)
                     }
                 }
             }

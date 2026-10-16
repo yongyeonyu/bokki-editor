@@ -18,12 +18,12 @@ struct EditorView: View {
             Color(.systemBackground).ignoresSafeArea()
             switch model.loadState {
             case .loading:
-                ProgressView("영상을 불러오는 중…")
+                ProgressView(tr("Loading video…", "영상을 불러오는 중…"))
             case .failed(let message):
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
                     Text(message).multilineTextAlignment(.center).padding(.horizontal, 32)
-                    Button("닫기", action: onClose).buttonStyle(.borderedProminent)
+                    Button(tr("Close", "닫기"), action: onClose).buttonStyle(.borderedProminent)
                 }
             case .ready:
                 content
@@ -37,17 +37,17 @@ struct EditorView: View {
             if args.contains("-export") { await model.export() }
             if args.contains("-save") { _ = model.save() }
         }
-        .confirmationDialog("변경 사항을 버릴까요?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("변경 사항 버리기", role: .destructive, action: onClose)
-            Button("계속 편집", role: .cancel) {}
+        .confirmationDialog(tr("Discard changes?", "변경 사항을 버릴까요?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(tr("Discard Changes", "변경 사항 버리기"), role: .destructive, action: onClose)
+            Button(tr("Keep Editing", "계속 편집"), role: .cancel) {}
         }
-        .alert("프로젝트 이름", isPresented: $renaming) {
-            TextField("이름", text: $newName)
-            Button("확인") { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { model.rename(newName) } }
-            Button("취소", role: .cancel) {}
+        .alert(tr("Project name", "프로젝트 이름"), isPresented: $renaming) {
+            TextField(tr("Name", "이름"), text: $newName)
+            Button(tr("OK", "확인")) { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { model.rename(newName) } }
+            Button(tr("Cancel", "취소"), role: .cancel) {}
         }
-        .alert("영상을 추가하지 못했습니다", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button("확인", role: .cancel) {}
+        .alert(tr("Couldn't add videos", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+            Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $showAddClips) {
             AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in
@@ -75,11 +75,11 @@ struct EditorView: View {
     private var topBar: some View {
         VStack(spacing: 10) {
             HStack {
-                pill("취소") { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() }
+                pill(tr("Cancel", "취소")) { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() }
                 Spacer()
                 Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                pill("완료", tint: true) { if model.save() { onClose() } }
+                pill(tr("Done", "완료"), tint: true) { if model.save() { onClose() } }
             }
             HStack {
                 Button { model.isMuted.toggle() } label: {
@@ -88,10 +88,10 @@ struct EditorView: View {
                 .glassCircle()
                 Spacer()
                 Menu {
-                    Button { Task { await model.export() } } label: { Label("앨범에 무손실로 내보내기", systemImage: "square.and.arrow.up") }
+                    Button { Task { await model.export() } } label: { Label(tr("Export to Photos", "앨범에 내보내기"), systemImage: "square.and.arrow.up") }
                         .disabled(!model.project.hasKeptCuts)
-                    Button { showAddClips = true } label: { Label("영상 추가", systemImage: "plus.rectangle.on.rectangle") }
-                    Button { newName = model.project.name; renaming = true } label: { Label("이름 변경", systemImage: "pencil") }
+                    Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
+                    Button { newName = model.project.name; renaming = true } label: { Label(tr("Rename", "이름 변경"), systemImage: "pencil") }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
@@ -124,9 +124,9 @@ struct EditorView: View {
     private var readout: some View {
         HStack(spacing: 14) {
             Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium)
-            Text("전체 \(formatTime(model.duration))").foregroundStyle(.secondary)
-            Text("남김 \(formatTime(model.project.keptDuration))").foregroundStyle(.secondary)
-            if let cut = model.targetCut, cut.isDeleted { Text("삭제됨").foregroundStyle(.red) }
+            Text(tr("Total \(formatTime(model.duration))", "전체 \(formatTime(model.duration))")).foregroundStyle(.secondary)
+            Text(tr("Kept \(formatTime(model.project.keptDuration))", "남김 \(formatTime(model.project.keptDuration))")).foregroundStyle(.secondary)
+            if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).foregroundStyle(.red) }
         }
         .font(.system(.caption, design: .monospaced))
         .padding(.bottom, 6)
@@ -154,14 +154,14 @@ struct EditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 0) {
-            tool("scissors", "분할", disabled: false) { model.split() }
+            tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
             tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
-                 model.targetCut?.isDeleted == true ? "복원" : "삭제", disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-            tool("chevron.left", "이전 프레임", disabled: false) { model.stepFrame(-1) }
-            tool("chevron.right", "다음 프레임", disabled: false) { model.stepFrame(1) }
-            tool("arrow.uturn.backward", "되돌리기", disabled: !model.canUndo) { model.undo() }
-            tool("arrow.uturn.forward", "다시 실행", disabled: !model.canRedo) { model.redo() }
-            tool("arrow.left.and.right", "맞춤", disabled: false) { model.fit(width: max(viewportWidth - 70, 100)) }
+                 model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+            tool("chevron.left", tr("−1 frame", "이전 프레임"), disabled: false) { model.stepFrame(-1) }
+            tool("chevron.right", tr("+1 frame", "다음 프레임"), disabled: false) { model.stepFrame(1) }
+            tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
+            tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
+            tool("arrow.left.and.right", tr("Fit", "맞춤"), disabled: false) { model.fit(width: max(viewportWidth - 70, 100)) }
         }
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())
@@ -208,22 +208,22 @@ struct ExportSheet: View {
             case .idle:
                 EmptyView()
             case .exporting(let p):
-                step("재인코딩 없이 내보내는 중", progress: p)
+                step(tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
             case .verifying(let p):
-                step("원본과 한 프레임·한 샘플까지 같은지 검증하는 중", progress: p)
+                step(tr("Verifying every frame and sample against the original", "원본과 한 프레임·한 샘플까지 같은지 검증하는 중"), progress: p)
             case .saving:
-                step("앨범에 저장하는 중", progress: nil)
+                step(tr("Saving to your library", "앨범에 저장하는 중"), progress: nil)
             case .done(let notes):
                 Image(systemName: "checkmark.seal.fill").font(.system(size: 54)).foregroundStyle(.green)
-                Text("앨범에 저장했습니다").font(.title3).fontWeight(.semibold)
-                Text("검증을 통과한 무손실 영상입니다. 원본은 그대로 남아 있어요.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(tr("Saved to your library", "앨범에 저장했습니다")).font(.title3).fontWeight(.semibold)
+                Text(tr("Verified lossless. Your original is untouched.", "검증을 통과한 무손실 영상입니다. 원본은 그대로 남아 있어요.")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                Button("확인") { model.exportStage = .idle }.buttonStyle(.borderedProminent)
+                Button(tr("OK", "확인")) { model.exportStage = .idle }.buttonStyle(.borderedProminent)
             case .failed(let message):
                 Image(systemName: "xmark.octagon.fill").font(.system(size: 48)).foregroundStyle(.red)
-                Text("내보내지 못했습니다").font(.title3).fontWeight(.semibold)
+                Text(tr("Export failed", "내보내지 못했습니다")).font(.title3).fontWeight(.semibold)
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("닫기") { model.exportStage = .idle }.buttonStyle(.bordered)
+                Button(tr("Close", "닫기")) { model.exportStage = .idle }.buttonStyle(.bordered)
             }
         }
         .padding(28)

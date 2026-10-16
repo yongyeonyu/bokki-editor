@@ -9,8 +9,9 @@ import CryptoKit
 /// Hidden lead-in frames (kept so the first shown frame can be decoded) must match byte for byte.
 ///
 /// Audio: the decoded PCM of the segment must match the source's decoded PCM sample for sample
-/// (AAC decoders differ only by float rounding, so a tiny tolerance is used). Any shift of the
-/// audio relative to the movie timeline would show up as a large difference.
+/// (AAC decoders differ only by float rounding, so a tiny tolerance is used). Formats that cannot be
+/// decoded to PCM (e.g. spatial audio) are compared packet by packet instead, so nothing passes unchecked.
+/// Any shift of the audio relative to the movie timeline would show up as a large difference.
 ///
 /// Video and audio are both checked against the same segment start, so A/V alignment equals the original's.
 public enum CutVerifier {
@@ -19,28 +20,30 @@ public enum CutVerifier {
     public static func verify(
         plan: EditPlan,
         output: URL,
+        provider: SourceAssetProvider = FileSourceProvider(),
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> VerifyReport {
         let outAsset = AVURLAsset(url: output)
-        var details: [String] = []
-        var ok = true
+        let sources = SourceAssets(provider: provider)
+        var findings: [VerifyFinding] = []
+        func ok(_ text: String) { findings.append(VerifyFinding(.ok, text)) }
+        func note(_ text: String) { findings.append(VerifyFinding(.note, text)) }
+        func fail(_ text: String) { findings.append(VerifyFinding(.failure, text)) }
 
         let outDuration = try await outAsset.load(.duration)
         if CMTimeCompare(outDuration, plan.totalDuration) == 0 {
-            details.append(String(format: "총 길이: %.6f초 (계획과 정확히 일치)", outDuration.seconds))
+            ok(String(format: tr("Total length: %.6f s (matches the plan exactly)", "총 길이: %.6f초 (계획과 정확히 일치)"), outDuration.seconds))
         } else {
-            ok = false
-            details.append(String(format: "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초", outDuration.seconds, plan.totalDuration.seconds))
+            fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
         }
 
-        var assets: [URL: AVURLAsset] = [:]
-        for url in plan.sources { assets[url] = AVURLAsset(url: url) }
-        let starts = plan.outputStarts
+        try await inventory(plan: plan, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
+        let starts = plan.outputStarts
         for (i, segment) in plan.segments.enumerated() {
-            let src = assets[segment.source]!
+            let src = try await sources.asset(for: segment.source)
             let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
-            let label = String(format: "구간 %d (%.4f~%.4f초)", i + 1, segment.start.seconds, segment.end.seconds)
+            let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
 
             // Video
             let srcVideo = try await src.loadTracks(withMediaType: .video)
@@ -52,33 +55,67 @@ public enum CutVerifier {
                 let mapping = try await ov.load(.segments)
                 let b = try await videoFrames(asset: outAsset, track: ov, range: outRange, origin: outRange.start, mapping: mapping)
                 if let problem = compareVideo(a, b) {
-                    ok = false; details.append("\(label) 영상: 불일치 — \(problem)")
+                    fail("\(label) \(tr("video", "영상")): \(tr("mismatch", "불일치")) — \(problem)")
                 } else {
-                    details.append("\(label) 영상: 보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치 (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)")
+                    ok("\(label) \(tr("video", "영상")): " + tr(
+                        "\(a.shown.count) shown frames match in data and display time (\(a.hiddenHashes.count) hidden lead-in frames kept)",
+                        "보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치 (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)"))
                 }
-            } else { ok = false; details.append("\(label) 영상 트랙 없음") }
+            } else {
+                fail("\(label) \(tr("video: no video track", "영상 트랙 없음"))")
+            }
 
             // Audio
             let srcAudio = try await src.loadTracks(withMediaType: .audio)
             let outAudio = try await outAsset.loadTracks(withMediaType: .audio)
             if srcAudio.count != outAudio.count {
-                ok = false; details.append("\(label) 오디오 트랙 수 불일치 \(srcAudio.count)/\(outAudio.count)")
+                fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
             }
             for (n, pair) in zip(srcAudio, outAudio).enumerated() {
-                let name = "\(label) 오디오 \(n + 1)"
+                let name = "\(label) \(tr("audio", "오디오")) \(n + 1)"
                 switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange) {
                 case .match(let samples, let maxDiff, let rounding):
-                    details.append(String(format: "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)%@", name, samples, maxDiff,
-                                          rounding ? " · 샘플 경계 반올림 ±1샘플(20.8µs) 이내" : ""))
+                    let text = String(format: tr("%@: decoded PCM, %d samples match (max error %.1e)", "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)"), name, samples, maxDiff)
+                    if rounding { note(text + tr(" · sample-boundary rounding within ±1 sample (20.8 µs)", " · 샘플 경계 반올림 ±1샘플(20.8µs) 이내")) } else { ok(text) }
                 case .mismatch(let why):
-                    ok = false; details.append("\(name): 불일치 — \(why)")
+                    fail("\(name): \(tr("mismatch", "불일치")) — \(why)")
                 case .notDecodable:
-                    details.append("\(name): PCM 디코딩 불가 형식이라 샘플 비교를 생략함")
+                    let a = try await packetHashes(asset: src, track: pair.0, range: segment.range)
+                    let b = try await packetHashes(asset: outAsset, track: pair.1, range: outRange)
+                    if a == b {
+                        note(name + tr(": can't be decoded to PCM, so its \(a.count) packets were compared byte for byte", ": PCM으로 디코딩할 수 없는 형식이라 패킷 \(a.count)개를 바이트 단위로 비교했습니다"))
+                    } else {
+                        fail(name + tr(": packets differ (\(a.count)/\(b.count))", ": 패킷이 다릅니다 (\(a.count)/\(b.count))"))
+                    }
                 }
             }
             progress(Double(i + 1) / Double(plan.segments.count))
         }
-        return VerifyReport(ok: ok, details: details)
+        return VerifyReport(findings: findings)
+    }
+
+    // MARK: - Track inventory
+
+    /// Reports tracks the output does not carry (or carries in a different form) compared with the first source.
+    private static func inventory(
+        plan: EditPlan, sources: SourceAssets, output: AVURLAsset,
+        ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
+    ) async throws {
+        guard let first = plan.sources.first else { return }
+        let src = try await sources.asset(for: first)
+        for (type, name) in [(AVMediaType.video, tr("video", "영상")), (.audio, tr("audio", "오디오")), (.metadata, tr("metadata", "메타데이터"))] {
+            let a = try await src.loadTracks(withMediaType: type).count
+            let b = try await output.loadTracks(withMediaType: type).count
+            if a != b {
+                let text = tr("\(name) tracks: source has \(a), output has \(b)", "\(name) 트랙: 원본 \(a)개, 결과 \(b)개")
+                if type == .metadata { note(text) } else { fail(text) }
+            }
+        }
+        // More than one video sample description means the file mixes encoder settings in one track.
+        if let video = try await output.loadTracks(withMediaType: .video).first {
+            let count = try await video.load(.formatDescriptions).count
+            if count > 1 { note(tr("The video track has \(count) sample descriptions (mixed encoder settings).", "영상 트랙에 샘플 설명이 \(count)개 있습니다 (인코더 설정이 섞임).")) }
+        }
     }
 
     // MARK: - Video
@@ -94,7 +131,7 @@ public enum CutVerifier {
     }
 
     static func videoFrames(
-        asset: AVURLAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: [AVAssetTrackSegment]?
+        asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: [AVAssetTrackSegment]?
     ) async throws -> VideoRead {
         try await Task.detached(priority: .utility) {
             let reader = try AVAssetReader(asset: asset)
@@ -102,44 +139,57 @@ public enum CutVerifier {
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
             reader.add(output)
-            guard reader.startReading() else { throw reader.error ?? CoreError("검증용 읽기에 실패했습니다.") }
+            guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
 
             var shown: [Frame] = [], hidden: [Data] = []
             while let sample = output.copyNextSampleBuffer() {
                 guard CMSampleBufferGetNumSamples(sample) > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-                let length = CMBlockBufferGetDataLength(block)
-                var data = Data(count: length)
-                let status = data.withUnsafeMutableBytes {
-                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
-                }
-                guard status == kCMBlockBufferNoErr else { throw CoreError("샘플 데이터를 읽지 못했습니다.") }
-                let hash = Data(SHA256.hash(data: data))
-
+                let hash = try Self.hash(of: block)
                 let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                     as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
                 if notShown { hidden.append(hash); continue }
 
                 var t = CMSampleBufferGetPresentationTimeStamp(sample)
-                if let mapping { // map media time -> movie time through the output's edit list
+                if let mapping { // map media time -> movie time through the edit list
                     guard let seg = mapping.first(where: { !$0.isEmpty && $0.timeMapping.source.containsTime(t) }) else { continue }
                     t = CMTimeAdd(seg.timeMapping.target.start, CMTimeSubtract(t, seg.timeMapping.source.start))
                 }
                 shown.append(Frame(hash: hash, time: CMTimeSubtract(t, origin)))
             }
-            if reader.status == .failed { throw reader.error ?? CoreError("검증용 읽기에 실패했습니다.") }
+            if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return VideoRead(shown: shown, hiddenHashes: hidden)
         }.value
     }
 
+    private static var readFailure: String { tr("Couldn't read the video for verification.", "검증용 읽기에 실패했습니다.") }
+
+    /// SHA-256 of one sample buffer's payload, streamed so a large frame is never copied whole.
+    static func hash(of block: CMBlockBuffer) throws -> Data {
+        let length = CMBlockBufferGetDataLength(block)
+        var hasher = SHA256()
+        var offset = 0
+        var chunk = Data(count: min(max(length, 1), 1 << 20))
+        while offset < length {
+            let n = min(chunk.count, length - offset)
+            let status = chunk.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: n, destination: $0.baseAddress!) }
+            guard status == kCMBlockBufferNoErr else { throw CoreError(tr("Couldn't read sample data.", "샘플 데이터를 읽지 못했습니다.")) }
+            hasher.update(data: chunk.prefix(n))
+            offset += n
+        }
+        return Data(hasher.finalize())
+    }
+
     static func compareVideo(_ a: VideoRead, _ b: VideoRead) -> String? {
-        guard a.shown.count == b.shown.count else { return "보이는 프레임 수 \(a.shown.count)/\(b.shown.count)" }
+        guard a.shown.count == b.shown.count else { return tr("shown frame count \(a.shown.count)/\(b.shown.count)", "보이는 프레임 수 \(a.shown.count)/\(b.shown.count)") }
         for (i, (x, y)) in zip(a.shown, b.shown).enumerated() {
-            if x.hash != y.hash { return "\(i)번째 프레임 데이터가 다름" }
+            if x.hash != y.hash { return tr("frame \(i) data differs", "\(i)번째 프레임 데이터가 다름") }
             if CMTimeCompare(x.time, y.time) != 0 {
-                return String(format: "%d번째 프레임 표시 시각이 %+.4fms 어긋남", i, CMTimeSubtract(y.time, x.time).seconds * 1000)
+                return String(format: tr("frame %d display time is off by %+.4f ms", "%d번째 프레임 표시 시각이 %+.4fms 어긋남"), i, CMTimeSubtract(y.time, x.time).seconds * 1000)
             }
         }
-        guard a.hiddenHashes == b.hiddenHashes else { return "숨김 선행 프레임이 다름 (\(a.hiddenHashes.count)/\(b.hiddenHashes.count)개)" }
+        guard a.hiddenHashes == b.hiddenHashes else {
+            return tr("hidden lead-in frames differ (\(a.hiddenHashes.count)/\(b.hiddenHashes.count))", "숨김 선행 프레임이 다름 (\(a.hiddenHashes.count)/\(b.hiddenHashes.count)개)")
+        }
         return nil
     }
 
@@ -151,37 +201,63 @@ public enum CutVerifier {
         case notDecodable
     }
 
+    /// Decodes both sides to float PCM and compares them in chunks, so memory stays flat for long clips.
     static func comparePCM(
-        src: AVURLAsset, srcTrack: AVAssetTrack, srcRange: CMTimeRange,
-        out: AVURLAsset, outTrack: AVAssetTrack, outRange: CMTimeRange
+        src: AVAsset, srcTrack: AVAssetTrack, srcRange: CMTimeRange,
+        out: AVAsset, outTrack: AVAssetTrack, outRange: CMTimeRange
     ) async throws -> PCMResult {
         guard let format = try await srcTrack.load(.formatDescriptions).first,
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return .notDecodable }
-        let settings = pcmSettings(sampleRate: asbd.mSampleRate, channels: Int(asbd.mChannelsPerFrame))
-        guard let a = try await decode(asset: src, track: srcTrack, range: srcRange, settings: settings),
-              let b = try await decode(asset: out, track: outTrack, range: outRange, settings: settings) else { return .notDecodable }
-        // A cut on a video-frame boundary can fall BETWEEN two audio samples (29.97 fps: 6.1061 s is
-        // 293,092.8 samples at 48 kHz). The edit list stores whole samples, so the two readers may round
-        // that position differently. That is a physical limit of any cut, not a defect: accept an
-        // alignment difference of at most one sample frame (20.8 us) but always report it. Anything
-        // larger is a real shift and fails. For 600-timescale iPhone footage cuts land on exact samples.
         let channels = max(Int(asbd.mChannelsPerFrame), 1)
-        var best: (shift: Int, maxDiff: Float, samples: Int)?
-        for shift in [0, -1, 1] {
-            let offsetB = max(shift, 0) * channels, offsetA = max(-shift, 0) * channels
-            let n = min(a.count - offsetA, b.count - offsetB)
-            guard n > 0 else { continue }
-            var maxDiff: Float = 0
-            for k in 0..<n { maxDiff = max(maxDiff, abs(a[offsetA + k] - b[offsetB + k])) }
-            if best == nil || maxDiff < best!.maxDiff { best = (shift, maxDiff, n / channels) }
-            if shift == 0 && maxDiff <= pcmTolerance && abs(a.count - b.count) <= channels { break }
-        }
-        guard let best, best.maxDiff <= pcmTolerance else {
-            return .mismatch(String(format: "PCM가 어긋남 (최대 오차 %.2e, 샘플 수 %d/%d)", best?.maxDiff ?? .nan, a.count / channels, b.count / channels))
-        }
-        guard abs(a.count - b.count) <= channels else { return .mismatch("PCM 샘플 수 \(a.count / channels)/\(b.count / channels)") }
-        let rounding = best.shift != 0 || a.count != b.count
-        return .match(samples: best.samples, maxDiff: best.maxDiff, boundaryRounding: rounding)
+        let settings = pcmSettings(sampleRate: asbd.mSampleRate, channels: channels)
+
+        return try await Task.detached(priority: .utility) { () -> PCMResult in
+            guard let a = PCMStream(asset: src, track: srcTrack, range: srcRange, settings: settings),
+                  let b = PCMStream(asset: out, track: outTrack, range: outRange, settings: settings) else { return .notDecodable }
+
+            // A cut on a video-frame boundary can fall BETWEEN two audio samples (29.97 fps: 6.1061 s is
+            // 293,092.8 samples at 48 kHz). The edit list stores whole samples, so the two readers may round
+            // that position differently. That is a physical limit of any cut, not a defect: accept an
+            // alignment difference of at most one sample frame (20.8 us) but always report it. Anything
+            // larger is a real shift and fails. For 600-timescale iPhone footage cuts land on exact samples.
+            let probe = 2048 * channels
+            let headA = a.take(probe + 2 * channels), headB = b.take(probe + 2 * channels)
+            var bestShift = 0, bestDiff = Float.greatestFiniteMagnitude
+            for shift in [0, -1, 1] {
+                let offA = max(-shift, 0) * channels, offB = max(shift, 0) * channels
+                let n = min(headA.count - offA, headB.count - offB, probe)
+                guard n > 0 else { continue }
+                var d: Float = 0
+                for k in 0..<n { d = max(d, abs(headA[offA + k] - headB[offB + k])) }
+                if d < bestDiff { bestDiff = d; bestShift = shift }
+                if shift == 0 && d <= pcmTolerance { break }
+            }
+            guard bestDiff <= pcmTolerance else {
+                return .mismatch(String(format: tr("PCM is misaligned (max error %.2e)", "PCM가 어긋남 (최대 오차 %.2e)"), bestDiff))
+            }
+            // Re-queue the probed samples minus the alignment offset, then compare the rest in chunks.
+            if bestShift > 0 { b.pushFront(Array(headB.dropFirst(bestShift * channels))); a.pushFront(headA) }
+            else if bestShift < 0 { a.pushFront(Array(headA.dropFirst(-bestShift * channels))); b.pushFront(headB) }
+            else { a.pushFront(headA); b.pushFront(headB) }
+
+            var maxDiff: Float = 0, compared = 0
+            let chunk = 48_000 * channels
+            while true {
+                let x = a.take(chunk), y = b.take(chunk)
+                if x.isEmpty && y.isEmpty { break }
+                let n = min(x.count, y.count)
+                for k in 0..<n { maxDiff = max(maxDiff, abs(x[k] - y[k])) }
+                compared += n
+                // one side ended: whatever is left over may be at most one sample frame
+                if x.count != y.count {
+                    let leftover = abs(x.count - y.count) + (x.count > y.count ? a.remaining : b.remaining)
+                    guard leftover <= channels else { return .mismatch(tr("PCM sample count differs by \(leftover / channels) samples", "PCM 샘플 수가 \(leftover / channels)개 다름")) }
+                    break
+                }
+            }
+            guard maxDiff <= pcmTolerance else { return .mismatch(String(format: tr("PCM max error %.2e", "PCM 최대 오차 %.2e"), maxDiff)) }
+            return .match(samples: compared / channels, maxDiff: maxDiff, boundaryRounding: bestShift != 0)
+        }.value
     }
 
     static func pcmSettings(sampleRate: Double, channels: Int) -> [String: Any] {
@@ -189,22 +265,73 @@ public enum CutVerifier {
          AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
     }
 
-    static func decode(asset: AVURLAsset, track: AVAssetTrack, range: CMTimeRange, settings: [String: Any]) async throws -> [Float]? {
-        try await Task.detached(priority: .utility) {
-            let reader = try AVAssetReader(asset: asset)
+    /// Pulls decoded float samples out of a reader a chunk at a time.
+    final class PCMStream {
+        private let reader: AVAssetReader
+        private let output: AVAssetReaderTrackOutput
+        private var pending: [Float] = []
+        private var finished = false
+
+        init?(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, settings: [String: Any]) {
+            guard let reader = try? AVAssetReader(asset: asset) else { return nil }
             reader.timeRange = range
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
             guard reader.startReading() else { return nil }
-            var samples: [Float] = []
-            while let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
+            self.reader = reader
+            self.output = output
+        }
+
+        var remaining: Int { pending.count }
+
+        func pushFront(_ samples: [Float]) { pending.insert(contentsOf: samples, at: 0) }
+
+        /// Up to `count` samples (fewer only when the stream ends).
+        func take(_ count: Int) -> [Float] {
+            while pending.count < count, !finished {
+                guard let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) else { finished = true; break }
                 let length = CMBlockBufferGetDataLength(block)
                 var chunk = [Float](repeating: 0, count: length / 4)
                 CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk)
-                samples += chunk
+                pending.append(contentsOf: chunk)
             }
-            return reader.status == .failed ? nil : samples
+            let n = min(count, pending.count)
+            let head = Array(pending.prefix(n))
+            pending.removeFirst(n)
+            return head
+        }
+    }
+
+    /// Per-packet payload hashes of the packets overlapping `range`, for formats that cannot be decoded to PCM.
+    static func packetHashes(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) async throws -> [Data] {
+        try await Task.detached(priority: .utility) {
+            let reader = try AVAssetReader(asset: asset)
+            reader.timeRange = range
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            output.alwaysCopiesSampleData = false
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
+            var result: [Data] = []
+            while let sample = output.copyNextSampleBuffer() {
+                let n = CMSampleBufferGetNumSamples(sample)
+                guard n > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+                let length = CMBlockBufferGetDataLength(block)
+                var data = Data(count: length)
+                _ = data.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+                var sizes = [Int](repeating: 0, count: n)
+                var needed = 0
+                if CMSampleBufferGetSampleSizeArray(sample, entryCount: n, arrayToFill: &sizes, entriesNeededOut: &needed) != noErr || needed != n {
+                    sizes = [Int](repeating: length / n, count: n)
+                }
+                var offset = 0
+                for size in sizes {
+                    result.append(Data(SHA256.hash(data: data.subdata(in: offset..<min(offset + size, length)))))
+                    offset += size
+                }
+            }
+            if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
+            return result
         }.value
     }
 }

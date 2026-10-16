@@ -11,8 +11,8 @@ enum PhotoError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupported(let why): why
-        case .notFound: "앨범에서 영상을 찾을 수 없습니다. 삭제되었거나 접근 권한이 없을 수 있습니다."
-        case .saveFailed: "앨범에 저장하지 못했습니다."
+        case .notFound: tr("Couldn't find the video in your library. It may have been deleted, or access may be limited.", "앨범에서 영상을 찾을 수 없습니다. 삭제되었거나 접근 권한이 없을 수 있습니다.")
+        case .saveFailed: tr("Couldn't save to your library.", "앨범에 저장하지 못했습니다.")
         }
     }
 }
@@ -91,7 +91,7 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
                     } else if let error = info?[PHImageErrorKey] as? Error {
                         c.resume(throwing: error)
                     } else {
-                        c.resume(throwing: PhotoError.unsupported("슬로모션처럼 합성된 영상은 아직 지원하지 않습니다."))
+                        c.resume(throwing: PhotoError.unsupported(tr("Composed videos such as slow-motion aren't supported yet.", "슬로모션처럼 합성된 영상은 아직 지원하지 않습니다.")))
                     }
                 }
             }
@@ -101,10 +101,10 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
     func makeClip(for asset: PHAsset) async throws -> (clip: ClipRef, video: AVURLAsset) {
         let video = try await localVideo(for: asset)
         guard let track = try await video.loadTracks(withMediaType: .video).first else {
-            throw PhotoError.unsupported("영상 트랙이 없습니다.")
+            throw PhotoError.unsupported(tr("There is no video track.", "영상 트랙이 없습니다."))
         }
         let end = try await track.load(.timeRange).end
-        let name = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? "영상"
+        let name = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? tr("Video", "영상")
         let clip = ClipRef(assetIdentifier: asset.localIdentifier, filename: name, creationDate: asset.creationDate,
                            pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight, duration: RationalTime(end))
         return (clip, video)

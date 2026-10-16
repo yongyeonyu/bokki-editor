@@ -1,3 +1,4 @@
+import BOKKICore
 import Photos
 import SwiftUI
 
@@ -16,7 +17,7 @@ struct AlbumGrid: View {
         let videos = library.videos
         ScrollView {
             if videos.count == 0 {
-                ContentUnavailableView("비디오가 없습니다", systemImage: "video.slash", description: Text("사진 앱에 영상이 있으면 여기에 표시돼요."))
+                ContentUnavailableView(tr("No videos", "비디오가 없습니다"), systemImage: "video.slash", description: Text(tr("Videos in your library appear here.", "사진 앱에 영상이 있으면 여기에 표시돼요.")))
                     .padding(.top, 80)
             }
             LazyVGrid(columns: columns, spacing: 2) {
@@ -63,7 +64,7 @@ struct AssetCell: View {
             }
             .overlay(alignment: .topLeading) {
                 if edited {
-                    Label("편집됨", systemImage: "scissors").font(.system(size: 10, weight: .semibold)).labelStyle(.titleAndIcon)
+                    Label(tr("Edited", "편집됨"), systemImage: "scissors").font(.system(size: 10, weight: .semibold)).labelStyle(.titleAndIcon)
                         .padding(.horizontal, 6).padding(.vertical, 3).background(.ultraThinMaterial, in: Capsule()).padding(5)
                 }
             }
@@ -92,12 +93,12 @@ struct AddClipsSheet: View {
     var body: some View {
         NavigationStack {
             AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
-                .navigationTitle("영상 추가")
+                .navigationTitle(tr("Add videos", "영상 추가"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("추가 (\(selection.count))") {
+                        Button(tr("Add (\(selection.count))", "추가 (\(selection.count))")) {
                             onAdd(selection.compactMap { library.asset(id: $0) })
                             dismiss()
                         }

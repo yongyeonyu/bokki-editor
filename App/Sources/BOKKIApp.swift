@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BOKKIApp: App {
+    @State private var settings = AppSettings()
     @State private var library = PhotoLibrary()
     @State private var store = ProjectStore()
     @State private var spikeLog = SpikeLog()
@@ -19,6 +20,9 @@ struct BOKKIApp: App {
                 RootView(library: library, store: store)
                     .environment(library)
                     .environment(store)
+                    .environment(settings)
+                    .environment(\.locale, settings.language.locale)
+                    .id(settings.language)
             }
         }
     }

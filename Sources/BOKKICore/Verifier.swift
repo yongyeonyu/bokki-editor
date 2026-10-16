@@ -1,11 +1,6 @@
 import AVFoundation
 import CryptoKit
 
-public struct VerifyReport: Sendable {
-    public var ok: Bool
-    public var details: [String]
-}
-
 /// Proves a stream copy is lossless AND in sync. For every video/audio track it compares, between
 /// source and output:
 ///   - the compressed payload of every packet (SHA-256) and the packet-size sequence,
@@ -25,7 +20,7 @@ public enum Verifier {
         let dstTracks = try await mediaTracks(of: dst)
 
         guard srcTracks.count == dstTracks.count else {
-            return VerifyReport(ok: false, details: ["트랙 수 불일치: 원본 \(srcTracks.count) / 결과 \(dstTracks.count)"])
+            return VerifyReport(ok: false, details: [tr("Track count mismatch: source \(srcTracks.count) / output \(dstTracks.count)", "트랙 수 불일치: 원본 \(srcTracks.count) / 결과 \(dstTracks.count)")])
         }
 
         var details: [String] = []
@@ -35,8 +30,8 @@ public enum Verifier {
         var startOffsets: [(src: CMTime, dst: CMTime, type: AVMediaType)] = []
 
         for (index, pair) in zip(srcTracks, dstTracks).enumerated() {
-            let kind = pair.0.mediaType == .video ? "영상" : "오디오"
-            let name = "\(kind) 트랙 \(index + 1)"
+            let kind = pair.0.mediaType == .video ? tr("Video", "영상") : tr("Audio", "오디오")
+            let name = tr("\(kind) track \(index + 1)", "\(kind) 트랙 \(index + 1)")
             let base = step
             let a = try await digest(of: pair.0, in: src) { progress((base + $0) / steps) }
             step += 1
@@ -46,20 +41,20 @@ public enum Verifier {
 
             var problems: [String] = []
             var notes: [String] = []
-            if a.count != b.count { problems.append("샘플 수 \(a.count)/\(b.count)") }
-            if a.codec != b.codec { problems.append("코덱 \(a.codec)/\(b.codec)") }
-            if a.hash != b.hash { problems.append("압축 데이터 불일치") }
+            if a.count != b.count { problems.append(tr("sample count \(a.count)/\(b.count)", "샘플 수 \(a.count)/\(b.count)")) }
+            if a.codec != b.codec { problems.append(tr("codec \(a.codec)/\(b.codec)", "코덱 \(a.codec)/\(b.codec)")) }
+            if a.hash != b.hash { problems.append(tr("compressed data differs", "압축 데이터 불일치")) }
             let timing = compareTiming(a.timing, b.timing, presentedEnd: presentedEnd(a.timing, a.segments))
             if let problem = timing.problem { problems.append(problem) }
             notes.append(contentsOf: timing.notes)
             if let edits = compareSegments(a.segments, b.segments) { problems.append(edits) }
 
             if problems.isEmpty {
-                details.append("\(name): \(a.count)개 샘플 · 데이터·타임스탬프·편집 구간 모두 일치 (\(a.codec))")
-                notes.forEach { details.append("  ↳ 참고: \($0)") }
+                details.append(tr("\(name): \(a.count) samples · data, timestamps and edit list all match (\(a.codec))", "\(name): \(a.count)개 샘플 · 데이터·타임스탬프·편집 구간 모두 일치 (\(a.codec))"))
+                notes.forEach { details.append("  ↳ " + tr("Note: \($0)", "참고: \($0)")) }
             } else {
                 ok = false
-                details.append("\(name): 불일치 — " + problems.joined(separator: ", "))
+                details.append("\(name): " + tr("mismatch", "불일치") + " — " + problems.joined(separator: ", "))
             }
             if let s = presentedStart(a.timing, a.segments), let d = presentedStart(b.timing, b.segments) {
                 startOffsets.append((s, d, pair.0.mediaType))
@@ -73,8 +68,8 @@ public enum Verifier {
             let same = CMTimeCompare(before, after) == 0
             if !same { ok = false }
             details.append(String(
-                format: "A/V 재생 시작 오프셋: %+.4fms → %+.4fms (%@)",
-                before.seconds * 1000, after.seconds * 1000, same ? "동일" : "어긋남"
+                format: tr("A/V playback start offset: %+.4f ms → %+.4f ms (%@)", "A/V 재생 시작 오프셋: %+.4fms → %+.4fms (%@)"),
+                before.seconds * 1000, after.seconds * 1000, same ? tr("same", "동일") : tr("shifted", "어긋남")
             ))
         }
         progress(1)
@@ -131,16 +126,16 @@ public enum Verifier {
     private static func compareTiming(
         _ a: [PacketTiming], _ b: [PacketTiming], presentedEnd: CMTime?
     ) -> (problem: String?, notes: [String]) {
-        guard a.count == b.count else { return ("타이밍 항목 수 \(a.count)/\(b.count)", []) }
+        guard a.count == b.count else { return (tr("timing entry count \(a.count)/\(b.count)", "타이밍 항목 수 \(a.count)/\(b.count)"), []) }
         var notes: [String] = []
         for (i, (x, y)) in zip(a, b).enumerated() {
             if CMTimeCompare(x.pts, y.pts) != 0 {
                 let delta = CMTimeSubtract(y.pts, x.pts).seconds * 1000
-                return (String(format: "%d번째 패킷 PTS가 %+.4fms 어긋남", i, delta), [])
+                return (String(format: tr("packet %d PTS is off by %+.4f ms", "%d번째 패킷 PTS가 %+.4fms 어긋남"), i, delta), [])
             }
             if x.dts.isValid, y.dts.isValid, CMTimeCompare(x.dts, y.dts) != 0 {
                 let delta = CMTimeSubtract(y.dts, x.dts).seconds * 1000
-                return (String(format: "%d번째 패킷 DTS가 %+.4fms 어긋남", i, delta), [])
+                return (String(format: tr("packet %d DTS is off by %+.4f ms", "%d번째 패킷 DTS가 %+.4fms 어긋남"), i, delta), [])
             }
             if x.duration.isValid, y.duration.isValid, CMTimeCompare(x.duration, y.duration) != 0 {
                 // Only tolerated when BOTH versions of the final packet already end at/after the
@@ -151,11 +146,11 @@ public enum Verifier {
                    CMTimeCompare(xEnd, end) >= 0, CMTimeCompare(yEnd, end) >= 0 {
                     let delta = CMTimeSubtract(y.duration, x.duration).seconds * 1000
                     notes.append(String(
-                        format: "마지막 패킷 길이가 %.3fms %@ (재생 끝 이후 구간만 달라짐, 재생 구간 영향 없음)",
-                        abs(delta), delta < 0 ? "짧아짐" : "길어짐"
+                        format: tr("last packet duration is %.3f ms %@ (only after the playback end; playback is unaffected)", "마지막 패킷 길이가 %.3fms %@ (재생 끝 이후 구간만 달라짐, 재생 구간 영향 없음)"),
+                        abs(delta), delta < 0 ? tr("shorter", "짧아짐") : tr("longer", "길어짐")
                     ))
                 } else {
-                    return ("\(i)번째 패킷 길이 불일치", [])
+                    return (tr("packet \(i) duration differs", "\(i)번째 패킷 길이 불일치"), [])
                 }
             }
         }
@@ -163,14 +158,14 @@ public enum Verifier {
     }
 
     private static func compareSegments(_ a: [Segment], _ b: [Segment]) -> String? {
-        guard a.count == b.count else { return "편집 구간 수 \(a.count)/\(b.count)" }
+        guard a.count == b.count else { return tr("edit segment count \(a.count)/\(b.count)", "편집 구간 수 \(a.count)/\(b.count)") }
         for (i, (x, y)) in zip(a, b).enumerated() {
             let same = x.isEmpty == y.isEmpty
                 && CMTimeCompare(x.target.start, y.target.start) == 0
                 && CMTimeCompare(x.target.duration, y.target.duration) == 0
                 && (x.isEmpty || (CMTimeCompare(x.source.start, y.source.start) == 0
                     && CMTimeCompare(x.source.duration, y.source.duration) == 0))
-            if !same { return "\(i)번째 편집 구간(edit list) 불일치" }
+            if !same { return tr("edit-list segment \(i) differs", "\(i)번째 편집 구간(edit list) 불일치") }
         }
         return nil
     }
@@ -194,7 +189,7 @@ public enum Verifier {
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
             reader.add(output)
-            guard reader.startReading() else { throw reader.error ?? CoreError("검증용 읽기에 실패했습니다.") }
+            guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read for verification.", "검증용 읽기에 실패했습니다.")) }
 
             // The writer may regroup packets into different buffers (e.g. AAC), so compare per packet:
             // one hasher for the payload bytes, one for the packet-size sequence.
@@ -226,11 +221,11 @@ public enum Verifier {
                 let status = data.withUnsafeMutableBytes {
                     CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
                 }
-                guard status == kCMBlockBufferNoErr else { throw CoreError("샘플 데이터를 읽지 못했습니다.") }
+                guard status == kCMBlockBufferNoErr else { throw CoreError(tr("Couldn't read sample data.", "샘플 데이터를 읽지 못했습니다.")) }
                 hasher.update(data: data)
             }
             if Task.isCancelled { reader.cancelReading(); throw CancellationError() }
-            if reader.status == .failed { throw reader.error ?? CoreError("검증용 읽기에 실패했습니다.") }
+            if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read for verification.", "검증용 읽기에 실패했습니다.")) }
 
             let hex = (Array(hasher.finalize()) + Array(sizeHasher.finalize()))
                 .map { String(format: "%02x", $0) }.joined()

@@ -82,7 +82,7 @@ final class EditProjectTests: XCTestCase {
         try p.split(atTimeline: t(3000), snap: snap60)             // inside clip a at 5 s
         try p.setDeleted(true, cutID: p.cuts[0].id)                  // delete first half of a
         let plan = try p.editPlan(sourceURL: url)
-        XCTAssertEqual(plan.segments.map(\.source.lastPathComponent), ["a.MOV", "b.MOV"])
+        XCTAssertEqual(plan.segments.map(\.source.displayName), ["a.MOV", "b.MOV"])
         XCTAssertEqual(plan.segments[0].start.seconds, 5)
         XCTAssertEqual(plan.totalDuration.seconds, 5 + 4)
     }
@@ -164,5 +164,54 @@ final class EditProjectTests: XCTestCase {
     func testEqualRationalsWithDifferentTimescalesAreEqual() {
         XCTAssertEqual(RationalTime(value: 1, timescale: 2), RationalTime(value: 300, timescale: 600))
         XCTAssertEqual(Set([RationalTime(value: 1, timescale: 2), RationalTime(value: 300, timescale: 600)]).count, 1)
+    }
+
+    // MARK: - Saved-file compatibility
+
+    func fixture(_ name: String) throws -> Data {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
+        return try Data(contentsOf: url)
+    }
+
+    /// Golden file: a project saved by the first shipped format must keep loading unchanged. When the format
+    /// changes, ADD a new fixture and keep this one.
+    func testGoldenV1ProjectStillDecodes() throws {
+        let p = try EditProject.decode(fixture("project-v1.json"))
+        XCTAssertEqual(p.version, 1)
+        XCTAssertEqual(p.name, "Oct 16 edit")
+        XCTAssertEqual(p.cuts.count, 3)
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [false, true, false])
+        XCTAssertEqual(p.clips[0].filename, "IMG_2789.MOV")
+        XCTAssertNil(p.clips[0].modificationDate, "fields added later are optional")
+        XCTAssertEqual(p.playhead, RationalTime(value: 2061, timescale: 600))
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(4121 - (2551 - 1231))), 0)
+    }
+
+    func testNewerFormatIsRefusedNotDropped() throws {
+        var json = String(decoding: try fixture("project-v1.json"), as: UTF8.self)
+        json = json.replacingOccurrences(of: "\"version\" : 1", with: "\"version\" : 99")
+        XCTAssertThrowsError(try EditProject.decode(Data(json.utf8))) { error in
+            guard case EditError.newerVersion(let v) = error else { return XCTFail("wrong error \(error)") }
+            XCTAssertEqual(v, 99)
+        }
+    }
+
+    func testFingerprintMatching() {
+        var c = clip("a")
+        c.modificationDate = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertTrue(c.looksLike(creationDate: nil, pixelWidth: 1920, pixelHeight: 1080, duration: 10.2))
+        XCTAssertFalse(c.looksLike(creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: 10))
+        XCTAssertFalse(c.looksLike(creationDate: nil, pixelWidth: 1920, pixelHeight: 1080, duration: 30))
+        XCTAssertFalse(c.isModified(since: Date(timeIntervalSince1970: 1_700_000_000.4)))
+        XCTAssertTrue(c.isModified(since: Date(timeIntervalSince1970: 1_700_000_600)))
+        XCTAssertFalse(c.isModified(since: nil))
+    }
+
+    func testPlanJSONAcceptsOldBareURLSource() throws {
+        let json = #"{"segments":[{"source":"file:///tmp/a.MOV","start":{"value":0,"timescale":600},"end":{"value":600,"timescale":600}}]}"#
+        let plan = try JSONDecoder().decode(EditPlan.self, from: Data(json.utf8))
+        XCTAssertEqual(plan.segments[0].source.url?.path, "/tmp/a.MOV")
+        let again = try JSONDecoder().decode(EditPlan.self, from: JSONEncoder().encode(plan))
+        XCTAssertEqual(again, plan)
     }
 }

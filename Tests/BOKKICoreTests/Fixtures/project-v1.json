@@ -1,0 +1,24 @@
+{
+  "clips" : [
+    {
+      "assetIdentifier" : "4B635CBE-7F09-4421-974A-951E9DDF2B00\/L0\/001",
+      "creationDate" : "2026-10-15T23:00:55.000Z",
+      "duration" : { "timescale" : 600, "value" : 4121 },
+      "filename" : "IMG_2789.MOV",
+      "id" : "11111111-1111-1111-1111-111111111111",
+      "pixelHeight" : 3840,
+      "pixelWidth" : 2160
+    }
+  ],
+  "createdAt" : "2026-10-16T00:43:10.123Z",
+  "cuts" : [
+    { "clipID" : "11111111-1111-1111-1111-111111111111", "end" : { "timescale" : 600, "value" : 1231 }, "id" : "22222222-2222-2222-2222-222222222222", "isDeleted" : false, "start" : { "timescale" : 600, "value" : 0 } },
+    { "clipID" : "11111111-1111-1111-1111-111111111111", "end" : { "timescale" : 600, "value" : 2551 }, "id" : "33333333-3333-3333-3333-333333333333", "isDeleted" : true, "start" : { "timescale" : 600, "value" : 1231 } },
+    { "clipID" : "11111111-1111-1111-1111-111111111111", "end" : { "timescale" : 600, "value" : 4121 }, "id" : "44444444-4444-4444-4444-444444444444", "isDeleted" : false, "start" : { "timescale" : 600, "value" : 2551 } }
+  ],
+  "id" : "55555555-5555-5555-5555-555555555555",
+  "modifiedAt" : "2026-10-16T00:43:12.500Z",
+  "name" : "Oct 16 edit",
+  "playhead" : { "timescale" : 600, "value" : 2061 },
+  "version" : 1
+}

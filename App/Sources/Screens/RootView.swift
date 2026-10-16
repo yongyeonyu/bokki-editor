@@ -15,7 +15,7 @@ struct RootView: View {
     let store: ProjectStore
 
     @State private var launch: EditorLaunch?
-    @State private var tab = CommandLine.arguments.contains("-projects") ? 1 : 0
+    @State private var tab = CommandLine.arguments.contains("-settings") ? 2 : (CommandLine.arguments.contains("-projects") ? 1 : 0)
     @State private var isSelecting = false
     @State private var selection: [String] = []
     @State private var busy = false
@@ -27,11 +27,13 @@ struct RootView: View {
         Group {
             if library.hasAccess {
                 TabView(selection: $tab) {
-                    albumTab.tabItem { Label("앨범", systemImage: "photo.on.rectangle") }.tag(0)
+                    albumTab.tabItem { Label(tr("Albums", "앨범"), systemImage: "photo.on.rectangle") }.tag(0)
                     ProjectsTab(library: library, store: store) { project in
                         launch = EditorLaunch(project: project, isNew: false)
                     }
-                    .tabItem { Label("프로젝트", systemImage: "scissors") }.tag(1)
+                    .tabItem { Label(tr("Projects", "프로젝트"), systemImage: "scissors") }.tag(1)
+                    SettingsView(library: library)
+                        .tabItem { Label(tr("Settings", "설정"), systemImage: "gearshape") }.tag(2)
                 }
             } else {
                 AccessView(library: library)
@@ -43,15 +45,15 @@ struct RootView: View {
                 library: library
             ) { launch = nil }
         }
-        .alert("시작할 수 없습니다", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
-            Button("확인", role: .cancel) {}
+        .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
+            Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(alertMessage ?? "") }
-        .confirmationDialog("이미 편집한 영상입니다", isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(tr("Already edited", "이미 편집한 영상입니다"), isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
             if let asset = pendingAsset, let latest = store.projects(containingAsset: asset.localIdentifier).first {
-                Button("이어서 편집 (\(latest.name))") { launch = EditorLaunch(project: latest, isNew: false) }
-                Button("처음부터 새로 편집") { Task { await start(with: [asset]) } }
+                Button(tr("Continue editing (\(latest.name))", "이어서 편집 (\(latest.name))")) { launch = EditorLaunch(project: latest, isNew: false) }
+                Button(tr("Start over", "처음부터 새로 편집")) { Task { await start(with: [asset]) } }
             }
-            Button("취소", role: .cancel) {}
+            Button(tr("Cancel", "취소"), role: .cancel) {}
         }
         .task(id: library.revision) {
             let args = CommandLine.arguments
@@ -68,14 +70,14 @@ struct RootView: View {
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection) { asset in
                 if store.isEdited(asset: asset.localIdentifier) { pendingAsset = asset } else { Task { await start(with: [asset]) } }
             }
-            .navigationTitle(isSelecting ? "영상 선택 (\(selection.count))" : "앨범")
+            .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Albums", "앨범"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(isSelecting ? "취소" : "선택") { isSelecting.toggle(); selection = [] }
+                    Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
                 }
                 if isSelecting {
                     ToolbarItem(placement: .bottomBar) {
-                        Button("선택한 영상 \(selection.count)개로 편집 시작") {
+                        Button(tr("Edit \(selection.count) selected", "선택한 영상 \(selection.count)개로 편집 시작")) {
                             let assets = selection.compactMap { library.asset(id: $0) }
                             Task { await start(with: assets) }
                         }
@@ -95,12 +97,12 @@ struct RootView: View {
             if clips.count > 1 {
                 let issues = try await Compatibility.check(clips.map { $0.1.url })
                 guard issues.isEmpty else {
-                    throw PhotoError.unsupported("무손실로 이어붙일 수 없는 영상입니다.\n" + issues.joined(separator: "\n"))
+                    throw PhotoError.unsupported(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 영상입니다.\n") + issues.joined(separator: "\n"))
                 }
             }
             let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "ko_KR")
-            formatter.dateFormat = "M월 d일 HH:mm 편집"
+            formatter.locale = AppLanguage.current.locale
+            formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 HH:mm 편집" : "'Edit' MMM d, h:mm a"
             var project = EditProject(name: formatter.string(from: Date()))
             var prefetched: [UUID: AVURLAsset] = [:]
             for (clip, video) in clips { project.addClip(clip); prefetched[clip.id] = video }
@@ -119,16 +121,16 @@ struct AccessView: View {
     var body: some View {
         VStack(spacing: 18) {
             Image(systemName: "photo.badge.checkmark").font(.system(size: 56)).foregroundStyle(Color.accentColor)
-            Text("앨범의 영상을 편집합니다").font(.title3).fontWeight(.semibold)
-            Text("원본은 그대로 두고, 편집 정보만 앱에 저장해요. 내보내면 새 영상으로 앨범에 추가됩니다.")
+            Text(tr("Edit the videos in your library", "앨범의 영상을 편집합니다")).font(.title3).fontWeight(.semibold)
+            Text(tr("Your originals stay untouched. Only edit data is saved in the app, and exporting adds a new video to your library.", "원본은 그대로 두고, 편집 정보만 앱에 저장해요. 내보내면 새 영상으로 앨범에 추가됩니다."))
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 36)
             if library.status == .denied || library.status == .restricted {
-                Button("설정에서 사진 접근 허용") {
+                Button(tr("Allow photo access in Settings", "설정에서 사진 접근 허용")) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Button("사진 접근 허용") { Task { await library.requestAccess() } }.buttonStyle(.borderedProminent)
+                Button(tr("Allow photo access", "사진 접근 허용")) { Task { await library.requestAccess() } }.buttonStyle(.borderedProminent)
             }
         }
     }

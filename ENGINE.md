@@ -12,6 +12,15 @@
 | `CutVerifier.swift` | 출력이 계획과 일치하는지 증명 (영상 바이트·표시 시각, 오디오 PCM) |
 | `Remuxer.swift`, `Verifier.swift` | 컷 없이 컨테이너만 바꾸는 스트림 복사와 그 검증 |
 
+## API 계약 (v0.2.0)
+- **소스 참조**: `CutSegment.source`는 `SourceRef(id:url:)`입니다. 파일이면 `url`을 채우고, 파일이 없는 소스(슬로모션 합성, iCloud)는 `SourceAssetProvider`가 `AVAsset`을 제공합니다(기본은 `FileSourceProvider`). 옛 계획 JSON의 URL 문자열 `source`도 읽습니다.
+- **호환성**: `Compatibility.issues(for:provider:)`가 `[SourceIssues]`(타입이 있는 `CompatibilityIssue`)를 돌려주고, `check(_:)`는 메시지 문자열 편의 함수입니다. `FormatSignature`의 필드는 공개(읽기 전용)이며 타임스케일, 프레임레이트(0.2%), 코덱 설정(hvcC/avcC) 바이트까지 비교합니다.
+- **검증 리포트**: `VerifyReport.findings`는 `.ok/.note/.failure` 구분이 있고, `failures`·`notes`·`details` 편의 속성이 있습니다. 앱은 문자열을 파싱하지 말고 `failures`를 쓰세요.
+- **검증기**: PCM은 청크 단위로 비교해 메모리가 일정하고, PCM으로 디코딩할 수 없는 오디오(apac 등)는 패킷 바이트로 비교합니다. 복사하지 못한 트랙과 샘플 설명 2개 이상은 노트로 보고합니다.
+- **내보내기**: 저장 공간 사전 검사(`checkFreeSpace`), 복사하지 않은 트랙 안내를 포함합니다.
+- **언어**: `AppLanguage.current`(기본값은 기기 언어, CLI는 `BOKKI_LANG`). 엔진은 설정을 저장하지 않으므로 앱이 선택을 저장하고 `AppLanguage.current`에 대입하세요. 메시지는 `tr("English", "한국어")` 쌍입니다.
+- **프로젝트 JSON**: `EditProject.decode`는 `version`을 검사해 더 새로운 형식은 `EditError.newerVersion`으로 거부하고, 옛 형식은 `migrate`를 거칩니다. 형식을 바꿀 때는 `Tests/BOKKICoreTests/Fixtures`에 새 골든 파일을 **추가**하고 기존 파일은 유지하세요. `ClipRef`는 지문 필드(`modificationDate`, `fileSize`)로 기기 복원 후 다시 연결할 수 있습니다.
+
 ## 호출 흐름 (UI 기준)
 1. 타임라인 위치 → `FrameGrid.load(url)` → `grid.nearest(t)`로 분할 위치를 프레임 경계로 스냅 (한 번 로드해서 캐시)
 2. 삭제되지 않은 컷들을 `EditPlan(segments:)`로 변환 (삭제된 구간은 목록에서 제외, 앱 쪽 프로젝트 JSON에는 남겨 둠)

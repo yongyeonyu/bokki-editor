@@ -10,9 +10,12 @@ public struct FrameGrid: Sendable {
     public var count: Int { times.count }
 
     public static func load(_ url: URL) async throws -> FrameGrid {
-        let asset = AVURLAsset(url: url)
+        try await load(AVURLAsset(url: url), name: url.lastPathComponent)
+    }
+
+    public static func load(_ asset: AVAsset, name: String = "") async throws -> FrameGrid {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw CoreError(tr("No video track in \(url.lastPathComponent)", "영상 트랙이 없습니다: \(url.lastPathComponent)"))
+            throw CoreError(tr("No video track in \(name)", "영상 트랙이 없습니다: \(name)"))
         }
         let end = try await track.load(.timeRange).end
         return try await Task.detached(priority: .utility) {
