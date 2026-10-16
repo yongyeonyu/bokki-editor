@@ -325,7 +325,7 @@ public enum CutExporter {
     static func renderFull(source: AVAsset, segment: CutSegment) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
-        for scale in Reencoder.bitrateLadder {
+        for scale in Reencoder.bitrateLadder + [4.5] {   // sharp text on a screen recording can need more than a camera clip
             let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale)
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed)

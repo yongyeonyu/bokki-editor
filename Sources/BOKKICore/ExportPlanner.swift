@@ -45,7 +45,9 @@ enum ExportPlanner {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
             }
             var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
-            resolved.renderAudio = segment.volume != 1 && (grids[segment.source]?.hasAudio ?? true)
+            let sound = grids[segment.source]?.audioRange
+            let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? true
+            resolved.renderAudio = segment.volume != 1 && hasSound
             return resolved
         }
     }

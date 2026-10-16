@@ -10,13 +10,15 @@ public struct FrameGrid: Sendable {
     public let hasReordering: Bool
     /// End of the last frame (the video track's end).
     public let end: CMTime
-    /// False for silent files: a volume change on them has nothing to re-encode.
-    public let hasAudio: Bool
+    /// Where the first audio track really has sound on the movie timeline (nil for silent files). A screen
+    /// recording's sound can end long before its picture does.
+    public let audioRange: CMTimeRange?
+    public var hasAudio: Bool { audioRange != nil }
 
     public var count: Int { times.count }
 
-    init(times: [CMTime], syncTimes: [CMTime], hasReordering: Bool, end: CMTime, hasAudio: Bool = true) {
-        self.times = times; self.syncTimes = syncTimes; self.hasReordering = hasReordering; self.end = end; self.hasAudio = hasAudio
+    init(times: [CMTime], syncTimes: [CMTime], hasReordering: Bool, end: CMTime, audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
+        self.times = times; self.syncTimes = syncTimes; self.hasReordering = hasReordering; self.end = end; self.audioRange = audioRange
     }
 
     public static func load(_ url: URL) async throws -> FrameGrid {
@@ -31,7 +33,7 @@ public struct FrameGrid: Sendable {
         // Cut ranges are movie times; samples carry media times. A leading edit (iPhone files often start the
         // picture 25 ms in) shifts one against the other, so every time is mapped through the edit list.
         let edits = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
-        let hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
+        let audioRange = try await soundRange(of: asset)
         return try await Task.detached(priority: .utility) {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -59,8 +61,16 @@ public struct FrameGrid: Sendable {
             }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
             let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
-            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end, hasAudio: hasAudio)
+            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end, audioRange: audioRange)
         }.value
+    }
+
+    /// The movie-timeline span in which the first audio track has sound, from its edit list; nil without audio.
+    public static func soundRange(of asset: AVAsset) async throws -> CMTimeRange? {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return nil }
+        let mapped = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        if let first = mapped.first, let last = mapped.last { return CMTimeRange(start: first.start, end: last.end) }
+        return try await track.load(.timeRange)
     }
 
     /// Start time of the first frame at or after `t` (a cut-in lands here). `end` if `t` is past the last frame.

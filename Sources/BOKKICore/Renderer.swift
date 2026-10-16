@@ -29,7 +29,11 @@ public enum Renderer {
         }
         let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        let sourceAudio = try await decodableAudioTrack(in: audioTracks)
+        var sourceAudio = try await decodableAudioTrack(in: audioTracks)
+        if sourceAudio != nil, let sound = try await FrameGrid.soundRange(of: asset) {
+            let overlap = segment.range.intersection(sound)
+            if overlap.isEmpty || overlap.duration.seconds < 0.001 { sourceAudio = nil }   // the sound ended before this cut
+        }
 
         // Retime on a composition so the reader hands out frames and sound already at the new speed.
         let composition = AVMutableComposition()
@@ -89,7 +93,7 @@ public enum Renderer {
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
-        return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: max(audioTracks.count - (sourceAudio == nil ? 0 : 1), 0))
+        return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: max(audioTracks.count - 1, 0))
     }
 
     /// Only the sound of `range`, at `volume`, as an AAC movie that starts at time zero (the picture is copied elsewhere).
