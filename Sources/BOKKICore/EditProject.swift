@@ -1,0 +1,302 @@
+import AVFoundation
+
+extension Date {
+    /// Rounded to whole milliseconds, the precision the project JSON stores, so save/load is lossless.
+    var millisecondRounded: Date { Date(timeIntervalSince1970: (timeIntervalSince1970 * 1000).rounded() / 1000) }
+}
+
+/// A video taken from the Photos library. Only identifiers and facts needed to find it again are stored;
+/// the original is never modified.
+public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    /// `PHAsset.localIdentifier`.
+    public var assetIdentifier: String
+    public var filename: String
+    public var creationDate: Date?
+    public var pixelWidth: Int
+    public var pixelHeight: Int
+    /// End of the video track (see `FrameGrid.end`).
+    public var duration: RationalTime
+
+    public init(id: UUID = UUID(), assetIdentifier: String, filename: String, creationDate: Date?, pixelWidth: Int, pixelHeight: Int, duration: RationalTime) {
+        self.id = id
+        self.assetIdentifier = assetIdentifier
+        self.filename = filename
+        self.creationDate = creationDate?.millisecondRounded
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.duration = duration
+    }
+}
+
+/// One piece of one clip: [start, end) on the clip's own timeline. Deleted cuts stay in the project
+/// (shown dimmed, skipped on playback and export) so they can be restored.
+public struct Cut: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var clipID: UUID
+    public var start: RationalTime
+    public var end: RationalTime
+    public var isDeleted: Bool
+
+    public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false) {
+        self.id = id
+        self.clipID = clipID
+        self.start = start
+        self.end = end
+        self.isDeleted = isDeleted
+    }
+
+    public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+}
+
+public struct ExportRecord: Codable, Hashable, Sendable {
+    public var assetIdentifier: String
+    public var date: Date
+    public var verified: Bool
+    public init(assetIdentifier: String, date: Date, verified: Bool) {
+        self.assetIdentifier = assetIdentifier
+        self.date = date
+        self.verified = verified
+    }
+}
+
+public enum EditError: LocalizedError {
+    case cutNotFound
+    case outsideTimeline
+    case onBoundary
+    case noKeptCuts
+    public var errorDescription: String? {
+        switch self {
+        case .cutNotFound: tr("Cut not found.", "컷을 찾을 수 없습니다.")
+        case .outsideTimeline: tr("That position is outside the timeline.", "타임라인 범위 밖입니다.")
+        case .onBoundary: tr("Already at a cut boundary.", "이미 컷의 경계입니다.")
+        case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
+        }
+    }
+}
+
+/// The app-side edit data saved as JSON. The timeline is the clips' cuts laid out end to end in
+/// order, INCLUDING deleted ones, so the user sees (and can restore) everything.
+public struct EditProject: Codable, Hashable, Identifiable, Sendable {
+    public static let currentVersion = 1
+
+    public var version: Int
+    public var id: UUID
+    public var name: String
+    public var createdAt: Date
+    public var modifiedAt: Date
+    public var clips: [ClipRef]
+    public var cuts: [Cut]
+    public var playhead: RationalTime?
+    public var lastExport: ExportRecord?
+
+    public init(id: UUID = UUID(), name: String, now: Date = Date()) {
+        self.version = Self.currentVersion
+        self.id = id
+        self.name = name
+        self.createdAt = now.millisecondRounded
+        self.modifiedAt = now.millisecondRounded
+        self.clips = []
+        self.cuts = []
+    }
+
+    // MARK: - JSON
+
+    // ISO 8601 with milliseconds: the default `.iso8601` drops sub-second precision, so a project would
+    // change slightly every time it is saved and loaded.
+    static func formatter() -> ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }
+
+    public static func makeEncoder() -> JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer(); try c.encode(formatter().string(from: date))
+        }
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }
+
+    public static func makeDecoder() -> JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            if let date = formatter().date(from: text) { return date }
+            let plain = ISO8601DateFormatter()   // also accept dates written without fractions
+            if let date = plain.date(from: text) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid date format: \(text)"))
+        }
+        return d
+    }
+
+    public func jsonData() throws -> Data { try Self.makeEncoder().encode(self) }
+    public static func decode(_ data: Data) throws -> EditProject { try makeDecoder().decode(EditProject.self, from: data) }
+
+    // MARK: - Clips
+
+    /// Appends a clip with one full-length cut.
+    public mutating func addClip(_ clip: ClipRef) {
+        clips.append(clip)
+        cuts.append(Cut(clipID: clip.id, start: RationalTime(value: 0, timescale: clip.duration.timescale), end: clip.duration))
+        touch()
+    }
+
+    public mutating func removeClip(_ id: UUID) {
+        clips.removeAll { $0.id == id }
+        cuts.removeAll { $0.clipID == id }
+        touch()
+    }
+
+    public func clip(_ id: UUID) -> ClipRef? { clips.first { $0.id == id } }
+
+    // MARK: - Timeline geometry
+
+    /// Total length of the timeline (deleted cuts included).
+    public var timelineDuration: CMTime { cuts.reduce(.zero) { CMTimeAdd($0, $1.duration) } }
+
+    /// Length that will be played/exported (deleted cuts excluded).
+    public var keptDuration: CMTime { cuts.filter { !$0.isDeleted }.reduce(.zero) { CMTimeAdd($0, $1.duration) } }
+
+    public var hasKeptCuts: Bool { cuts.contains { !$0.isDeleted } }
+
+    public func timelineStart(ofCutAt index: Int) -> CMTime {
+        cuts.prefix(index).reduce(.zero) { CMTimeAdd($0, $1.duration) }
+    }
+
+    public func timelineRange(ofCutAt index: Int) -> CMTimeRange {
+        CMTimeRange(start: timelineStart(ofCutAt: index), duration: cuts[index].duration)
+    }
+
+    /// The cut under a timeline position and the source-clip time there. A position exactly on a
+    /// boundary belongs to the cut that STARTS there (the last instant maps to the final cut).
+    public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
+        guard CMTimeCompare(t, .zero) >= 0, CMTimeCompare(t, timelineDuration) <= 0, !cuts.isEmpty else { return nil }
+        var cursor = CMTime.zero
+        for (i, cut) in cuts.enumerated() {
+            let end = CMTimeAdd(cursor, cut.duration)
+            if CMTimeCompare(t, end) < 0 || i == cuts.count - 1 {
+                return (i, CMTimeAdd(cut.start.cmTime, CMTimeSubtract(t, cursor)))
+            }
+            cursor = end
+        }
+        return nil
+    }
+
+    /// Timeline position of a source time inside a given cut.
+    public func timelineTime(cutIndex: Int, sourceTime: CMTime) -> CMTime {
+        CMTimeAdd(timelineStart(ofCutAt: cutIndex), CMTimeSubtract(sourceTime, cuts[cutIndex].start.cmTime))
+    }
+
+    // MARK: - Editing
+
+    /// Splits the cut under timeline position `t`. `snap` receives (clip, source time) and returns the
+    /// nearest frame boundary of that clip (pass `FrameGrid.nearest`); the split lands exactly there.
+    @discardableResult
+    public mutating func split(atTimeline t: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> (left: UUID, right: UUID) {
+        guard let loc = location(atTimeline: t) else { throw EditError.outsideTimeline }
+        let cut = cuts[loc.index]
+        guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
+        let at = snap(clip, loc.sourceTime)
+        guard CMTimeCompare(at, cut.start.cmTime) > 0, CMTimeCompare(at, cut.end.cmTime) < 0 else { throw EditError.onBoundary }
+        let left = Cut(clipID: cut.clipID, start: cut.start, end: RationalTime(at), isDeleted: cut.isDeleted)
+        let right = Cut(clipID: cut.clipID, start: RationalTime(at), end: cut.end, isDeleted: cut.isDeleted)
+        cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
+        touch()
+        return (left.id, right.id)
+    }
+
+    public mutating func setDeleted(_ deleted: Bool, cutID: UUID) throws {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        cuts[i].isDeleted = deleted
+        touch()
+    }
+
+    /// Re-joins a cut with the next one when they are contiguous pieces of the same clip with the same state.
+    public mutating func joinWithNext(cutID: UUID) throws {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }), i + 1 < cuts.count else { throw EditError.cutNotFound }
+        let a = cuts[i], b = cuts[i + 1]
+        guard a.clipID == b.clipID, a.end == b.start, a.isDeleted == b.isDeleted else { throw EditError.onBoundary }
+        cuts.replaceSubrange(i...(i + 1), with: [Cut(id: a.id, clipID: a.clipID, start: a.start, end: b.end, isDeleted: a.isDeleted)])
+        touch()
+    }
+
+    // MARK: - Playback (skip deleted cuts)
+
+    /// Timeline ranges that are played, in order, with touching neighbours merged.
+    public func keptTimelineRanges() -> [CMTimeRange] {
+        var result: [CMTimeRange] = []
+        var cursor = CMTime.zero
+        for cut in cuts {
+            let range = CMTimeRange(start: cursor, duration: cut.duration)
+            cursor = range.end
+            guard !cut.isDeleted else { continue }
+            if let last = result.last, CMTimeCompare(last.end, range.start) == 0 {
+                result[result.count - 1] = CMTimeRange(start: last.start, end: range.end)
+            } else {
+                result.append(range)
+            }
+        }
+        return result
+    }
+
+    /// If `t` lies in a deleted cut, the start of the next kept range (nil when nothing kept follows).
+    /// Otherwise `t` itself. Drives "skip the deleted part" during playback.
+    public func playableTime(from t: CMTime) -> CMTime? {
+        for range in keptTimelineRanges() {
+            if CMTimeCompare(t, range.end) < 0 { return CMTimeCompare(t, range.start) >= 0 ? t : range.start }
+        }
+        return nil
+    }
+
+    /// Position on the "kept only" timeline (deleted cuts removed) for a full-timeline position.
+    /// Inside a deleted cut this is the start of what follows.
+    public func keptTime(forTimeline t: CMTime) -> CMTime {
+        var cursor = CMTime.zero, kept = CMTime.zero
+        for cut in cuts {
+            let end = CMTimeAdd(cursor, cut.duration)
+            if CMTimeCompare(t, end) < 0 {
+                return cut.isDeleted ? kept : CMTimeAdd(kept, CMTimeMaximum(CMTimeSubtract(t, cursor), .zero))
+            }
+            if !cut.isDeleted { kept = CMTimeAdd(kept, cut.duration) }
+            cursor = end
+        }
+        return kept
+    }
+
+    /// Full-timeline position for a position on the kept-only timeline (inverse of `keptTime`).
+    public func timelineTime(forKept k: CMTime) -> CMTime {
+        var cursor = CMTime.zero, kept = CMTime.zero
+        for cut in cuts {
+            if !cut.isDeleted {
+                let keptEnd = CMTimeAdd(kept, cut.duration)
+                if CMTimeCompare(k, keptEnd) < 0 { return CMTimeAdd(cursor, CMTimeSubtract(k, kept)) }
+                kept = keptEnd
+            }
+            cursor = CMTimeAdd(cursor, cut.duration)
+        }
+        return cursor
+    }
+
+    // MARK: - Export
+
+    /// The kept cuts as an `EditPlan`; contiguous cuts of the same clip are merged so an unedited split
+    /// exports exactly like the original (one segment, no extra edit-list entries).
+    public func editPlan(sourceURL: (ClipRef) -> URL) throws -> EditPlan {
+        var segments: [CutSegment] = []
+        for cut in cuts where !cut.isDeleted {
+            guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
+            let url = sourceURL(clip)
+            if let last = segments.last, last.source == url, last.end == cut.start {
+                segments[segments.count - 1].end = cut.end
+            } else {
+                segments.append(CutSegment(source: url, start: cut.start, end: cut.end))
+            }
+        }
+        guard !segments.isEmpty else { throw EditError.noKeptCuts }
+        return EditPlan(segments: segments)
+    }
+
+    private mutating func touch(_ now: Date = Date()) { modifiedAt = now.millisecondRounded }
+}

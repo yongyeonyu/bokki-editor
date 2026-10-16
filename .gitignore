@@ -1,0 +1,9 @@
+*.xcodeproj
+*.xcuserstate
+.DS_Store
+.bokki_sim_udid
+.build/
+.swiftpm/
+App/BOKKI.xcodeproj/xcuserdata/
+DerivedData/
+build/

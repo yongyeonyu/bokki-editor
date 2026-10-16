@@ -1,0 +1,39 @@
+# BOKKICore 엔진 요약 (앱 UI가 붙을 API)
+
+재인코딩 없이 iPhone 원본을 자르고 이어붙이는 엔진입니다. 모든 결과는 `CutVerifier`로 계획 대비 증명할 수 있습니다.
+
+## 구성
+| 파일 | 역할 |
+|---|---|
+| `EditPlan.swift` | `RationalTime`(JSON 가능한 유리수 시간), `CutSegment`(원본 URL + 시작/끝), `EditPlan`(남길 구간 목록, 출력 순서) |
+| `FrameGrid.swift` | 영상의 모든 보이는 프레임 시각. `ceil/floor/nearest`로 컷을 프레임 경계에 맞춤 |
+| `Compatibility.swift` | 이어붙이기 가능 여부 검사 (코덱·해상도·fps·색공간/HDR·Dolby Vision·회전·오디오 구성). 불가 사유를 한국어 문장으로 반환 |
+| `CutExporter.swift` | `EditPlan` → 새 MOV/MP4 (무손실). 진행률·취소 지원. `EditPlan.snappedToFrames()` 제공 |
+| `CutVerifier.swift` | 출력이 계획과 일치하는지 증명 (영상 바이트·표시 시각, 오디오 PCM) |
+| `Remuxer.swift`, `Verifier.swift` | 컷 없이 컨테이너만 바꾸는 스트림 복사와 그 검증 |
+
+## 호출 흐름 (UI 기준)
+1. 타임라인 위치 → `FrameGrid.load(url)` → `grid.nearest(t)`로 분할 위치를 프레임 경계로 스냅 (한 번 로드해서 캐시)
+2. 삭제되지 않은 컷들을 `EditPlan(segments:)`로 변환 (삭제된 구간은 목록에서 제외, 앱 쪽 프로젝트 JSON에는 남겨 둠)
+3. 이어붙이기 전 `Compatibility.check(sources)` → 비어 있지 않으면 사유를 보여 주고 차단
+4. `CutExporter.export(plan:destination:container:progress:)` (MOV 권장)
+5. `CutVerifier.verify(plan:output:progress:)` → `report.ok`가 true일 때만 앨범에 저장
+
+## CLI (엔진 확인용)
+```bash
+bokki-cli frames <file>                                  # 프레임 수와 첫 프레임 시각
+bokki-cli plan <file> 0-2.0,3.5-6.0 > plan.json          # 초 단위로 계획 만들기
+bokki-cli cut plan.json -o out.mov --snap --verify       # 프레임 경계로 스냅 + 내보내기 + 검증
+bokki-cli verifycut plan.json out.mov --snap             # 이미 만든 결과 검증
+bokki-cli compat a.mov b.mov                             # 이어붙이기 가능 여부
+bokki-cli <입력> -o <출력> --verify                       # 컷 없는 스트림 복사 + 검증
+```
+계획 JSON의 `source`는 `file://` URL 문자열이어야 합니다.
+
+## 동작 원리와 한계
+- **프레임 정확 컷**: AVFoundation 패스스루가 컷 시작점 앞 키프레임부터 샘플을 보존하고(`DoNotDisplay`), 편집 리스트로 앞부분을 숨깁니다. 저장된 샘플은 원본과 바이트 동일합니다. 컷마다 최대 약 1초 분량 용량이 늘 수 있습니다.
+- **이어붙이기**: 호환 검사를 통과한 영상만 허용합니다. AVFoundation은 다른 코덱도 한 트랙에 넣을 수 있지만(샘플 설명 2개) 다른 플레이어 호환이 불확실해 막습니다.
+- **MOV 권장**: MP4는 `mebx` 보조 트랙, 촬영 메타데이터를 담지 못하고 공간 오디오 채널 구성이 바뀔 수 있습니다.
+- **오디오 경계**: 600 타임스케일 iPhone 영상은 컷이 정수 샘플에 떨어져 오차가 없습니다. 29.97fps 등은 경계가 샘플 사이에 걸릴 수 있어 ±1샘플(20.8µs) 반올림이 생기며 검증 결과에 표시됩니다.
+- **마지막 프레임**: 편집 리스트 끝에 맞춰 마지막 샘플 길이가 줄거나 늘 수 있고 재생 구간에는 영향이 없습니다.
+- 아직 PhotoKit(앨범 읽기/저장), iCloud 원본, 앱 내 프로젝트 JSON은 만들지 않았습니다.

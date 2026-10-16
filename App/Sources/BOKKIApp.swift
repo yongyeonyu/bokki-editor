@@ -1,0 +1,21 @@
+import SwiftUI
+
+@main
+struct BOKKIApp: App {
+    @State private var library = PhotoLibrary()
+    @State private var store = ProjectStore()
+    @State private var spikeLog = SpikeLog()
+
+    var body: some Scene {
+        WindowGroup {
+            if CommandLine.arguments.contains("-spike") {
+                ScrollView { Text(spikeLog.text).font(.system(size: 10, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(8) }
+                    .task { await Spike(log: spikeLog).run() }
+            } else {
+                RootView(library: library, store: store)
+                    .environment(library)
+                    .environment(store)
+            }
+        }
+    }
+}

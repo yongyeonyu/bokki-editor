@@ -1,0 +1,135 @@
+import AVFoundation
+import BOKKICore
+import Photos
+import SwiftUI
+
+struct EditorLaunch: Identifiable {
+    let id = UUID()
+    var project: EditProject
+    var isNew: Bool
+    var prefetched: [UUID: AVURLAsset] = [:]
+}
+
+struct RootView: View {
+    let library: PhotoLibrary
+    let store: ProjectStore
+
+    @State private var launch: EditorLaunch?
+    @State private var tab = CommandLine.arguments.contains("-projects") ? 1 : 0
+    @State private var isSelecting = false
+    @State private var selection: [String] = []
+    @State private var busy = false
+    @State private var alertMessage: String?
+    @State private var pendingAsset: PHAsset?
+    @State private var didAutoOpen = false
+
+    var body: some View {
+        Group {
+            if library.hasAccess {
+                TabView(selection: $tab) {
+                    albumTab.tabItem { Label("앨범", systemImage: "photo.on.rectangle") }.tag(0)
+                    ProjectsTab(library: library, store: store) { project in
+                        launch = EditorLaunch(project: project, isNew: false)
+                    }
+                    .tabItem { Label("프로젝트", systemImage: "scissors") }.tag(1)
+                }
+            } else {
+                AccessView(library: library)
+            }
+        }
+        .fullScreenCover(item: $launch) { item in
+            EditorView(
+                model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched),
+                library: library
+            ) { launch = nil }
+        }
+        .alert("시작할 수 없습니다", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: { Text(alertMessage ?? "") }
+        .confirmationDialog("이미 편집한 영상입니다", isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
+            if let asset = pendingAsset, let latest = store.projects(containingAsset: asset.localIdentifier).first {
+                Button("이어서 편집 (\(latest.name))") { launch = EditorLaunch(project: latest, isNew: false) }
+                Button("처음부터 새로 편집") { Task { await start(with: [asset]) } }
+            }
+            Button("취소", role: .cancel) {}
+        }
+        .task(id: library.revision) {
+            let args = CommandLine.arguments
+            guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
+                  library.hasAccess, n < library.videos.count, !didAutoOpen else { return }
+            didAutoOpen = true
+            await start(with: [library.videos.object(at: n)])
+        }
+        .overlay { if busy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
+    }
+
+    private var albumTab: some View {
+        NavigationStack {
+            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection) { asset in
+                if store.isEdited(asset: asset.localIdentifier) { pendingAsset = asset } else { Task { await start(with: [asset]) } }
+            }
+            .navigationTitle(isSelecting ? "영상 선택 (\(selection.count))" : "앨범")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isSelecting ? "취소" : "선택") { isSelecting.toggle(); selection = [] }
+                }
+                if isSelecting {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("선택한 영상 \(selection.count)개로 편집 시작") {
+                            let assets = selection.compactMap { library.asset(id: $0) }
+                            Task { await start(with: assets) }
+                        }
+                        .disabled(selection.isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
+    private func start(with assets: [PHAsset]) async {
+        busy = true
+        defer { busy = false }
+        do {
+            var clips: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { clips.append(try await library.makeClip(for: asset)) }
+            if clips.count > 1 {
+                let issues = try await Compatibility.check(clips.map { $0.1.url })
+                guard issues.isEmpty else {
+                    throw PhotoError.unsupported("무손실로 이어붙일 수 없는 영상입니다.\n" + issues.joined(separator: "\n"))
+                }
+            }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "ko_KR")
+            formatter.dateFormat = "M월 d일 HH:mm 편집"
+            var project = EditProject(name: formatter.string(from: Date()))
+            var prefetched: [UUID: AVURLAsset] = [:]
+            for (clip, video) in clips { project.addClip(clip); prefetched[clip.id] = video }
+            isSelecting = false
+            selection = []
+            launch = EditorLaunch(project: project, isNew: true, prefetched: prefetched)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+}
+
+struct AccessView: View {
+    let library: PhotoLibrary
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "photo.badge.checkmark").font(.system(size: 56)).foregroundStyle(Color.accentColor)
+            Text("앨범의 영상을 편집합니다").font(.title3).fontWeight(.semibold)
+            Text("원본은 그대로 두고, 편집 정보만 앱에 저장해요. 내보내면 새 영상으로 앨범에 추가됩니다.")
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 36)
+            if library.status == .denied || library.status == .restricted {
+                Button("설정에서 사진 접근 허용") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button("사진 접근 허용") { Task { await library.requestAccess() } }.buttonStyle(.borderedProminent)
+            }
+        }
+    }
+}
