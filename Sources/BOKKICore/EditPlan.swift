@@ -25,25 +25,48 @@ public struct RationalTime: Codable, Hashable, Sendable, Comparable {
     }
 }
 
-/// One kept range of one source video: [start, end) on the source's own timeline.
+/// One kept range of one source video: [start, end) on the source's own timeline, played at `speed` with the
+/// audio at `volume` (0 = muted). Anything other than 1x and unchanged volume is re-encoded on export.
 public struct CutSegment: Codable, Hashable, Sendable {
     public var source: SourceRef
     public var start: RationalTime
     public var end: RationalTime
+    public var speed: Double
+    public var volume: Double
 
-    public init(source: SourceRef, start: RationalTime, end: RationalTime) {
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1) {
         self.source = source
         self.start = start
         self.end = end
+        self.speed = speed
+        self.volume = volume
     }
 
     /// Convenience for a plain local file.
-    public init(source: URL, start: RationalTime, end: RationalTime) {
-        self.init(source: SourceRef(url: source), start: start, end: end)
+    public init(source: URL, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1) {
+        self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume)
     }
 
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decode(SourceRef.self, forKey: .source)
+        start = try c.decode(RationalTime.self, forKey: .start)
+        end = try c.decode(RationalTime.self, forKey: .end)
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+    }
+
+    /// The range in the SOURCE.
     public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }
-    public var duration: CMTime { range.duration }
+    public var sourceDuration: CMTime { range.duration }
+    /// Length in the OUTPUT (the source range divided by the speed).
+    public var duration: CMTime {
+        speed == 1 ? sourceDuration : CMTimeMultiplyByRatio(sourceDuration, multiplier: 1000, divisor: Int32(max(1, (speed * 1000).rounded())))
+    }
+    /// True when the segment cannot be a plain copy.
+    public var needsRender: Bool { speed != 1 || volume != 1 }
 }
 
 /// The kept segments, in output order. Deleted ranges are simply not listed.

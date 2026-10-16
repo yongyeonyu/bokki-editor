@@ -52,22 +52,75 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
 
 /// One piece of one clip: [start, end) on the clip's own timeline. Deleted cuts stay in the project
 /// (shown dimmed, skipped on playback and export) so they can be restored.
+/// `speed`, `volume` and `isMuted` change how the piece plays; anything other than 1x / unchanged sound
+/// cannot be copied and is re-encoded on export.
 public struct Cut: Codable, Hashable, Identifiable, Sendable {
+    public static let speedRange = 0.25...4.0
+    public static let volumeRange = 0.0...2.0
+
     public var id: UUID
     public var clipID: UUID
     public var start: RationalTime
     public var end: RationalTime
     public var isDeleted: Bool
+    public var speed: Double
+    public var volume: Double
+    public var isMuted: Bool
 
-    public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false) {
+    public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
+                speed: Double = 1, volume: Double = 1, isMuted: Bool = false) {
         self.id = id
         self.clipID = clipID
         self.start = start
         self.end = end
         self.isDeleted = isDeleted
+        self.speed = speed
+        self.volume = volume
+        self.isMuted = isMuted
     }
 
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted }
+
+    // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        clipID = try c.decode(UUID.self, forKey: .clipID)
+        start = try c.decode(RationalTime.self, forKey: .start)
+        end = try c.decode(RationalTime.self, forKey: .end)
+        isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+        isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+    }
+
+    /// Length of the piece in the SOURCE clip.
     public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+
+    private var speedPermille: Int32 { Int32(max(1, (speed * 1000).rounded())) }
+
+    /// Length of the piece on the TIMELINE (shorter when sped up, longer when slowed down).
+    public var timelineDuration: CMTime { speed == 1 ? duration : CMTimeMultiplyByRatio(duration, multiplier: 1000, divisor: speedPermille) }
+
+    /// Source time that corresponds to `offset` on the timeline, measured from the piece's start.
+    public func sourceOffset(forTimelineOffset offset: CMTime) -> CMTime {
+        speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: speedPermille, divisor: 1000)
+    }
+
+    public func timelineOffset(forSourceOffset offset: CMTime) -> CMTime {
+        speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: 1000, divisor: speedPermille)
+    }
+
+    /// Audio gain actually applied (0 when muted).
+    public var effectiveVolume: Double { isMuted ? 0 : volume }
+
+    /// True when the piece cannot be a plain copy of the source.
+    public var needsRender: Bool { speed != 1 || effectiveVolume != 1 }
+
+    /// Pieces that may be merged back into one: same state, same settings.
+    func hasSameSettings(as other: Cut) -> Bool {
+        isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted
+    }
 }
 
 public struct ExportRecord: Codable, Hashable, Sendable {
@@ -101,7 +154,7 @@ public enum EditError: LocalizedError {
 /// The app-side edit data saved as JSON. The timeline is the clips' cuts laid out end to end in
 /// order, INCLUDING deleted ones, so the user sees (and can restore) everything.
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var version: Int
     public var id: UUID
@@ -167,7 +220,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return project
     }
 
-    /// Upgrade steps, oldest first. Version 1 is the current format, so there is nothing to do yet.
+    /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), which decode with defaults.
     static func migrate(_ project: inout EditProject, from version: Int) {
         if version < Self.currentVersion { project.version = Self.currentVersion }
     }
@@ -192,19 +245,19 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     // MARK: - Timeline geometry
 
     /// Total length of the timeline (deleted cuts included).
-    public var timelineDuration: CMTime { cuts.reduce(.zero) { CMTimeAdd($0, $1.duration) } }
+    public var timelineDuration: CMTime { cuts.reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) } }
 
     /// Length that will be played/exported (deleted cuts excluded).
-    public var keptDuration: CMTime { cuts.filter { !$0.isDeleted }.reduce(.zero) { CMTimeAdd($0, $1.duration) } }
+    public var keptDuration: CMTime { cuts.filter { !$0.isDeleted }.reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) } }
 
     public var hasKeptCuts: Bool { cuts.contains { !$0.isDeleted } }
 
     public func timelineStart(ofCutAt index: Int) -> CMTime {
-        cuts.prefix(index).reduce(.zero) { CMTimeAdd($0, $1.duration) }
+        cuts.prefix(index).reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) }
     }
 
     public func timelineRange(ofCutAt index: Int) -> CMTimeRange {
-        CMTimeRange(start: timelineStart(ofCutAt: index), duration: cuts[index].duration)
+        CMTimeRange(start: timelineStart(ofCutAt: index), duration: cuts[index].timelineDuration)
     }
 
     /// The cut under a timeline position and the source-clip time there. A position exactly on a
@@ -213,9 +266,9 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard CMTimeCompare(t, .zero) >= 0, CMTimeCompare(t, timelineDuration) <= 0, !cuts.isEmpty else { return nil }
         var cursor = CMTime.zero
         for (i, cut) in cuts.enumerated() {
-            let end = CMTimeAdd(cursor, cut.duration)
+            let end = CMTimeAdd(cursor, cut.timelineDuration)
             if CMTimeCompare(t, end) < 0 || i == cuts.count - 1 {
-                return (i, CMTimeAdd(cut.start.cmTime, CMTimeSubtract(t, cursor)))
+                return (i, CMTimeAdd(cut.start.cmTime, cut.sourceOffset(forTimelineOffset: CMTimeSubtract(t, cursor))))
             }
             cursor = end
         }
@@ -224,7 +277,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Timeline position of a source time inside a given cut.
     public func timelineTime(cutIndex: Int, sourceTime: CMTime) -> CMTime {
-        CMTimeAdd(timelineStart(ofCutAt: cutIndex), CMTimeSubtract(sourceTime, cuts[cutIndex].start.cmTime))
+        CMTimeAdd(timelineStart(ofCutAt: cutIndex), cuts[cutIndex].timelineOffset(forSourceOffset: CMTimeSubtract(sourceTime, cuts[cutIndex].start.cmTime)))
     }
 
     // MARK: - Editing
@@ -238,8 +291,10 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
         let at = snap(clip, loc.sourceTime)
         guard CMTimeCompare(at, cut.start.cmTime) > 0, CMTimeCompare(at, cut.end.cmTime) < 0 else { throw EditError.onBoundary }
-        let left = Cut(clipID: cut.clipID, start: cut.start, end: RationalTime(at), isDeleted: cut.isDeleted)
-        let right = Cut(clipID: cut.clipID, start: RationalTime(at), end: cut.end, isDeleted: cut.isDeleted)
+        var left = cut, right = cut
+        left.id = UUID(); right.id = UUID()
+        left.end = RationalTime(at)
+        right.start = RationalTime(at)
         cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
         touch()
         return (left.id, right.id)
@@ -255,9 +310,42 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public mutating func joinWithNext(cutID: UUID) throws {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), i + 1 < cuts.count else { throw EditError.cutNotFound }
         let a = cuts[i], b = cuts[i + 1]
-        guard a.clipID == b.clipID, a.end == b.start, a.isDeleted == b.isDeleted else { throw EditError.onBoundary }
-        cuts.replaceSubrange(i...(i + 1), with: [Cut(id: a.id, clipID: a.clipID, start: a.start, end: b.end, isDeleted: a.isDeleted)])
+        guard a.clipID == b.clipID, a.end == b.start, a.hasSameSettings(as: b) else { throw EditError.onBoundary }
+        var joined = a
+        joined.end = b.end
+        cuts.replaceSubrange(i...(i + 1), with: [joined])
         touch()
+    }
+
+    // MARK: - Speed, volume, mute
+
+    @discardableResult
+    public mutating func setSpeed(_ speed: Double, cutID: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        let clamped = min(max(speed, Cut.speedRange.lowerBound), Cut.speedRange.upperBound)
+        guard cuts[i].speed != clamped else { return false }
+        cuts[i].speed = clamped
+        touch()
+        return true
+    }
+
+    @discardableResult
+    public mutating func setVolume(_ volume: Double, cutID: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        let clamped = min(max(volume, Cut.volumeRange.lowerBound), Cut.volumeRange.upperBound)
+        guard cuts[i].volume != clamped else { return false }
+        cuts[i].volume = clamped
+        touch()
+        return true
+    }
+
+    @discardableResult
+    public mutating func setMuted(_ muted: Bool, cutID: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        guard cuts[i].isMuted != muted else { return false }
+        cuts[i].isMuted = muted
+        touch()
+        return true
     }
 
     // MARK: - Trim, reorder, insert
@@ -328,11 +416,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             else if CMTimeCompare(at, cut.end.cmTime) >= 0 { index = loc.index + 1 }
             else {
                 replaced = loc.index
-                replacement = [
-                    Cut(clipID: cut.clipID, start: cut.start, end: RationalTime(at), isDeleted: cut.isDeleted),
-                    inserted,
-                    Cut(clipID: cut.clipID, start: RationalTime(at), end: cut.end, isDeleted: cut.isDeleted),
-                ]
+                var left = cut, right = cut
+                left.id = UUID(); right.id = UUID()
+                left.end = RationalTime(at)
+                right.start = RationalTime(at)
+                replacement = [left, inserted, right]
             }
         }
         if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
@@ -348,7 +436,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         var result: [CMTimeRange] = []
         var cursor = CMTime.zero
         for cut in cuts {
-            let range = CMTimeRange(start: cursor, duration: cut.duration)
+            let range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
             cursor = range.end
             guard !cut.isDeleted else { continue }
             if let last = result.last, CMTimeCompare(last.end, range.start) == 0 {
@@ -374,11 +462,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func keptTime(forTimeline t: CMTime) -> CMTime {
         var cursor = CMTime.zero, kept = CMTime.zero
         for cut in cuts {
-            let end = CMTimeAdd(cursor, cut.duration)
+            let end = CMTimeAdd(cursor, cut.timelineDuration)
             if CMTimeCompare(t, end) < 0 {
                 return cut.isDeleted ? kept : CMTimeAdd(kept, CMTimeMaximum(CMTimeSubtract(t, cursor), .zero))
             }
-            if !cut.isDeleted { kept = CMTimeAdd(kept, cut.duration) }
+            if !cut.isDeleted { kept = CMTimeAdd(kept, cut.timelineDuration) }
             cursor = end
         }
         return kept
@@ -389,11 +477,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         var cursor = CMTime.zero, kept = CMTime.zero
         for cut in cuts {
             if !cut.isDeleted {
-                let keptEnd = CMTimeAdd(kept, cut.duration)
+                let keptEnd = CMTimeAdd(kept, cut.timelineDuration)
                 if CMTimeCompare(k, keptEnd) < 0 { return CMTimeAdd(cursor, CMTimeSubtract(k, kept)) }
                 kept = keptEnd
             }
-            cursor = CMTimeAdd(cursor, cut.duration)
+            cursor = CMTimeAdd(cursor, cut.timelineDuration)
         }
         return cursor
     }
@@ -407,10 +495,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         for cut in cuts where !cut.isDeleted {
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
             let ref = source(clip)
-            if let last = segments.last, last.source == ref, last.end == cut.start {
+            let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume)
+            if let last = segments.last, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume {
                 segments[segments.count - 1].end = cut.end
             } else {
-                segments.append(CutSegment(source: ref, start: cut.start, end: cut.end))
+                segments.append(candidate)
             }
         }
         guard !segments.isEmpty else { throw EditError.noKeptCuts }

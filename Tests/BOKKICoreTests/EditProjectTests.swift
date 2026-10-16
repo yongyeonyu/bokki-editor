@@ -177,7 +177,8 @@ final class EditProjectTests: XCTestCase {
     /// changes, ADD a new fixture and keep this one.
     func testGoldenV1ProjectStillDecodes() throws {
         let p = try EditProject.decode(fixture("project-v1.json"))
-        XCTAssertEqual(p.version, 1)
+        XCTAssertEqual(p.version, EditProject.currentVersion, "migrated to the current format on load")
+        XCTAssertTrue(p.cuts.allSatisfy { $0.speed == 1 && $0.volume == 1 && !$0.isMuted }, "fields added in format 2 default for old files")
         XCTAssertEqual(p.name, "Oct 16 edit")
         XCTAssertEqual(p.cuts.count, 3)
         XCTAssertEqual(p.cuts.map(\.isDeleted), [false, true, false])
@@ -303,5 +304,98 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(p.cuts.count, 3)
         XCTAssertEqual(p.cuts[0].end, RationalTime(value: 2400, timescale: 600), "snapped to 4.000 s")
         XCTAssertEqual(p.cuts.map(\.isDeleted), [true, false, true])
+    }
+
+    // MARK: - Speed, volume, mute
+
+    func testGoldenV2ProjectKeepsSpeedVolumeAndMute() throws {
+        let p = try EditProject.decode(fixture("project-v2.json"))
+        XCTAssertEqual(p.version, 2)
+        XCTAssertEqual(p.cuts[1].speed, 0.5)
+        XCTAssertEqual(p.cuts[1].volume, 1.5)
+        XCTAssertTrue(p.cuts[1].isMuted)
+        XCTAssertEqual(p.cuts[1].effectiveVolume, 0, "muted wins over volume")
+        XCTAssertEqual(p.clips[0].fileSize, 44_340_238)
+        XCTAssertEqual(try EditProject.decode(p.jsonData()), p)
+    }
+
+    func testSpeedChangesTheTimelineLengthButNotTheSourceRange() throws {
+        var p = project(clip("a"))                                   // 10 s
+        try p.split(atTimeline: t(3000), snap: snap60)               // 5 s | 5 s
+        try p.setSpeed(2, cutID: p.cuts[0].id)                       // first piece plays twice as fast: 2.5 s
+        try p.setSpeed(0.5, cutID: p.cuts[1].id)                     // second plays at half speed: 10 s
+        XCTAssertEqual(p.cuts[0].duration.seconds, 5, "source length is unchanged")
+        XCTAssertEqual(p.cuts[0].timelineDuration.seconds, 2.5, accuracy: 1e-6)
+        XCTAssertEqual(p.cuts[1].timelineDuration.seconds, 10, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineDuration.seconds, 12.5, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineStart(ofCutAt: 1).seconds, 2.5, accuracy: 1e-6)
+    }
+
+    func testLocationMapsTimelineToSourceThroughSpeed() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        try p.setSpeed(2, cutID: p.cuts[0].id)                       // timeline 0..2.5 s <-> source 0..5 s
+        try p.setSpeed(0.5, cutID: p.cuts[1].id)                     // timeline 2.5..12.5 s <-> source 5..10 s
+        let a = p.location(atTimeline: CMTime(seconds: 1.0, preferredTimescale: 600))!
+        XCTAssertEqual(a.index, 0)
+        XCTAssertEqual(a.sourceTime.seconds, 2.0, accuracy: 1e-6)    // 1 s of timeline = 2 s of source at 2x
+        let b = p.location(atTimeline: CMTime(seconds: 4.5, preferredTimescale: 600))!
+        XCTAssertEqual(b.index, 1)
+        XCTAssertEqual(b.sourceTime.seconds, 6.0, accuracy: 1e-6)    // 2 s into a half-speed cut = 1 s of source
+        // and back
+        XCTAssertEqual(p.timelineTime(cutIndex: 1, sourceTime: CMTime(seconds: 6, preferredTimescale: 600)).seconds, 4.5, accuracy: 1e-6)
+    }
+
+    func testSplitInheritsSpeedAndVolumeAndJoinNeedsEqualSettings() throws {
+        var p = project(clip("a"))
+        try p.setSpeed(2, cutID: p.cuts[0].id)
+        try p.setVolume(0.5, cutID: p.cuts[0].id)
+        try p.split(atTimeline: t(1500), snap: snap60)               // 2.5 s of timeline = 5 s of source
+        XCTAssertEqual(p.cuts.count, 2)
+        XCTAssertEqual(p.cuts.map(\.speed), [2, 2])
+        XCTAssertEqual(p.cuts.map(\.volume), [0.5, 0.5])
+        XCTAssertEqual(p.cuts[0].end.seconds, 5, accuracy: 1e-6)
+        try p.setMuted(true, cutID: p.cuts[1].id)
+        XCTAssertThrowsError(try p.joinWithNext(cutID: p.cuts[0].id), "different mute state")
+        try p.setMuted(false, cutID: p.cuts[1].id)
+        try p.joinWithNext(cutID: p.cuts[0].id)
+        XCTAssertEqual(p.cuts.count, 1)
+    }
+
+    func testSettingsAreClampedAndNoOpsReportNoChange() throws {
+        var p = project(clip("a"))
+        let id = p.cuts[0].id
+        XCTAssertFalse(try p.setSpeed(1, cutID: id))
+        XCTAssertTrue(try p.setSpeed(100, cutID: id)); XCTAssertEqual(p.cuts[0].speed, 4)
+        XCTAssertTrue(try p.setSpeed(0.01, cutID: id)); XCTAssertEqual(p.cuts[0].speed, 0.25)
+        XCTAssertTrue(try p.setVolume(5, cutID: id)); XCTAssertEqual(p.cuts[0].volume, 2)
+        XCTAssertTrue(try p.setVolume(-1, cutID: id)); XCTAssertEqual(p.cuts[0].volume, 0)
+        XCTAssertThrowsError(try p.setSpeed(2, cutID: UUID()))
+    }
+
+    func testPlanCarriesSpeedAndVolumeAndMergesOnlyEqualPieces() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertEqual(try p.editPlan(sourceURL: url).segments.count, 1, "unchanged pieces merge back")
+        try p.setSpeed(2, cutID: p.cuts[1].id)
+        try p.setMuted(true, cutID: p.cuts[1].id)
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments.count, 2)
+        XCTAssertEqual(plan.segments[1].speed, 2)
+        XCTAssertEqual(plan.segments[1].volume, 0)
+        XCTAssertTrue(plan.segments[1].needsRender)
+        XCTAssertFalse(plan.segments[0].needsRender)
+        XCTAssertEqual(plan.totalDuration.seconds, 5 + 2.5, accuracy: 1e-6, "output length uses the sped-up duration")
+    }
+
+    func testKeptAndFullTimelineMappingsRespectSpeed() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)               // 0..5 | 5..10
+        try p.setSpeed(2, cutID: p.cuts[0].id)                       // 2.5 s
+        try p.setDeleted(true, cutID: p.cuts[0].id)
+        XCTAssertEqual(p.keptTime(forTimeline: CMTime(seconds: 4, preferredTimescale: 600)).seconds, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineTime(forKept: CMTime(seconds: 1.5, preferredTimescale: 600)).seconds, 4, accuracy: 1e-6)
+        XCTAssertEqual(p.keptDuration.seconds, 5, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineDuration.seconds, 7.5, accuracy: 1e-6)
     }
 }

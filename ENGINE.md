@@ -61,3 +61,14 @@ bokki-cli <입력> -o <출력> --verify                       # 컷 없는 스�
 - **오디오 경계**: 600 타임스케일 iPhone 영상은 컷이 정수 샘플에 떨어져 오차가 없습니다. 29.97fps 등은 경계가 샘플 사이에 걸릴 수 있어 ±1샘플(20.8µs) 반올림이 생기며 검증 결과에 표시됩니다.
 - **마지막 프레임**: 편집 리스트 끝에 맞춰 마지막 샘플 길이가 줄거나 늘 수 있고 재생 구간에는 영향이 없습니다.
 - 아직 PhotoKit(앨범 읽기/저장), iCloud 원본, 앱 내 프로젝트 JSON은 만들지 않았습니다.
+
+## Re-encoded cuts (speed, volume, fallback) — v0.4.0 (M6a)
+
+`CutSegment.speed` (0.25–4×) and `CutSegment.volume` (0 = mute) make a segment non-copyable. `ExportPlanner.resolve` tags each segment:
+
+- `renderAll` — speed ≠ 1, or listed in `ExportOptions.forceRender` (fallback after a failed lossless check). Picture and sound are rendered together by `Renderer.renderSegment` at the source's codec, size, fps scale and colour, then checked with PSNR (`QualityVerifier`, avg ≥ 45 dB, min ≥ 40 dB, one retry at a higher bitrate, otherwise export fails and nothing is saved). Slowing down keeps every frame (the frame rate drops); speeding up keeps ≈ one frame per `speed` (so 4K60 at 4× does not become 240 fps). Sound is pitch-preserved (spectral). Extra audio tracks (spatial) and timed-metadata tracks are not carried for rendered cuts; the export notes say so.
+- `renderAudio` — volume ≠ 1 at normal speed: the picture is still a copy (plus privacy-cut head), only the first audio track is re-encoded to AAC.
+
+`CutVerifier` checks rendered cuts without hashes: exact frame count, display times within 2 ms of `(t - start) / speed`, no hidden frames, PSNR floor, sound length (±2 ms normal speed, ±30 ms retimed), level against the set volume (±1.5 dB, ±3 dB retimed, silent when muted) and alignment (sample-level cross-correlation at normal speed, ≤ 2 samples; envelope correlation ≤ 10 ms when retimed). Total length is allowed to differ by one video media tick when a segment is retimed.
+
+CLI: `bokki-cli plan <src> "2-8x2,10-12v0.5,14-16x0.5v0"` (`x` speed, `v` volume), `cut ... --render-all` forces the fallback path.

@@ -19,54 +19,16 @@ public enum Reencoder {
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to re-encode.", "재인코딩할 영상 트랙이 없습니다."))
         }
-        let size = try await video.load(.naturalSize)
-        let transform = try await video.load(.preferredTransform)
-        let fps = try await video.load(.nominalFrameRate)
-        let sourceRate = try await video.load(.estimatedDataRate)
-        let timescale = try await video.load(.naturalTimeScale)
-
-        let subtype = CMFormatDescriptionGetMediaSubType(format)
-        let codec: AVVideoCodecType
-        switch fourCC(subtype) {
-        case "hvc1", "hev1": codec = .hevc
-        case "avc1": codec = .h264
-        default: throw CoreError(tr("Re-encoding \(fourCC(subtype)) video isn't supported.", "\(fourCC(subtype)) 영상의 재인코딩은 지원하지 않습니다."))
-        }
-        func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
-        let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
-        let tenBit = codec == .hevc && (bits >= 10 || (ext(kCMFormatDescriptionExtension_TransferFunction)?.contains("HLG") ?? false)
-                                        || (ext(kCMFormatDescriptionExtension_TransferFunction)?.contains("2084") ?? false))
+        let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale)
 
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = range
-        let pixel = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixel])
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
         reader.add(output)
-
-        let bitrate = Int(max(Double(sourceRate), 8_000_000) * bitrateScale)
-        var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: bitrate,
-            AVVideoAllowFrameReorderingKey: false,
-            AVVideoMaxKeyFrameIntervalKey: 600,
-        ]
-        if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
-        compression[AVVideoProfileLevelKey] = codec == .hevc
-            ? (tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel) as String
-            : kVTProfileLevel_H264_High_AutoLevel as String
-        var settings: [String: Any] = [
-            AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: compression,
-        ]
-        if let p = ext(kCMFormatDescriptionExtension_ColorPrimaries), let t = ext(kCMFormatDescriptionExtension_TransferFunction), let m = ext(kCMFormatDescriptionExtension_YCbCrMatrix) {
-            settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: p, AVVideoTransferFunctionKey: t, AVVideoYCbCrMatrixKey: m]
-        }
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.transform = transform
-        input.expectsMediaDataInRealTime = false
-        if timescale > 0 { input.mediaTimeScale = timescale }
+        let input = config.makeInput()
         writer.add(input)
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
@@ -100,5 +62,65 @@ public enum Reencoder {
         private var value = 0
         func increment() { lock.lock(); value += 1; lock.unlock() }
         var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+    }
+}
+
+
+/// Encoder settings that mirror the source video: codec, size, frame rate, colour, bit depth, high bitrate.
+struct VideoEncoderConfig {
+    var settings: [String: Any]
+    var pixelFormat: OSType
+    var transform: CGAffineTransform
+    var timescale: Int32
+    var tenBit: Bool
+
+    static func make(for video: AVAssetTrack, format: CMFormatDescription, bitrateScale: Double) async throws -> VideoEncoderConfig {
+        let size = try await video.load(.naturalSize)
+        let transform = try await video.load(.preferredTransform)
+        let fps = try await video.load(.nominalFrameRate)
+        let sourceRate = try await video.load(.estimatedDataRate)
+        let timescale = try await video.load(.naturalTimeScale)
+
+        let subtype = CMFormatDescriptionGetMediaSubType(format)
+        let codec: AVVideoCodecType
+        switch fourCC(subtype) {
+        case "hvc1", "hev1": codec = .hevc
+        case "avc1": codec = .h264
+        default: throw CoreError(tr("Re-encoding \(fourCC(subtype)) video isn't supported.", "\(fourCC(subtype)) 영상의 재인코딩은 지원하지 않습니다."))
+        }
+        func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
+        let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
+        let transfer = ext(kCMFormatDescriptionExtension_TransferFunction) ?? ""
+        let tenBit = codec == .hevc && (bits >= 10 || transfer.contains("HLG") || transfer.contains("2084"))
+
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: Int(max(Double(sourceRate), 8_000_000) * bitrateScale),
+            AVVideoAllowFrameReorderingKey: false,
+            AVVideoMaxKeyFrameIntervalKey: 600,
+        ]
+        if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
+        compression[AVVideoProfileLevelKey] = codec == .hevc
+            ? (tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel) as String
+            : kVTProfileLevel_H264_High_AutoLevel as String
+        var settings: [String: Any] = [
+            AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: compression,
+        ]
+        if let p = ext(kCMFormatDescriptionExtension_ColorPrimaries), let t = ext(kCMFormatDescriptionExtension_TransferFunction), let m = ext(kCMFormatDescriptionExtension_YCbCrMatrix) {
+            settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: p, AVVideoTransferFunctionKey: t, AVVideoYCbCrMatrixKey: m]
+        }
+        return VideoEncoderConfig(
+            settings: settings,
+            pixelFormat: tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            transform: transform, timescale: timescale, tenBit: tenBit
+        )
+    }
+
+    func makeInput() -> AVAssetWriterInput {
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.transform = transform
+        input.expectsMediaDataInRealTime = false
+        if timescale > 0 { input.mediaTimeScale = timescale }
+        return input
     }
 }

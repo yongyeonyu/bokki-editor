@@ -32,7 +32,12 @@ public enum CutVerifier {
         func fail(_ text: String) { findings.append(VerifyFinding(.failure, text)) }
 
         let outDuration = try await outAsset.load(.duration)
-        if CMTimeCompare(outDuration, plan.totalDuration) == 0 {
+        // A retimed length is rarely a whole number of media ticks; the file rounds it to its video timescale.
+        var lengthTolerance = 0.0
+        if plan.segments.contains(where: { $0.speed != 1 }), let video = try await outAsset.loadTracks(withMediaType: .video).first {
+            lengthTolerance = 1 / Double(max(try await video.load(.naturalTimeScale), 1))
+        }
+        if abs(outDuration.seconds - plan.totalDuration.seconds) <= lengthTolerance || CMTimeCompare(outDuration, plan.totalDuration) == 0 {
             ok(String(format: tr("Total length: %.6f s (matches the plan exactly)", "총 길이: %.6f초 (계획과 정확히 일치)"), outDuration.seconds))
         } else {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
@@ -58,6 +63,11 @@ public enum CutVerifier {
                 let outMapping = try await ov.load(.segments)
                 let item = resolved[i]
                 let videoLabel = "\(label) \(tr("video", "영상"))"
+
+                if item.renderAll {
+                    try await checkRenderedVideo(src: src, sourceTrack: sv, output: outAsset, outputTrack: ov, segment: segment,
+                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
+                }
 
                 // The copied part must be byte-identical and appear at exactly the same times.
                 if let copy = item.copy {
@@ -97,7 +107,7 @@ public enum CutVerifier {
                 }
 
                 // Privacy: reading the whole segment from its first frame must yield no hidden lead-in frames.
-                if options.privacyCut {
+                if options.privacyCut && !item.renderAll {
                     if item.privacyUnavailable {
                         note(videoLabel + ": " + tr("privacy cut not applied (frames are stored out of order); footage before the cut may stay hidden in the file", "프라이버시 컷을 적용하지 못했습니다 (프레임이 순서대로 저장되지 않음). 컷 앞 장면이 파일에 숨은 채 남을 수 있습니다"))
                     } else {
@@ -117,8 +127,24 @@ public enum CutVerifier {
             if srcAudio.count != outAudio.count {
                 fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
             }
+            let rendered = resolved[i].renderAll || resolved[i].renderAudio
             for (n, pair) in zip(srcAudio, outAudio).enumerated() {
                 let name = "\(label) \(tr("audio", "오디오")) \(n + 1)"
+                if rendered {
+                    // Only the first audio track is re-encoded; the others are not carried for this segment.
+                    guard n == 0 else { continue }
+                    switch try await checkRenderedAudio(src: src, srcTrack: pair.0, out: outAsset, outTrack: pair.1, segment: segment, outRange: outRange) {
+                    case .checked(let level, let lag, let delta):
+                        var text = name + ": " + String(format: tr("re-encoded sound: length %+.2f ms, level %+.2f dB vs. the set volume", "재인코딩한 소리: 길이 %+.2fms, 설정 볼륨 대비 %+.2f dB"), delta * 1000, level)
+                        if let lag { text += tr(", alignment \(lag) samples", ", 정렬 오차 \(lag)샘플") }
+                        note(text)
+                    case .failed(let why):
+                        fail("\(name): \(tr("mismatch", "불일치")) — \(why)")
+                    case .notDecodable:
+                        note(name + tr(": this sound can't be decoded, so the re-encoded cut has no sound", ": 디코딩할 수 없는 소리라 재인코딩한 컷에는 소리가 없습니다"))
+                    }
+                    continue
+                }
                 switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange) {
                 case .match(let samples, let maxDiff, let rounding):
                     let text = String(format: tr("%@: decoded PCM, %d samples match (max error %.1e)", "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)"), name, samples, maxDiff)

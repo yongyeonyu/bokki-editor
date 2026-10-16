@@ -19,11 +19,13 @@ public enum QualityVerifier {
     }
 
     /// Compares `sourceRange` of the source with `outputRange` of the output, frame by frame in display order.
+    /// `speed` > 1 compares only the source frames a sped-up render keeps.
     /// `stride` samples every n-th pixel in both directions to keep 4K affordable.
     public static func psnr(
         source: AVAsset, sourceRange: CMTimeRange,
         output: AVAsset, outputRange: CMTimeRange,
-        stride: Int = 2
+        stride: Int = 2,
+        speed: Double = 1
     ) async throws -> Stats {
         guard let sv = try await source.loadTracks(withMediaType: .video).first,
               let ov = try await output.loadTracks(withMediaType: .video).first,
@@ -39,11 +41,19 @@ public enum QualityVerifier {
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
-            while let x = a.next(), let y = b.next() {
-                let value = Self.lumaPSNR(x, y, peak: peak, tenBit: tenBit, stride: max(stride, 1))
+            var index = 0, written = 0
+            var x = a.next()
+            while x != nil {
+                defer { index += 1; x = a.next() }
+                if speed > 1 {   // a sped-up render keeps only some frames; compare exactly those
+                    guard index == Renderer.keptIndex(written, speed: speed) else { continue }
+                    written += 1
+                }
+                guard let y = b.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                let value = Self.lumaPSNR(x!, y, peak: peak, tenBit: tenBit, stride: max(stride, 1))
                 sum += value; minimum = min(minimum, value); count += 1
             }
-            if a.next() != nil || b.next() != nil || count == 0 {
+            if b.next() != nil || count == 0 {
                 throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
             }
             return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum)

@@ -34,7 +34,7 @@ extension EditProject {
         var cursor = 0.0
         return cuts.map { cut in
             let start = cursor
-            cursor += cut.duration.seconds
+            cursor += cut.timelineDuration.seconds
             return g.x(forSeconds: start)...g.x(forSeconds: cursor)
         }
     }

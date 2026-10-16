@@ -5,7 +5,7 @@ import Foundation
 //        bokki-cli verify <source> <output>
 var args = Array(CommandLine.arguments.dropFirst())
 
-// bokki-cli plan <source> <start-end,start-end,...>   -> prints an EditPlan JSON (seconds; use --snap in `cut`)
+// bokki-cli plan <source> <start-end[xSPEED][vVOLUME],...>   -> prints an EditPlan JSON (seconds; use --snap in `cut`)
 // bokki-cli cut <plan.json> -o <out.mov|mp4> [--snap] [--verify]
 // bokki-cli compat <file> <file> ...
 // bokki-cli frames <file>
@@ -14,11 +14,16 @@ case "plan":
     guard args.count == 3 else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...>") }
     let source = URL(fileURLWithPath: args[1])
     let segments = args[2].split(separator: ",").map { part -> CutSegment in
-        let pair = part.split(separator: "-").map { Double($0)! }
+        // "2-8", "2-8x2" (2x speed), "2-8v0.5" (half volume), "2-8x0.5v0" (half speed, muted)
+        var text = String(part), speed = 1.0, volume = 1.0
+        if let v = text.firstIndex(of: "v") { volume = Double(text[text.index(after: v)...])!; text = String(text[..<v]) }
+        if let x = text.firstIndex(of: "x") { speed = Double(text[text.index(after: x)...])!; text = String(text[..<x]) }
+        let pair = text.split(separator: "-").map { Double($0)! }
         return CutSegment(
             source: source,
             start: RationalTime(value: Int64((pair[0] * 60000).rounded()), timescale: 60000),
-            end: RationalTime(value: Int64((pair[1] * 60000).rounded()), timescale: 60000)
+            end: RationalTime(value: Int64((pair[1] * 60000).rounded()), timescale: 60000),
+            speed: speed, volume: volume
         )
     }
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -30,7 +35,7 @@ case "frames":
     print("first 5:", grid.times.prefix(5).map { String(format: "%.5f", $0.seconds) }.joined(separator: " "))
     exit(0)
 case "verifycut":
-    var rest = Array(args.dropFirst()); let snap = rest.contains("--snap"); let options = ExportOptions(privacyCut: !rest.contains("--no-privacy")); rest.removeAll { $0 == "--snap" || $0 == "--no-privacy" }
+    var rest = Array(args.dropFirst()); let snap = rest.contains("--snap"); let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : []); rest.removeAll { $0 == "--snap" || $0 == "--no-privacy" || $0 == "--render-all" }
     guard rest.count == 2 else { fatalError("usage: bokki-cli verifycut <plan.json> <output> [--snap]") }
     var plan = try EditPlan.load(from: URL(fileURLWithPath: rest[0]))
     if snap { plan = try await plan.snappedToFrames() }
@@ -45,8 +50,8 @@ case "compat":
 case "cut":
     var rest = Array(args.dropFirst())
     let snap = rest.contains("--snap"), doVerify = rest.contains("--verify")
-    let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"))
-    rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--no-privacy" }
+    let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : [])
+    rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--no-privacy" || $0 == "--render-all" }
     guard rest.count >= 3, let flag = rest.firstIndex(of: "-o"), flag + 1 < rest.count else { fatalError("usage: bokki-cli cut <plan.json> -o <out> [--snap] [--verify]") }
     let dest = URL(fileURLWithPath: rest[flag + 1])
     do {

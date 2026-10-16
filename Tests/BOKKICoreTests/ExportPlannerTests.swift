@@ -86,4 +86,21 @@ final class ExportPlannerTests: XCTestCase {
         XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 44, minimumPSNR: 44)))
         XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 50, minimumPSNR: 39)))
     }
+
+    func testSpeedUpKeepsAboutOneFramePerSpeed() {
+        let kept = (0..<10).map { Renderer.keptIndex($0, speed: 2) }
+        XCTAssertEqual(kept, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18])
+        XCTAssertEqual((0..<5).map { Renderer.keptIndex($0, speed: 0.5) }, [0, 1, 2, 3, 4])   // slowing down keeps every frame
+    }
+
+    func testRetimedAndVolumeSegmentsAreRendered() {
+        let p = EditPlan(segments: [
+            CutSegment(source: source, start: RationalTime(t(0)), end: RationalTime(t(900)), speed: 2),
+            CutSegment(source: source, start: RationalTime(t(1200)), end: RationalTime(t(2100)), volume: 0.5),
+        ])
+        let resolved = ExportPlanner.resolve(plan: p, grids: [source: grid()], options: ExportOptions())
+        XCTAssertTrue(resolved[0].renderAll)
+        XCTAssertFalse(resolved[1].renderAll)
+        XCTAssertTrue(resolved[1].renderAudio)
+    }
 }

@@ -39,24 +39,54 @@ public enum CutExporter {
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
 
-        // Privacy cut: render the first GOP of each mid-GOP cut with the same codec/colour at high quality.
-        var headFiles: [Int: URL] = [:]
-        var headAssets: [Int: AVURLAsset] = [:]   // kept alive until the export finishes: composition tracks reference them
-        defer { for url in headFiles.values { try? FileManager.default.removeItem(at: url) } }
+        // Everything that cannot be a plain copy is rendered into intermediate files first:
+        //  - head: the first GOP of a mid-GOP cut (privacy cut)
+        //  - full: a retimed or forced-fallback segment, picture and sound together
+        //  - audio: a volume change or mute (the picture stays a copy)
+        // Intermediate assets are kept alive until the export finishes: composition tracks reference them.
+        var tempFiles: [URL] = []
+        var headAssets: [Int: AVURLAsset] = [:]
+        var fullAssets: [Int: AVURLAsset] = [:]
+        var audioAssets: [Int: AVURLAsset] = [:]
+        defer { for url in tempFiles { try? FileManager.default.removeItem(at: url) } }
         var notes: [String] = []
-        var reencodedSeconds = 0.0
+        var reencodedSeconds = 0.0, renderedSeconds = 0.0
         for (index, item) in resolved.enumerated() {
-            guard let head = item.head else { continue }
             let source = try await assets.asset(for: item.segment.source)
-            debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
-            let (url, stats, scale) = try await renderHead(source: source, head: head)
-            debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale)")
-            headFiles[index] = url
-            headAssets[index] = AVURLAsset(url: url)
-            reencodedSeconds += head.duration.seconds
-            if scale > Reencoder.bitrateLadder[0] {
-                notes.append(String(format: tr("A cut start needed a higher re-encode quality (PSNR %.1f dB).", "컷 시작 부분은 더 높은 화질로 재인코딩했습니다 (PSNR %.1f dB)."), stats.averagePSNR))
+            if let head = item.head {
+                debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
+                let (url, stats, scale) = try await renderHead(source: source, head: head)
+                debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale)")
+                tempFiles.append(url)
+                headAssets[index] = AVURLAsset(url: url)
+                reencodedSeconds += head.duration.seconds
+                if scale > Reencoder.bitrateLadder[0] {
+                    notes.append(String(format: tr("A cut start needed a higher re-encode quality (PSNR %.1f dB).", "컷 시작 부분은 더 높은 화질로 재인코딩했습니다 (PSNR %.1f dB)."), stats.averagePSNR))
+                }
             }
+            if item.renderAll {
+                debugLog("render segment \(index): speed \(item.segment.speed)")
+                let (url, info, stats) = try await renderFull(source: source, segment: item.segment)
+                tempFiles.append(url)
+                fullAssets[index] = AVURLAsset(url: url)
+                renderedSeconds += item.segment.duration.seconds
+                if info.skippedAudioTracks > 0 {
+                    notes.append(tr("Extra audio tracks (such as spatial audio) were dropped from a re-encoded cut.", "재인코딩한 컷에서 추가 오디오 트랙(공간 오디오 등)이 빠졌습니다."))
+                }
+                debugLog("segment ok: \(info.frames) frames psnr \(stats.averagePSNR)")
+            } else if item.renderAudio {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-audio-\(UUID().uuidString).mov")
+                tempFiles.append(url)
+                try await Renderer.renderAudio(asset: source, range: item.segment.range, volume: item.segment.volume, to: url)
+                audioAssets[index] = AVURLAsset(url: url)
+                if try await source.loadTracks(withMediaType: .audio).count > 1 {
+                    notes.append(tr("Extra audio tracks (such as spatial audio) are silenced in a cut whose volume changed.", "볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
+                }
+            }
+        }
+        if renderedSeconds > 0 {
+            notes.append(tr("Camera data tracks (timed metadata) are not carried in re-encoded cuts.", "재인코딩한 컷에는 카메라 데이터 트랙(시간 메타데이터)이 포함되지 않습니다."))
+            notes.append(String(format: tr("%.2f s was re-encoded (speed change or fallback) at the source's codec, size and color with very high quality; the rest is an exact copy.", "%.2f초는 원본과 같은 코덱·크기·색으로 매우 높은 화질로 재인코딩했고(속도 변경 또는 대체 경로), 나머지는 그대로 복사했습니다."), renderedSeconds))
         }
         let unavailable = Set(resolved.filter(\.privacyUnavailable).map { $0.segment.source.displayName })
         if !unavailable.isEmpty {
@@ -114,10 +144,30 @@ public enum CutExporter {
             let segment = item.segment
             let byType = tracksBySource[segment.source]!
             for pair in pairs {
+                let firstVideo = pair.type == .video && pair.index == 0
+                let firstAudio = pair.type == .audio && pair.index == 0
+
+                // A rendered segment brings its own picture and sound; other tracks are not carried for it.
+                if item.renderAll {
+                    if let asset = fullAssets[index], firstVideo || firstAudio,
+                       let track = try await asset.loadTracks(withMediaType: pair.type).first {
+                        let available = try await track.load(.timeRange).duration
+                        try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
+                    }
+                    continue
+                }
+                if item.renderAudio, pair.type == .audio {
+                    if firstAudio, let asset = audioAssets[index], let track = try await asset.loadTracks(withMediaType: .audio).first {
+                        let available = try await track.load(.timeRange).duration
+                        try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
+                    }
+                    continue
+                }
+
                 guard let source = byType[pair.type]?[safe: pair.index] else {
                     throw CoreError(tr("\(segment.source.displayName) has no \(pair.type.rawValue) track \(pair.index + 1).", "\(segment.source.displayName)에 \(pair.type.rawValue) 트랙 \(pair.index + 1)이 없습니다."))
                 }
-                if pair.type == .video && pair.index == 0 {
+                if firstVideo {
                     var at = cursor
                     if let head = item.head, let asset = headAssets[index] {
                         let rendered = try await asset.loadTracks(withMediaType: .video)[0]
@@ -228,6 +278,21 @@ public enum CutExporter {
         }
     }
 
+    /// Renders a whole retimed (or forced) segment with a quality check; one retry at a higher bitrate, then fail.
+    static func renderFull(source: AVAsset, segment: CutSegment) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
+        var last: QualityVerifier.Stats?
+        for scale in Reencoder.bitrateLadder {
+            let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale)
+            let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
+                                                      output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed)
+            last = stats
+            if QualityVerifier.passes(stats) { return (url, info, stats) }
+        }
+        try? FileManager.default.removeItem(at: url)
+        throw CoreError(String(format: tr("A re-encoded cut didn't reach the quality floor (PSNR %.1f dB, minimum %.1f dB), so nothing was exported.", "재인코딩한 컷의 화질이 기준에 못 미쳐(PSNR %.1f dB, 최저 %.1f dB) 내보내지 않았습니다."), last?.averagePSNR ?? 0, last?.minimumPSNR ?? 0))
+    }
+
     /// Renders one head, checking its quality against the source; one retry at a higher bitrate, then fail.
     static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-head-\(UUID().uuidString).mov")
@@ -254,7 +319,7 @@ extension EditPlan {
             let g = grids[s.source]!
             let start = CMTimeCompare(s.start.cmTime, .zero) == 0 ? CMTime.zero : g.nearest(s.start.cmTime)
             let end = CMTimeCompare(s.end.cmTime, g.end) >= 0 ? g.end : g.nearest(s.end.cmTime)
-            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end))
+            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume)
         })
     }
 }

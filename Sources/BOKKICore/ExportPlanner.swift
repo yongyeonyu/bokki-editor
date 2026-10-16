@@ -4,8 +4,14 @@ public struct ExportOptions: Sendable, Equatable {
     /// Re-encode the first GOP of every cut that starts between keyframes, so the footage the user deleted
     /// before the cut is not left in the file as hidden lead-in frames. Everything after the next keyframe is copied.
     public var privacyCut: Bool
+    /// Segments (by index in the plan) that must be rendered even though they could be copied. Used as the
+    /// fallback after a lossless copy failed verification.
+    public var forceRender: Set<Int>
 
-    public init(privacyCut: Bool = true) { self.privacyCut = privacyCut }
+    public init(privacyCut: Bool = true, forceRender: Set<Int> = []) {
+        self.privacyCut = privacyCut
+        self.forceRender = forceRender
+    }
 }
 
 /// One plan segment split into the part that is re-encoded and the part that is copied byte for byte.
@@ -18,13 +24,30 @@ struct ResolvedSegment {
     /// The cut starts between keyframes of a source that cannot be safely spliced (frame reordering), so the
     /// footage before the cut stays in the file as hidden lead-in frames. Reported, never silent.
     var privacyUnavailable = false
+    /// The whole segment (picture and sound) is rendered: speed changes, and forced fallbacks.
+    var renderAll = false
+    /// The picture is copied as above but the sound is re-encoded (volume change or mute).
+    var renderAudio = false
+    var forcedFallback = false
 
     var headDuration: CMTime { head?.duration ?? .zero }
 }
 
 enum ExportPlanner {
     static func resolve(plan: EditPlan, grids: [SourceRef: FrameGrid], options: ExportOptions) -> [ResolvedSegment] {
-        plan.segments.map { segment in
+        plan.segments.enumerated().map { index, segment in
+            // Retimed segments are rendered whole; a forced fallback renders a segment that could be copied.
+            if segment.speed != 1 || options.forceRender.contains(index) {
+                return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
+            }
+            var resolved = resolveCopy(segment, grids: grids, options: options)
+            resolved.renderAudio = segment.volume != 1
+            return resolved
+        }
+    }
+
+    private static func resolveCopy(_ segment: CutSegment, grids: [SourceRef: FrameGrid], options: ExportOptions) -> ResolvedSegment {
+        do {
             let range = segment.range
             guard options.privacyCut, let grid = grids[segment.source] else { return ResolvedSegment(segment: segment, head: nil, copy: range) }
 
@@ -43,5 +66,73 @@ enum ExportPlanner {
             // The whole cut sits inside one GOP.
             return ResolvedSegment(segment: segment, head: range, copy: nil)
         }
+    }
+}
+
+/// What an export will do, before it runs: how much is copied exactly and how much is re-encoded, and why.
+public struct ExportPreview: Sendable {
+    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback }
+
+    public struct Item: Sendable {
+        public var reason: Reason
+        public var seconds: Double
+        public var source: String
+    }
+
+    public var totalSeconds: Double
+    /// Output seconds whose picture and sound are exact copies of the source.
+    public var copiedSeconds: Double
+    /// Output seconds whose picture is re-encoded.
+    public var reencodedVideoSeconds: Double
+    /// Output seconds whose sound is re-encoded.
+    public var reencodedAudioSeconds: Double
+    public var items: [Item]
+    public var warnings: [String]
+
+    public var reencodedFraction: Double { totalSeconds > 0 ? min(1, max(reencodedVideoSeconds, reencodedAudioSeconds) / totalSeconds) : 0 }
+    public var isFullyLossless: Bool { items.isEmpty && warnings.isEmpty }
+}
+
+extension CutExporter {
+    /// Dry run: reads the frame structure of the sources and reports what `export` would re-encode.
+    public static func preview(
+        plan: EditPlan,
+        options: ExportOptions = ExportOptions(),
+        provider: SourceAssetProvider = FileSourceProvider()
+    ) async throws -> ExportPreview {
+        let assets = SourceAssets(provider: provider)
+        let grids = try await loadGrids(plan, assets: assets)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
+        var items: [ExportPreview.Item] = []
+        var video = 0.0, audio = 0.0, copied = 0.0, warnings = Set<String>()
+        for item in resolved {
+            let name = item.segment.source.displayName
+            let out = item.segment.duration.seconds
+            if item.renderAll {
+                video += out; audio += out
+                items.append(.init(reason: item.forcedFallback ? .fallback : .speed, seconds: out, source: name))
+            } else {
+                if let head = item.head {
+                    video += head.duration.seconds
+                    items.append(.init(reason: .privacyCut, seconds: head.duration.seconds, source: name))
+                }
+                if item.renderAudio {
+                    audio += out
+                    items.append(.init(reason: .volume, seconds: out, source: name))
+                }
+                if item.copy != nil, !item.renderAudio { copied += item.copy!.duration.seconds }
+                if item.privacyUnavailable {
+                    warnings.insert(tr("Privacy cut isn't available for \(name); footage just before a cut may stay hidden in the file.", "\(name)에는 프라이버시 컷을 적용할 수 없어 컷 바로 앞 장면이 파일에 숨은 채 남을 수 있습니다."))
+                }
+            }
+            if item.renderAll || item.renderAudio {
+                let asset = try await assets.asset(for: item.segment.source)
+                if try await asset.loadTracks(withMediaType: .audio).count > 1 {
+                    warnings.insert(tr("Extra audio tracks (such as spatial audio) are dropped in cuts whose sound is re-encoded.", "소리를 재인코딩하는 컷에서는 추가 오디오 트랙(공간 오디오 등)이 빠집니다."))
+                }
+            }
+        }
+        return ExportPreview(totalSeconds: plan.totalDuration.seconds, copiedSeconds: copied, reencodedVideoSeconds: video, reencodedAudioSeconds: audio,
+                             items: items, warnings: warnings.sorted())
     }
 }
