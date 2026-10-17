@@ -8,12 +8,13 @@ import Foundation
 ///     expected frames are there at the expected times, and that every burst still starts when its frame is shown.
 public enum VerifyScenarios {
     struct Part { var clip: String; var from: Int; var to: Int; var speed = 1.0; var volume = 1.0 }
-    struct Scenario { var name: String; var parts: [Part]; var expectRefusal = false }
+    struct Scenario { var name: String; var parts: [Part]; var expectRefusal = false; var conform = false }
 
     static let specs = [
         VerifyVideoMaker.Spec(clip: 1, hevc: false, sampleRate: 44100, seconds: 12, name: "A1"),
         VerifyVideoMaker.Spec(clip: 2, hevc: false, sampleRate: 44100, seconds: 12, name: "A2"),
         VerifyVideoMaker.Spec(clip: 3, hevc: true, sampleRate: 48000, seconds: 12, name: "B"),
+        VerifyVideoMaker.Spec(clip: 4, hevc: false, sampleRate: 48000, seconds: 12, name: "C", width: 640, height: 360, fps: 24),
     ]
 
     static let scenarios: [Scenario] = [
@@ -30,12 +31,18 @@ public enum VerifyScenarios {
         .init(name: "A1 speed 2x", parts: [.init(clip: "A1", from: 30, to: 330, speed: 2)]),
         .init(name: "A1 speed 0.5x", parts: [.init(clip: "A1", from: 60, to: 180, speed: 0.5)]),
         .init(name: "A1 speed 1.5x", parts: [.init(clip: "A1", from: 15, to: 345, speed: 1.5)]),
+        .init(name: "A1 speed 16x", parts: [.init(clip: "A1", from: 0, to: 360, speed: 16)]),
         .init(name: "A1 mixed copy+2x+volume", parts: [.init(clip: "A1", from: 0, to: 60), .init(clip: "A1", from: 90, to: 210, speed: 2), .init(clip: "A2", from: 240, to: 360, volume: 0.5)]),
         .init(name: "B whole", parts: [.init(clip: "B", from: 0, to: 360)]),
         .init(name: "B middle", parts: [.init(clip: "B", from: 97, to: 263)]),
         .init(name: "B delete middle", parts: [.init(clip: "B", from: 0, to: 120), .init(clip: "B", from: 240, to: 360)]),
         .init(name: "B speed 2x", parts: [.init(clip: "B", from: 0, to: 300, speed: 2)]),
         .init(name: "B volume 50%", parts: [.init(clip: "B", from: 40, to: 200, volume: 0.5)]),
+        // clips of other size, frame rate, codec or sample rate are re-encoded to match the first clip
+        .init(name: "A1+C conformed join (720p30 + 360p24)", parts: [.init(clip: "A1", from: 30, to: 150), .init(clip: "C", from: 24, to: 120)], conform: true),
+        .init(name: "C+A1 conformed join (360p24 first)", parts: [.init(clip: "C", from: 12, to: 96), .init(clip: "A1", from: 40, to: 160)], conform: true),
+        .init(name: "B+A1 conformed join (HEVC first)", parts: [.init(clip: "B", from: 30, to: 150), .init(clip: "A1", from: 40, to: 160)], conform: true),
+        .init(name: "A1+A2+C conformed, with speed", parts: [.init(clip: "A1", from: 0, to: 60), .init(clip: "A2", from: 90, to: 210, speed: 2), .init(clip: "C", from: 12, to: 84, volume: 0.5)], conform: true),
         .init(name: "A1+B join (must be refused)", parts: [.init(clip: "A1", from: 0, to: 100), .init(clip: "B", from: 0, to: 100)], expectRefusal: true),
     ]
 
@@ -55,7 +62,7 @@ public enum VerifyScenarios {
                 baseline[spec.name] = offsets.isEmpty ? 0 : offsets.reduce(0, +) / Double(offsets.count)
                 let spread = (offsets.max() ?? 0) - (offsets.min() ?? 0)
                 log(String(format: "source %@: %d frames, %d bursts, burst-vs-frame offset %.3f ms (spread %.3f ms)", spec.name, result.frames.count, result.bursts.count, (baseline[spec.name] ?? 0) * 1000, spread * 1000))
-                if result.frames.count != spec.seconds * VerifyVideoMaker.fps || result.undecodableFrames > 0 { log("FAIL source \(spec.name) is not readable by the analyzer"); return (0, 1) }
+                if result.frames.count != spec.seconds * spec.fps || result.undecodableFrames > 0 { log("FAIL source \(spec.name) is not readable by the analyzer"); return (0, 1) }
             } catch { log("FAIL analyzing source \(spec.name): \(error)"); return (0, 1) }
         }
 
@@ -92,19 +99,19 @@ public enum VerifyScenarios {
 
     static func check(_ scenario: Scenario, urls: [String: URL], baseline: [String: Double], output: URL, prebuilt: Bool = false, log: (String) -> Void) async -> [String] {
         var problems: [String] = []
-        let fps = Double(VerifyVideoMaker.fps)
+        let fpsOf = Dictionary(uniqueKeysWithValues: specs.map { ($0.name, Double($0.fps)) })
         let clipIDs = Dictionary(uniqueKeysWithValues: specs.map { ($0.name, $0.clip) })
         let segments = scenario.parts.map { part in
-            CutSegment(source: urls[part.clip]!, start: RationalTime(value: Int64(part.from) * 20, timescale: 600), end: RationalTime(value: Int64(part.to) * 20, timescale: 600),
+            CutSegment(source: urls[part.clip]!, start: RationalTime(value: Int64(part.from) * 600 / Int64(fpsOf[part.clip]!), timescale: 600), end: RationalTime(value: Int64(part.to) * 600 / Int64(fpsOf[part.clip]!), timescale: 600),
                        speed: part.speed, volume: part.volume)
         }
         let plan: EditPlan
         do { plan = try await EditPlan(segments: segments).snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
 
-        var used = ExportOptions()
+        var used = ExportOptions(conformJoins: scenario.conform)
         if !prebuilt {
             do {
-                used = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in }.options
+                used = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions(conformJoins: scenario.conform)) { _ in }.options
             } catch {
                 if scenario.expectRefusal { return [] }
                 return ["export failed: \(error.localizedDescription)"]
@@ -123,16 +130,26 @@ public enum VerifyScenarios {
         do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
         if result.undecodableFrames > 0 { problems.append("\(result.undecodableFrames) frames have an unreadable barcode") }
 
+        // a clip that differs from the first one in size, frame rate, codec or sample rate is re-encoded to match it
+        func sameFormat(_ a: String, _ b: String) -> Bool {
+            let x = specs.first { $0.name == a }!, y = specs.first { $0.name == b }!
+            return x.width == y.width && x.height == y.height && x.fps == y.fps && x.hevc == y.hevc && x.sampleRate == y.sampleRate
+        }
+        let conformedParts = Set(scenario.parts.indices.filter { scenario.conform && !sameFormat(scenario.parts[$0].clip, scenario.parts[0].clip) })
+        let targetFps = fpsOf[scenario.parts[0].clip]!
+
         // expected frames and their times
         struct Expected { var clip: Int; var index: Int; var time: Double; var tolerance: Double }
         var expected: [Expected] = []
         let starts = plan.outputStarts
         var windows: [(part: Int, from: Double, to: Double)] = []
+        var indicesCount: [Int] = []
         for (i, segment) in plan.segments.enumerated() {
             let part = scenario.parts[i]
             let clip = clipIDs[part.clip]!
             let outStart = starts[i].seconds
             let effective = segment.sourceDuration.seconds / segment.duration.seconds
+            let fps = fpsOf[part.clip]!
             let first = Double(part.from) / fps
             var indices = Array(part.from..<part.to)
             if part.speed > 1 { indices = []; var n = 0; while part.from + Int((Double(n) * part.speed).rounded()) < part.to { indices.append(part.from + Int((Double(n) * part.speed).rounded())); n += 1 } }
@@ -140,19 +157,44 @@ public enum VerifyScenarios {
                 expected.append(Expected(clip: clip, index: index, time: outStart + (Double(index) / fps - first) / effective, tolerance: part.speed == 1 ? 0.0002 : 0.002))
             }
             windows.append((i, outStart, outStart + segment.duration.seconds))
+            indicesCount.append(conformedParts.contains(i) ? 0 : indices.count)
+            if conformedParts.contains(i) { expected.removeLast(indices.count) }
         }
-        if result.frames.count != expected.count {
-            problems.append("frame count \(result.frames.count), expected \(expected.count)")
-        } else {
-            var worst = 0.0
-            for (k, (got, want)) in zip(result.frames, expected).enumerated() {
-                if got.clip != want.clip || got.index != want.index { problems.append("frame \(k) is clip \(got.clip) #\(got.index), expected clip \(want.clip) #\(want.index)"); break }
-                let error = abs(got.time - want.time)
-                worst = max(worst, error)
-                if error > want.tolerance { problems.append(String(format: "frame %d (#%d) is shown at %.4f s, expected %.4f s (off by %.3f ms)", k, got.index, got.time, want.time, error * 1000)); break }
+        var exactFrames = 0, worstFrame = 0.0
+        var cursorIndex = 0
+        for (i, window) in windows.enumerated() {
+            let frames = result.frames.filter { $0.time >= window.from - 0.0005 && $0.time < window.to - 0.0005 }
+            let part = scenario.parts[i]
+            if conformedParts.contains(i) {
+                let duration = window.to - window.from, clip = clipIDs[part.clip]!
+                let fd = 1 / targetFps
+                if frames.isEmpty { problems.append("cut \(i + 1): no frames"); continue }
+                if frames.contains(where: { $0.clip != clip }) { problems.append("cut \(i + 1): frames of another clip"); continue }
+                if zip(frames, frames.dropFirst()).contains(where: { $1.index < $0.index }) { problems.append("cut \(i + 1): frames go backwards"); continue }
+                let sourceFps = fpsOf[part.clip]!   // a clip with fewer frames than the target rate is not padded with copies
+                if Double(frames.count) < duration * min(targetFps, sourceFps) - 2.5 || Double(frames.count) > duration * targetFps + 1.5 {
+                    problems.append("cut \(i + 1): \(frames.count) frames in \(String(format: "%.3f", duration)) s at \(Int(targetFps)) fps")
+                }
+                if frames[0].index < part.from - 1 || frames[0].index > part.from + 2 { problems.append("cut \(i + 1) starts at frame #\(frames[0].index), expected #\(part.from)") }
+                if frames.last!.index < part.to - 3 || frames.last!.index > part.to { problems.append("cut \(i + 1) ends at frame #\(frames.last!.index), expected about #\(part.to - 1)") }
+                var worst = 0.0
+                for f in frames { let k = ((f.time - window.from) / fd).rounded(); let e = abs(f.time - window.from - k * fd); if e > worst { worst = e; if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { log("      worst frame: #\(f.index) at \(f.time), window starts \(window.from), k \(k)") } } }
+                if worst > 0.005 { problems.append(String(format: "cut %d: frame times are off the %d fps grid by %.2f ms", i + 1, Int(targetFps), worst * 1000)) }
+                log(String(format: "    %@: cut %d converted to %dx%d at %d fps: %d frames, #%d-#%d, grid error %.2f ms", scenario.name, i + 1, 0, 0, Int(targetFps), frames.count, frames[0].index, frames.last!.index, worst * 1000))
+                continue
             }
-            log(String(format: "    %@: %d frames exact, worst display-time error %.3f ms", scenario.name, expected.count, worst * 1000))
+            let want = Array(expected[cursorIndex..<(cursorIndex + indicesCount[i])])
+            cursorIndex += indicesCount[i]
+            if frames.count != want.count { problems.append("cut \(i + 1): frame count \(frames.count), expected \(want.count)"); continue }
+            for (k, (got, exp)) in zip(frames, want).enumerated() {
+                if got.clip != exp.clip || got.index != exp.index { problems.append("cut \(i + 1) frame \(k) is clip \(got.clip) #\(got.index), expected clip \(exp.clip) #\(exp.index)"); break }
+                let error = abs(got.time - exp.time)
+                worstFrame = max(worstFrame, error)
+                if error > exp.tolerance { problems.append(String(format: "cut %d frame %d (#%d) is shown at %.4f s, expected %.4f s (off by %.3f ms)", i + 1, k, got.index, got.time, exp.time, error * 1000)); break }
+            }
+            exactFrames += want.count
         }
+        log(String(format: "    %@: %d frames exact, worst display-time error %.3f ms", scenario.name, exactFrames, worstFrame * 1000))
 
         // bursts: each one that lies completely inside a kept stretch must start when its frame is shown
         var matched = Set<Int>()
@@ -160,10 +202,12 @@ public enum VerifyScenarios {
         var retimedExpected = 0, retimedMatched = 0
         for (i, segment) in plan.segments.enumerated() {
             let part = scenario.parts[i], clip = clipIDs[part.clip]!
+            if part.speed >= 8 { continue }   // at 8x and more an 80 ms tone is a few milliseconds long: only frames and length are checked
             let outStart = starts[i].seconds
             let effective = segment.sourceDuration.seconds / segment.duration.seconds
+            let fps = fpsOf[part.clip]!
             let first = Double(part.from) / fps, last = Double(part.to) / fps
-            let allowed = part.speed == 1 ? 0.0015 : 0.04 / min(part.speed, 1)   // the stretcher's pre-echo grows with the stretch
+            let allowed = part.speed == 1 && !conformedParts.contains(i) ? 0.0015 : (conformedParts.contains(i) && part.speed == 1 ? 0.003 : 0.04) / min(part.speed, 1)   // the stretcher's pre-echo grows with the stretch
             var deltas: [(Double, Double)] = []      // (output time, offset) of the retimed bursts, to look for drift
             var k = 0
             while Double(k) * 0.5 < last {
@@ -208,7 +252,7 @@ public enum VerifyScenarios {
         for (n, burst) in result.bursts.enumerated() where !matched.contains(n) {
             let nearCut = windows.contains { abs(burst.time - $0.from) < 0.1 || abs(burst.time - $0.to) < 0.1 || (burst.time > $0.from - 0.06 && burst.time < $0.from + 0.06) }
             _ = nearCut
-            let silent = windows.contains { w in scenario.parts[w.part].volume == 0 && burst.time >= w.from - 0.05 && burst.time <= w.to + 0.05 }
+            let silent = windows.contains { w in (scenario.parts[w.part].volume == 0 || scenario.parts[w.part].speed >= 8) && burst.time >= w.from - 0.05 && burst.time <= w.to + 0.05 }
             if !nearCut, !silent { problems.append(String(format: "unexpected sound at %.3f s (clip %d burst %d)", burst.time, burst.clip, burst.burst)) }
         }
         log(String(format: "    %@: %d bursts matched their frames, worst start error %.3f ms", scenario.name, matched.count, worstBurst * 1000))

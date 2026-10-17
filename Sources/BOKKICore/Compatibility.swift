@@ -32,11 +32,27 @@ public enum CompatibilityIssue: Hashable, Sendable {
     }
 }
 
+extension CompatibilityIssue {
+    static func isHDR(_ transfer: String) -> Bool { transfer.contains("HLG") || transfer.contains("2084") || transfer.contains("PQ") }
+
+    /// Whether a re-encode can make the clip match the first one. Different dynamic range (SDR/HDR) cannot be
+    /// converted faithfully here, so it stays a refusal.
+    public var isConformable: Bool {
+        switch self {
+        case .noVideoTrack: false
+        // untagged SDR next to tagged SDR is just a labelling difference; HDR against anything else is not
+        case .colorSpace(let a, let b): !Self.isHDR(a) && !Self.isHDR(b)
+        default: true
+        }
+    }
+}
+
 /// The issues found for one source compared with the first one.
 public struct SourceIssues: Sendable {
     public var source: SourceRef
     public var issues: [CompatibilityIssue]
     public var message: String { "\(source.displayName): " + issues.map(\.message).joined(separator: "; ") }
+    public var isConformable: Bool { issues.allSatisfy(\.isConformable) }
 }
 
 /// Everything that decides whether two clips can share one output file without re-encoding AND

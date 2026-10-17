@@ -32,12 +32,17 @@ public enum CutExporter {
         let sources = plan.sources
         let assets = SourceAssets(provider: provider)
         let issues = try await Compatibility.issues(for: sources, provider: provider)
-        guard issues.isEmpty else {
-            throw CoreError(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 조합입니다.\n") + issues.map(\.message).joined(separator: "\n"))
+        var conform = Set<SourceRef>()
+        if !issues.isEmpty {
+            guard options.conformJoins, issues.allSatisfy(\.isConformable) else {
+                throw CoreError(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 조합입니다.\n") + issues.map(\.message).joined(separator: "\n"))
+            }
+            conform = Set(issues.map(\.source))
         }
         let grids = try await loadGrids(plan, assets: assets)
         try requireFrameAligned(plan, grids: grids)
-        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
+        let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: sources[0]))
 
         // Everything that cannot be a plain copy is rendered into intermediate files first:
         //  - head: the first GOP of a mid-GOP cut (privacy cut)
@@ -68,7 +73,7 @@ public enum CutExporter {
             }
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
-                let (url, info, stats) = try await renderFull(source: source, segment: item.segment)
+                let (url, info, stats) = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil)
                 tempFiles.append(url)
                 fullAssets[index] = AVURLAsset(url: url)
                 renderedSeconds += item.segment.duration.seconds
@@ -241,6 +246,14 @@ public enum CutExporter {
         return notes
     }
 
+    /// The sources that must be re-encoded to the first clip's format for this plan (empty unless `conformJoins`).
+    public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
+        guard options.conformJoins else { return [] }
+        let issues = try await Compatibility.issues(for: plan.sources, provider: provider)
+        guard issues.allSatisfy(\.isConformable) else { return [] }
+        return Set(issues.map(\.source))
+    }
+
     /// Runs the export once. iOS 18 and later use the throwing `export(to:as:)`; the older completion-handler API is
     /// called exactly once through a continuation (the deprecated async wrapper can trap with "more than once").
     private static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -322,11 +335,14 @@ public enum CutExporter {
     }
 
     /// Renders a whole retimed (or forced) segment with a quality check; one retry at a higher bitrate, then fail.
-    static func renderFull(source: AVAsset, segment: CutSegment) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
+    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
         for scale in Reencoder.bitrateLadder + [4.5] {   // sharp text on a screen recording can need more than a camera clip
-            let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale)
+            let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform)
+            // A conformed picture has another size and frame rate, so it cannot be compared pixel by pixel; its frame
+            // times and length are checked by the verifier instead.
+            if conform != nil { return (url, info, QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan)) }
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed)
             last = stats

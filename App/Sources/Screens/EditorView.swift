@@ -232,7 +232,7 @@ struct AdjustSheet: View {
     @State private var volume: Double
     @State private var muted: Bool
 
-    private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+    private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 
     init(cut: Cut, apply: @escaping (Double, Double, Bool) -> Void) {
         self.cut = cut
@@ -249,7 +249,7 @@ struct AdjustSheet: View {
                     Picker(tr("Speed", "속도"), selection: $speed) {
                         ForEach(Self.speeds, id: \.self) { Text(label($0)).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .accessibilityIdentifier("speedPicker")
                 }
                 Section(tr("Volume", "볼륨")) {
@@ -377,6 +377,7 @@ struct ExportSheet: View {
         case .speed: return tr("\(s) s re-encoded for the speed change", "속도 변경으로 \(s)초를 재인코딩합니다")
         case .volume: return tr("\(s) s: sound re-encoded for the volume change (picture is copied)", "볼륨 변경으로 \(s)초의 소리를 재인코딩합니다 (영상은 복사)")
         case .fallback: return tr("\(s) s re-encoded (fallback)", "\(s)초를 재인코딩합니다 (대체 경로)")
+        case .join: return tr("\(s) s of a video that differs from the first one is re-encoded to match it", "첫 영상과 형식이 다른 영상 \(s)초를 첫 영상에 맞춰 재인코딩합니다")
         }
     }
 

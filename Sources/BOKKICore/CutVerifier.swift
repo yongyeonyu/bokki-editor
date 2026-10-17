@@ -46,8 +46,11 @@ public enum CutVerifier {
         try await inventory(plan: plan, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
+        let firstAsset = try await sources.asset(for: plan.sources[0])
+        let srcFirstVideoTrack = try await firstAsset.loadTracks(withMediaType: .video).first
         let grids = try await CutExporter.loadGrids(plan, assets: sources)
-        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
+        let conform = try await CutExporter.conformedSources(plan: plan, options: options, provider: provider)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
         for (i, segment) in plan.segments.enumerated() {
             let src = try await sources.asset(for: segment.source)
             let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
@@ -64,7 +67,9 @@ public enum CutVerifier {
                 let item = resolved[i]
                 let videoLabel = "\(label) \(tr("video", "영상"))"
 
-                if item.renderAll {
+                if item.conform {
+                    try await checkConformedVideo(output: outAsset, outputTrack: ov, segment: segment, firstVideo: srcFirstVideoTrack ?? sv, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
+                } else if item.renderAll {
                     try await checkRenderedVideo(src: src, sourceTrack: sv, output: outAsset, outputTrack: ov, segment: segment,
                                                  grid: grids[segment.source]!, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
                 }

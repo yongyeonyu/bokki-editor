@@ -56,6 +56,8 @@ final class EditorModel {
     @ObservationIgnored private var videoTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored private var audioTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored private var transform: CGAffineTransform = .identity
+    @ObservationIgnored private var naturalSizes: [UUID: CGSize] = [:]
+    @ObservationIgnored private var clipTransforms: [UUID: CGAffineTransform] = [:]
     @ObservationIgnored private var undoStack: [EditProject] = []
     @ObservationIgnored private var redoStack: [EditProject] = []
     @ObservationIgnored private var fullItem: AVPlayerItem?
@@ -104,6 +106,13 @@ final class EditorModel {
 
     // MARK: - Loading
 
+    /// Size and rotation of a clip, for placing clips of different formats in one preview frame.
+    private func recordGeometry(of clip: ClipRef) async throws {
+        guard let track = videoTracks[clip.id] else { return }
+        naturalSizes[clip.id] = try await track.load(.naturalSize)
+        clipTransforms[clip.id] = try await track.load(.preferredTransform)
+    }
+
     func load() async {
         loadState = .loading
         do {
@@ -116,6 +125,7 @@ final class EditorModel {
                 grids[clip.id] = try await FrameGrid.load(video.url)
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
             }
             if let first = project.clips.first, let track = videoTracks[first.id] {
                 transform = try await track.load(.preferredTransform)
@@ -170,6 +180,7 @@ final class EditorModel {
         guard cursor > .zero else { return nil }
         video.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
+        if let layout = previewLayout(composition: composition, track: video, kept: kept) { item.videoComposition = layout }
         item.audioTimePitchAlgorithm = .spectral
         if let gain {
             let mix = AVMutableAudioMix()
@@ -177,6 +188,41 @@ final class EditorModel {
             item.audioMix = mix
         }
         return item
+    }
+
+    /// When the clips differ in size or rotation, each cut is placed in the first clip's frame the way the export will place it.
+    private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, kept: Bool) -> AVVideoComposition? {
+        let shown = project.cuts.filter { !(kept && $0.isDeleted) }
+        guard let reference = shown.first(where: { !$0.isDeleted })?.clipID ?? shown.first?.clipID,
+              let refSize = naturalSizes[reference], let refTransform = clipTransforms[reference] else { return nil }
+        let differs = shown.contains { cut in
+            guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
+            return size != refSize || t != refTransform
+        }
+        guard differs else { return nil }
+        var cursor = CMTime.zero
+        var instructions: [AVVideoCompositionInstructionProtocol] = []
+        for cut in shown {
+            let range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
+            cursor = cursor + cut.timelineDuration
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+            if let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] {
+                // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
+                layer.setTransform(JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: refSize, targetTransform: refTransform).concatenating(refTransform), at: range.start)
+            }
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = range
+            instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+            instruction.layerInstructions = [layer]
+            instructions.append(instruction)
+        }
+        let layout = AVMutableVideoComposition()
+        // the composition shows the first clip's display orientation, so the render size is the display size
+        let display = CGRect(origin: .zero, size: refSize).applying(refTransform)
+        layout.renderSize = CGSize(width: abs(display.width), height: abs(display.height))
+        layout.frameDuration = CMTime(value: 1, timescale: 60)
+        layout.instructions = instructions
+        return layout
     }
 
     private func rebuildItems() {
@@ -525,15 +571,15 @@ extension EditorModel {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
             let existing = project.clips.compactMap { videos[$0.id]?.url }
-            let issues = try await Compatibility.check(existing + added.map { $0.1.url })
-            guard issues.isEmpty else {
-                throw PhotoError.unsupported(tr("Some videos can't be joined without re-encoding, so nothing was added.\n", "무손실로 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n") + issues.joined(separator: "\n"))
-            }
+            let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
+            guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
+            if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
             for (clip, video) in added {
                 videos[clip.id] = video
                 grids[clip.id] = try await FrameGrid.load(video.url)
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
             }
             let clips = added.map(\.0)
             perform { p in clips.forEach { p.addClip($0) } }
@@ -681,15 +727,15 @@ extension EditorModel {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
             let existing = project.clips.compactMap { videos[$0.id]?.url }
-            let issues = try await Compatibility.check(existing + added.map { $0.1.url })
-            guard issues.isEmpty else {
-                throw PhotoError.unsupported(tr("Some videos can't be joined without re-encoding, so nothing was added.\n", "무손실로 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n") + issues.joined(separator: "\n"))
-            }
+            let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
+            guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
+            if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
             for (clip, video) in added {
                 videos[clip.id] = video
                 grids[clip.id] = try await FrameGrid.load(video.url)
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
             }
             var at = time
             perform { p in
@@ -795,6 +841,6 @@ extension EditorModel {
     /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;mode=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, String(describing: dragMode), cuts)
     }
 }

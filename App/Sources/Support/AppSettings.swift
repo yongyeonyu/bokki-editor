@@ -26,7 +26,8 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(privacyCut, forKey: Self.privacyCutKey) }
     }
 
-    var exportOptions: ExportOptions { ExportOptions(privacyCut: privacyCut) }
+    // TODO(M7): conformJoins (re-encoded joins) is a Pro feature
+    var exportOptions: ExportOptions { ExportOptions(privacyCut: privacyCut, conformJoins: true) }
 
     /// The language actually in use.
     var language: AppLanguage {

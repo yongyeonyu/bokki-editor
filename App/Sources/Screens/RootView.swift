@@ -123,10 +123,8 @@ struct RootView: View {
             for asset in assets { clips.append(try await library.makeClip(for: asset)) }
             guard generation == startGeneration else { return }   // cancelled while loading
             if clips.count > 1 {
-                let issues = try await Compatibility.check(clips.map { $0.1.url })
-                guard issues.isEmpty else {
-                    throw PhotoError.unsupported(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 영상입니다.\n") + issues.joined(separator: "\n"))
-                }
+                let join = try await JoinCheck.evaluate(clips.map { $0.1.url })
+                guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
             }
             let formatter = DateFormatter()
             formatter.locale = AppLanguage.current.locale

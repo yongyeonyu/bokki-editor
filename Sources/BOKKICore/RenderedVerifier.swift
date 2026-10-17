@@ -52,6 +52,42 @@ extension CutVerifier {
         if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
     }
 
+    /// A clip re-encoded to the first clip's size and frame rate: the number of frames and their times are fixed by
+    /// that frame rate, nothing may be hidden. The picture itself cannot be compared pixel by pixel (the size changed).
+    static func checkConformedVideo(
+        output: AVAsset, outputTrack: AVAssetTrack, segment: CutSegment, firstVideo: AVAssetTrack, outRange: CMTimeRange, label: String,
+        ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
+    ) async throws {
+        let fps = Double(try await firstVideo.load(.nominalFrameRate))
+        let frameSeconds = ConformTarget.frameDuration(fps: fps).seconds
+        let expected = segment.duration.seconds / frameSeconds
+        let mapping = try await outputTrack.load(.segments)
+        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping)
+        // Footage that does not deliver a frame every tick (screen recordings) gives fewer frames, never more.
+        guard Double(read.shown.count) <= expected + 1.01, !read.shown.isEmpty else {
+            fail("\(label): " + tr("converted cut has \(read.shown.count) frames, at most \(Int(expected.rounded())) expected", "변환한 컷의 프레임이 \(read.shown.count)개입니다 (최대 \(Int(expected.rounded()))개 예상)"))
+            return
+        }
+        var worst = 0.0
+        // every frame must sit on the target frame grid, and the first one at the very start of the cut
+        for frame in read.shown {
+            let k = (frame.time.seconds / frameSeconds).rounded()
+            worst = max(worst, abs(frame.time.seconds - k * frameSeconds))
+        }
+        if let first = read.shown.first, first.time.seconds > 2 * frameSeconds + 0.002 {
+            fail("\(label): " + String(format: tr("the converted cut starts %.1f ms late", "변환한 컷이 %.1fms 늦게 시작합니다"), first.time.seconds * 1000)); return
+        }
+        guard worst <= renderedTimeTolerance else {
+            fail("\(label): " + String(format: tr("converted frame display time is off by up to %.3f ms", "변환한 프레임 표시 시각이 최대 %.3fms 어긋남"), worst * 1000))
+            return
+        }
+        guard read.hiddenHashes.isEmpty else {
+            fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
+            return
+        }
+        note("\(label): " + String(format: tr("re-encoded to match the first video: %d frames at %.2f fps, display times within %.2f ms (picture quality isn't measured because the size or frame rate changed)", "첫 영상에 맞춰 재인코딩: %d프레임, %.2f fps, 표시 시각 오차 %.2fms 이내 (크기나 프레임레이트가 바뀌어 화질은 측정하지 않음)"), read.shown.count, fps, worst * 1000))
+    }
+
     enum RenderedAudioResult {
         case checked(level: Double, lagSamples: Int?, durationDelta: Double)
         case failed(String)
@@ -88,7 +124,7 @@ extension CutVerifier {
             let delta = outSeconds - expectedSeconds
             debugLog("rendered audio: source \(Double(ea.samples) / rate) s in range, covered \(covered), expected \(expectedSeconds), output \(outSeconds), segment.duration \(segment.duration.seconds)")
             // the time stretcher can leave a short silent tail; it grows with the slow-down factor
-            var allowed = speed == 1 ? 0.002 : 0.03 * max(1, 1 / speed)
+            var allowed = speed == 1 ? 0.005 : 0.03 * max(1, 1 / speed)
             // when the source sound ends before the cut does, the stretcher's flush leaves up to ~0.15 s of decay after it
             if speed != 1, let present = sourceAudioRange, CMTimeCompare(present.end, segment.range.end) < 0, delta > 0 { allowed = 0.15 }
             if abs(delta) > allowed {

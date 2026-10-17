@@ -366,7 +366,7 @@ final class EditProjectTests: XCTestCase {
         var p = project(clip("a"))
         let id = p.cuts[0].id
         XCTAssertFalse(try p.setSpeed(1, cutID: id))
-        XCTAssertTrue(try p.setSpeed(100, cutID: id)); XCTAssertEqual(p.cuts[0].speed, 4)
+        XCTAssertTrue(try p.setSpeed(100, cutID: id)); XCTAssertEqual(p.cuts[0].speed, 16)
         XCTAssertTrue(try p.setSpeed(0.01, cutID: id)); XCTAssertEqual(p.cuts[0].speed, 0.25)
         XCTAssertTrue(try p.setVolume(5, cutID: id)); XCTAssertEqual(p.cuts[0].volume, 2)
         XCTAssertTrue(try p.setVolume(-1, cutID: id)); XCTAssertEqual(p.cuts[0].volume, 0)

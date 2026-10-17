@@ -10,11 +10,16 @@ public struct ExportOptions: Sendable, Equatable {
     /// Segments whose privacy-cut head could not be re-encoded at the required quality (see `exportAdaptive`):
     /// they are copied with their hidden lead-in frames instead, and reported.
     public var skipPrivacy: Set<Int>
+    /// Allow joining clips whose size, frame rate, codec settings or rotation differ: every clip that differs from
+    /// the first one is re-encoded to the first clip's format (scaled to fit, frame rate converted, sound resampled).
+    /// Without this such joins are refused. (A Pro feature in the app.)
+    public var conformJoins: Bool
 
-    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = []) {
+    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false) {
         self.privacyCut = privacyCut
         self.forceRender = forceRender
         self.skipPrivacy = skipPrivacy
+        self.conformJoins = conformJoins
     }
 }
 
@@ -33,13 +38,18 @@ struct ResolvedSegment {
     /// The picture is copied as above but the sound is re-encoded (volume change or mute).
     var renderAudio = false
     var forcedFallback = false
+    /// The clip differs from the first one of the join and is re-encoded to the first clip's format.
+    var conform = false
 
     var headDuration: CMTime { head?.duration ?? .zero }
 }
 
 enum ExportPlanner {
-    static func resolve(plan: EditPlan, grids: [SourceRef: FrameGrid], options: ExportOptions) -> [ResolvedSegment] {
+    static func resolve(plan: EditPlan, grids: [SourceRef: FrameGrid], options: ExportOptions, conform: Set<SourceRef> = []) -> [ResolvedSegment] {
         plan.segments.enumerated().map { index, segment in
+            if conform.contains(segment.source) {
+                return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, conform: true)
+            }
             // Retimed segments are rendered whole; a forced fallback renders a segment that could be copied.
             if segment.speed != 1 || options.forceRender.contains(index) {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
@@ -78,7 +88,7 @@ enum ExportPlanner {
 
 /// What an export will do, before it runs: how much is copied exactly and how much is re-encoded, and why.
 public struct ExportPreview: Sendable {
-    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback }
+    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback, join }
 
     public struct Item: Sendable {
         public var reason: Reason
@@ -109,7 +119,8 @@ extension CutExporter {
     ) async throws -> ExportPreview {
         let assets = SourceAssets(provider: provider)
         let grids = try await loadGrids(plan, assets: assets)
-        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
+        let conform = try await conformedSources(plan: plan, options: options, provider: provider)
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
         var items: [ExportPreview.Item] = []
         var video = 0.0, audio = 0.0, copied = 0.0, warnings = Set<String>()
         for item in resolved {
@@ -117,7 +128,7 @@ extension CutExporter {
             let out = item.segment.duration.seconds
             if item.renderAll {
                 video += out; audio += out
-                items.append(.init(reason: item.forcedFallback ? .fallback : .speed, seconds: out, source: name))
+                items.append(.init(reason: item.conform ? .join : (item.forcedFallback ? .fallback : .speed), seconds: out, source: name))
             } else {
                 if let head = item.head {
                     video += head.duration.seconds

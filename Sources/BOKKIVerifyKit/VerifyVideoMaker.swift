@@ -19,7 +19,10 @@ public enum VerifyVideoMaker {
 
     public struct Spec {
         public var clip: Int; public var hevc: Bool; public var sampleRate: Int; public var seconds: Int; public var name: String
-        public init(clip: Int, hevc: Bool, sampleRate: Int, seconds: Int, name: String) { self.clip = clip; self.hevc = hevc; self.sampleRate = sampleRate; self.seconds = seconds; self.name = name }
+        public var width = 1280, height = 720, fps = 30
+        public init(clip: Int, hevc: Bool, sampleRate: Int, seconds: Int, name: String, width: Int = 1280, height: Int = 720, fps: Int = 30) {
+            self.clip = clip; self.hevc = hevc; self.sampleRate = sampleRate; self.seconds = seconds; self.name = name; self.width = width; self.height = height; self.fps = fps
+        }
     }
 
     public static func make(_ spec: Spec, to url: URL) async throws {
@@ -27,15 +30,15 @@ public enum VerifyVideoMaker {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: spec.hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
-            AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoWidthKey: spec.width, AVVideoHeightKey: spec.height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: 12_000_000, AVVideoMaxKeyFrameIntervalKey: 45, AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoAverageBitRateKey: 12_000_000, AVVideoMaxKeyFrameIntervalKey: 45, AVVideoExpectedSourceFrameRateKey: spec.fps,
                 AVVideoAllowFrameReorderingKey: false,
             ],
         ])
         videoIn.mediaTimeScale = 600
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: spec.width, kCVPixelBufferHeightKey as String: spec.height,
         ])
         let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: spec.sampleRate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000,
@@ -44,6 +47,7 @@ public enum VerifyVideoMaker {
         guard writer.startWriting() else { throw writer.error ?? NSError(domain: "verify", code: 1) }
         writer.startSession(atSourceTime: .zero)
 
+        let fps = spec.fps
         let frames = spec.seconds * fps
         let total = spec.seconds * spec.sampleRate
         var asbd = AudioStreamBasicDescription(mSampleRate: Double(spec.sampleRate), mFormatID: kAudioFormatLinearPCM,
@@ -65,7 +69,7 @@ public enum VerifyVideoMaker {
                     var buffer: CVPixelBuffer?
                     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
                     guard let buffer else { return }
-                    draw(buffer, clip: spec.clip, index: frame)
+                    draw(buffer, clip: spec.clip, index: frame, width: spec.width, height: spec.height, fps: spec.fps)
                     adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame) * 600 / Int64(fps), timescale: 600))
                     frame += 1
                 }
@@ -94,7 +98,7 @@ public enum VerifyVideoMaker {
         return CGColor(red: r, green: g, blue: b, alpha: 1)
     }
 
-    private static func draw(_ buffer: CVPixelBuffer, clip: Int, index: Int) {
+    private static func draw(_ buffer: CVPixelBuffer, clip: Int, index: Int, width: Int, height: Int, fps: Int) {
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(buffer),
@@ -105,6 +109,8 @@ public enum VerifyVideoMaker {
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         // barcode in the top row (y grows upwards in CoreGraphics)
         let value = (clip << 20) | (index & 0xFFFFF)
+        // the barcode always spans the same fraction of the picture, whatever its size
+        let cellWidth = self.cellWidth * width / VerifyVideoMaker.width, cellHeight = self.cellHeight * width / VerifyVideoMaker.width
         let left = (width - cellWidth * bits) / 2
         for b in 0..<bits {
             let on = (value >> (bits - 1 - b)) & 1 == 1
@@ -112,19 +118,19 @@ public enum VerifyVideoMaker {
             ctx.fill(CGRect(x: left + b * cellWidth, y: height - cellHeight, width: cellWidth, height: cellHeight))
         }
         ctx.setFillColor(CGColor(gray: 1, alpha: 0.8))
-        ctx.fill(CGRect(x: (index * 9) % (width - 80), y: 440, width: 80, height: 40))
+        ctx.fill(CGRect(x: (index * 9) % max(width - 80, 1), y: height * 440 / 720, width: 80, height: 40))
         let text = String(format: "clip %d  frame %d  t=%.3f s", clip, index, Double(index) / Double(fps))
-        let font = CTFontCreateWithName("Menlo-Bold" as CFString, 56, nil)
+        let font = CTFontCreateWithName("Menlo-Bold" as CFString, CGFloat(56 * width / VerifyVideoMaker.width), nil)
         let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorFromContextAttributeName: true]
         let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!)
         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.textPosition = CGPoint(x: 40, y: 300)
+        ctx.textPosition = CGPoint(x: 40 * width / VerifyVideoMaker.width, y: 300 * height / 720)
         CTLineDraw(line, ctx)
     }
 
     private static func audioBuffer(clip: Int, rate: Int, start: Int, count: Int, format: CMAudioFormatDescription) -> CMSampleBuffer? {
         var samples = [Float](repeating: 0, count: count * 2)
-        let period = rate * burstEvery / fps                    // samples between bursts (exact for 44.1 k and 48 k)
+        let period = rate / 2                                    // a burst every 0.5 s
         let length = Int(Double(rate) * burstLength)
         let attack = max(1, rate / 1000)
         for i in 0..<count {

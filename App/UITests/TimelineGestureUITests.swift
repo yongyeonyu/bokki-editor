@@ -18,12 +18,12 @@ final class TimelineGestureUITests: XCTestCase {
     var timeline: XCUIElement { app.descendants(matching: .any)["timeline"].firstMatch }
     var cutlist: XCUIElement { app.descendants(matching: .any)["cutlist"].firstMatch }
 
-    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double; var total: Double }
+    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double; var total: Double; var mode = "" }
 
     func state() -> State {
         let text = cutlist.label
         // format: "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x,..."
-        var pps = 0.0, playhead = 0.0, total = 0.0
+        var pps = 0.0, playhead = 0.0, total = 0.0, mode = ""
         var cuts: [(Double, Double, Bool)] = []
         for part in text.split(separator: ";") {
             let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
@@ -32,6 +32,7 @@ final class TimelineGestureUITests: XCTestCase {
             case "pps": pps = Double(kv[1]) ?? 0
             case "playhead": playhead = Double(kv[1]) ?? 0
             case "total": total = Double(kv[1]) ?? 0
+            case "mode": mode = kv[1]
             case "cuts":
                 for c in kv[1].split(separator: ",") {
                     let deleted = c.hasSuffix("x")
@@ -41,7 +42,7 @@ final class TimelineGestureUITests: XCTestCase {
             default: break
             }
         }
-        return State(cuts: cuts, pps: pps, playhead: playhead, total: total)
+        return State(cuts: cuts, pps: pps, playhead: playhead, total: total, mode: mode)
     }
 
     func waitForTimeline() {
@@ -89,7 +90,8 @@ final class TimelineGestureUITests: XCTestCase {
         point(width * 0.5 - 2).press(forDuration: 0.05, thenDragTo: point(width * 0.5 + 60))
         let after = state()
         let delta = after.cuts[0].1 - before.cuts[0].1
-        XCTAssertEqual(delta, 60 / before.pps, accuracy: 0.05, "the boundary should follow the finger (frame-snapped)")
+        // real touchscreens add a few points of touch slop to a drag, so allow about 6 pt
+        XCTAssertEqual(delta, 60 / before.pps, accuracy: 6 / before.pps + 0.05, "the boundary should follow the finger (frame-snapped)")
         XCTAssertEqual(after.cuts[1].0, after.cuts[0].1, accuracy: 1e-6, "neighbour moves with the shared boundary")
         XCTAssertEqual(after.cuts.last!.1, before.cuts.last!.1, accuracy: 1e-6, "total length unchanged")
     }
@@ -99,12 +101,14 @@ final class TimelineGestureUITests: XCTestCase {
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
         splitAtPlayhead()
         let before = state()
+        let cutlistText0 = cutlist.label
         XCTAssertEqual(before.cuts.count, 2)
         // long press the left cut, drag it past the right cut
-        point(width * 0.3).press(forDuration: 0.8, thenDragTo: point(width * 0.95))
+        // a real finger moves at human speed and rests a moment at the end; a teleporting drag can finish before the app saw it
+        point(width * 0.3).press(forDuration: 0.8, thenDragTo: point(width * 0.95), withVelocity: .slow, thenHoldForDuration: 0.3)
         let after = state()
         XCTAssertEqual(after.cuts.count, 2)
-        XCTAssertEqual(after.cuts[0].0, before.cuts[1].0, accuracy: 1e-6, "the right piece now comes first")
+        XCTAssertEqual(after.cuts[0].0, before.cuts[1].0, accuracy: 1e-6, "the right piece now comes first; before: \(cutlistText0) after: \(cutlist.label) width \(width)")
         XCTAssertEqual(after.cuts[1].0, before.cuts[0].0, accuracy: 1e-6)
     }
 
@@ -113,7 +117,9 @@ final class TimelineGestureUITests: XCTestCase {
         point(width * 0.3).tap()                         // select the cut
         let before = state().total
         app.buttons["Adjust"].tap()
-        XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
+        app.buttons["speedPicker"].tap()
+        XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
         app.buttons["2×"].tap()
         app.buttons["Apply"].tap()
         XCTAssertEqual(state().total, before / 2, accuracy: 0.05, "2x speed should halve the timeline length")

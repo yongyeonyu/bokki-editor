@@ -55,7 +55,7 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
 /// `speed`, `volume` and `isMuted` change how the piece plays; anything other than 1x / unchanged sound
 /// cannot be copied and is re-encoded on export.
 public struct Cut: Codable, Hashable, Identifiable, Sendable {
-    public static let speedRange = 0.25...4.0
+    public static let speedRange = 0.25...16.0
     public static let volumeRange = 0.0...2.0
 
     public var id: UUID

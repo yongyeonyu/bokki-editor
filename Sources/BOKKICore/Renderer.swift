@@ -2,6 +2,71 @@ import AVFoundation
 
 /// Renders segments that cannot be copied: speed changes (picture and sound are retimed, pitch preserved)
 /// and volume changes (only the sound is re-encoded; the picture stays a copy elsewhere).
+/// The format every clip of a re-encoded join is brought to: the first clip's codec, color, stored size,
+/// rotation and frame rate, and its sound's sample rate and channel count.
+struct ConformTarget {
+    var video: AVAssetTrack
+    var format: CMFormatDescription
+    var storedSize: CGSize
+    var transform: CGAffineTransform
+    var frameDuration: CMTime
+    var audioRate: Double
+    var audioChannels: Int
+    var hasAudio: Bool
+
+    static func make(asset: AVAsset) async throws -> ConformTarget {
+        guard let video = try await asset.loadTracks(withMediaType: .video).first,
+              let format = try await video.load(.formatDescriptions).first else {
+            throw CoreError(tr("No video track to match.", "기준 영상 트랙이 없습니다."))
+        }
+        let fps = Double(try await video.load(.nominalFrameRate))
+        var rate = 48_000.0, channels = 2, hasAudio = false
+        if let audio = try await asset.loadTracks(withMediaType: .audio).first, let f = try await audio.load(.formatDescriptions).first,
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(f)?.pointee {
+            rate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 48_000
+            channels = min(max(Int(asbd.mChannelsPerFrame), 1), 2)
+            hasAudio = true
+        }
+        return ConformTarget(video: video, format: format, storedSize: try await video.load(.naturalSize), transform: try await video.load(.preferredTransform),
+                             frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio)
+    }
+
+    /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
+    static func frameDuration(fps: Double) -> CMTime {
+        guard fps > 1 else { return CMTime(value: 1, timescale: 30) }
+        for (v, t) in [(1001, 24000), (1001, 30000), (1001, 60000), (1001, 120000), (1, 24), (1, 25), (1, 30), (1, 48), (1, 50), (1, 60), (1, 120), (1, 240)] {
+            if abs(fps - Double(t) / Double(v)) < 0.002 * fps { return CMTime(value: CMTimeValue(v), timescale: CMTimeScale(t)) }
+        }
+        return CMTime(value: 1000, timescale: CMTimeScale((fps * 1000).rounded()))
+    }
+
+    /// Where a source's stored pixels must go so that, shown with the first clip's rotation, the picture fits
+    /// the first clip's display size (scaled to fit, centred, black bars where the shapes differ).
+    func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform) -> CGAffineTransform {
+        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform)
+    }
+}
+
+/// How a clip is placed in the frame of the first clip of a join (used by the export and by the editor's preview,
+/// so both show the same picture).
+public enum JoinLayout {
+    /// The layer transform for a clip's stored pixels: shown with the first clip's rotation, scaled to fit its
+    /// display size and centred, with black bars where the shapes differ.
+    public static func transform(naturalSize natural: CGSize, preferredTransform sourceTransform: CGAffineTransform,
+                                 targetNaturalSize storedSize: CGSize, targetTransform transform: CGAffineTransform) -> CGAffineTransform {
+        let sourceRect = CGRect(origin: .zero, size: natural).applying(sourceTransform)
+        let targetRect = CGRect(origin: .zero, size: storedSize).applying(transform)
+        let scale = min(targetRect.width / sourceRect.width, targetRect.height / sourceRect.height)
+        let dx = (targetRect.width - sourceRect.width * scale) / 2, dy = (targetRect.height - sourceRect.height * scale) / 2
+        return sourceTransform
+            .concatenating(CGAffineTransform(translationX: -sourceRect.minX, y: -sourceRect.minY))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(translationX: dx, y: dy))
+            .concatenating(CGAffineTransform(translationX: targetRect.minX, y: targetRect.minY))
+            .concatenating(transform.inverted())
+    }
+}
+
 public enum Renderer {
     public struct Info: Sendable {
         public var frames: Int
@@ -17,17 +82,18 @@ public enum Renderer {
     }
 
     /// Video + audio of `segment` (speed and volume applied) in one intermediate movie that starts at time zero.
-    public static func renderSegment(
+    static func renderSegment(
         asset: AVAsset,
         segment: CutSegment,
         to url: URL,
-        bitrateScale: Double
+        bitrateScale: Double,
+        conform: ConformTarget? = nil
     ) async throws -> Info {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
         }
-        let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale)
+        let config = try await VideoEncoderConfig.make(for: conform?.video ?? video, format: conform?.format ?? format, bitrateScale: bitrateScale)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         var sourceAudio = try await decodableAudioTrack(in: audioTracks)
         if sourceAudio != nil, let sound = try await FrameGrid.soundRange(of: asset) {
@@ -41,7 +107,7 @@ public enum Renderer {
             throw CoreError(tr("Couldn't prepare the render.", "렌더링을 준비하지 못했습니다."))
         }
         try cv.insertTimeRange(segment.range, of: video, at: .zero)
-        cv.preferredTransform = config.transform
+        if conform == nil { cv.preferredTransform = config.transform }
         var ca: AVMutableCompositionTrack?
         if let sourceAudio, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
             try track.insertTimeRange(segment.range, of: sourceAudio, at: .zero)
@@ -54,12 +120,41 @@ public enum Renderer {
         }
 
         let reader = try AVAssetReader(asset: composition)
-        let videoOut = AVAssetReaderTrackOutput(track: cv, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
+        let videoOut: AVAssetReaderOutput
+        if let conform {
+            // The video composition resamples to the first clip's frame rate and places the picture in its frame.
+            let natural = try await video.load(.naturalSize), sourceTransform = try await video.load(.preferredTransform)
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: cv)
+            layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform), at: .zero)
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+            instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+            instruction.layerInstructions = [layer]
+            let vc = AVMutableVideoComposition()
+            vc.renderSize = conform.storedSize
+            vc.frameDuration = conform.frameDuration
+            vc.instructions = [instruction]
+            if let p = CMFormatDescriptionGetExtension(conform.format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String,
+               let t = CMFormatDescriptionGetExtension(conform.format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
+               let m = CMFormatDescriptionGetExtension(conform.format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String {
+                vc.colorPrimaries = p; vc.colorTransferFunction = t; vc.colorYCbCrMatrix = m
+            }
+            let out = AVAssetReaderVideoCompositionOutput(videoTracks: [cv], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
+            out.videoComposition = vc
+            videoOut = out
+        } else {
+            videoOut = AVAssetReaderTrackOutput(track: cv, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
+        }
         reader.add(videoOut)
         var audioOut: AVAssetReaderAudioMixOutput?
         var audioInput: AVAssetWriterInput?
         if let ca, let sourceAudio {
-            let (pcm, aac) = try await audioSettings(for: sourceAudio)
+            var (pcm, aac) = try await audioSettings(for: sourceAudio)
+            if let conform, conform.hasAudio {   // sound is brought to the first clip's sample rate and channels
+                pcm = CutVerifier.pcmSettings(sampleRate: conform.audioRate, channels: conform.audioChannels)
+                aac[AVSampleRateKey] = conform.audioRate; aac[AVNumberOfChannelsKey] = conform.audioChannels
+                aac[AVEncoderBitRateKey] = min(128_000 * conform.audioChannels / 2 + 64_000 * conform.audioChannels / 2, 160_000 * conform.audioChannels)
+            }
             let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
             out.audioTimePitchAlgorithm = ProcessInfo.processInfo.environment["BOKKI_PITCH"] == "time" ? .timeDomain : .spectral          // keep the voice's pitch when the speed changes
             if segment.volume != 1 { out.audioMix = volumeMix(for: ca, volume: segment.volume) }
@@ -82,7 +177,7 @@ public enum Renderer {
         var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = [(videoIn, videoOut)]
         if let audioInput, let audioOut { pairs.append((audioInput, audioOut)) }
         var keep: (@Sendable (Int, Int) -> Bool)?
-        if speed > 1 {
+        if speed > 1, conform == nil {   // a conformed render is already resampled to the target frame rate
             keep = { @Sendable (index: Int, next: Int) -> Bool in
                 return index == Renderer.keptIndex(next, speed: speed)
             }
