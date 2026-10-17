@@ -89,31 +89,22 @@ struct AssetCell: View {
 struct AddClipsSheet: View {
     let library: PhotoLibrary
     let exclude: Set<String>
-    let onAdd: ([PHAsset], Bool) -> Void
+    /// Added videos always go in at the playhead (move to the end first to append).
+    let onAdd: ([PHAsset]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(ProjectStore.self) private var store
     @State private var selection: [String] = []
-    @State private var atPlayhead = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker(tr("Position", "위치"), selection: $atPlayhead) {
-                    Text(tr("Add to the end", "끝에 추가")).tag(false)
-                    Text(tr("Insert at playhead", "재생헤드에 끼우기")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
-            }
+            AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
                 .navigationTitle(tr("Add videos", "영상 추가"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(tr("Add (\(selection.count))", "추가 (\(selection.count))")) {
-                            onAdd(selection.compactMap { library.asset(id: $0) }, atPlayhead)
+                            onAdd(selection.compactMap { library.asset(id: $0) })
                             dismiss()
                         }
                         .disabled(selection.isEmpty)

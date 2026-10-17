@@ -28,7 +28,6 @@ struct RootView: View {
     @State private var busy = false
     @State private var startGeneration = 0
     @State private var alertMessage: String?
-    @State private var pendingAsset: PHAsset?
     @State private var didAutoOpen = false
     @State private var didHomeOpen = false
     @State private var didCorpus = false
@@ -110,7 +109,12 @@ struct RootView: View {
     private var albumScreen: some View {
         NavigationStack {
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection) { asset in
-                if store.isEdited(asset: asset.localIdentifier) { pendingAsset = asset } else { Task { await start(with: [asset]) } }
+                // A video edited before opens where it was left; there is nothing to ask (Undo can take it back to the original).
+                if let latest = store.projects(containingAsset: asset.localIdentifier).first(where: { $0.clips.count == 1 }) {
+                    Task { await open(project: latest, albumPaging: true) }
+                } else {
+                    Task { await start(with: [asset]) }
+                }
             }
             .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Videos", "영상"))
             .navigationBarTitleDisplayMode(.inline)
@@ -131,15 +135,8 @@ struct RootView: View {
                     }
                 }
             }
-            // the busy sheet and the "already edited" question must work from inside the album too
+            // the busy sheet must work from inside the album too
             .overlay { if busy { busyCard } }
-            .confirmationDialog(tr("Already edited", "이미 편집한 영상입니다"), isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
-                if let asset = pendingAsset, let latest = store.projects(containingAsset: asset.localIdentifier).first {
-                    Button(tr("Continue editing (\(latest.name))", "이어서 편집 (\(latest.name))")) { Task { await open(project: latest) } }
-                    Button(tr("Start over", "처음부터 새로 편집")) { Task { await start(with: [asset]) } }
-                }
-                Button(tr("Cancel", "취소"), role: .cancel) {}
-            }
         }
     }
 

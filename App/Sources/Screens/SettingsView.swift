@@ -44,24 +44,16 @@ struct SettingsView: View {
                     Text(tr("Changes the app's menus and messages right away.", "앱의 메뉴와 메시지가 바로 바뀝니다."))
                 }
 
-                Section {
-                    Toggle(tr("Remove deleted footage at cut starts", "컷 시작의 삭제된 장면 제거"), isOn: $settings.privacyCut)
-                } header: {
-                    Text(tr("Export", "내보내기"))
-                } footer: {
-                    Text(tr("A lossless cut has to keep the frames from the previous key frame, hidden, so players can start at the cut. This re-encodes only about the first second of a cut that starts between key frames, so the footage you deleted doesn't stay in the file. Everything else is copied exactly.", "무손실 컷은 재생기가 컷에서 시작할 수 있도록 이전 키프레임부터의 프레임을 숨긴 채 보관해야 합니다. 이 옵션은 키프레임 사이에서 시작하는 컷의 처음 1초 정도만 재인코딩해서, 지운 장면이 파일에 남지 않게 합니다. 나머지는 그대로 복사합니다."))
-                }
-
+                #if DEBUG
                 Section {
                     Button(tr("Run library diagnostic", "라이브러리 진단 실행")) {
                         showDiagnostic = true
                         Task { await diagnostic.run() }
                     }
                 } header: {
-                    Text(tr("Diagnostics", "진단"))
-                } footer: {
-                    Text(tr("Checks, read-only, how each video in your library is stored (slow-motion, edited, iCloud). Nothing is changed or sent anywhere.", "라이브러리의 영상이 어떻게 저장되어 있는지(슬로모션, 편집됨, iCloud) 읽기 전용으로 확인합니다. 아무것도 바꾸거나 전송하지 않습니다."))
+                    Text(tr("Diagnostics (debug build)", "진단 (디버그 빌드)"))
                 }
+                #endif
 
                 Section {
                     LabeledContent(tr("Version", "버전"), value: Self.version)

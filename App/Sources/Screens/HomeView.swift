@@ -90,12 +90,9 @@ struct HomeView: View {
         HStack(spacing: 0) {
             tool("scissors", tr("Split", "분할"))
             tool("trash", tr("Delete", "삭제"))
-            tool("speedometer", tr("Adjust", "속도·볼륨"))
-            tool("chevron.left", tr("−1 frame", "이전 프레임"))
-            tool("chevron.right", tr("+1 frame", "다음 프레임"))
+            tool("speedometer", tr("Speed", "속도"))
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"))
             tool("arrow.uturn.forward", tr("Redo", "다시 실행"))
-            tool("arrow.left.and.right", tr("Fit", "맞춤"))
         }
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())

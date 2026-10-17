@@ -117,7 +117,7 @@ final class TimelineGestureUITests: XCTestCase {
         waitForTimeline()
         point(width * 0.3).tap()                         // select the cut
         let before = state().total
-        app.buttons["Adjust"].tap()
+        app.buttons["Speed"].tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
         app.buttons["speedPicker"].tap()
         XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
@@ -173,9 +173,7 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(before.cuts.count, 1)
 
         app.buttons["More"].tap()
-        app.buttons["Add videos"].tap()
-        XCTAssertTrue(app.buttons["Insert at playhead"].waitForExistence(timeout: 10))
-        app.buttons["Insert at playhead"].tap()
+        app.buttons["Add videos"].tap()                                                       // added videos always go in at the playhead
         // any other video of the library (the one being edited is dimmed and ignored); the first enabled cell is fine
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertGreaterThan(cells.count, 1)

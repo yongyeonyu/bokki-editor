@@ -15,7 +15,6 @@ final class EditorModel {
     enum LoadState: Equatable { case loading, ready, failed(String) }
     enum ExportStage: Equatable {
         case idle
-        case confirm
         case exporting(Double)
         case verifying(Double)
         case saving
@@ -475,7 +474,8 @@ final class EditorModel {
 
     // MARK: - Export (lossless, verified before it reaches the album)
 
-    /// Shows what the export will copy and what it will re-encode, before anything is written.
+    /// "Save as video" starts the export right away; what is copied and what is re-encoded is shown while it runs
+    /// and in the report at the end, not as a question first.
     func requestExport() async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if let locked = lockedFeatureInProject() { paywall = locked; return }
@@ -484,7 +484,7 @@ final class EditorModel {
             let plan = try project.editPlan { self.videos[$0.id]!.url }
             exportPreview = try await CutExporter.preview(plan: plan, options: exportOptions())
             canFallBack = false
-            exportStage = .confirm
+            startExport()
         } catch {
             flash(error.localizedDescription)
         }

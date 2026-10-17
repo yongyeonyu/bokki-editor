@@ -13,8 +13,6 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var showAddClips = false
     @State private var showAdjust = false
-    @State private var renaming = false
-    @State private var newName = ""
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
 
@@ -51,17 +49,12 @@ struct EditorView: View {
             Button(tr("Discard Changes", "변경 사항 버리기"), role: .destructive, action: onClose)
             Button(tr("Keep Editing", "계속 편집"), role: .cancel) {}
         }
-        .alert(tr("Project name", "프로젝트 이름"), isPresented: $renaming) {
-            TextField(tr("Name", "이름"), text: $newName)
-            Button(tr("OK", "확인")) { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { model.rename(newName) } }
-            Button(tr("Cancel", "취소"), role: .cancel) {}
-        }
         .alert(tr("Couldn't add videos", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $showAddClips) {
-            AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets, atPlayhead in
-                Task { await model.insertClips(assets, atPlayhead: atPlayhead) }
+            AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in
+                Task { await model.insertClips(assets, atPlayhead: true) }
             }
         }
         .sheet(item: Binding(get: { model.paywall }, set: { model.paywall = $0 })) { PaywallSheet(feature: $0) }
@@ -108,7 +101,6 @@ struct EditorView: View {
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
-                    Button { newName = model.project.name; renaming = true } label: { Label(tr("Rename", "이름 변경"), systemImage: "pencil") }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
@@ -223,13 +215,13 @@ struct EditorView: View {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
             tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                  model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-            tool("speedometer", tr("Adjust", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
-            tool("chevron.left", tr("−1 frame", "이전 프레임"), disabled: false) { model.stepFrame(-1) }
-            tool("chevron.right", tr("+1 frame", "다음 프레임"), disabled: false) { model.stepFrame(1) }
+            tool("speedometer", tr("Speed", "속도"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
             tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
-            tool("arrow.left.and.right", tr("Fit", "맞춤"), disabled: false) { model.fit(width: max(viewportWidth - 70, 100)) }
         }
+        // Frame stepping and fit-to-width stay reachable without buttons: VoiceOver adjusts the timeline by one
+        // frame, and pinching out past the widest zoom fits the whole timeline.
+        .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 70, 100)) }
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())
         .padding(.horizontal, 12)
@@ -336,12 +328,11 @@ struct ExportSheet: View {
             switch model.exportStage {
             case .idle:
                 EmptyView()
-            case .confirm:
-                if let preview = model.exportPreview { confirmation(preview) }
             case .exporting(let p):
                 step(model.exportPreview?.isFullyLossless == false
                      ? tr("Exporting (copy + re-encode where needed)", "내보내는 중 (복사 + 필요한 부분만 재인코딩)")
                      : tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
+                if let preview = model.exportPreview, !preview.isFullyLossless { report(preview) }
                 cancelButton
             case .verifying(let p):
                 step(tr("Verifying every frame and sample against the original", "원본과 한 프레임·한 샘플까지 같은지 검증하는 중"), progress: p)
@@ -369,34 +360,11 @@ struct ExportSheet: View {
             }
         }
         .padding(28)
-        .presentationDetents([.height(model.exportStage == .confirm ? 460 : 380)])
+        .presentationDetents([.height(380)])
     }
 
     private var cancelButton: some View {
         Button(tr("Cancel export", "내보내기 취소")) { model.cancelExport() }.buttonStyle(.bordered)
-    }
-
-    private func confirmation(_ preview: ExportPreview) -> some View {
-        VStack(spacing: 12) {
-            Text(tr("Save as video", "영상으로 저장")).font(.title3).fontWeight(.semibold)
-            if preview.isFullyLossless {
-                Label(tr("Exact copy of the original frames and sound. Nothing is re-encoded.", "원본 프레임과 소리를 그대로 복사합니다. 재인코딩하지 않습니다."), systemImage: "checkmark.seal")
-                    .font(.footnote).foregroundStyle(.green).multilineTextAlignment(.leading)
-            } else {
-                report(preview)
-                ForEach(Array(preview.items.enumerated()), id: \.offset) { _, item in
-                    Text("• " + describe(item)).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                ForEach(preview.warnings, id: \.self) { Text("⚠︎ " + $0).font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading) }
-            }
-            Text(tr("The result is checked against the original before it is saved. Your original is never changed.", "저장하기 전에 원본과 대조해 검증합니다. 원본은 바뀌지 않습니다."))
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            HStack {
-                Button(tr("Cancel", "취소")) { model.cancelExport() }.buttonStyle(.bordered)
-                Button(tr("Export", "내보내기")) { model.startExport() }.buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("confirmExport")
-            }
-        }
     }
 
     /// "12.3 s exact copy, 1.0 s re-encoded"
