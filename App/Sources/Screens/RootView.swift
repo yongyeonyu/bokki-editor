@@ -14,6 +14,8 @@ struct RootView: View {
     let library: PhotoLibrary
     let store: ProjectStore
     @Environment(AppSettings.self) private var settings
+    @Environment(ProStore.self) private var pro
+    @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
     @State private var tab = CommandLine.arguments.contains("-settings") ? 2 : (CommandLine.arguments.contains("-projects") ? 1 : 0)
@@ -45,10 +47,12 @@ struct RootView: View {
         .fullScreenCover(item: $launch) { item in
             EditorView(
                 model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                            exportOptions: { [settings] in settings.exportOptions }),
+                            exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.isPro) },
+                            isPro: { [pro] in pro.isPro }),
                 library: library
             ) { launch = nil }
         }
+        .sheet(item: $paywall) { PaywallSheet(feature: $0) }
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(alertMessage ?? "") }
@@ -114,6 +118,7 @@ struct RootView: View {
     }
 
     private func start(with assets: [PHAsset]) async {
+        if assets.count > 1 && !pro.isPro { paywall = .joins; return }
         startGeneration += 1
         let generation = startGeneration
         busy = true

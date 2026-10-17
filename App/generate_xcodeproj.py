@@ -353,6 +353,7 @@ scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
       <BuildableProductRunnable runnableDebuggingMode = "0">
          {ref(I["target"], NAME + ".app", NAME)}
       </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference identifier = "../ProStore.storekit"></StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES"></ProfileAction>
    <AnalyzeAction buildConfiguration = "Debug"></AnalyzeAction>

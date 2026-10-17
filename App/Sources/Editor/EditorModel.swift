@@ -73,6 +73,8 @@ final class EditorModel {
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
     var longPressArmed = false
+    /// The most recently added video, so the clip strip can bring it into view.
+    var lastAddedClipID: UUID?
     /// What the timeline touch handlers saw, for UI tests only.
     @ObservationIgnored var touchLog: [String] = []
     @ObservationIgnored private let touchClock = Date()
@@ -80,11 +82,16 @@ final class EditorModel {
     func noteLongPress(_ armed: Bool) { longPressArmed = armed; logTouch(armed ? "LP" : "LPend") }
     private func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
     @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
+    @ObservationIgnored private let isPro: @MainActor () -> Bool
+    /// Set when a Pro feature was used without Pro; the editor shows the paywall for it.
+    var paywall: ProStore.Feature?
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
-         exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() }) {
+         exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() },
+         isPro: @escaping @MainActor () -> Bool = { true }) {
         self.project = project
         self.exportOptions = exportOptions
+        self.isPro = isPro
         self.isNewProject = isNew
         self.library = library
         self.store = store
@@ -357,6 +364,7 @@ final class EditorModel {
     /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
     func adjustTarget(speed: Double, volume: Double, muted: Bool) {
         guard let id = targetCut?.id else { return }
+        if (speed != 1 || volume != 1 || muted) && !isPro() { paywall = .speedVolume; return }
         perform { p in
             try p.setSpeed(speed, cutID: id)
             try p.setVolume(volume, cutID: id)
@@ -370,6 +378,15 @@ final class EditorModel {
         let deleting = !cut.isDeleted
         perform { try $0.setDeleted(deleting, cutID: cut.id) }
         flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
+    }
+
+    /// Moves the playhead to the start of a video's first cut (tapping its tile in the clip strip).
+    func jumpToClip(_ id: UUID) {
+        guard let index = project.cuts.firstIndex(where: { $0.clipID == id }) else { return }
+        if isPlaying { pause() }
+        selectedCutID = project.cuts[index].id
+        time = snapped(project.timelineStart(ofCutAt: index))
+        seekFull(time)
     }
 
     func selectCut(atTimeline t: CMTime) {
@@ -441,6 +458,7 @@ final class EditorModel {
     /// Shows what the export will copy and what it will re-encode, before anything is written.
     func requestExport() async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
+        if let locked = lockedFeatureInProject() { paywall = locked; return }
         if isPlaying { pause() }
         do {
             let plan = try project.editPlan { self.videos[$0.id]!.url }
@@ -465,7 +483,17 @@ final class EditorModel {
         exportStage = .idle
     }
 
+    /// A Pro feature that is in the project but not unlocked (for example a project made with Pro on another device).
+    private func lockedFeatureInProject() -> ProStore.Feature? {
+        guard !isPro() else { return nil }
+        if Set(project.cuts.filter { !$0.isDeleted }.map(\.clipID)).count > 1 { return .joins }
+        if project.cuts.contains(where: { !$0.isDeleted && $0.needsRender }) { return .speedVolume }
+        return nil
+    }
+
     func export(fallback: Bool = false) async {
+        if fallback && !isPro() { exportStage = .idle; paywall = .reencode; return }
+        if let locked = lockedFeatureInProject() { paywall = locked; return }
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
@@ -576,6 +604,7 @@ extension EditorModel {
     /// Appends videos to the timeline. Everything is checked first: clips that cannot be joined without
     /// re-encoding are refused with the reasons, and nothing changes.
     func addClips(_ assets: [PHAsset]) async {
+        guard isPro() else { paywall = .joins; return }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -593,6 +622,8 @@ extension EditorModel {
             let clips = added.map(\.0)
             perform { p in clips.forEach { p.addClip($0) } }
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
+            lastAddedClipID = clips.last?.id
+            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
             flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
         } catch {
             errorMessage = error.localizedDescription
@@ -736,6 +767,7 @@ extension EditorModel {
     /// Adds videos, either after the last cut or at the playhead (splitting the cut under it).
     func insertClips(_ assets: [PHAsset], atPlayhead: Bool) async {
         guard atPlayhead else { await addClips(assets); return }
+        guard isPro() else { paywall = .joins; return }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -758,6 +790,9 @@ extension EditorModel {
                 }
             }
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            lastAddedClipID = added.last?.0.id
+            let addedID = added.last?.0.id
+            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
             flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
         } catch {
             errorMessage = error.localizedDescription

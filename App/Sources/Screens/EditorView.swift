@@ -60,6 +60,7 @@ struct EditorView: View {
                 Task { await model.insertClips(assets, atPlayhead: atPlayhead) }
             }
         }
+        .sheet(item: Binding(get: { model.paywall }, set: { model.paywall = $0 })) { PaywallSheet(feature: $0) }
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted in model.adjustTarget(speed: speed, volume: volume, muted: muted) } }
         }
@@ -72,6 +73,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
+            ClipStrip(model: model)
             readout
             timelineRow
             toolbar

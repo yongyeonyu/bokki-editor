@@ -9,7 +9,7 @@ final class TimelineGestureUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test"]
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro"]
         app.launch()
     }
 
@@ -127,6 +127,23 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
+    func testFreeUserSeesThePaywallInsteadOfSpeedChange() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test"]      // no -pro
+        app.launch()
+        waitForTimeline()
+        point(width * 0.3).tap()
+        let before = state().total
+        app.buttons["Adjust"].tap()
+        XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
+        app.buttons["speedPicker"].tap()
+        app.buttons["2×"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 10), "a free user is offered Pro")
+        app.buttons["Not now"].tap()
+        XCTAssertEqual(state().total, before, accuracy: 0.001, "nothing changed")
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps
@@ -165,6 +182,7 @@ final class TimelineGestureUITests: XCTestCase {
         let after = state()
         XCTAssertEqual(after.cuts.count, 3, "the cut under the playhead should split around the new video")
         XCTAssertEqual(after.cuts[0].1, after.cuts[2].0, accuracy: 1e-6, "the two halves of the original meet at the split point")
+        XCTAssertTrue(app.descendants(matching: .any)["clipStrip"].waitForExistence(timeout: 5), "added videos appear as album-style tiles")
         app.buttons["Undo"].tap()
         XCTAssertEqual(state().cuts.count, 1, "one undo removes the insertion")
     }

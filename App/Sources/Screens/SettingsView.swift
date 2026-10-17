@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsView: View {
     let library: PhotoLibrary
     @Environment(AppSettings.self) private var settings
+    @Environment(ProStore.self) private var pro
+    @State private var showPaywall = false
     @State private var diagnostic = AssetDiagnostic()
     @State private var showDiagnostic = false
 
@@ -11,6 +13,19 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
+                Section {
+                    if pro.isPro {
+                        Label(tr("Pro is unlocked. Thank you!", "Pro가 활성화되어 있습니다. 감사합니다!"), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                    } else {
+                        Button(tr("Unlock Pro", "Pro 잠금 해제")) { showPaywall = true }
+                    }
+                    Button(tr("Restore purchase", "구매 복원")) { Task { await pro.restore() } }.disabled(pro.isWorking)
+                } header: {
+                    Text("BOKKI Editor Pro")
+                } footer: {
+                    Text(tr("Joining videos, speed, volume and re-encoded export. One-time purchase.", "영상 이어붙이기, 속도, 볼륨, 재인코딩 내보내기. 한 번만 결제합니다."))
+                }
+
                 Section {
                     Picker(tr("Language", "언어"), selection: $settings.languageChoice) {
                         Text(tr("Automatic (device language)", "자동 (기기 언어)")).tag(AppSettings.LanguageChoice.system)
@@ -53,6 +68,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle(tr("Settings", "설정"))
+            .sheet(isPresented: $showPaywall) { PaywallSheet(feature: .joins) }
             .sheet(isPresented: $showDiagnostic) {
                 NavigationStack {
                     ScrollView {
