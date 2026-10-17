@@ -13,13 +13,15 @@ struct PaywallSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Image(systemName: "sparkles").font(.system(size: 40)).foregroundStyle(Color.accentColor)
                     Text(tr("BOKKI Editor Pro", "BOKKI Editor Pro")).font(.title2).fontWeight(.bold)
-                    Text(tr("\(feature.title) is part of Pro. Cutting one video without re-encoding stays free.", "\(feature.title)은(는) Pro 기능입니다. 영상 한 개를 재인코딩 없이 자르는 기능은 계속 무료입니다."))
+                    Text(feature == .trialEnded
+                         ? tr("Your 7-day free trial has ended. Unlock BOKKI Editor once to keep editing.", "7일 무료체험이 끝났습니다. 한 번만 결제하면 계속 편집할 수 있습니다.")
+                         : tr("\(feature.title) needs BOKKI Editor Pro.", "\(feature.title)에는 BOKKI Editor Pro가 필요합니다."))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 10) {
+                        row("scissors", tr("Frame-accurate lossless cuts, verified against the original", "원본과 대조해 검증하는 프레임 단위 무손실 컷"))
                         row("rectangle.stack", tr("Join videos, even with different size or frame rate", "크기·프레임레이트가 달라도 영상 이어붙이기"))
                         row("speedometer", tr("Speed from 0.25× to 16×, pitch preserved", "0.25배~16배 속도 (음높이 유지)"))
                         row("speaker.wave.2", tr("Volume and mute for each part", "구간별 볼륨·음소거"))
-                        row("arrow.triangle.2.circlepath", tr("Re-encode instead when a lossless copy can't be verified", "무손실 검증이 안 될 때 재인코딩으로 대체"))
                     }
                     Text(tr("One-time purchase. No subscription. Your videos never leave this device.", "한 번만 결제합니다. 구독이 아닙니다. 영상은 이 기기를 벗어나지 않습니다."))
                         .font(.footnote).foregroundStyle(.secondary)
@@ -27,7 +29,7 @@ struct PaywallSheet: View {
                     Button {
                         Task { await pro.purchase(); if pro.isPro { dismiss() } }
                     } label: {
-                        HStack { if pro.isWorking { ProgressView() } ; Text(pro.product.map { tr("Unlock Pro · \($0.displayPrice)", "Pro 잠금 해제 · \($0.displayPrice)") } ?? tr("Unlock Pro", "Pro 잠금 해제")) }
+                        HStack { if pro.isWorking { ProgressView() } ; Text(pro.product.map { tr("Unlock for \($0.displayPrice)", "\($0.displayPrice)에 잠금 해제") } ?? tr("Unlock", "잠금 해제")) }
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)

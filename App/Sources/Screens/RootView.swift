@@ -34,7 +34,7 @@ struct RootView: View {
                 TabView(selection: $tab) {
                     albumTab.tabItem { Label(tr("Albums", "앨범"), systemImage: "photo.on.rectangle") }.tag(0)
                     ProjectsTab(library: library, store: store) { project in
-                        launch = EditorLaunch(project: project, isNew: false)
+                        if pro.hasAccess { launch = EditorLaunch(project: project, isNew: false) } else { paywall = .trialEnded }
                     }
                     .tabItem { Label(tr("Projects", "프로젝트"), systemImage: "scissors") }.tag(1)
                     SettingsView(library: library)
@@ -47,8 +47,8 @@ struct RootView: View {
         .fullScreenCover(item: $launch) { item in
             EditorView(
                 model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                            exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.isPro) },
-                            isPro: { [pro] in pro.isPro }),
+                            exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
+                            isPro: { [pro] in pro.hasAccess }),
                 library: library
             ) { launch = nil }
         }
@@ -101,6 +101,13 @@ struct RootView: View {
             }
             .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Albums", "앨범"))
             .toolbar {
+                if pro.isTrialActive && !pro.isPro {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { paywall = .trialEnded } label: {
+                            Label(tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock").font(.footnote)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
                 }
@@ -118,7 +125,7 @@ struct RootView: View {
     }
 
     private func start(with assets: [PHAsset]) async {
-        if assets.count > 1 && !pro.isPro { paywall = .joins; return }
+        if !pro.hasAccess { paywall = .trialEnded; return }
         startGeneration += 1
         let generation = startGeneration
         busy = true

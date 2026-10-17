@@ -13,6 +13,7 @@ struct EditorView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var viewportWidth: CGFloat = 0
+    @State private var pageOffset: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -130,9 +131,36 @@ struct EditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .offset(x: pageOffset)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .animation(.easeInOut(duration: 0.2), value: model.toast)
+        // Album-style paging: swipe the preview left/right to move to the next/previous video; the timeline follows.
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .onChanged { value in
+                    guard model.clipOrder.count > 1, abs(value.translation.width) > abs(value.translation.height) else { return }
+                    pageOffset = value.translation.width / 3
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    guard model.clipOrder.count > 1, abs(dx) > 50, abs(dx) > abs(value.translation.height) * 1.5 else {
+                        withAnimation(.spring(duration: 0.25)) { pageOffset = 0 }
+                        return
+                    }
+                    let direction = dx < 0 ? 1 : -1
+                    if model.stepClip(direction) {
+                        // the new page slides in from the side the finger moved towards
+                        pageOffset = CGFloat(direction) * 120
+                        withAnimation(.spring(duration: 0.35)) { pageOffset = 0 }
+                    } else {
+                        withAnimation(.spring(duration: 0.25)) { pageOffset = 0 }
+                    }
+                }
+        )
+        .accessibilityAction(named: tr("Next video", "다음 영상")) { model.stepClip(1) }
+        .accessibilityAction(named: tr("Previous video", "이전 영상")) { model.stepClip(-1) }
+        .accessibilityIdentifier("preview")
     }
 
     private var readout: some View {

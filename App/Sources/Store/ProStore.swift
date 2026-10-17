@@ -3,26 +3,41 @@ import Foundation
 import Observation
 import StoreKit
 
-/// The one-time "BOKKI Editor Pro" purchase (non-consumable). Free: lossless cuts of a single video, privacy cut,
-/// frame step, undo/redo. Pro: joining videos, speed, volume, and any re-encoded result.
+/// Access to BOKKI Editor: every feature is free for 7 days from the first install, then a single one-time purchase
+/// ("BOKKI Editor Pro", non-consumable) unlocks the app for good. There is no free tier after the trial.
+/// The trial start is the earlier of the App Store's original purchase date for this Apple ID (survives reinstalling)
+/// and a date kept in the Keychain (works offline on the very first launch).
 @MainActor @Observable
 final class ProStore {
     static let productID = "com.bokki.editor.pro"
 
     /// What a locked feature is called in the paywall.
     enum Feature: String, Identifiable {
-        case joins, speedVolume, reencode
+        case joins, speedVolume, reencode, trialEnded
         var id: String { rawValue }
         var title: String {
             switch self {
             case .joins: tr("Join videos", "영상 이어붙이기")
             case .speedVolume: tr("Speed and volume", "속도와 볼륨")
             case .reencode: tr("Re-encoded export", "재인코딩 내보내기")
+            case .trialEnded: tr("Editing", "편집")
             }
         }
     }
 
+    static let trialLength: TimeInterval = 7 * 24 * 3600
+
     private(set) var isPro = false
+    /// When the free trial began (nil until known).
+    private(set) var trialStart: Date?
+    private var debugTrialExpired = false
+
+    var trialEnd: Date? { trialStart.map { $0.addingTimeInterval(Self.trialLength) } }
+    var isTrialActive: Bool { !debugTrialExpired && (trialEnd.map { $0 > Date() } ?? true) }
+    /// Whole days left in the trial (rounded up), 0 when it has ended.
+    var trialDaysLeft: Int { guard let end = trialEnd, isTrialActive else { return 0 }; return max(1, Int((end.timeIntervalSinceNow / 86_400).rounded(.up))) }
+    /// Everything is available while the trial runs or after the purchase.
+    var hasAccess: Bool { isPro || isTrialActive }
     private(set) var product: Product?
     private(set) var isWorking = false
     var message: String?
@@ -32,7 +47,9 @@ final class ProStore {
         #if DEBUG
         // Test builds only: `-pro` unlocks everything without a purchase.
         if CommandLine.arguments.contains("-pro") { isPro = true }
+        if CommandLine.arguments.contains("-trial-expired") { debugTrialExpired = true }
         #endif
+        trialStart = TrialClock.keychainFirstLaunch()
         updates = Task { [weak self] in
             for await result in Transaction.updates { await self?.handle(result) }
         }
@@ -43,6 +60,9 @@ final class ProStore {
 
     /// Loads the product and checks the current entitlements (works offline from StoreKit's cache).
     func refresh() async {
+        if case .verified(let appTransaction) = try? await AppTransaction.shared {
+            trialStart = [trialStart, appTransaction.originalPurchaseDate].compactMap { $0 }.min()
+        }
         do { product = try await Product.products(for: [Self.productID]).first } catch { message = error.localizedDescription }
         for await result in Transaction.currentEntitlements {
             if case .verified(let t) = result, t.productID == Self.productID, t.revocationDate == nil { grant() }
@@ -78,4 +98,23 @@ final class ProStore {
     }
 
     private func grant() { isPro = true }
+}
+
+/// First-launch date in the Keychain: it survives deleting and reinstalling the app on the same device.
+enum TrialClock {
+    private static let account = "firstLaunch"
+    private static let service = "com.bokki.editor.trial"
+
+    static func keychainFirstLaunch() -> Date {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+           let text = String(data: data, encoding: .utf8), let seconds = TimeInterval(text) { return Date(timeIntervalSince1970: seconds) }
+        let now = Date()
+        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+                                  kSecValueData as String: Data(String(now.timeIntervalSince1970).utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        SecItemAdd(add as CFDictionary, nil)
+        return now
+    }
 }

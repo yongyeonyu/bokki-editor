@@ -3,17 +3,17 @@
   "nonRenewingSubscriptions": [],
   "products": [
     {
-      "displayPrice": "9.99",
+      "displayPrice": "4.99",
       "familyShareable": false,
       "internalID": "6745300001",
       "localizations": [
         {
-          "description": "Join videos, speed, volume and re-encoded export. One-time purchase.",
+          "description": "Unlock every feature of BOKKI Editor. One-time purchase.",
           "displayName": "BOKKI Editor Pro",
           "locale": "en_US"
         },
         {
-          "description": "\uc601\uc0c1 \uc774\uc5b4\ubd99\uc774\uae30, \uc18d\ub3c4, \ubcfc\ub968, \uc7ac\uc778\ucf54\ub529 \ub0b4\ubcf4\ub0b4\uae30. \ud55c \ubc88\ub9cc \uacb0\uc81c\ud569\ub2c8\ub2e4.",
+          "description": "BOKKI Editor\uc758 \ubaa8\ub4e0 \uae30\ub2a5\uc744 \uc7a0\uae08 \ud574\uc81c\ud569\ub2c8\ub2e4. \ud55c \ubc88\ub9cc \uacb0\uc81c\ud569\ub2c8\ub2e4.",
           "displayName": "BOKKI Editor Pro",
           "locale": "ko"
         }

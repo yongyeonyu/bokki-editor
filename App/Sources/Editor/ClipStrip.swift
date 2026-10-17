@@ -9,7 +9,7 @@ struct ClipStrip: View {
 
     var body: some View {
         let project = model.project
-        let order = clipOrder(project)
+        let order = model.clipOrder
         let current = model.cutAtPlayhead?.clipID
         if order.count > 1 {
             ScrollViewReader { proxy in
@@ -30,13 +30,6 @@ struct ClipStrip: View {
             .frame(height: 74)
             .accessibilityIdentifier("clipStrip")
         }
-    }
-
-    /// Videos in the order they first appear on the timeline.
-    private func clipOrder(_ project: EditProject) -> [UUID] {
-        var seen = Set<UUID>(), order: [UUID] = []
-        for cut in project.cuts where seen.insert(cut.clipID).inserted { order.append(cut.clipID) }
-        return order
     }
 
     private func tile(index: Int, id: UUID, project: EditProject, isCurrent: Bool) -> some View {

@@ -18,12 +18,12 @@ final class TimelineGestureUITests: XCTestCase {
     var timeline: XCUIElement { app.descendants(matching: .any)["timeline"].firstMatch }
     var cutlist: XCUIElement { app.descendants(matching: .any)["cutlist"].firstMatch }
 
-    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double; var total: Double; var mode = "" }
+    struct State { var cuts: [(Double, Double, Bool)]; var pps: Double; var playhead: Double; var total: Double; var mode = ""; var clip = -1 }
 
     func state() -> State {
         let text = cutlist.label
         // format: "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x,..."
-        var pps = 0.0, playhead = 0.0, total = 0.0, mode = ""
+        var pps = 0.0, playhead = 0.0, total = 0.0, mode = "", clip = -1
         var cuts: [(Double, Double, Bool)] = []
         for part in text.split(separator: ";") {
             let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
@@ -33,6 +33,7 @@ final class TimelineGestureUITests: XCTestCase {
             case "playhead": playhead = Double(kv[1]) ?? 0
             case "total": total = Double(kv[1]) ?? 0
             case "mode": mode = kv[1]
+            case "clip": clip = Int(kv[1]) ?? -1
             case "cuts":
                 for c in kv[1].split(separator: ",") {
                     let deleted = c.hasSuffix("x")
@@ -42,7 +43,7 @@ final class TimelineGestureUITests: XCTestCase {
             default: break
             }
         }
-        return State(cuts: cuts, pps: pps, playhead: playhead, total: total, mode: mode)
+        return State(cuts: cuts, pps: pps, playhead: playhead, total: total, mode: mode, clip: clip)
     }
 
     func waitForTimeline() {
@@ -127,21 +128,13 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
-    func testFreeUserSeesThePaywallInsteadOfSpeedChange() {
+    func testExpiredTrialShowsThePaywallInsteadOfTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test"]      // no -pro
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired"]      // trial over, nothing bought
         app.launch()
-        waitForTimeline()
-        point(width * 0.3).tap()
-        let before = state().total
-        app.buttons["Adjust"].tap()
-        XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
-        app.buttons["speedPicker"].tap()
-        app.buttons["2×"].tap()
-        app.buttons["Apply"].tap()
-        XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 10), "a free user is offered Pro")
+        XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 60), "after the trial the user is offered the purchase")
+        XCTAssertFalse(timeline.exists, "the editor did not open")
         app.buttons["Not now"].tap()
-        XCTAssertEqual(state().total, before, accuracy: 0.001, "nothing changed")
     }
 
     func testPinchZoomsTheTimeline() {
@@ -183,6 +176,17 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(after.cuts.count, 3, "the cut under the playhead should split around the new video")
         XCTAssertEqual(after.cuts[0].1, after.cuts[2].0, accuracy: 1e-6, "the two halves of the original meet at the split point")
         XCTAssertTrue(app.descendants(matching: .any)["clipStrip"].waitForExistence(timeout: 5), "added videos appear as album-style tiles")
+        // album-style paging: swipe the preview to the next video, then back; the timeline follows the playhead
+        let preview = app.descendants(matching: .any)["preview"].firstMatch
+        let start = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)), end = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        let inserted = state()                                        // the playhead sits on the inserted video
+        XCTAssertEqual(inserted.clip, 1)
+        end.press(forDuration: 0.05, thenDragTo: start)                // swipe right: previous video
+        XCTAssertEqual(state().clip, 0, "swiping right shows the previous video")
+        XCTAssertEqual(state().playhead, 0, accuracy: 0.01, "and its timeline position")
+        start.press(forDuration: 0.05, thenDragTo: end)                // swipe left: next video again
+        XCTAssertEqual(state().clip, 1, "swiping left shows the next video")
+        XCTAssertEqual(state().playhead, inserted.playhead, accuracy: 0.05)
         app.buttons["Undo"].tap()
         XCTAssertEqual(state().cuts.count, 1, "one undo removes the insertion")
     }

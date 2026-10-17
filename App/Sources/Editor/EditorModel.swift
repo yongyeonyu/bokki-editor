@@ -380,6 +380,26 @@ final class EditorModel {
         flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
     }
 
+    /// Videos in the order they first appear on the timeline.
+    var clipOrder: [UUID] {
+        var seen = Set<UUID>(), order: [UUID] = []
+        for cut in project.cuts where seen.insert(cut.clipID).inserted { order.append(cut.clipID) }
+        return order
+    }
+
+    /// Swipe paging in the preview: the next (+1) or previous (-1) video. The timeline follows because its playhead moves.
+    /// Returns false when there is no such video.
+    @discardableResult
+    func stepClip(_ delta: Int) -> Bool {
+        let order = clipOrder
+        guard order.count > 1, let current = cutAtPlayhead?.clipID, let index = order.firstIndex(of: current) else { return false }
+        let target = index + delta
+        guard order.indices.contains(target) else { return false }
+        jumpToClip(order[target])
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
+    }
+
     /// Moves the playhead to the start of a video's first cut (tapping its tile in the clip strip).
     func jumpToClip(_ id: UUID) {
         guard let index = project.cuts.firstIndex(where: { $0.clipID == id }) else { return }
@@ -889,6 +909,7 @@ extension EditorModel {
     /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;mode=%@;touches=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, String(describing: dragMode), touchLog.joined(separator: " "), cuts)
+        let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;touches=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), touchLog.joined(separator: " "), cuts)
     }
 }
