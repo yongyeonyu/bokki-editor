@@ -256,7 +256,7 @@ public enum CutExporter {
 
     /// Runs the export once. iOS 18 and later use the throwing `export(to:as:)`; the older completion-handler API is
     /// called exactly once through a continuation (the deprecated async wrapper can trap with "more than once").
-    private static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
+    static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
         try? FileManager.default.removeItem(at: url)
         if #available(iOS 18.0, macOS 15.0, *) {
             let watcher = Task.detached {

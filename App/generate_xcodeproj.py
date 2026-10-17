@@ -29,6 +29,8 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "MARKETING_VERSION": "1.0", "CURRENT_PROJECT_VERSION": "3", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 
+# keys that exist only in Debug builds (test tools that record a slow-motion clip); never shipped
+debug_only = {"INFOPLIST_KEY_NSCameraUsageDescription": '"Debug builds only: records a test slow-motion video."', "INFOPLIST_KEY_NSMicrophoneUsageDescription": '"Debug builds only: records a test slow-motion video."'}
 ui_target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests", "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
              "TEST_TARGET_NAME": NAME, "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7", "SWIFT_EMIT_LOC_STRINGS": "NO",
              "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks @loader_path/Frameworks"'}
@@ -247,7 +249,7 @@ out = f'''// !$*UTF8*$!
 		{I["cfg_tgt_debug"]} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
-{settings(target, "				")}			}};
+{settings({**target, **debug_only}, "				")}			}};
 			name = Debug;
 		}};
 		{I["cfg_tgt_release"]} /* Release */ = {{

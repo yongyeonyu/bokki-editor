@@ -95,3 +95,9 @@ Verification instruments: `Sources/BOKKIVerifyKit` makes clips whose frames carr
 - `CutExporter.conformedSources(plan:options:provider:)` is what export, preview and verify use to agree on which clips are conformed.
 - `Cut.speedRange` is 0.25...16. At 8x and more the sound is only checked for length (an 80 ms tone becomes a few milliseconds).
 - PSNR floors are 42 dB average / 38 dB worst frame (measured: a re-encode at 4.5x the bitrate of iPhone 4K60 footage reaches about 44 / 42).
+
+## Slow-motion and other composed videos (v0.8.0)
+
+`PHImageManager.requestAVAsset(.current)` returns an `AVComposition` for slow-motion (a 240 fps file with Photos' slow range). `Flattener.flatten` writes it out once as an ordinary movie by a pass-through export (every frame untouched; the retiming is baked into the sample times) and the editor works on that file; the copy lives in Caches and is made again when missing. Slow-motion sound is stored as pieces played at other rates, which can't be cut like normal sound, so it is rendered once to ordinary AAC and remuxed with the untouched pictures (`Flattener.hasRateScaledAudio`). If a pass-through export is impossible the movie is re-encoded at the highest quality (`Result.reencoded`).
+
+Tested on an iPhone 11 Pro with a generated 240 fps clip that Photos treats as slow-motion (`VerifyRunner.makeSlowMo`, launch arguments `-makeslomo`, `-slomotest`, `-openslomo`): all 960 frames in order after flattening; cutting and deleting a middle part gives exactly the expected frame numbers when read back from Photos.

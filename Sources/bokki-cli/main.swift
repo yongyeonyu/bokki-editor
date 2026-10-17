@@ -1,3 +1,4 @@
+import AVFoundation
 import BOKKICore
 import Foundation
 
@@ -28,6 +29,11 @@ case "plan":
     }
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     print(String(decoding: try encoder.encode(EditPlan(segments: segments)), as: UTF8.self))
+    exit(0)
+case "flatten":
+    guard args.count == 3 else { fatalError("usage: bokki-cli flatten <in> <out.mov>") }
+    let result = try await Flattener.flatten(AVURLAsset(url: URL(fileURLWithPath: args[1])), to: URL(fileURLWithPath: args[2]))
+    print("flattened to \(result.url.path)" + (result.reencoded ? " (re-encoded)" : " (pictures untouched)"))
     exit(0)
 case "frames":
     let grid = try await FrameGrid.load(URL(fileURLWithPath: args[1]))

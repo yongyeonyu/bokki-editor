@@ -65,8 +65,20 @@ struct RootView: View {
         }
         .task(id: library.revision) {
             let args = CommandLine.arguments
+            #if DEBUG
+            if args.contains("-recordslomo"), library.hasAccess, !didCorpus { didCorpus = true; await SlowMoRecorder().run(library: library); return }
+            #endif
+            if args.contains("-slomotest"), library.hasAccess, !didCorpus { didCorpus = true; await VerifyRunner.slowMoTest(library: library); return }
+            if args.contains("-makeslomo"), library.hasAccess, !didCorpus { didCorpus = true; await VerifyRunner.makeSlowMo(library: library); return }
             if args.contains("-verifyrun"), !didCorpus { didCorpus = true; await VerifyRunner.run(library: library, saveClips: args.contains("-verifysave")); return }
             if args.contains("-corpus"), library.hasAccess, !didCorpus { didCorpus = true; await CorpusRunner.run(library: library); return }
+            // `-openslomo`: the 240 fps test movie (high frame rate asset, 1280 wide)
+            if launch == nil, args.contains("-openslomo"), library.hasAccess, !didAutoOpen {
+                var match: PHAsset?
+                library.videos.enumerateObjects { a, _, _ in if a.mediaSubtypes.contains(.videoHighFrameRate), a.pixelWidth == 1280 { match = a } }
+                if let match { didAutoOpen = true; await start(with: [match]) }
+                return
+            }
             // `-openverify k`: the k-th test clip made by -verifysave (1280x720, 12 s, oldest first)
             if launch == nil, let i = args.firstIndex(of: "-openverify"), i + 1 < args.count, let k = Int(args[i + 1]), library.hasAccess, !didAutoOpen {
                 var matches: [PHAsset] = []

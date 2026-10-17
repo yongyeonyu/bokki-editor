@@ -83,20 +83,36 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         options.version = .current
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
-        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<AVURLAsset, Error>) in
+        let received: AVAsset = try await withCheckedThrowingContinuation { (c: CheckedContinuation<AVAsset, Error>) in
             let once = Once()
             PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, info in
                 once.run {
-                    if let url = av as? AVURLAsset {
-                        c.resume(returning: url)
-                    } else if let error = info?[PHImageErrorKey] as? Error {
-                        c.resume(throwing: error)
-                    } else {
-                        c.resume(throwing: PhotoError.unsupported(tr("Composed videos such as slow-motion aren't supported yet.", "슬로모션처럼 합성된 영상은 아직 지원하지 않습니다.")))
-                    }
+                    if let av { c.resume(returning: av) }
+                    else if let error = info?[PHImageErrorKey] as? Error { c.resume(throwing: error) }
+                    else { c.resume(throwing: PhotoError.unsupported(tr("This video couldn't be loaded.", "이 영상을 불러오지 못했습니다."))) }
                 }
             }
         }
+        if let file = received as? AVURLAsset { return file }
+        // Slow-motion (and other composed) videos: Photos hands over a composition. It is written out once as an ordinary
+        // movie (lossless where possible) and edited from there.
+        return try await flattened(received, of: asset)
+    }
+
+    /// Where flattened copies live: the system may delete them when space is short; they are made again on demand.
+    private static var flattenedFolder: URL {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("flattened", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func flattened(_ composed: AVAsset, of asset: PHAsset) async throws -> AVURLAsset {
+        let safe = asset.localIdentifier.replacingOccurrences(of: "/", with: "_")
+        let stamp = Int(asset.modificationDate?.timeIntervalSince1970 ?? 0)
+        let url = Self.flattenedFolder.appendingPathComponent("\(safe)-\(stamp).mov")
+        if FileManager.default.fileExists(atPath: url.path), (try? await AVURLAsset(url: url).load(.isPlayable)) == true { return AVURLAsset(url: url) }
+        let result = try await Flattener.flatten(composed, to: url)
+        return AVURLAsset(url: result.url)
     }
 
     func makeClip(for asset: PHAsset) async throws -> (clip: ClipRef, video: AVURLAsset) {
