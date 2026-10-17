@@ -31,11 +31,11 @@ enum VideoFilter: String, CaseIterable, Identifiable {
         case .slowMotion: tr("Slow-mo", "슬로모")
         }
     }
-    func matches(_ asset: PHAsset) -> Bool {
+    @MainActor func matches(_ asset: PHAsset, shapes: ShapeCache) -> Bool {
         switch self {
         case .all: true
-        case .landscape: asset.pixelWidth >= asset.pixelHeight
-        case .portrait: asset.pixelWidth < asset.pixelHeight
+        case .landscape: shapes.isLandscape(asset)
+        case .portrait: !shapes.isLandscape(asset)
         case .fourK: max(asset.pixelWidth, asset.pixelHeight) >= 3840
         case .slowMotion: asset.mediaSubtypes.contains(.videoHighFrameRate)
         }
@@ -51,8 +51,8 @@ struct AssetSection: Identifiable {
 
 enum AlbumSections {
     /// Filters first, then groups; sections keep the newest-first order of the library.
-    @MainActor static func make(_ assets: [PHAsset], group: GroupMode, filter: VideoFilter, places: PlaceNames) -> [AssetSection] {
-        let shown = assets.filter { filter.matches($0) }
+    @MainActor static func make(_ assets: [PHAsset], group: GroupMode, filter: VideoFilter, places: PlaceNames, shapes: ShapeCache) -> [AssetSection] {
+        let shown = assets.filter { filter.matches($0, shapes: shapes) }
         switch group {
         case .none:
             return [AssetSection(id: "all", title: nil, assets: shown)]
@@ -70,8 +70,8 @@ enum AlbumSections {
         case .format:
             return bucket(shown, key: { formatKey($0) }, title: { formatTitle($0) })
         case .orientation:
-            return bucket(shown, key: { $0.pixelWidth >= $0.pixelHeight ? "landscape" : "portrait" },
-                          title: { $0.pixelWidth >= $0.pixelHeight ? tr("Landscape", "가로") : tr("Portrait", "세로") })
+            return bucket(shown, key: { shapes.isLandscape($0) ? "landscape" : "portrait" },
+                          title: { shapes.isLandscape($0) ? tr("Landscape", "가로") : tr("Portrait", "세로") })
         }
     }
 
@@ -111,6 +111,34 @@ enum AlbumSections {
         let r = max(asset.pixelWidth, asset.pixelHeight)
         let size = r >= 3840 ? "4K" : r >= 1920 ? "1080p" : "720p"
         return asset.mediaSubtypes.contains(.videoHighFrameRate) ? "\(size) · " + tr("Slow-mo", "슬로모") : size
+    }
+}
+
+/// Whether each video is landscape as it is shown (rotation applied). Until Photos answers, the stored
+/// pixel size is used; the answer then arrives and the grid is redrawn.
+@MainActor @Observable
+final class ShapeCache {
+    private let library: PhotoLibrary
+    private var landscape: [String: Bool] = [:]
+    @ObservationIgnored private var pending: Set<String> = []
+
+    init(library: PhotoLibrary) { self.library = library }
+
+    func isLandscape(_ asset: PHAsset) -> Bool {
+        if let known = landscape[asset.localIdentifier] { return known }
+        request(asset)
+        return asset.pixelWidth >= asset.pixelHeight
+    }
+
+    private func request(_ asset: PHAsset) {
+        let id = asset.localIdentifier
+        guard !pending.contains(id) else { return }
+        pending.insert(id)
+        Task {
+            let size = await library.displaySize(for: asset)
+            if let size { landscape[id] = size.width >= size.height }
+            pending.remove(id)
+        }
     }
 }
 

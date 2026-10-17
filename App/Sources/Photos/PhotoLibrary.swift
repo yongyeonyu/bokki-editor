@@ -63,6 +63,22 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
     }
 
+    /// The size the video is shown at, with its rotation applied (Photos returns display-oriented thumbnails),
+    /// so a portrait video shot sideways still reads as portrait. Nil when Photos gives no image.
+    func displaySize(for asset: PHAsset) async -> CGSize? {
+        await withCheckedContinuation { (c: CheckedContinuation<CGSize?, Never>) in
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .fastFormat
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = false
+            let once = Once()
+            // aspect-fit into a square keeps the true proportions; only the size is used
+            imageManager.requestImage(for: asset, targetSize: CGSize(width: 64, height: 64), contentMode: .aspectFit, options: options) { image, _ in
+                once.run { c.resume(returning: image?.size) }
+            }
+        }
+    }
+
     func thumbnail(for asset: PHAsset, side: CGFloat) async -> UIImage? {
         await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
             let options = PHImageRequestOptions()

@@ -14,8 +14,6 @@ struct EditorView: View {
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var viewportWidth: CGFloat = 0
-    /// Folded by default; `-trim` (UI tests) starts with the timeline open.
-    @State private var showTrim = CommandLine.arguments.contains("-trim")
     @State private var pageOffset: CGFloat = 0
 
     var body: some View {
@@ -72,33 +70,14 @@ struct EditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
-            // The editing timeline is folded away by default: the preview is the main view, "Trim" opens the cuts.
-            if showTrim {
-                ClipStrip(model: model)
-                readout
-                timelineRow
-                toolbar
-            } else {
-                trimButton
-            }
+            ClipStrip(model: model)
+            readout
+            timelineRow
+            toolbar
         }
         .padding(.bottom, 6)
     }
 
-    private var trimButton: some View {
-        HStack {
-            Spacer()
-            Button { withAnimation(.easeInOut(duration: 0.2)) { showTrim = true } } label: {
-                Label(tr("Trim", "다듬기"), systemImage: "slider.horizontal.below.rectangle")
-                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
-            }
-            .tint(.primary)
-            .accessibilityIdentifier("trimOpen")
-            Spacer()
-        }
-        .padding(.vertical, 14)
-    }
 
     // MARK: - Pieces
 
@@ -237,7 +216,8 @@ struct EditorView: View {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
             tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                  model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-            tool("speedometer", tr("Speed", "속도"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
+            // Speed, volume and mute live in their own sheet, opened only when needed.
+            tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
             tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
         }
@@ -325,7 +305,7 @@ struct AdjustSheet: View {
                     }
                 }
             }
-            .navigationTitle(tr("Speed and volume", "속도와 볼륨"))
+            .navigationTitle(tr("Clip properties", "클립 속성"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }

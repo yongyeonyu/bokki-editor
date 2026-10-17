@@ -9,7 +9,7 @@ final class TimelineGestureUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro", "-trim"]
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro"]
         app.launch()
     }
 
@@ -117,7 +117,7 @@ final class TimelineGestureUITests: XCTestCase {
         waitForTimeline()
         point(width * 0.3).tap()                         // select the cut
         let before = state().total
-        app.buttons["Speed"].tap()
+        app.buttons["Clip"].tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
         app.buttons["speedPicker"].tap()
         XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
@@ -130,7 +130,7 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testExpiredTrialShowsThePaywallInsteadOfTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired", "-trim"]      // trial over, nothing bought
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired"]      // trial over, nothing bought
         app.launch()
         XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 60), "after the trial the user is offered the purchase")
         XCTAssertFalse(timeline.exists, "the editor did not open")
@@ -139,7 +139,7 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testHomeIsTheAlbumGridAndATapOpensTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-trim"]          // no -open: stay on the home screen
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
         app.launch()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60), "the home screen is the album grid")

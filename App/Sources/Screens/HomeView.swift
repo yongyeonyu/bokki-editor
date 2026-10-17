@@ -16,6 +16,7 @@ struct HomeView: View {
     let onProjects: () -> Void
     let onSettings: () -> Void
     let onTrial: () -> Void
+    let shapes: ShapeCache
     @State private var group: GroupMode = .none
     @State private var filter: VideoFilter = .all
     @State private var places = PlaceNames()
@@ -25,7 +26,7 @@ struct HomeView: View {
             topBar
             controls
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
-                      sections: AlbumSections.make(videos, group: group, filter: filter, places: places),
+                      sections: AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes),
                       onOpen: onOpen, onHold: onSkim)
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }

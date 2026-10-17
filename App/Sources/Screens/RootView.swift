@@ -20,6 +20,13 @@ struct RootView: View {
     @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
+    @State private var shapes: ShapeCache
+
+    init(library: PhotoLibrary, store: ProjectStore) {
+        self.library = library
+        self.store = store
+        _shapes = State(initialValue: ShapeCache(library: library))
+    }
     @State private var skim: PHAsset?
     @State private var showProjects = CommandLine.arguments.contains("-projects")
     @State private var showSettings = CommandLine.arguments.contains("-settings")
@@ -48,7 +55,7 @@ struct RootView: View {
                     } else {
                         HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                  onOpen: { openVideo($0) }, onSkim: { skim = $0 }, onMerge: { assets in Task { await start(with: assets) } },
-                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
+                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes)
                     }
                 }
                     .fullScreenCover(item: $skim) { asset in
