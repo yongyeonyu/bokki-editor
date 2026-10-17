@@ -82,7 +82,7 @@ public struct TimelineInteraction: Sendable, Equatable {
     /// Moved far enough to count as a drag rather than a tap or a long press.
     public private(set) var moved = false
 
-    public static let dragThreshold = 6.0
+    public static let dragThreshold = 10.0   // same as the system long-press tolerance: a resting finger on a real screen wobbles a few points
 
     public init() {}
 

@@ -70,6 +70,15 @@ final class EditorModel {
     @ObservationIgnored private var isNewProject: Bool
     @ObservationIgnored private var touch = TimelineInteraction()
     @ObservationIgnored private var holdTask: Task<Void, Never>?
+    /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
+    /// once the finger moves, so the hold can already be over when the drag begins.
+    var longPressArmed = false
+    /// What the timeline touch handlers saw, for UI tests only.
+    @ObservationIgnored var touchLog: [String] = []
+    @ObservationIgnored private let touchClock = Date()
+    func touchLogMark(_ s: String) { logTouch(s) }
+    func noteLongPress(_ armed: Bool) { longPressArmed = armed; logTouch(armed ? "LP" : "LPend") }
+    private func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
     @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
@@ -661,6 +670,7 @@ extension EditorModel {
     }
 
     func touchBegan(x: Double) {
+        logTouch("B\(Int(x))")
         if isPlaying { pause() }
         touch = TimelineInteraction()
         touch.begin(x: x, geometry: geometry, project: project, selected: selectedCutID)
@@ -671,16 +681,19 @@ extension EditorModel {
             guard !Task.isCancelled else { return }
             self?.touchHeld()
         }
+        if longPressArmed { touchHeld() }
     }
 
     private func touchHeld() {
-        guard touch.longPress() else { return }
+        logTouch("H")
+        guard touch.longPress() else { logTouch("Hfail"); return }
         dragMode = touch.mode
         if case .reorder(let i) = touch.mode { selectedCutID = project.cuts[i].id }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func touchMoved(x: Double) {
+        if touchLog.last?.hasPrefix("M") != true { logTouch("M\(Int(x))") }
         if touch.update(x: x) { holdTask?.cancel() }
         guard touch.moved || { if case .reorder = touch.mode { return true }; return false }() else { return }
         switch touch.mode {
@@ -841,6 +854,6 @@ extension EditorModel {
     /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;mode=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, String(describing: dragMode), cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;mode=%@;touches=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, String(describing: dragMode), touchLog.joined(separator: " "), cuts)
     }
 }

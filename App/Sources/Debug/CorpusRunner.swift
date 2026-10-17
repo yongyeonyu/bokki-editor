@@ -99,7 +99,7 @@ enum CorpusRunner {
             plan.segments = plan.segments.filter { $0.sourceDuration.seconds > 0 }
             lastPlan = plan
             guard !plan.segments.isEmpty else { log("SKIP \(label): empty after snapping"); return .pass }
-            let options = ExportOptions()
+            let options = ExportOptions(conformJoins: sources.count > 1)
             let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: out, container: .mov, options: options) { _ in }
             let report = try await CutVerifier.verify(plan: plan, output: out, options: used) { _ in }
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))

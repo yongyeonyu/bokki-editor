@@ -83,8 +83,8 @@ final class ExportPlannerTests: XCTestCase {
 
     func testQualityFloorDecision() {
         XCTAssertTrue(QualityVerifier.passes(.init(frames: 10, averagePSNR: 50, minimumPSNR: 45)))
-        XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 44, minimumPSNR: 44)))
-        XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 50, minimumPSNR: 39)))
+        XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 41, minimumPSNR: 41)))
+        XCTAssertFalse(QualityVerifier.passes(.init(frames: 10, averagePSNR: 50, minimumPSNR: 37)))
     }
 
     func testSpeedUpKeepsAboutOneFramePerSpeed() {

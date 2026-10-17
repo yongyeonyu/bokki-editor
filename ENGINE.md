@@ -86,3 +86,12 @@ Found by running the engine on an iPhone 11 Pro against its own library (`-corpu
 - Pitch-preserving time stretching starts the sound 3–25 ms early (longer stretch, larger offset); frames and lengths stay exact.
 
 Verification instruments: `Sources/BOKKIVerifyKit` makes clips whose frames carry a barcode (clip id + frame index) and whose sound has a tone burst on every 15th frame, then checks any result for the exact frame sequence, display times (0.2 ms) and burst-vs-frame alignment (1.5 ms), with negative controls that must be rejected.
+
+## Re-encoded joins and speeds up to 16x (v0.5.0)
+
+- `ExportOptions.conformJoins` (a Pro feature in the app) lets clips that differ in size, frame rate, codec settings, rotation or sound format share one file: every clip that differs from the FIRST clip is re-encoded to the first clip's codec, color, stored size, rotation and frame rate (scaled to fit with black bars, sound resampled to the first clip's rate and channel count). SDR next to HDR is still refused (`CompatibilityIssue.isConformable`). The first clip itself stays an exact copy.
+- `JoinLayout.transform` places a clip in the first clip's frame; the editor's preview uses the same function.
+- Verification of a conformed cut: frame times on the target grid, no frames beyond the expected count, nothing hidden, sound checked like any re-encoded sound; pixel quality is not measured because the size changed. A clip with fewer frames per second than the target is not padded with copies.
+- `CutExporter.conformedSources(plan:options:provider:)` is what export, preview and verify use to agree on which clips are conformed.
+- `Cut.speedRange` is 0.25...16. At 8x and more the sound is only checked for length (an 80 ms tone becomes a few milliseconds).
+- PSNR floors are 42 dB average / 38 dB worst frame (measured: a re-encode at 4.5x the bitrate of iPhone 4K60 footage reaches about 44 / 42).

@@ -9,6 +9,7 @@ struct TimelineView: View {
     static let stripHeight: CGFloat = 60
 
     @State private var touching = false
+    @GestureState private var pressing = false
     @State private var zoomStart: Double?
 
     var body: some View {
@@ -50,6 +51,13 @@ struct TimelineView: View {
                         model.touchEnded(x: Double(value.location.x))
                     }
             )
+            .simultaneousGesture(
+                // Notices a resting finger even before it moves (the drag gesture above only starts with movement on a real screen).
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: TimelineInteraction.dragThreshold)
+                    .updating($pressing) { _, state, _ in state = true }
+                    .onEnded { _ in model.noteLongPress(true) }
+            )
+            .onChange(of: pressing) { _, isDown in if isDown { model.noteLongPress(false) } }   // every new touch starts unarmed; the recognizer's own state ends when it fires
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { value in
