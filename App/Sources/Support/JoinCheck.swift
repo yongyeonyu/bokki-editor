@@ -6,7 +6,7 @@ enum JoinCheck {
     struct Result {
         /// Clips that cannot be joined at all (for example HDR next to SDR), with the reasons.
         var refused: [String]
-        /// Clips that differ from the first one and will be re-encoded to match it on export.
+        /// Clips outside the main format group (the one with the most footage); they are re-encoded to match it on export.
         var reencoded: [String]
     }
 
@@ -16,5 +16,5 @@ enum JoinCheck {
     }
 
     static var refusedMessage: String { tr("These videos can't be joined, even with re-encoding, so nothing was added.\n", "재인코딩으로도 이어붙일 수 없는 영상이 있어 추가하지 않았습니다.\n") }
-    static var reencodeNotice: String { tr("These videos differ from the first one, so they will be re-encoded to match it when you export.", "첫 영상과 형식이 달라, 내보낼 때 첫 영상에 맞춰 재인코딩됩니다.") }
+    static var reencodeNotice: String { tr("Some videos have a different format; they will be re-encoded to match the others when you save as video.", "형식이 다른 영상은 영상으로 저장할 때 나머지에 맞춰 재인코딩됩니다.") }
 }
