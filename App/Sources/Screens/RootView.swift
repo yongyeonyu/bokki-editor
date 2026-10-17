@@ -33,7 +33,20 @@ struct RootView: View {
     var body: some View {
         Group {
             if library.hasAccess {
-                HomeView(onPick: { showAlbum = true }, onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
+                Group {
+                    if let item = launch {
+                        // Home IS the editor: the picked video loads here, more videos join the same timeline.
+                        EditorView(
+                            model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
+                                        exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
+                                        isPro: { [pro] in pro.hasAccess }),
+                            library: library
+                        ) { launch = nil }
+                        .id(item.id)
+                    } else {
+                        HomeView(onPick: { showAlbum = true }, onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
+                    }
+                }
                     .fullScreenCover(isPresented: $showAlbum) { albumScreen }
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
@@ -44,14 +57,6 @@ struct RootView: View {
             } else {
                 AccessView(library: library)
             }
-        }
-        .fullScreenCover(item: $launch) { item in
-            EditorView(
-                model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                            exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
-                            isPro: { [pro] in pro.hasAccess }),
-                library: library
-            ) { launch = nil }
         }
         .sheet(item: $paywall) { PaywallSheet(feature: $0) }
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {

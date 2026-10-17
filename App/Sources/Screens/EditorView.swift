@@ -91,7 +91,7 @@ struct EditorView: View {
                 Spacer()
                 Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                pill(tr("Done", "완료"), tint: true) { if model.save() { onClose() } }
+                pill(tr("Done", "완료"), tint: true) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
             }
             HStack {
                 Button { model.isMuted.toggle() } label: {
