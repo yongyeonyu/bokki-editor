@@ -5,6 +5,9 @@ import SwiftUI
 struct EditorView: View {
     @State var model: EditorModel
     let library: PhotoLibrary
+    /// Set when this is a single album video: swiping past the video moves to the neighbouring album video
+    /// (delta, current asset id) and returns false at either end of the album.
+    var onAlbumStep: ((Int, String) -> Bool)?
     let onClose: () -> Void
 
     @State private var confirmDiscard = false
@@ -91,7 +94,7 @@ struct EditorView: View {
                 Spacer()
                 Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                pill(tr("Done", "완료"), tint: true) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
+                pill(tr("Save", "저장"), tint: true) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
             }
             HStack {
                 Button { model.isMuted.toggle() } label: {
@@ -101,7 +104,7 @@ struct EditorView: View {
                 .accessibilityLabel(model.isMuted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
                 Spacer()
                 Menu {
-                    Button { Task { await model.requestExport() } } label: { Label(tr("Export to Photos", "앨범에 내보내기"), systemImage: "square.and.arrow.up") }
+                    Button { Task { await model.requestExport() } } label: { Label(tr("Save as video", "영상으로 저장"), systemImage: "square.and.arrow.up") }
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
@@ -116,6 +119,9 @@ struct EditorView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
+
+    /// The preview pages by swipe: between the videos of a project, or through the album for a single video.
+    private var pagesBySwipe: Bool { model.clipOrder.count > 1 || onAlbumStep != nil }
 
     private var preview: some View {
         ZStack {
@@ -139,17 +145,23 @@ struct EditorView: View {
         .gesture(
             DragGesture(minimumDistance: 20)
                 .onChanged { value in
-                    guard model.clipOrder.count > 1, abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard pagesBySwipe, abs(value.translation.width) > abs(value.translation.height) else { return }
                     pageOffset = value.translation.width / 3
                 }
                 .onEnded { value in
                     let dx = value.translation.width
-                    guard model.clipOrder.count > 1, abs(dx) > 50, abs(dx) > abs(value.translation.height) * 1.5 else {
+                    guard pagesBySwipe, abs(dx) > 50, abs(dx) > abs(value.translation.height) * 1.5 else {
                         withAnimation(.spring(duration: 0.25)) { pageOffset = 0 }
                         return
                     }
                     let direction = dx < 0 ? 1 : -1
-                    if model.stepClip(direction) {
+                    if model.clipOrder.count <= 1, let step = onAlbumStep, let assetID = model.project.clips.first?.assetIdentifier {
+                        // Single album video: keep the edit points (JSON) before moving on; stops at the ends of the album.
+                        let hadEdits = model.hasUnsavedChanges
+                        if hadEdits { model.save() }
+                        if step(direction, assetID) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                        else { withAnimation(.spring(duration: 0.25)) { pageOffset = 0 } }
+                    } else if model.stepClip(direction) {
                         // the new page slides in from the side the finger moved towards
                         pageOffset = CGFloat(direction) * 120
                         withAnimation(.spring(duration: 0.35)) { pageOffset = 0 }
@@ -366,7 +378,7 @@ struct ExportSheet: View {
 
     private func confirmation(_ preview: ExportPreview) -> some View {
         VStack(spacing: 12) {
-            Text(tr("Export to Photos", "앨범에 내보내기")).font(.title3).fontWeight(.semibold)
+            Text(tr("Save as video", "영상으로 저장")).font(.title3).fontWeight(.semibold)
             if preview.isFullyLossless {
                 Label(tr("Exact copy of the original frames and sound. Nothing is re-encoded.", "원본 프레임과 소리를 그대로 복사합니다. 재인코딩하지 않습니다."), systemImage: "checkmark.seal")
                     .font(.footnote).foregroundStyle(.green).multilineTextAlignment(.leading)

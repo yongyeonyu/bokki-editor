@@ -8,6 +8,8 @@ struct EditorLaunch: Identifiable {
     var project: EditProject
     var isNew: Bool
     var prefetched: [UUID: AVURLAsset] = [:]
+    /// A single video edited from the home screen: swiping the preview pages through the album instead of the timeline.
+    var albumPaging = false
 }
 
 struct RootView: View {
@@ -28,6 +30,7 @@ struct RootView: View {
     @State private var alertMessage: String?
     @State private var pendingAsset: PHAsset?
     @State private var didAutoOpen = false
+    @State private var didHomeOpen = false
     @State private var didCorpus = false
 
     var body: some View {
@@ -40,7 +43,8 @@ struct RootView: View {
                             model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
                                         exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
                                         isPro: { [pro] in pro.hasAccess }),
-                            library: library
+                            library: library,
+                            onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil
                         ) { launch = nil }
                         .id(item.id)
                     } else {
@@ -84,6 +88,13 @@ struct RootView: View {
                 library.videos.enumerateObjects { a, _, _ in if a.pixelWidth == 1280, a.pixelHeight == 720, abs(a.duration - 12) < 0.2 { matches.append(a) } }
                 matches.sort { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
                 if k < matches.count { didAutoOpen = true; await start(with: [matches[k]]) }
+                return
+            }
+            // The home screen shows the newest video, ready to edit (once per launch; Cancel returns to the empty home).
+            if launch == nil, !didHomeOpen, library.hasAccess, pro.hasAccess, !showAlbum, !showProjects, !showSettings,
+               !args.contains("-ui-test"), !args.contains("-open"), let newest = library.videos.firstObject {
+                didHomeOpen = true
+                await start(with: [newest])
                 return
             }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
@@ -151,9 +162,26 @@ struct RootView: View {
     }
 
     /// Opens the editor; first closes the album or the projects sheet so the editor can come up.
-    private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:]) async {
+    private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:], albumPaging: Bool = false) async {
         await closePresented()
-        launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched)
+        launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
+    }
+
+    /// Swipe paging for a single video: opens the neighbouring album video (+1 = older). False at either end of the album.
+    private func albumStep(_ delta: Int, from assetID: String) -> Bool {
+        let videos = library.videos
+        var current: Int?
+        videos.enumerateObjects { asset, index, stop in if asset.localIdentifier == assetID { current = index; stop.pointee = true } }
+        guard let current, (0..<videos.count).contains(current + delta) else { return false }
+        let next = videos.object(at: current + delta)
+        Task {
+            if let existing = store.projects(containingAsset: next.localIdentifier).first(where: { $0.clips.count == 1 }) {
+                await open(project: existing, albumPaging: true)
+            } else {
+                await start(with: [next])
+            }
+        }
+        return true
     }
 
     private func start(with assets: [PHAsset]) async {
@@ -176,7 +204,7 @@ struct RootView: View {
             var project = EditProject(name: formatter.string(from: Date()))
             var prefetched: [UUID: AVURLAsset] = [:]
             for (clip, video) in clips { project.addClip(clip); prefetched[clip.id] = video }
-            await open(project: project, isNew: true, prefetched: prefetched)
+            await open(project: project, isNew: true, prefetched: prefetched, albumPaging: assets.count == 1)
         } catch {
             alertMessage = error.localizedDescription
         }
