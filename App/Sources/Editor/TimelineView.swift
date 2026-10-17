@@ -190,6 +190,13 @@ struct TimelineView: View {
         guard let peaks, !peaks.isEmpty else { return }
         let band = CGRect(x: rect.minX, y: rect.maxY - 24, width: rect.width, height: 24)
         layer.fill(Path(band), with: .color(.black.opacity(0.32)))
+        // A muted cut shows a flat line at ground, so the silence is visible at a glance; a volume change scales the bars.
+        if cut.isMuted || cut.volume == 0 {
+            let x0 = max(rect.minX, 0), x1 = min(rect.maxX, canvasWidth)
+            if x1 > x0 { layer.fill(Path(CGRect(x: x0, y: band.midY - 0.75, width: x1 - x0, height: 1.5)), with: .color(.white.opacity(0.55))) }
+            return
+        }
+        let gain = CGFloat(min(cut.volume, 1))
         let perSecond = Double(Waveform.bucketsPerSecond)
         let step: CGFloat = 2
         var x = max(rect.minX, 0)
@@ -202,7 +209,7 @@ struct TimelineView: View {
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0
             for i in i0...i1 { amp = max(amp, peaks[i]) }
-            let barHeight = max(1.5, CGFloat(amp) * 20)
+            let barHeight = max(1.5, CGFloat(amp) * 20 * gain)
             path.addRect(CGRect(x: x, y: band.midY - barHeight / 2, width: step - 0.6, height: barHeight))
             x += step
         }
