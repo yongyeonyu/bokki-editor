@@ -77,8 +77,8 @@ public enum CutExporter {
                 tempFiles.append(url)
                 fullAssets[index] = AVURLAsset(url: url)
                 renderedSeconds += item.segment.duration.seconds
-                if info.skippedAudioTracks > 0 {
-                    notes.append(tr("Extra audio tracks (such as spatial audio) were dropped from a re-encoded cut.", "재인코딩한 컷에서 추가 오디오 트랙(공간 오디오 등)이 빠졌습니다."))
+                if info.skippedAudioTracks > 0, item.segment.speed != 1 {
+                    notes.append(tr("Extra audio tracks (such as spatial audio) were silenced in a cut whose speed changed.", "속도를 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
                 }
                 debugLog("segment ok: \(info.frames) frames psnr \(stats.averagePSNR)")
             } else if item.renderAudio {
@@ -161,7 +161,9 @@ public enum CutExporter {
                         let available = try await track.load(.timeRange).duration
                         try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
                     }
-                    continue
+                    // Extra audio (spatial) is passed through on the unchanged timeline; a speed change can't stretch it, so it stays silent.
+                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1
+                    if !passThrough { continue }
                 }
                 if item.renderAudio, pair.type == .audio {
                     if firstAudio, let asset = audioAssets[index], let track = try await asset.loadTracks(withMediaType: .audio).first {

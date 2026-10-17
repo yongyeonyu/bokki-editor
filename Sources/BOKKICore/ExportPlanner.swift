@@ -145,8 +145,8 @@ extension CutExporter {
             }
             if item.renderAll || item.renderAudio {
                 let asset = try await assets.asset(for: item.segment.source)
-                if try await asset.loadTracks(withMediaType: .audio).count > 1 {
-                    warnings.insert(tr("Extra audio tracks (such as spatial audio) are dropped in cuts whose sound is re-encoded.", "소리를 재인코딩하는 컷에서는 추가 오디오 트랙(공간 오디오 등)이 빠집니다."))
+                if try await asset.loadTracks(withMediaType: .audio).count > 1, item.renderAudio || item.segment.speed != 1 {
+                    warnings.insert(tr("Extra audio tracks (such as spatial audio) are silenced in cuts whose speed or volume changed.", "속도나 볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
                 }
             }
         }
