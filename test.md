@@ -1,12 +1,12 @@
-# BOKKI Editor — 테스트 상태 (2026-10-17)
+# BOKKI Editor — 테스트 상태 (2026-10-18)
 
 | 테스트 | 결과 |
 |---|---|
-| `swift test` (BOKKICore) | 52/52 |
-| UI 테스트 (시뮬레이터, 실터치) | 9/9 |
-| UI 테스트 (iPhone 11 Pro, 실터치) | 8/8 (홈 테스트 추가 전) |
-| bokki-verify (Mac, 바코드/톤 검증 + 음성 대조군) | 31/31 |
-| `-verifyrun` (iPhone 11 Pro) | 31/31 |
+| `swift test` (BOKKICore) | 57/57 (기준 형식 그룹 선택 테스트 5개 추가) |
+| UI 테스트 (iPhone 11 Pro, 실터치) | 9/9 (메뉴 정리 후: Speed 버튼, 재생헤드 삽입 고정) |
+| UI 테스트 (시뮬레이터) | 환경 문제로 실패 — 시뮬레이터에 사진 권한·영상 없음. 실기기로 돌릴 것 |
+| bokki-verify (Mac, 바코드/톤 검증 + 음성 대조군) | 31/31 (기준 클립 변경 + 렌더 오디오 길이 보정 후) |
+| `-verifyrun` (iPhone 11 Pro) | 31/31 (2026-10-18, 같은 변경 후) |
 | `-corpus` iPhone 11 Pro 실앨범 30클립 | 303 PASS / 3 FAIL(수정 후 Mac 재현 통과) / 23 정상 거부 |
 | `-corpus` iPhone 18 Pro Max | 미완주 (5 PASS 후 중단) |
 | 슬로모 (생성 240fps, iPhone 11 Pro) | flatten 960프레임 정확, 컷·내보내기·앨범 리드백 통과 |
