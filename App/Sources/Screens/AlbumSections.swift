@@ -1,0 +1,145 @@
+import BOKKICore
+import CoreLocation
+import Photos
+import SwiftUI
+
+/// How the home grid is grouped. "None" is one plain grid, newest first.
+enum GroupMode: String, CaseIterable, Identifiable {
+    case none, date, place, format, orientation
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: tr("No grouping", "묶지 않음")
+        case .date: tr("By date", "날짜별")
+        case .place: tr("By place", "장소별")
+        case .format: tr("By format", "포맷별")
+        case .orientation: tr("Landscape / portrait", "가로·세로")
+        }
+    }
+}
+
+/// A quick filter above the grid: pick the videos to use without scrolling through all of them.
+enum VideoFilter: String, CaseIterable, Identifiable {
+    case all, landscape, portrait, fourK, slowMotion
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: tr("All", "전체")
+        case .landscape: tr("Landscape", "가로")
+        case .portrait: tr("Portrait", "세로")
+        case .fourK: "4K"
+        case .slowMotion: tr("Slow-mo", "슬로모")
+        }
+    }
+    func matches(_ asset: PHAsset) -> Bool {
+        switch self {
+        case .all: true
+        case .landscape: asset.pixelWidth >= asset.pixelHeight
+        case .portrait: asset.pixelWidth < asset.pixelHeight
+        case .fourK: max(asset.pixelWidth, asset.pixelHeight) >= 3840
+        case .slowMotion: asset.mediaSubtypes.contains(.videoHighFrameRate)
+        }
+    }
+}
+
+/// One titled block of the grid. A plain grid is a single untitled section.
+struct AssetSection: Identifiable {
+    let id: String
+    let title: String?
+    let assets: [PHAsset]
+}
+
+enum AlbumSections {
+    /// Filters first, then groups; sections keep the newest-first order of the library.
+    @MainActor static func make(_ assets: [PHAsset], group: GroupMode, filter: VideoFilter, places: PlaceNames) -> [AssetSection] {
+        let shown = assets.filter { filter.matches($0) }
+        switch group {
+        case .none:
+            return [AssetSection(id: "all", title: nil, assets: shown)]
+        case .date:
+            return bucket(shown, key: { dayKey($0.creationDate) }, title: { dayTitle($0) })
+        case .place:
+            // Places are looked up once per area; until a name is known the video sits in "Finding place…".
+            var order: [String] = [], groups: [String: [PHAsset]] = [:]
+            for asset in shown {
+                let name = asset.location.flatMap { places.cachedName(for: $0) } ?? (asset.location == nil ? tr("No location", "위치 없음") : tr("Finding place…", "장소 찾는 중"))
+                if groups[name] == nil { order.append(name) }
+                groups[name, default: []].append(asset)
+            }
+            return order.map { AssetSection(id: "place-\($0)", title: $0, assets: groups[$0] ?? []) }
+        case .format:
+            return bucket(shown, key: { formatKey($0) }, title: { formatTitle($0) })
+        case .orientation:
+            return bucket(shown, key: { $0.pixelWidth >= $0.pixelHeight ? "landscape" : "portrait" },
+                          title: { $0.pixelWidth >= $0.pixelHeight ? tr("Landscape", "가로") : tr("Portrait", "세로") })
+        }
+    }
+
+    private static func bucket(_ assets: [PHAsset], key: (PHAsset) -> String, title: (PHAsset) -> String) -> [AssetSection] {
+        var order: [String] = [], groups: [String: [PHAsset]] = [:], titles: [String: String] = [:]
+        for asset in assets {
+            let k = key(asset)
+            if groups[k] == nil { order.append(k); titles[k] = title(asset) }
+            groups[k, default: []].append(asset)
+        }
+        return order.map { AssetSection(id: $0, title: titles[$0], assets: groups[$0] ?? []) }
+    }
+
+    private static func dayKey(_ date: Date?) -> String {
+        guard let date else { return "none" }
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    private static func dayTitle(_ asset: PHAsset) -> String {
+        guard let date = asset.creationDate else { return tr("Unknown date", "날짜 없음") }
+        let f = DateFormatter()
+        f.locale = AppLanguage.current.locale
+        f.dateStyle = .long
+        f.timeStyle = .none
+        return f.string(from: date)
+    }
+
+    /// 4K / 1080p / 720p (by the longer side) and slow-motion.
+    private static func formatKey(_ asset: PHAsset) -> String {
+        let r = max(asset.pixelWidth, asset.pixelHeight)
+        let slow = asset.mediaSubtypes.contains(.videoHighFrameRate) ? "slow" : "normal"
+        return "\(r >= 3840 ? "4k" : r >= 1920 ? "1080" : "720")-\(slow)"
+    }
+
+    private static func formatTitle(_ asset: PHAsset) -> String {
+        let r = max(asset.pixelWidth, asset.pixelHeight)
+        let size = r >= 3840 ? "4K" : r >= 1920 ? "1080p" : "720p"
+        return asset.mediaSubtypes.contains(.videoHighFrameRate) ? "\(size) · " + tr("Slow-mo", "슬로모") : size
+    }
+}
+
+/// Place names for the "by place" grouping. Reverse geocoding is slow and rate-limited, so each area
+/// (about 1 km) is looked up once and kept for the session.
+@MainActor @Observable
+final class PlaceNames {
+    /// Observed on purpose: when a name arrives, the grid that read it is redrawn.
+    private var names: [String: String] = [:]
+    @ObservationIgnored private var pending: Set<String> = []
+
+    func cachedName(for location: CLLocation) -> String? {
+        let key = Self.key(location)
+        if let name = names[key] { return name }
+        if !pending.contains(key) { pending.insert(key); Task { await lookUp(location, key: key) } }
+        return nil
+    }
+
+    private func lookUp(_ location: CLLocation, key: String) async {
+        let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
+        let p = placemarks?.first
+        let name = [p?.subLocality ?? p?.locality, p?.locality == p?.subLocality ? nil : p?.administrativeArea].compactMap { $0 }.first
+            ?? p?.name ?? tr("Unknown place", "알 수 없는 장소")
+        names[key] = name
+        pending.remove(key)
+    }
+
+    /// Rounded to about 0.01° (≈1 km), so nearby videos share one lookup.
+    private static func key(_ location: CLLocation) -> String {
+        String(format: "%.2f,%.2f", location.coordinate.latitude, location.coordinate.longitude)
+    }
+}

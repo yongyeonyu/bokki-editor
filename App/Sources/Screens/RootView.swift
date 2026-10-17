@@ -20,7 +20,7 @@ struct RootView: View {
     @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
-    @State private var showAlbum = CommandLine.arguments.contains("-albums")
+    @State private var skim: PHAsset?
     @State private var showProjects = CommandLine.arguments.contains("-projects")
     @State private var showSettings = CommandLine.arguments.contains("-settings")
     @State private var isSelecting = false
@@ -29,7 +29,6 @@ struct RootView: View {
     @State private var startGeneration = 0
     @State private var alertMessage: String?
     @State private var didAutoOpen = false
-    @State private var didHomeOpen = false
     @State private var didCorpus = false
 
     var body: some View {
@@ -47,10 +46,14 @@ struct RootView: View {
                         ) { launch = nil }
                         .id(item.id)
                     } else {
-                        HomeView(onPick: { showAlbum = true }, onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
+                        HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
+                                 onOpen: { openVideo($0) }, onSkim: { skim = $0 }, onMerge: { assets in Task { await start(with: assets) } },
+                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
                     }
                 }
-                    .fullScreenCover(isPresented: $showAlbum) { albumScreen }
+                    .fullScreenCover(item: $skim) { asset in
+                        QuickSkim(library: library, asset: asset, onEdit: { skim = nil; openVideo(asset) }, onClose: { skim = nil })
+                    }
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
                             if pro.hasAccess { Task { await open(project: project) } } else { Task { await closePresented(); paywall = .trialEnded } }
@@ -89,54 +92,22 @@ struct RootView: View {
                 if k < matches.count { didAutoOpen = true; await start(with: [matches[k]]) }
                 return
             }
-            // The home screen shows the newest video, ready to edit (once per launch; Cancel returns to the empty home).
-            if launch == nil, !didHomeOpen, library.hasAccess, pro.hasAccess, !showAlbum, !showProjects, !showSettings,
-               !args.contains("-ui-test"), !args.contains("-open"), let newest = library.videos.firstObject {
-                didHomeOpen = true
-                await start(with: [newest])
-                return
-            }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
                   library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }
             didAutoOpen = true
             // a negative number counts from the newest video (-3 = third newest)
             await start(with: [library.videos.object(at: n < 0 ? library.videos.count + n : n)])
         }
-        .overlay { if busy && !showAlbum { busyCard } }
+        .overlay { if busy { busyCard } }
     }
 
-    /// The video library, as a full screen of its own with a Close button.
-    private var albumScreen: some View {
-        NavigationStack {
-            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection) { asset in
-                // A video edited before opens where it was left; there is nothing to ask (Undo can take it back to the original).
-                if let latest = store.projects(containingAsset: asset.localIdentifier).first(where: { $0.clips.count == 1 }) {
-                    Task { await open(project: latest, albumPaging: true) }
-                } else {
-                    Task { await start(with: [asset]) }
-                }
-            }
-            .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Videos", "영상"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(tr("Close", "닫기")) { isSelecting = false; selection = []; showAlbum = false }.accessibilityIdentifier("closeAlbum")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
-                }
-                if isSelecting {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button(tr("Edit \(selection.count) selected", "선택한 영상 \(selection.count)개로 편집 시작")) {
-                            let assets = selection.compactMap { library.asset(id: $0) }
-                            Task { await start(with: assets) }
-                        }
-                        .disabled(selection.isEmpty)
-                    }
-                }
-            }
-            // the busy sheet must work from inside the album too
-            .overlay { if busy { busyCard } }
+    /// Opens one video for editing. A video edited before opens where it was left; there is nothing to ask
+    /// (Undo can take it back to the original).
+    private func openVideo(_ asset: PHAsset) {
+        if let latest = store.projects(containingAsset: asset.localIdentifier).first(where: { $0.clips.count == 1 }) {
+            Task { await open(project: latest, albumPaging: true) }
+        } else {
+            Task { await start(with: [asset]) }
         }
     }
 
@@ -152,8 +123,8 @@ struct RootView: View {
 
     /// Closes the album / projects / settings so something else can be shown over the home screen.
     private func closePresented() async {
-        guard showAlbum || showProjects || showSettings else { return }
-        showAlbum = false; showProjects = false; showSettings = false
+        guard skim != nil || showProjects || showSettings else { return }
+        skim = nil; showProjects = false; showSettings = false
         isSelecting = false; selection = []
         try? await Task.sleep(nanoseconds: 450_000_000)
     }
@@ -227,4 +198,8 @@ struct AccessView: View {
             }
         }
     }
+}
+
+extension PHAsset: @retroactive Identifiable {
+    public var id: String { localIdentifier }
 }

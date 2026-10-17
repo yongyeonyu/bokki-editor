@@ -14,6 +14,8 @@ struct EditorView: View {
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var viewportWidth: CGFloat = 0
+    /// Folded by default; `-trim` (UI tests) starts with the timeline open.
+    @State private var showTrim = CommandLine.arguments.contains("-trim")
     @State private var pageOffset: CGFloat = 0
 
     var body: some View {
@@ -70,12 +72,32 @@ struct EditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
-            ClipStrip(model: model)
-            readout
-            timelineRow
-            toolbar
+            // The editing timeline is folded away by default: the preview is the main view, "Trim" opens the cuts.
+            if showTrim {
+                ClipStrip(model: model)
+                readout
+                timelineRow
+                toolbar
+            } else {
+                trimButton
+            }
         }
         .padding(.bottom, 6)
+    }
+
+    private var trimButton: some View {
+        HStack {
+            Spacer()
+            Button { withAnimation(.easeInOut(duration: 0.2)) { showTrim = true } } label: {
+                Label(tr("Trim", "다듬기"), systemImage: "slider.horizontal.below.rectangle")
+                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .tint(.primary)
+            .accessibilityIdentifier("trimOpen")
+            Spacer()
+        }
+        .padding(.vertical, 14)
     }
 
     // MARK: - Pieces

@@ -9,7 +9,7 @@ final class TimelineGestureUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro"]
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro", "-trim"]
         app.launch()
     }
 
@@ -130,29 +130,37 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testExpiredTrialShowsThePaywallInsteadOfTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired"]      // trial over, nothing bought
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired", "-trim"]      // trial over, nothing bought
         app.launch()
         XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 60), "after the trial the user is offered the purchase")
         XCTAssertFalse(timeline.exists, "the editor did not open")
         app.buttons["Not now"].tap()
     }
 
-    func testHomeIsAnEditorAndTheAlbumCanBeClosed() {
+    func testHomeIsTheAlbumGridAndATapOpensTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-trim"]          // no -open: stay on the home screen
         app.launch()
-        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 60), "the home screen is an empty editor with a way to pick a video")
-        app.buttons["pickVideo"].tap()
-        XCTAssertTrue(app.buttons["closeAlbum"].waitForExistence(timeout: 20), "the album has a Close button")
-        app.buttons["closeAlbum"].tap()
-        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 10), "closing the album returns to the home screen")
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60), "the home screen is the album grid")
         app.buttons["openSettings"].tap()
         XCTAssertTrue(app.buttons["closeSettings"].waitForExistence(timeout: 10))
         app.buttons["closeSettings"].tap()
         app.buttons["openProjects"].tap()
         XCTAssertTrue(app.buttons["closeProjects"].waitForExistence(timeout: 10))
         app.buttons["closeProjects"].tap()
-        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 10))
+        // holding a thumbnail skims the video; Close returns to the grid
+        cells.firstMatch.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Skim"].waitForExistence(timeout: 10), "holding a video offers Skim")
+        app.buttons["Skim"].tap()
+        XCTAssertTrue(app.buttons["closeSkim"].waitForExistence(timeout: 20), "Skim opens the quick look")
+        app.buttons["closeSkim"].tap()
+        // tapping a thumbnail opens the editor; Cancel returns to the grid
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
+        cells.firstMatch.tap()
+        waitForTimeline()
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")
     }
 
     func testPinchZoomsTheTimeline() {

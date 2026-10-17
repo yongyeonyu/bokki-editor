@@ -1,24 +1,71 @@
 import BOKKICore
+import Photos
 import SwiftUI
 
-/// The first screen: an empty editor. Everything else (the video library, projects, settings) opens from here and can be closed again.
+/// The first screen: the videos of the library as a grid, newest first. Tap one to edit it; hold one to skim it.
+/// Select picks several videos to merge. Projects and settings open from the top bar and can be closed again.
 struct HomeView: View {
     @Environment(ProStore.self) private var pro
-    let onPick: () -> Void
+    let library: PhotoLibrary
+    let store: ProjectStore
+    @Binding var isSelecting: Bool
+    @Binding var selection: [String]
+    let onOpen: (PHAsset) -> Void
+    let onSkim: (PHAsset) -> Void
+    let onMerge: ([PHAsset]) -> Void
     let onProjects: () -> Void
     let onSettings: () -> Void
     let onTrial: () -> Void
+    @State private var group: GroupMode = .none
+    @State private var filter: VideoFilter = .all
+    @State private var places = PlaceNames()
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            preview
-            readout
-            timelineRow
-            toolbar
+            controls
+            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
+                      sections: AlbumSections.make(videos, group: group, filter: filter, places: places),
+                      onOpen: onOpen, onHold: onSkim)
+                .accessibilityIdentifier("homeGrid")
+            if isSelecting { mergeBar }
         }
-        .padding(.bottom, 6)
         .background(Color(.systemBackground))
+    }
+
+    private var videos: [PHAsset] {
+        let all = library.videos
+        return (0..<all.count).map { all.object(at: $0) }
+    }
+
+    /// Group menu and filter chips. Both only change what is listed; the selection and the merge order stay as they are.
+    private var controls: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker(tr("Group", "묶기"), selection: $group) {
+                    ForEach(GroupMode.allCases) { Text($0.title).tag($0) }
+                }
+            } label: {
+                Label(group.title, systemImage: "rectangle.3.group").font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 7).background(.regularMaterial, in: Capsule())
+            }
+            .tint(.primary)
+            .accessibilityIdentifier("groupMenu")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(VideoFilter.allCases) { f in
+                        Button { filter = f } label: {
+                            Text(f.title).font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
+                                .foregroundStyle(filter == f ? Color(.systemBackground) : Color.primary)
+                                .background(filter == f ? Color.primary : Color(.secondarySystemFill), in: Capsule())
+                        }
+                        .accessibilityAddTraits(filter == f ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     private var topBar: some View {
@@ -26,88 +73,76 @@ struct HomeView: View {
             Button(action: onProjects) { Image(systemName: "folder").frame(width: 44, height: 44) }
                 .glass().accessibilityLabel(tr("Projects", "프로젝트")).accessibilityIdentifier("openProjects")
             Spacer()
-            if pro.isTrialActive && !pro.isPro {
+            if isSelecting {
+                Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(.subheadline).foregroundStyle(.secondary)
+            } else if pro.isTrialActive && !pro.isPro {
                 Button(action: onTrial) {
                     Label(tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock").font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
                 }
                 .tint(.primary).background(.regularMaterial, in: Capsule())
             }
             Spacer()
+            Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9)
+                .tint(.primary).background(.regularMaterial, in: Capsule())
+                .accessibilityIdentifier("selectVideos")
             Button(action: onSettings) { Image(systemName: "gearshape").frame(width: 44, height: 44) }
                 .glass().accessibilityLabel(tr("Settings", "설정")).accessibilityIdentifier("openSettings")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    private var preview: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemFill))
-            VStack(spacing: 14) {
-                Image(systemName: "film.stack").font(.system(size: 44)).foregroundStyle(.secondary)
-                Text(tr("Pick a video to start editing", "편집할 영상을 골라 시작하세요")).font(.headline).multilineTextAlignment(.center)
-                Text(tr("Your originals are never changed.", "원본은 절대 바뀌지 않습니다.")).font(.footnote).foregroundStyle(.secondary)
-                Button(action: onPick) {
-                    Label(tr("Pick a video", "영상 고르기"), systemImage: "plus").font(.headline).padding(.horizontal, 22).padding(.vertical, 10)
-                }
-                .buttonStyle(.borderedProminent).accessibilityIdentifier("pickVideo")
-            }
-            .padding(24)
-        }
-        .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var readout: some View {
-        HStack(spacing: 14) {
-            Text("0:00.00").font(.system(.callout, design: .monospaced)).fontWeight(.medium)
-            Text(tr("Total 0:00.00", "전체 0:00.00")).foregroundStyle(.secondary)
-            Text(tr("Kept 0:00.00", "남김 0:00.00")).foregroundStyle(.secondary)
-        }
-        .font(.system(.caption, design: .monospaced))
-        .opacity(0.5)
-        .padding(.bottom, 6)
-    }
-
-    private var timelineRow: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "play.fill").font(.title3).frame(width: 40, height: 60)
-                .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8)).opacity(0.4)
-            Button(action: onPick) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(.secondary)
-                    Label(tr("Add a video", "영상 추가"), systemImage: "plus.circle.fill").font(.subheadline).foregroundStyle(Color.accentColor)
+    /// The selected videos in merge order: press and drag a tile to move it; the merge plays them in this order.
+    private var mergeBar: some View {
+        VStack(spacing: 8) {
+            if !selection.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(selection.enumerated()), id: \.element) { index, id in
+                            strip(index: index, id: id)
+                        }
+                    }
+                    .padding(.horizontal, 12)
                 }
-                .frame(height: 60)
+                .frame(height: 56)
+                Text(tr("Press and drag to change the order", "길게 눌러 끌면 순서를 바꿀 수 있어요"))
+                    .font(.caption2).foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            Button {
+                onMerge(selection.compactMap { library.asset(id: $0) })
+            } label: {
+                Label(selection.count < 2 ? tr("Pick 2 or more videos", "영상을 2개 이상 고르세요") : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
+                      systemImage: "rectangle.stack.badge.plus")
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(selection.count < 2)
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("mergeVideos")
         }
-        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 0) {
-            tool("scissors", tr("Split", "분할"))
-            tool("trash", tr("Delete", "삭제"))
-            tool("speedometer", tr("Speed", "속도"))
-            tool("arrow.uturn.backward", tr("Undo", "되돌리기"))
-            tool("arrow.uturn.forward", tr("Redo", "다시 실행"))
+    private func strip(index: Int, id: String) -> some View {
+        Group {
+            if let asset = library.asset(id: id) {
+                ThumbnailTile(library: library, asset: asset)
+            }
         }
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule())
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-    }
-
-    private func tool(_ symbol: String, _ title: String) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 18))
-            Text(title).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
+        .frame(width: 56, height: 56)
+        .overlay(alignment: .topLeading) {
+            Text("\(index + 1)").font(.caption2.bold()).foregroundStyle(.white)
+                .frame(width: 18, height: 18).background(Color.accentColor, in: Circle()).padding(3)
         }
-        .frame(maxWidth: .infinity)
-        .opacity(0.3)
-        .accessibilityHidden(true)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .draggable(id)
+        .dropDestination(for: String.self) { items, _ in
+            guard let moving = items.first, let from = selection.firstIndex(of: moving), let to = selection.firstIndex(of: id), from != to else { return false }
+            withAnimation { selection.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
+            return true
+        }
     }
 }
 

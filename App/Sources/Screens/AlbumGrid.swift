@@ -2,45 +2,78 @@ import BOKKICore
 import Photos
 import SwiftUI
 
-/// Video thumbnails of the Photos library. Used both to browse and to pick videos to add.
+/// Video thumbnails of the Photos library, optionally in titled sections. Used to browse, to pick videos to
+/// add, and as the home grid.
 struct AlbumGrid: View {
     let library: PhotoLibrary
     let store: ProjectStore
     var isSelecting: Bool
     @Binding var selection: [String]
     var excluded: Set<String> = []
+    /// Nil means one plain grid of every video in the library.
+    var sections: [AssetSection]? = nil
     let onOpen: (PHAsset) -> Void
+    /// Holding a thumbnail (outside selection) — the home screen skims the video.
+    var onHold: ((PHAsset) -> Void)?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
-        let videos = library.videos
+        let shown = sections ?? defaultSections
         ScrollView {
-            if videos.count == 0 {
+            if shown.allSatisfy({ $0.assets.isEmpty }) {
                 ContentUnavailableView(tr("No videos", "비디오가 없습니다"), systemImage: "video.slash", description: Text(tr("Videos in your library appear here.", "사진 앱에 영상이 있으면 여기에 표시돼요.")))
                     .padding(.top, 80)
             }
-            LazyVGrid(columns: columns, spacing: 2) {
-                ForEach(0..<videos.count, id: \.self) { index in
-                    let asset = videos.object(at: index)
-                    AssetCell(
-                        library: library, asset: asset,
-                        edited: store.isEdited(asset: asset.localIdentifier),
-                        order: selection.firstIndex(of: asset.localIdentifier).map { $0 + 1 },
-                        dimmed: excluded.contains(asset.localIdentifier)
-                    )
-                    .onTapGesture {
-                        guard !excluded.contains(asset.localIdentifier) else { return }
-                        if isSelecting {
-                            if let i = selection.firstIndex(of: asset.localIdentifier) { selection.remove(at: i) } else { selection.append(asset.localIdentifier) }
-                        } else {
-                            onOpen(asset)
+            LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                ForEach(shown) { section in
+                    Section {
+                        LazyVGrid(columns: columns, spacing: 2) {
+                            ForEach(section.assets, id: \.localIdentifier) { asset in
+                                cell(asset)
+                            }
+                        }
+                    } header: {
+                        if let title = section.title {
+                            Text("\(title) · \(section.assets.count)")
+                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.bar)
                         }
                     }
                 }
             }
         }
         .id(library.revision)
+    }
+
+    private var defaultSections: [AssetSection] {
+        let videos = library.videos
+        return [AssetSection(id: "all", title: nil, assets: (0..<videos.count).map { videos.object(at: $0) })]
+    }
+
+    @ViewBuilder private func cell(_ asset: PHAsset) -> some View {
+        AssetCell(
+            library: library, asset: asset,
+            edited: store.isEdited(asset: asset.localIdentifier),
+            order: selection.firstIndex(of: asset.localIdentifier).map { $0 + 1 },
+            dimmed: excluded.contains(asset.localIdentifier)
+        )
+        .onTapGesture {
+            guard !excluded.contains(asset.localIdentifier) else { return }
+            if isSelecting {
+                if let i = selection.firstIndex(of: asset.localIdentifier) { selection.remove(at: i) } else { selection.append(asset.localIdentifier) }
+            } else {
+                onOpen(asset)
+            }
+        }
+        // Press and hold opens the system menu; "Skim" there is the quick look. A plain long-press gesture
+        // competes with the grid's scrolling, the menu is the standard iOS way and is reliable.
+        .contextMenu {
+            if !isSelecting, let onHold, !excluded.contains(asset.localIdentifier) {
+                Button { onHold(asset) } label: { Label(tr("Skim", "빠르게 보기"), systemImage: "forward.frame") }
+            }
+        }
     }
 }
 
@@ -83,6 +116,20 @@ struct AssetCell: View {
             .accessibilityLabel(tr("Video, \(formatDuration(asset.duration))", "비디오, \(formatDuration(asset.duration))") + (edited ? tr(", edited", ", 편집됨") : ""))
             .accessibilityAddTraits(.isButton)
             .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 300) }
+    }
+}
+
+/// A plain thumbnail, for the merge strip.
+struct ThumbnailTile: View {
+    let library: PhotoLibrary
+    let asset: PHAsset
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color(.secondarySystemFill)
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .clipped()
+            .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 120) }
     }
 }
 
