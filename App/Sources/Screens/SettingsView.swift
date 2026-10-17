@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let library: PhotoLibrary
+    var onClose: (() -> Void)?
     @Environment(AppSettings.self) private var settings
     @Environment(ProStore.self) private var pro
     @State private var showPaywall = false
@@ -71,6 +72,9 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle(tr("Settings", "설정"))
+            .toolbar {
+                if let onClose { ToolbarItem(placement: .topBarTrailing) { Button(tr("Done", "완료"), action: onClose).fontWeight(.semibold).accessibilityIdentifier("closeSettings") } }
+            }
             .sheet(isPresented: $showPaywall) { PaywallSheet(feature: .trialEnded) }
             .sheet(isPresented: $showDiagnostic) {
                 NavigationStack {

@@ -137,6 +137,24 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["Not now"].tap()
     }
 
+    func testHomeIsAnEditorAndTheAlbumCanBeClosed() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
+        app.launch()
+        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 60), "the home screen is an empty editor with a way to pick a video")
+        app.buttons["pickVideo"].tap()
+        XCTAssertTrue(app.buttons["closeAlbum"].waitForExistence(timeout: 20), "the album has a Close button")
+        app.buttons["closeAlbum"].tap()
+        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 10), "closing the album returns to the home screen")
+        app.buttons["openSettings"].tap()
+        XCTAssertTrue(app.buttons["closeSettings"].waitForExistence(timeout: 10))
+        app.buttons["closeSettings"].tap()
+        app.buttons["openProjects"].tap()
+        XCTAssertTrue(app.buttons["closeProjects"].waitForExistence(timeout: 10))
+        app.buttons["closeProjects"].tap()
+        XCTAssertTrue(app.buttons["pickVideo"].waitForExistence(timeout: 10))
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps

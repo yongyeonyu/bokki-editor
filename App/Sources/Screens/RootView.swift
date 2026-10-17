@@ -18,7 +18,9 @@ struct RootView: View {
     @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
-    @State private var tab = CommandLine.arguments.contains("-settings") ? 2 : (CommandLine.arguments.contains("-projects") ? 1 : 0)
+    @State private var showAlbum = CommandLine.arguments.contains("-albums")
+    @State private var showProjects = CommandLine.arguments.contains("-projects")
+    @State private var showSettings = CommandLine.arguments.contains("-settings")
     @State private var isSelecting = false
     @State private var selection: [String] = []
     @State private var busy = false
@@ -31,15 +33,14 @@ struct RootView: View {
     var body: some View {
         Group {
             if library.hasAccess {
-                TabView(selection: $tab) {
-                    albumTab.tabItem { Label(tr("Albums", "앨범"), systemImage: "photo.on.rectangle") }.tag(0)
-                    ProjectsTab(library: library, store: store) { project in
-                        if pro.hasAccess { launch = EditorLaunch(project: project, isNew: false) } else { paywall = .trialEnded }
+                HomeView(onPick: { showAlbum = true }, onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded })
+                    .fullScreenCover(isPresented: $showAlbum) { albumScreen }
+                    .sheet(isPresented: $showProjects) {
+                        ProjectsTab(library: library, store: store, onOpen: { project in
+                            if pro.hasAccess { Task { await open(project: project) } } else { Task { await closePresented(); paywall = .trialEnded } }
+                        }, onClose: { showProjects = false })
                     }
-                    .tabItem { Label(tr("Projects", "프로젝트"), systemImage: "scissors") }.tag(1)
-                    SettingsView(library: library)
-                        .tabItem { Label(tr("Settings", "설정"), systemImage: "gearshape") }.tag(2)
-                }
+                    .sheet(isPresented: $showSettings) { SettingsView(library: library, onClose: { showSettings = false }) }
             } else {
                 AccessView(library: library)
             }
@@ -56,13 +57,6 @@ struct RootView: View {
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(alertMessage ?? "") }
-        .confirmationDialog(tr("Already edited", "이미 편집한 영상입니다"), isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
-            if let asset = pendingAsset, let latest = store.projects(containingAsset: asset.localIdentifier).first {
-                Button(tr("Continue editing (\(latest.name))", "이어서 편집 (\(latest.name))")) { launch = EditorLaunch(project: latest, isNew: false) }
-                Button(tr("Start over", "처음부터 새로 편집")) { Task { await start(with: [asset]) } }
-            }
-            Button(tr("Cancel", "취소"), role: .cancel) {}
-        }
         .task(id: library.revision) {
             let args = CommandLine.arguments
             #if DEBUG
@@ -93,32 +87,20 @@ struct RootView: View {
             // a negative number counts from the newest video (-3 = third newest)
             await start(with: [library.videos.object(at: n < 0 ? library.videos.count + n : n)])
         }
-        .overlay {
-            if busy {
-                VStack(spacing: 14) {
-                    ProgressView().controlSize(.large)
-                    Text(tr("Preparing the video…", "영상을 준비하는 중…")).font(.footnote).foregroundStyle(.secondary)
-                    // Loading from iCloud can take long; there must always be a way out.
-                    Button(tr("Cancel", "취소")) { startGeneration += 1; busy = false }.buttonStyle(.bordered)
-                }
-                .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            }
-        }
+        .overlay { if busy && !showAlbum { busyCard } }
     }
 
-    private var albumTab: some View {
+    /// The video library, as a full screen of its own with a Close button.
+    private var albumScreen: some View {
         NavigationStack {
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection) { asset in
                 if store.isEdited(asset: asset.localIdentifier) { pendingAsset = asset } else { Task { await start(with: [asset]) } }
             }
-            .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Albums", "앨범"))
+            .navigationTitle(isSelecting ? tr("Select videos (\(selection.count))", "영상 선택 (\(selection.count))") : tr("Videos", "영상"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if pro.isTrialActive && !pro.isPro {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { paywall = .trialEnded } label: {
-                            Label(tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock").font(.footnote)
-                        }
-                    }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(tr("Close", "닫기")) { isSelecting = false; selection = []; showAlbum = false }.accessibilityIdentifier("closeAlbum")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
@@ -133,11 +115,44 @@ struct RootView: View {
                     }
                 }
             }
+            // the busy sheet and the "already edited" question must work from inside the album too
+            .overlay { if busy { busyCard } }
+            .confirmationDialog(tr("Already edited", "이미 편집한 영상입니다"), isPresented: Binding(get: { pendingAsset != nil }, set: { if !$0 { pendingAsset = nil } }), titleVisibility: .visible) {
+                if let asset = pendingAsset, let latest = store.projects(containingAsset: asset.localIdentifier).first {
+                    Button(tr("Continue editing (\(latest.name))", "이어서 편집 (\(latest.name))")) { Task { await open(project: latest) } }
+                    Button(tr("Start over", "처음부터 새로 편집")) { Task { await start(with: [asset]) } }
+                }
+                Button(tr("Cancel", "취소"), role: .cancel) {}
+            }
         }
     }
 
+    private var busyCard: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text(tr("Preparing the video…", "영상을 준비하는 중…")).font(.footnote).foregroundStyle(.secondary)
+            // Loading from iCloud can take long; there must always be a way out.
+            Button(tr("Cancel", "취소")) { startGeneration += 1; busy = false }.buttonStyle(.bordered)
+        }
+        .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Closes the album / projects / settings so something else can be shown over the home screen.
+    private func closePresented() async {
+        guard showAlbum || showProjects || showSettings else { return }
+        showAlbum = false; showProjects = false; showSettings = false
+        isSelecting = false; selection = []
+        try? await Task.sleep(nanoseconds: 450_000_000)
+    }
+
+    /// Opens the editor; first closes the album or the projects sheet so the editor can come up.
+    private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:]) async {
+        await closePresented()
+        launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched)
+    }
+
     private func start(with assets: [PHAsset]) async {
-        if !pro.hasAccess { paywall = .trialEnded; return }
+        if !pro.hasAccess { await closePresented(); paywall = .trialEnded; return }
         startGeneration += 1
         let generation = startGeneration
         busy = true
@@ -156,9 +171,7 @@ struct RootView: View {
             var project = EditProject(name: formatter.string(from: Date()))
             var prefetched: [UUID: AVURLAsset] = [:]
             for (clip, video) in clips { project.addClip(clip); prefetched[clip.id] = video }
-            isSelecting = false
-            selection = []
-            launch = EditorLaunch(project: project, isNew: true, prefetched: prefetched)
+            await open(project: project, isNew: true, prefetched: prefetched)
         } catch {
             alertMessage = error.localizedDescription
         }

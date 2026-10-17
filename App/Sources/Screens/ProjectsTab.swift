@@ -5,6 +5,7 @@ struct ProjectsTab: View {
     let library: PhotoLibrary
     let store: ProjectStore
     let onOpen: (EditProject) -> Void
+    var onClose: (() -> Void)?
 
     var body: some View {
         NavigationStack {
@@ -24,6 +25,9 @@ struct ProjectsTab: View {
                 }
             }
             .navigationTitle(tr("Projects", "프로젝트"))
+            .toolbar {
+                if let onClose { ToolbarItem(placement: .topBarLeading) { Button(tr("Close", "닫기"), action: onClose).accessibilityIdentifier("closeProjects") } }
+            }
         }
     }
 }
