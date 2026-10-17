@@ -46,7 +46,9 @@ public enum CutVerifier {
         try await inventory(plan: plan, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
-        let firstAsset = try await sources.asset(for: plan.sources[0])
+        // Conformed cuts are checked against the reference clip (the format with the most kept footage), as the exporter chose it.
+        let reference = try await Compatibility.analyse(plan.sources, weights: plan.sourceWeights, provider: provider)?.reference ?? plan.sources[0]
+        let firstAsset = try await sources.asset(for: reference)
         let srcFirstVideoTrack = try await firstAsset.loadTracks(withMediaType: .video).first
         let grids = try await CutExporter.loadGrids(plan, assets: sources)
         let conform = try await CutExporter.conformedSources(plan: plan, options: options, provider: provider)

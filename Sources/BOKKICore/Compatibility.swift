@@ -142,21 +142,55 @@ public struct FormatSignature: Equatable, Sendable {
     }
 }
 
+/// Which clip the others are matched to when formats are mixed, and what differs.
+public struct JoinAnalysis: Sendable {
+    /// The clip whose format group carries the most footage; it is copied as is and sets the output format.
+    public var reference: SourceRef
+    /// Every source outside the reference's format group, with what differs. Empty means one format throughout.
+    public var issues: [SourceIssues]
+}
+
 public enum Compatibility {
-    /// Compares every source with the first one.
+    /// Groups the sources by format and picks the reference: the group with the most footage (by `weights`,
+    /// seconds per source; the whole asset's duration when a source has no weight), earliest clip on a tie.
+    /// That keeps the re-encoded share as small as possible whatever order the clips were added in.
+    public static func analyse(
+        _ sources: [SourceRef],
+        weights: [SourceRef: Double] = [:],
+        provider: SourceAssetProvider = FileSourceProvider()
+    ) async throws -> JoinAnalysis? {
+        guard !sources.isEmpty else { return nil }
+        var signatures: [FormatSignature] = [], seconds: [Double] = []
+        for source in sources {
+            let asset = try await provider.asset(for: source)
+            signatures.append(try await FormatSignature.read(asset, name: source.displayName))
+            if let weight = weights[source] { seconds.append(weight) } else { seconds.append(try await asset.load(.duration).seconds) }
+        }
+        let best = referenceIndex(signatures: signatures, seconds: seconds)
+        let issues = sources.indices.map { (i: $0, found: signatures[best].issues(comparedWith: signatures[$0])) }
+            .filter { !$0.found.isEmpty }
+            .map { SourceIssues(source: sources[$0.i], issues: $0.found) }
+        return JoinAnalysis(reference: sources[best], issues: issues)
+    }
+
+    /// The index of the clip whose format group (clips with no issues against it) has the most seconds; the
+    /// earliest clip on a tie. Compatibility is symmetric, so "same group as i" is just "no issues against i".
+    static func referenceIndex(signatures: [FormatSignature], seconds: [Double]) -> Int {
+        var best = 0, bestWeight = -1.0
+        for i in signatures.indices {
+            let weight = signatures.indices.filter { signatures[i].issues(comparedWith: signatures[$0]).isEmpty }.reduce(0) { $0 + seconds[$1] }
+            if weight > bestWeight { best = i; bestWeight = weight }
+        }
+        return best
+    }
+
+    /// The sources that differ from the reference clip (see `analyse`).
     public static func issues(
         for sources: [SourceRef],
+        weights: [SourceRef: Double] = [:],
         provider: SourceAssetProvider = FileSourceProvider()
     ) async throws -> [SourceIssues] {
-        guard let first = sources.first else { return [] }
-        let base = try await FormatSignature.read(try await provider.asset(for: first), name: first.displayName)
-        var result: [SourceIssues] = []
-        for source in sources.dropFirst() {
-            let other = try await FormatSignature.read(try await provider.asset(for: source), name: source.displayName)
-            let found = base.issues(comparedWith: other)
-            if !found.isEmpty { result.append(SourceIssues(source: source, issues: found)) }
-        }
-        return result
+        try await analyse(sources, weights: weights, provider: provider)?.issues ?? []
     }
 
     /// Same as `issues`, as one readable message per incompatible source (empty = all compatible).

@@ -182,7 +182,9 @@ public enum Renderer {
                 return index == Renderer.keptIndex(next, speed: speed)
             }
         }
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration)
+        // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
+        // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration, padAudioUntil: segment.duration)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
@@ -216,7 +218,7 @@ public enum Renderer {
         writer.add(input)
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CoreError(tr("Couldn't start the audio render.", "오디오 렌더링을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
-        await pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil)
+        await pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil, padAudioUntil: range.duration)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the sound.", "소리를 읽지 못했습니다.")) }
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Audio rendering failed.", "오디오 렌더링에 실패했습니다.")) }
@@ -275,10 +277,30 @@ public enum Renderer {
         return copy ?? sample
     }
 
+    /// Silent PCM in the same format as the samples before it, from `start` to `end` (nil when nothing is missing).
+    static func silence(from start: CMTime, to end: CMTime, format: CMFormatDescription) -> CMSampleBuffer? {
+        guard let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mBytesPerFrame > 0 else { return nil }
+        let frames = Int((CMTimeSubtract(end, start).seconds * asbd.mSampleRate).rounded(.up))
+        guard frames > 0 else { return nil }
+        let bytesPerFrame = Int(asbd.mBytesPerFrame), bytes = frames * bytesPerFrame
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes, blockAllocator: kCFAllocatorDefault,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: bytes, flags: 0, blockBufferOut: &block) == kCMBlockBufferNoErr,
+              let block, CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes) == kCMBlockBufferNoErr else { return nil }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(asbd.mSampleRate)), presentationTimeStamp: start, decodeTimeStamp: .invalid)
+        var sizes = [bytesPerFrame]
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: frames,
+                                        sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &sizes, sampleBufferOut: &sample) == noErr
+        else { return nil }
+        return sample
+    }
+
     /// `keepVideo(sourceIndex, nextOutputIndex)` decides which video frames are written (nil = all).
-    /// `holdLastVideoFrameUntil` stretches the last video frame to that time.
+    /// `holdLastVideoFrameUntil` stretches the last video frame to that time; `padAudioUntil` appends silence so the
+    /// sound reaches that time when the decoded audio stops short of it.
     private static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
-                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil) async {
+                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
             for (input, output) in pairs {
@@ -286,6 +308,8 @@ public enum Renderer {
                 var sourceIndex = 0, written = 0
                 var held: CMSampleBuffer?
                 var ended = false
+                var audioEnd = CMTime.invalid
+                var audioFormat: CMFormatDescription?
                 let isVideo = input === videoInput
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.\(input.mediaType.rawValue)")) {
                     while input.isReadyForMoreMediaData {
@@ -295,9 +319,17 @@ public enum Renderer {
                         }
                         guard let sample = output.copyNextSampleBuffer() else {
                             if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
+                            if !isVideo, let end = padAudioUntil, audioEnd.isValid, CMTimeCompare(audioEnd, end) < 0, let format = audioFormat,
+                               let pad = silence(from: audioEnd, to: end, format: format) {
+                                _ = input.append(pad)
+                            }
                             input.markAsFinished(); group.leave(); return
                         }
                         guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                        if !isVideo {
+                            audioEnd = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(sample), CMSampleBufferGetDuration(sample))
+                            audioFormat = CMSampleBufferGetFormatDescription(sample)
+                        }
                         if isVideo, let keepVideo {
                             defer { sourceIndex += 1 }
                             guard keepVideo(sourceIndex, written) else { continue }

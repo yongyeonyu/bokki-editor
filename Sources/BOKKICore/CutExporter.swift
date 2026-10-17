@@ -31,7 +31,11 @@ public enum CutExporter {
 
         let sources = plan.sources
         let assets = SourceAssets(provider: provider)
-        let issues = try await Compatibility.issues(for: sources, provider: provider)
+        // The reference clip (the format with the most kept footage) sets the output format and is copied as is.
+        guard let join = try await Compatibility.analyse(sources, weights: plan.sourceWeights, provider: provider) else {
+            throw CoreError(tr("There is nothing to export.", "내보낼 구간이 없습니다."))
+        }
+        let reference = join.reference, issues = join.issues
         var conform = Set<SourceRef>()
         if !issues.isEmpty {
             guard options.conformJoins, issues.allSatisfy(\.isConformable) else {
@@ -42,7 +46,7 @@ public enum CutExporter {
         let grids = try await loadGrids(plan, assets: assets)
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
-        let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: sources[0]))
+        let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: reference))
 
         // Everything that cannot be a plain copy is rendered into intermediate files first:
         //  - head: the first GOP of a mid-GOP cut (privacy cut)
@@ -53,7 +57,8 @@ public enum CutExporter {
         var headAssets: [Int: AVURLAsset] = [:]
         var fullAssets: [Int: AVURLAsset] = [:]
         var audioAssets: [Int: AVURLAsset] = [:]
-        defer { for url in tempFiles { try? FileManager.default.removeItem(at: url) } }
+        // BOKKI_KEEP_TEMP=1 keeps the intermediate renders for inspection (debugging only).
+        defer { if ProcessInfo.processInfo.environment["BOKKI_KEEP_TEMP"] == nil { for url in tempFiles { try? FileManager.default.removeItem(at: url) } } }
         var notes: [String] = []
         var reencodedSeconds = 0.0, renderedSeconds = 0.0
         for (index, item) in resolved.enumerated() {
@@ -132,7 +137,7 @@ public enum CutExporter {
         }
 
         let composition = AVMutableComposition()
-        let template = tracksBySource[sources[0]]!
+        let template = tracksBySource[reference]!
         var pairs: [(type: AVMediaType, index: Int, track: AVMutableCompositionTrack)] = []
         for type in [AVMediaType.video, .audio, .metadata] {
             for (index, source) in (template[type] ?? []).enumerated() {
@@ -220,7 +225,7 @@ public enum CutExporter {
         session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
         if container == .mov {
-            session.metadata = try await assets.asset(for: sources[0]).load(.metadata)
+            session.metadata = try await assets.asset(for: reference).load(.metadata)
         }
 
         do {
@@ -237,8 +242,8 @@ public enum CutExporter {
             throw CancellationError()
         }
 
-        // Keep Finder's dates from the first source clip when it is a file.
-        if let url = sources[0].url, let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
+        // Keep Finder's dates from the reference clip when it is a file.
+        if let url = reference.url, let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
             var copied: [FileAttributeKey: Any] = [:]
             if let created = attrs[.creationDate] { copied[.creationDate] = created }
             if let modified = attrs[.modificationDate] { copied[.modificationDate] = modified }
@@ -248,10 +253,10 @@ public enum CutExporter {
         return notes
     }
 
-    /// The sources that must be re-encoded to the first clip's format for this plan (empty unless `conformJoins`).
+    /// The sources that must be re-encoded to the reference clip's format for this plan (empty unless `conformJoins`).
     public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
         guard options.conformJoins else { return [] }
-        let issues = try await Compatibility.issues(for: plan.sources, provider: provider)
+        let issues = try await Compatibility.issues(for: plan.sources, weights: plan.sourceWeights, provider: provider)
         guard issues.allSatisfy(\.isConformable) else { return [] }
         return Set(issues.map(\.source))
     }

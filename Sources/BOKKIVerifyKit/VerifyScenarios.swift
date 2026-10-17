@@ -130,13 +130,22 @@ public enum VerifyScenarios {
         do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
         if result.undecodableFrames > 0 { problems.append("\(result.undecodableFrames) frames have an unreadable barcode") }
 
-        // a clip that differs from the first one in size, frame rate, codec or sample rate is re-encoded to match it
+        // Clips outside the reference format group (size, frame rate, codec, sample rate) are re-encoded to match it.
+        // The reference is the group with the most kept footage, earliest part on a tie: the same rule as the engine's.
         func sameFormat(_ a: String, _ b: String) -> Bool {
             let x = specs.first { $0.name == a }!, y = specs.first { $0.name == b }!
             return x.width == y.width && x.height == y.height && x.fps == y.fps && x.hevc == y.hevc && x.sampleRate == y.sampleRate
         }
-        let conformedParts = Set(scenario.parts.indices.filter { scenario.conform && !sameFormat(scenario.parts[$0].clip, scenario.parts[0].clip) })
-        let targetFps = fpsOf[scenario.parts[0].clip]!
+        let referencePart = scenario.parts.indices.max { i, j in
+            func weight(_ k: Int) -> Double {
+                scenario.parts.indices.filter { sameFormat(scenario.parts[$0].clip, scenario.parts[k].clip) }
+                    .reduce(0) { $0 + plan.segments[$1].sourceDuration.seconds }
+            }
+            let (wi, wj) = (weight(i), weight(j))
+            return wi == wj ? i > j : wi < wj
+        }!
+        let conformedParts = Set(scenario.parts.indices.filter { scenario.conform && !sameFormat(scenario.parts[$0].clip, scenario.parts[referencePart].clip) })
+        let targetFps = fpsOf[scenario.parts[referencePart].clip]!
 
         // expected frames and their times
         struct Expected { var clip: Int; var index: Int; var time: Double; var tolerance: Double }

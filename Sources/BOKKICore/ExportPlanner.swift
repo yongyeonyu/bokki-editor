@@ -11,7 +11,7 @@ public struct ExportOptions: Sendable, Equatable {
     /// they are copied with their hidden lead-in frames instead, and reported.
     public var skipPrivacy: Set<Int>
     /// Allow joining clips whose size, frame rate, codec settings or rotation differ: every clip that differs from
-    /// the first one is re-encoded to the first clip's format (scaled to fit, frame rate converted, sound resampled).
+    /// the reference clip (the format with the most kept footage) is re-encoded to that clip's format (scaled to fit, frame rate converted, sound resampled).
     /// Without this such joins are refused. (A Pro feature in the app.)
     public var conformJoins: Bool
 
@@ -38,7 +38,7 @@ struct ResolvedSegment {
     /// The picture is copied as above but the sound is re-encoded (volume change or mute).
     var renderAudio = false
     var forcedFallback = false
-    /// The clip differs from the first one of the join and is re-encoded to the first clip's format.
+    /// The clip differs from the reference clip of the join and is re-encoded to the reference clip's format.
     var conform = false
 
     var headDuration: CMTime { head?.duration ?? .zero }

@@ -88,6 +88,11 @@ public struct EditPlan: Codable, Hashable, Sendable {
         segments.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
     }
 
+    /// Kept source seconds per source: how much of each clip the export carries, which decides the reference format.
+    public var sourceWeights: [SourceRef: Double] {
+        segments.reduce(into: [:]) { $0[$1.source, default: 0] += $1.sourceDuration.seconds }
+    }
+
     /// Output-timeline start of each segment.
     public var outputStarts: [CMTime] {
         var cursor = CMTime.zero, result: [CMTime] = []
