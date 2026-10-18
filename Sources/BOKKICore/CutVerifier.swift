@@ -32,11 +32,9 @@ public enum CutVerifier {
         func fail(_ text: String) { findings.append(VerifyFinding(.failure, text)) }
 
         let outDuration = try await outAsset.load(.duration)
-        // A retimed length is rarely a whole number of media ticks; the file rounds it to its video timescale.
-        var lengthTolerance = 0.0
-        if plan.segments.contains(where: { $0.speed != 1 }), let video = try await outAsset.loadTracks(withMediaType: .video).first {
-            lengthTolerance = 1 / Double(max(try await video.load(.naturalTimeScale), 1))
-        }
+        // The file keeps its length in whole movie ticks (1/timescale s): a cut that ends between two ticks can come out one
+        // tick short, so one tick is allowed. Frames and sound are checked on their own.
+        let lengthTolerance = 1 / Double(max(outDuration.timescale, 1))
         if abs(outDuration.seconds - plan.totalDuration.seconds) <= lengthTolerance || CMTimeCompare(outDuration, plan.totalDuration) == 0 {
             ok(String(format: tr("Total length: %.6f s (matches the plan exactly)", "총 길이: %.6f초 (계획과 정확히 일치)"), outDuration.seconds))
         } else {
@@ -269,7 +267,10 @@ public enum CutVerifier {
                     guard let seg = mapping.first(where: { !$0.isEmpty && $0.timeMapping.source.containsTime(t) }) else { continue }
                     t = CMTimeAdd(seg.timeMapping.target.start, CMTimeSubtract(t, seg.timeMapping.source.start))
                 }
-                shown.append(Frame(hash: hash, time: CMTimeSubtract(t, origin)))
+                // a picture that starts at the very end of the range belongs to the next part (the reader can hand it over here)
+                let relative = CMTimeSubtract(t, origin)
+                if CMTimeCompare(relative, CMTimeSubtract(range.duration, CMTime(seconds: 0.001, preferredTimescale: 90000))) >= 0 { continue }
+                shown.append(Frame(hash: hash, time: relative))
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return VideoRead(shown: shown, hiddenHashes: hidden)

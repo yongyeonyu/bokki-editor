@@ -165,8 +165,11 @@ extension CutVerifier {
             if speed == 1 {
                 let lag = alignment(a: PCMStream(asset: src, track: srcTrack, range: segment.range, settings: settings),
                                    b: PCMStream(asset: out, track: outTrack, range: outSoundRange, settings: outSettings), channels: channels, channelsB: outChannels, rate: rate)
+                // The file keeps times in whole movie ticks, so a sound can sit up to one tick (rate / ticks samples) off the plan.
+                let movieTicks = Double(max(try await out.load(.duration).timescale, 1))
+                let lagLimit = max(renderedLagTolerance, Int((rate / movieTicks).rounded(.up)))
                 if let lag {
-                    if abs(lag) > renderedLagTolerance { return .failed(tr("sound is shifted by \(lag) samples", "소리가 \(lag)샘플 밀렸습니다")) }
+                    if abs(lag) > lagLimit { return .failed(tr("sound is shifted by \(lag) samples", "소리가 \(lag)샘플 밀렸습니다")) }
                     return .checked(level: level, lagSamples: lag, durationDelta: delta)
                 }
                 return .checked(level: level, lagSamples: nil, durationDelta: delta)

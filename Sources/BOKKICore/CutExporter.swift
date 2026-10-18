@@ -211,8 +211,23 @@ public enum CutExporter {
                         }
                     }
                     if let copy = item.copy {
+                        // The copy stays on its planned time. A re-encoded head that came out a tick short (the file keeps whole
+                        // movie ticks) leaves that tick as a gap, instead of pulling the copy, and the sound after it, early.
+                        if let head = item.head {
+                            let planned = CMTimeAdd(cursor, head.duration)
+                            if CMTimeCompare(planned, at) > 0 {
+                                try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
+                                at = planned
+                            }
+                        }
                         debugLog("insert copy \(copy.start.seconds)..\(copy.end.seconds) at \(at.seconds)")
                         try pair.track.insertTimeRange(copy, of: source, at: at)
+                        at = CMTimeAdd(at, copy.duration)
+                    }
+                    // a re-encoded head that came out short at the end of the segment keeps its tick as a gap, so the length is the plan's
+                    let segmentEnd = CMTimeAdd(cursor, segment.duration)
+                    if item.head != nil, CMTimeCompare(segmentEnd, at) > 0 {
+                        try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: segmentEnd))
                     }
                 } else {
                     // A track may start a little after the segment (iPhone audio often begins ~1 ms after time 0).

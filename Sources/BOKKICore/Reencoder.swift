@@ -87,6 +87,10 @@ public enum Reencoder {
         writer.startSession(atSourceTime: .zero)
 
         let frameSeconds = 1.0 / frameRate
+        // the picture times and lengths are whole ticks of the source's own media timescale: the piece then has exactly the
+        // range's length in ticks (rounding each frame to a finer grid lost a tick per piece when the writer used the source's timescale)
+        let ticks = Double(try await video.load(.naturalTimeScale))
+        func tick(_ seconds: Double) -> Int64 { Int64((seconds * ticks).rounded()) }
         // the frame count is the grid's: given by the caller, or the whole frames in the range (a hundredth of a frame of slack)
         let count = frameCount ?? Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))
         // Frames are written when the encoder asks for them (the same callback style the other re-encoders use); a polling
@@ -109,10 +113,10 @@ public enum Reencoder {
                     // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
                     // the last picture runs to the end of the range, so the piece has exactly the range's length
                     // each frame lasts from its own time to the next one's, so the rounding of the times does not add up over the frames
-                    let start = CMTime(seconds: target, preferredTimescale: 90000)
-                    let end = k == count - 1 ? range.duration : CMTime(seconds: Double(k + 1) * frameSeconds, preferredTimescale: 90000)
-                    let span = CMTimeMaximum(CMTimeSubtract(end, start), CMTime(seconds: frameSeconds * 0.5, preferredTimescale: 90000))
-                    var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: start, decodeTimeStamp: .invalid)
+                    let startTick = tick(target)
+                    let endTick = k == count - 1 ? tick(range.duration.seconds) : tick(Double(k + 1) * frameSeconds)
+                    let span = CMTime(value: max(endTick - startTick, 1), timescale: CMTimeScale(ticks))
+                    var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: CMTime(value: startTick, timescale: CMTimeScale(ticks)), decodeTimeStamp: .invalid)
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
                     if let copy, input.append(copy) { written += 1 }
