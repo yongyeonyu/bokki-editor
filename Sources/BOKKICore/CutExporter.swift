@@ -170,13 +170,19 @@ public enum CutExporter {
                     // A changed volume or a conformed (other-format) clip cannot be passed through untouched either.
                     let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && !item.conform
                     // a clip without that extra track (another recording) just leaves a silent gap on it
-                    if !passThrough || byType[pair.type]?[safe: pair.index] == nil { continue }
+                    if !passThrough || byType[pair.type]?[safe: pair.index] == nil {
+                        // an empty stretch keeps the track in the file (silent), so the output has the same tracks as the source
+                        if pair.type == .audio, !firstAudio { try pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
+                        continue
+                    }
                 }
                 if item.renderAudio, pair.type == .audio {
                     if firstAudio, let asset = audioAssets[index], let track = try await asset.loadTracks(withMediaType: .audio).first {
                         let available = try await track.load(.timeRange).duration
                         try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
                     }
+                    // the extra tracks of a volume-changed cut stay in the file, silent
+                    if !firstAudio { try pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
                     continue
                 }
 
