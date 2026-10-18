@@ -13,6 +13,9 @@ struct ConformTarget {
     var audioRate: Double
     var audioChannels: Int
     var hasAudio: Bool
+    /// The reference's first audio track: rendered sound is written in ITS format (LPCM stays LPCM, AAC stays AAC), so the
+    /// output track never mixes two sound formats.
+    var audioTrack: AVAssetTrack?
 
     static func make(asset: AVAsset) async throws -> ConformTarget {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
@@ -21,14 +24,16 @@ struct ConformTarget {
         }
         let fps = Double(try await video.load(.nominalFrameRate))
         var rate = 48_000.0, channels = 2, hasAudio = false
+        var audioTrack: AVAssetTrack?
         if let audio = try await asset.loadTracks(withMediaType: .audio).first, let f = try await audio.load(.formatDescriptions).first,
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(f)?.pointee {
             rate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 48_000
             channels = min(max(Int(asbd.mChannelsPerFrame), 1), 2)
             hasAudio = true
+            audioTrack = audio
         }
         return ConformTarget(video: video, format: format, storedSize: try await video.load(.naturalSize), transform: try await video.load(.preferredTransform),
-                             frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio)
+                             frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio, audioTrack: audioTrack)
     }
 
     /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
@@ -108,7 +113,9 @@ public enum Renderer {
             if overlap.isEmpty || overlap.duration.seconds < 0.001 { sourceAudio = nil }   // the sound ended before this cut
             else if CMTimeCompare(overlap.end, segment.range.end) < 0 {
                 let covered = CMTimeSubtract(overlap.end, segment.range.start)
-                soundEnd = segment.speed == 1 ? covered : retimedLength(covered, speed: segment.speed)
+                // on a whole movie tick (1/600 s), rounded up and padded: the exporter stores edits in ticks, and a sound
+                // that ended between ticks would pull every later cut's sound one tick early
+                soundEnd = CMTimeMinimum(CMTimeConvertScale(segment.speed == 1 ? covered : retimedLength(covered, speed: segment.speed), timescale: 600, method: .roundTowardPositiveInfinity), segment.duration)
             }
         }
 
@@ -160,18 +167,21 @@ public enum Renderer {
         var audioOut: AVAssetReaderAudioMixOutput?
         var audioInput: AVAssetWriterInput?
         if let ca, let sourceAudio {
-            var (pcm, aac) = try await audioSettings(for: sourceAudio)
-            if let conform, conform.hasAudio {   // sound is brought to the first clip's sample rate and channels
+            var (pcm, write) = try await audioSettings(for: sourceAudio)
+            var gain = segment.volume
+            if let conform, conform.hasAudio, let reference = conform.audioTrack {   // sound is brought to the reference clip's format, rate and channels
                 pcm = CutVerifier.pcmSettings(sampleRate: conform.audioRate, channels: conform.audioChannels)
-                aac[AVSampleRateKey] = conform.audioRate; aac[AVNumberOfChannelsKey] = conform.audioChannels
-                aac[AVEncoderBitRateKey] = min(128_000 * conform.audioChannels / 2 + 64_000 * conform.audioChannels / 2, 160_000 * conform.audioChannels)
+                write = try await audioSettings(for: reference).1
+                // The mixer folds stereo into mono as (L + R) / sqrt 2, which makes a mono-ish stereo recording 3 dB louder
+                // than its neighbours; (L + R) / 2 keeps the loudness, so each channel is scaled by 1 / sqrt 2 first.
+                if conform.audioChannels < (try await channelCount(of: sourceAudio)) { gain *= 0.5.squareRoot() }
             }
             let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
             out.audioTimePitchAlgorithm = ProcessInfo.processInfo.environment["BOKKI_PITCH"] == "time" ? .timeDomain : .spectral          // keep the voice's pitch when the speed changes
-            if segment.volume != 1 { out.audioMix = volumeMix(for: ca, volume: segment.volume) }
+            if gain != 1 { out.audioMix = volumeMix(for: ca, volume: gain) }
             reader.add(out)
             audioOut = out
-            audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: aac)
+            audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
         }
 
         try? FileManager.default.removeItem(at: url)
@@ -218,10 +228,10 @@ public enum Renderer {
         try ca.insertTimeRange(range, of: source, at: .zero)
         var soundEnd = range.duration
         if let sound = try await FrameGrid.soundRange(of: asset), CMTimeCompare(sound.end, range.end) < 0 {
-            soundEnd = CMTimeMaximum(CMTimeSubtract(sound.end, range.start), .zero)
+            soundEnd = CMTimeMinimum(CMTimeConvertScale(CMTimeMaximum(CMTimeSubtract(sound.end, range.start), .zero), timescale: 600, method: .roundTowardPositiveInfinity), range.duration)
         }
 
-        let (pcm, aac) = try await audioSettings(for: source)
+        let (pcm, write) = try await audioSettings(for: source)
         let reader = try AVAssetReader(asset: composition)
         let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
         if volume != 1 { out.audioMix = volumeMix(for: ca, volume: volume) }
@@ -229,7 +239,7 @@ public enum Renderer {
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: aac)
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
         input.expectsMediaDataInRealTime = false
         writer.add(input)
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CoreError(tr("Couldn't start the audio render.", "오디오 렌더링을 시작하지 못했습니다.")) }
@@ -253,7 +263,15 @@ public enum Renderer {
         return nil
     }
 
-    /// PCM read settings and AAC write settings that keep the source's sample rate and channel count.
+    static func channelCount(of track: AVAssetTrack) async throws -> Int {
+        guard let format = try await track.load(.formatDescriptions).first,
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return 2 }
+        return min(max(Int(asbd.mChannelsPerFrame), 1), 2)
+    }
+
+    /// PCM read settings, and write settings in the track's own format: an LPCM track (a screen recording) is written as
+    /// LPCM with the same bit depth and layout, anything else as AAC. Rendered sound that lands in a track copied from
+    /// such a source must not bring a second sound format: a passthrough export cannot carry both in one track.
     static func audioSettings(for track: AVAssetTrack) async throws -> ([String: Any], [String: Any]) {
         guard let format = try await track.load(.formatDescriptions).first,
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else {
@@ -262,6 +280,17 @@ public enum Renderer {
         let channels = min(max(Int(asbd.mChannelsPerFrame), 1), 2)
         let rate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 48_000
         let pcm = CutVerifier.pcmSettings(sampleRate: rate, channels: channels)
+        if asbd.mFormatID == kAudioFormatLinearPCM {
+            let flags = asbd.mFormatFlags
+            let lpcm: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
+                AVLinearPCMBitDepthKey: max(Int(asbd.mBitsPerChannel), 16),
+                AVLinearPCMIsFloatKey: flags & kAudioFormatFlagIsFloat != 0,
+                AVLinearPCMIsBigEndianKey: flags & kAudioFormatFlagIsBigEndian != 0,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+            return (pcm, lpcm)
+        }
         let sourceBitrate = Int(try await track.load(.estimatedDataRate))
         let aac: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,

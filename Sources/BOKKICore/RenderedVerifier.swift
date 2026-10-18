@@ -108,19 +108,30 @@ extension CutVerifier {
         let speed = segment.speed, volume = segment.volume
         let mapped = try await srcTrack.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
         let sourceAudioRange: CMTimeRange? = mapped.isEmpty ? nil : CMTimeRange(start: mapped.first!.start, end: mapped.last!.end)
+        // Where the output really has sound inside this cut (its edits; an empty edit is a gap, not sound). The reader
+        // would otherwise hand out silence for the gap and the sound would look as long as the picture.
+        let outEdits = try await outTrack.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let outSound = outEdits.map { $0.intersection(outRange) }.filter { !$0.isEmpty }
+        let outSoundSeconds = outSound.reduce(0.0) { $0 + $1.duration.seconds }
+        let outSoundRange = outSound.first.map { CMTimeRange(start: $0.start, end: outSound.last!.end) } ?? outRange
+        // Each side is decoded with its own channel count and folded to mono as the mean of its channels, so a stereo
+        // clip joined to a mono reference (or a mono clip to a stereo one) is compared on equal terms: the renderer
+        // folds (L + R) / 2 and spreads a mono voice to both channels unchanged.
+        let outChannels = try await Renderer.channelCount(of: outTrack)
+        let outSettings = pcmSettings(sampleRate: rate, channels: outChannels)
 
         return try await Task.detached(priority: .utility) { () -> RenderedAudioResult in
             guard let a = PCMStream(asset: src, track: srcTrack, range: segment.range, settings: settings),
-                  let b = PCMStream(asset: out, track: outTrack, range: outRange, settings: settings) else { return .notDecodable }
+                  let b = PCMStream(asset: out, track: outTrack, range: outSoundRange, settings: outSettings) else { return .notDecodable }
             let hop = max(Int(rate * (speed == 1 ? 0.001 : 0.005)), 1)
-            let ea = envelope(a, hop: hop, channels: channels), eb = envelope(b, hop: hop, channels: channels)
+            let ea = envelope(a, hop: hop, channels: channels, downmix: true), eb = envelope(b, hop: hop, channels: outChannels, downmix: true)
 
             // Length: the sound must fill the same time as the picture.
             // The source's sound may begin a hair after the picture or end before it; only what exists is re-encoded.
             let present = sourceAudioRange
             let covered = present.map { segment.range.intersection($0) }.map { $0.isEmpty ? 0 : $0.duration.seconds } ?? segment.sourceDuration.seconds
             let expectedSeconds = covered * segment.duration.seconds / segment.sourceDuration.seconds
-            let outSeconds = Double(eb.samples) / rate
+            let outSeconds = outSoundSeconds
             let delta = outSeconds - expectedSeconds
             debugLog("rendered audio: source \(Double(ea.samples) / rate) s in range, covered \(covered), expected \(expectedSeconds), output \(outSeconds), segment.duration \(segment.duration.seconds)")
             // the time stretcher can leave a short silent tail; it grows with the slow-down factor
@@ -153,7 +164,7 @@ extension CutVerifier {
             // Alignment.
             if speed == 1 {
                 let lag = alignment(a: PCMStream(asset: src, track: srcTrack, range: segment.range, settings: settings),
-                                   b: PCMStream(asset: out, track: outTrack, range: outRange, settings: settings), channels: channels, rate: rate)
+                                   b: PCMStream(asset: out, track: outTrack, range: outSoundRange, settings: outSettings), channels: channels, channelsB: outChannels, rate: rate)
                 if let lag {
                     if abs(lag) > renderedLagTolerance { return .failed(tr("sound is shifted by \(lag) samples", "소리가 \(lag)샘플 밀렸습니다")) }
                     return .checked(level: level, lagSamples: lag, durationDelta: delta)
@@ -174,27 +185,41 @@ extension CutVerifier {
 
     struct Envelope { var values: [Float]; var rms: Double; var samples: Int }
 
-    /// RMS per `hop` sample frames (all channels averaged), plus overall RMS and length in sample frames.
-    private static func envelope(_ stream: PCMStream, hop: Int, channels: Int) -> Envelope {
+    /// RMS per `hop` sample frames (all channels averaged, or of the channels' mean when `downmix`), plus overall RMS
+    /// and length in sample frames.
+    private static func envelope(_ stream: PCMStream, hop: Int, channels: Int, downmix: Bool = false) -> Envelope {
         var values: [Float] = [], total = 0.0, frames = 0
         while true {
             let chunk = stream.take(hop * channels)
             if chunk.isEmpty { break }
             var sum = 0.0
-            for s in chunk { sum += Double(s) * Double(s) }
-            total += sum; frames += chunk.count / channels
-            values.append(Float((sum / Double(chunk.count)).squareRoot()))
+            let n = chunk.count / channels
+            if downmix, channels > 1 {
+                for f in 0..<n {
+                    var m = 0.0
+                    for c in 0..<channels { m += Double(chunk[f * channels + c]) }
+                    m /= Double(channels)
+                    sum += m * m
+                }
+                total += sum; frames += n
+                values.append(Float((sum / Double(max(n, 1))).squareRoot()))
+            } else {
+                for s in chunk { sum += Double(s) * Double(s) }
+                total += sum; frames += n
+                values.append(Float((sum / Double(chunk.count)).squareRoot()))
+            }
             if chunk.count < hop * channels { break }
         }
-        return Envelope(values: values, rms: frames > 0 ? (total / Double(frames * channels)).squareRoot() : 0, samples: frames)
+        let divisor = downmix ? Double(frames) : Double(frames * channels)
+        return Envelope(values: values, rms: frames > 0 ? (total / divisor).squareRoot() : 0, samples: frames)
     }
 
     /// Sample-level shift of `b` against `a` (positive = `b` is later), measured on the loudest 250 ms of the first 30 s.
     /// Nil when the sound is too quiet to measure.
-    private static func alignment(a: PCMStream?, b: PCMStream?, channels: Int, rate: Double) -> Int? {
+    private static func alignment(a: PCMStream?, b: PCMStream?, channels: Int, channelsB: Int? = nil, rate: Double) -> Int? {
         guard let a, let b else { return nil }
         let span = Int(rate * 30)
-        func mono(_ s: PCMStream) -> [Float] {
+        func mono(_ s: PCMStream, _ channels: Int) -> [Float] {
             let raw = s.take(span * channels)
             return stride(from: 0, to: raw.count - channels + 1, by: channels).map { i in
                 var v: Float = 0
@@ -202,7 +227,7 @@ extension CutVerifier {
                 return v / Float(channels)
             }
         }
-        let x = mono(a), y = mono(b)
+        let x = mono(a, channels), y = mono(b, channelsB ?? channels)
         let window = Int(rate * 0.25), maxLag = Int(rate * 0.025)
         let n = min(x.count, y.count)
         guard n > window + 2 * maxLag + 1 else { return nil }

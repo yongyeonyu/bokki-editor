@@ -176,23 +176,26 @@ extension Renderer {
         var audioOut: AVAssetReaderAudioMixOutput?
         var audioInput: AVAssetWriterInput?
         if let first = voices.first {
-            var (pcm, aac) = try await audioSettings(for: first.source)
-            if target.hasAudio {
+            var (pcm, write) = try await audioSettings(for: first.source)
+            if target.hasAudio, let reference = target.audioTrack {
                 pcm = CutVerifier.pcmSettings(sampleRate: target.audioRate, channels: target.audioChannels)
-                aac[AVSampleRateKey] = target.audioRate; aac[AVNumberOfChannelsKey] = target.audioChannels
-                aac[AVEncoderBitRateKey] = min(128_000 * target.audioChannels / 2 + 64_000 * target.audioChannels / 2, 160_000 * target.audioChannels)
+                write = try await audioSettings(for: reference).1
             }
             let out = AVAssetReaderAudioMixOutput(audioTracks: voices.map(\.track), audioSettings: pcm)
             let mix = AVMutableAudioMix()
-            mix.inputParameters = voices.map { voice in
-                let parameters = AVMutableAudioMixInputParameters(track: voice.track)
-                parameters.setVolumeRamp(fromStartVolume: voice.fadesOut ? 1 : 0, toEndVolume: voice.fadesOut ? 0 : 1, timeRange: CMTimeRange(start: .zero, duration: total))
-                return parameters
+            var parameters: [AVMutableAudioMixInputParameters] = []
+            for voice in voices {
+                // a stereo voice folded into a mono target: (L + R) / 2, not the mixer's (L + R) / sqrt 2 (see renderSegment)
+                let gain: Float = target.audioChannels < (try await channelCount(of: voice.source)) ? Float(0.5.squareRoot()) : 1
+                let p = AVMutableAudioMixInputParameters(track: voice.track)
+                p.setVolumeRamp(fromStartVolume: voice.fadesOut ? gain : 0, toEndVolume: voice.fadesOut ? 0 : gain, timeRange: CMTimeRange(start: .zero, duration: total))
+                parameters.append(p)
             }
+            mix.inputParameters = parameters
             out.audioMix = mix
             reader.add(out)
             audioOut = out
-            audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: aac)
+            audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
         }
 
         try? FileManager.default.removeItem(at: url)
