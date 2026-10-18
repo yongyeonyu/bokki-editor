@@ -7,7 +7,7 @@ import Foundation
 ///  2. `ContentAnalyzer`, which reads frame numbers and tone bursts out of the result and checks that exactly the
 ///     expected frames are there at the expected times, and that every burst still starts when its frame is shown.
 public enum VerifyScenarios {
-    struct Part { var clip: String; var from: Int; var to: Int; var speed = 1.0; var volume = 1.0 }
+    struct Part { var clip: String; var from: Int; var to: Int; var speed = 1.0; var volume = 1.0; var dissolve: Double? = nil }
     struct Scenario { var name: String; var parts: [Part]; var expectRefusal = false; var conform = false }
 
     static let specs = [
@@ -44,6 +44,9 @@ public enum VerifyScenarios {
         .init(name: "B+A1 conformed join (HEVC first)", parts: [.init(clip: "B", from: 30, to: 150), .init(clip: "A1", from: 40, to: 160)], conform: true),
         .init(name: "A1+A2+C conformed, with speed", parts: [.init(clip: "A1", from: 0, to: 60), .init(clip: "A2", from: 90, to: 210, speed: 2), .init(clip: "C", from: 12, to: 84, volume: 0.5)], conform: true),
         .init(name: "A1+B join (must be refused)", parts: [.init(clip: "A1", from: 0, to: 100), .init(clip: "B", from: 0, to: 100)], expectRefusal: true),
+        // a cross-dissolve: only the overlap is re-encoded (a short rendered clip), the cuts around it stay exact copies
+        .init(name: "A1+A2 dissolve 0.5 s", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.5), .init(clip: "A2", from: 60, to: 200)]),
+        .init(name: "A1 delete middle, dissolve 0.3 s over the gap", parts: [.init(clip: "A1", from: 0, to: 100, dissolve: 0.3), .init(clip: "A1", from: 200, to: 360)]),
     ]
 
     public static func run(workDir: URL, only: String? = nil, keepOutputs: Bool = false, log: @escaping (String) -> Void) async -> (pass: Int, fail: Int) {
@@ -103,10 +106,27 @@ public enum VerifyScenarios {
         let clipIDs = Dictionary(uniqueKeysWithValues: specs.map { ($0.name, $0.clip) })
         let segments = scenario.parts.map { part in
             CutSegment(source: urls[part.clip]!, start: RationalTime(value: Int64(part.from) * 600 / Int64(fpsOf[part.clip]!), timescale: 600), end: RationalTime(value: Int64(part.to) * 600 / Int64(fpsOf[part.clip]!), timescale: 600),
-                       speed: part.speed, volume: part.volume)
+                       speed: part.speed, volume: part.volume, transitionOut: part.dissolve)
         }
-        let plan: EditPlan
+        var plan: EditPlan
         do { plan = try await EditPlan(segments: segments).snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
+        // Dissolves are rendered first; the plan that is exported and checked has a short prerendered segment per dissolve and
+        // the neighbouring parts shortened by it. `partOf[i]` is the part a segment came from (nil for a dissolve).
+        let prepared: PreparedPlan
+        do { prepared = try await DissolvePlan.prepare(plan) } catch { return ["can't prepare the dissolves: \(error.localizedDescription)"] }
+        defer { prepared.cleanup() }
+        plan = prepared.plan
+        var partOf: [Int?] = [], segOfPart: [Int] = []
+        for (i, segment) in plan.segments.enumerated() {
+            if segment.prerendered { partOf.append(nil) } else { partOf.append(segOfPart.count); segOfPart.append(i) }
+        }
+        guard segOfPart.count == scenario.parts.count else { return ["the prepared plan has \(segOfPart.count) part segments for \(scenario.parts.count) parts"] }
+        let dissolveSegments = Set(plan.segments.indices.filter { plan.segments[$0].prerendered })
+        /// frame range of a part's segment in its own clip (shorter than the part's when a dissolve took its end or start)
+        func frameRange(_ i: Int) -> (from: Int, to: Int) {
+            let fps = fpsOf[scenario.parts[partOf[i]!].clip]!
+            return (Int((plan.segments[i].start.seconds * fps).rounded()), Int((plan.segments[i].end.seconds * fps).rounded()))
+        }
 
         var used = ExportOptions(conformJoins: scenario.conform)
         if !prebuilt {
@@ -128,7 +148,9 @@ public enum VerifyScenarios {
         // 2. independent content check
         let result: ContentAnalyzer.Result
         do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
-        if result.undecodableFrames > 0 { problems.append("\(result.undecodableFrames) frames have an unreadable barcode") }
+        // blended frames of a dissolve carry no readable barcode; nothing else may be unreadable
+        let dissolveFrames = dissolveSegments.reduce(0) { $0 + Int((plan.segments[$1].duration.seconds * 30).rounded()) }
+        if result.undecodableFrames > dissolveFrames { problems.append("\(result.undecodableFrames) frames have an unreadable barcode (\(dissolveFrames) allowed for dissolves)") }
 
         // Clips outside the reference format group (size, frame rate, codec, sample rate) are re-encoded to match it.
         // The reference is the group with the most kept footage, earliest part on a tie: the same rule as the engine's.
@@ -139,12 +161,13 @@ public enum VerifyScenarios {
         let referencePart = scenario.parts.indices.max { i, j in
             func weight(_ k: Int) -> Double {
                 scenario.parts.indices.filter { sameFormat(scenario.parts[$0].clip, scenario.parts[k].clip) }
-                    .reduce(0) { $0 + plan.segments[$1].sourceDuration.seconds }
+                    .reduce(0) { $0 + plan.segments[segOfPart[$1]].sourceDuration.seconds }
             }
             let (wi, wj) = (weight(i), weight(j))
             return wi == wj ? i > j : wi < wj
         }!
-        let conformedParts = Set(scenario.parts.indices.filter { scenario.conform && !sameFormat(scenario.parts[$0].clip, scenario.parts[referencePart].clip) })
+        // in SEGMENT index space from here on
+        let conformedParts = Set(scenario.parts.indices.filter { scenario.conform && !sameFormat(scenario.parts[$0].clip, scenario.parts[referencePart].clip) }.map { segOfPart[$0] })
         let targetFps = fpsOf[scenario.parts[referencePart].clip]!
 
         // expected frames and their times
@@ -154,14 +177,18 @@ public enum VerifyScenarios {
         var windows: [(part: Int, from: Double, to: Double)] = []
         var indicesCount: [Int] = []
         for (i, segment) in plan.segments.enumerated() {
-            let part = scenario.parts[i]
-            let clip = clipIDs[part.clip]!
             let outStart = starts[i].seconds
+            if dissolveSegments.contains(i) {       // a dissolve: no barcode frames expected, only its window
+                windows.append((i, outStart, outStart + segment.duration.seconds)); indicesCount.append(0); continue
+            }
+            let part = scenario.parts[partOf[i]!]
+            let clip = clipIDs[part.clip]!
             let effective = segment.sourceDuration.seconds / segment.duration.seconds
             let fps = fpsOf[part.clip]!
-            let first = Double(part.from) / fps
-            var indices = Array(part.from..<part.to)
-            if part.speed > 1 { indices = []; var n = 0; while part.from + Int((Double(n) * part.speed).rounded()) < part.to { indices.append(part.from + Int((Double(n) * part.speed).rounded())); n += 1 } }
+            let (from, to) = frameRange(i)
+            let first = Double(from) / fps
+            var indices = Array(from..<to)
+            if part.speed > 1 { indices = []; var n = 0; while from + Int((Double(n) * part.speed).rounded()) < to { indices.append(from + Int((Double(n) * part.speed).rounded())); n += 1 } }
             for index in indices {
                 expected.append(Expected(clip: clip, index: index, time: outStart + (Double(index) / fps - first) / effective, tolerance: part.speed == 1 ? 0.0002 : 0.002))
             }
@@ -173,7 +200,19 @@ public enum VerifyScenarios {
         var cursorIndex = 0
         for (i, window) in windows.enumerated() {
             let frames = result.frames.filter { $0.time >= window.from - 0.0005 && $0.time < window.to - 0.0005 }
-            let part = scenario.parts[i]
+            if dissolveSegments.contains(i) {
+                // the dissolve is as long as asked (to the frame), lies where the two cuts meet, and the few frames that still
+                // read as a barcode (at its very ends) belong to the two clips around it
+                let length = window.to - window.from
+                let wanted = scenario.parts[partOf[i - 1]!].dissolve ?? 0
+                if length > wanted + 0.001 || length < 0.1 - 0.001 { problems.append(String(format: "dissolve %d is %.3f s long, asked %.1f s", i, length, wanted)) }
+                let neighbours = Set([clipIDs[scenario.parts[partOf[i - 1]!].clip]!, clipIDs[scenario.parts[partOf[i + 1]!].clip]!])
+                if frames.contains(where: { !neighbours.contains($0.clip) }) { problems.append("dissolve \(i): frames of a clip that is not next to it") }
+                log(String(format: "    %@: dissolve %d is %.3f s (asked %.1f s), %d frames still readable at its ends", scenario.name, i, length, wanted, frames.count))
+                continue
+            }
+            let part = scenario.parts[partOf[i]!]
+            let (from, to) = frameRange(i)
             if conformedParts.contains(i) {
                 let duration = window.to - window.from, clip = clipIDs[part.clip]!
                 let fd = 1 / targetFps
@@ -184,8 +223,8 @@ public enum VerifyScenarios {
                 if Double(frames.count) < duration * min(targetFps, sourceFps) - 2.5 || Double(frames.count) > duration * targetFps + 1.5 {
                     problems.append("cut \(i + 1): \(frames.count) frames in \(String(format: "%.3f", duration)) s at \(Int(targetFps)) fps")
                 }
-                if frames[0].index < part.from - 1 || frames[0].index > part.from + 2 { problems.append("cut \(i + 1) starts at frame #\(frames[0].index), expected #\(part.from)") }
-                if frames.last!.index < part.to - 3 || frames.last!.index > part.to { problems.append("cut \(i + 1) ends at frame #\(frames.last!.index), expected about #\(part.to - 1)") }
+                if frames[0].index < from - 1 || frames[0].index > from + 2 { problems.append("cut \(i + 1) starts at frame #\(frames[0].index), expected #\(from)") }
+                if frames.last!.index < to - 3 || frames.last!.index > to { problems.append("cut \(i + 1) ends at frame #\(frames.last!.index), expected about #\(to - 1)") }
                 var worst = 0.0
                 for f in frames { let k = ((f.time - window.from) / fd).rounded(); let e = abs(f.time - window.from - k * fd); if e > worst { worst = e; if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { log("      worst frame: #\(f.index) at \(f.time), window starts \(window.from), k \(k)") } } }
                 if worst > 0.005 { problems.append(String(format: "cut %d: frame times are off the %d fps grid by %.2f ms", i + 1, Int(targetFps), worst * 1000)) }
@@ -210,12 +249,14 @@ public enum VerifyScenarios {
         var worstBurst = 0.0
         var retimedExpected = 0, retimedMatched = 0
         for (i, segment) in plan.segments.enumerated() {
-            let part = scenario.parts[i], clip = clipIDs[part.clip]!
+            guard let partIndex = partOf[i] else { continue }     // a dissolve's sound is a cross-fade: not a burst to match
+            let part = scenario.parts[partIndex], clip = clipIDs[part.clip]!
             if part.speed >= 8 { continue }   // at 8x and more an 80 ms tone is a few milliseconds long: only frames and length are checked
             let outStart = starts[i].seconds
             let effective = segment.sourceDuration.seconds / segment.duration.seconds
             let fps = fpsOf[part.clip]!
-            let first = Double(part.from) / fps, last = Double(part.to) / fps
+            let (from, to) = frameRange(i)
+            let first = Double(from) / fps, last = Double(to) / fps
             let allowed = part.speed == 1 && !conformedParts.contains(i) ? 0.0015 : (conformedParts.contains(i) && part.speed == 1 ? 0.003 : 0.04) / min(part.speed, 1)   // the stretcher's pre-echo grows with the stretch
             var deltas: [(Double, Double)] = []      // (output time, offset) of the retimed bursts, to look for drift
             var k = 0
@@ -261,7 +302,10 @@ public enum VerifyScenarios {
         for (n, burst) in result.bursts.enumerated() where !matched.contains(n) {
             let nearCut = windows.contains { abs(burst.time - $0.from) < 0.1 || abs(burst.time - $0.to) < 0.1 || (burst.time > $0.from - 0.06 && burst.time < $0.from + 0.06) }
             _ = nearCut
-            let silent = windows.contains { w in (scenario.parts[w.part].volume == 0 || scenario.parts[w.part].speed >= 8) && burst.time >= w.from - 0.05 && burst.time <= w.to + 0.05 }
+            let silent = windows.contains { w in
+                guard let k = partOf[w.part] else { return burst.time >= w.from - 0.1 && burst.time <= w.to + 0.1 }   // faded sound inside a dissolve
+                return (scenario.parts[k].volume == 0 || scenario.parts[k].speed >= 8) && burst.time >= w.from - 0.05 && burst.time <= w.to + 0.05
+            }
             if !nearCut, !silent { problems.append(String(format: "unexpected sound at %.3f s (clip %d burst %d)", burst.time, burst.clip, burst.burst)) }
         }
         log(String(format: "    %@: %d bursts matched their frames, worst start error %.3f ms", scenario.name, matched.count, worstBurst * 1000))

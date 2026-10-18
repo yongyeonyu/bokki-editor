@@ -1,3 +1,4 @@
+import CoreMedia
 import XCTest
 @testable import BOKKICore
 
@@ -57,5 +58,15 @@ final class CompatibilityTests: XCTestCase {
         func t(_ s: Double) -> RationalTime { RationalTime(value: Int64(s * 600), timescale: 600) }
         let plan = EditPlan(segments: [CutSegment(source: a, start: t(0), end: t(10), speed: 2)])
         XCTAssertEqual(plan.sourceWeights[a]!, 10, accuracy: 1e-9)       // 10 s of footage, even though it plays for 5 s
+    }
+
+    func testStandardFrameRatesMapToTheirExactDurations() {
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 30), CMTime(value: 1, timescale: 30), "30 is 30, not 29.97")
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 29.97), CMTime(value: 1001, timescale: 30000))
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 59.94), CMTime(value: 1001, timescale: 60000))
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 60), CMTime(value: 1, timescale: 60))
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 24), CMTime(value: 1, timescale: 24))
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 23.976), CMTime(value: 1001, timescale: 24000))
+        XCTAssertEqual(ConformTarget.frameDuration(fps: 240), CMTime(value: 1, timescale: 240))
     }
 }

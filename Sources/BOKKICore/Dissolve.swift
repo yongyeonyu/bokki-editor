@@ -11,7 +11,10 @@ public struct PreparedPlan: Sendable {
     public let dissolveSeconds: Double
     let files: [URL]
 
-    public func cleanup() { for url in files { try? FileManager.default.removeItem(at: url) } }
+    public func cleanup() {
+        guard ProcessInfo.processInfo.environment["BOKKI_KEEP_TEMP"] == nil else { return }   // debugging: keep the rendered dissolves
+        for url in files { try? FileManager.default.removeItem(at: url) }
+    }
 }
 
 /// Cross-dissolves between segments. Only the dissolve itself is re-encoded: the end of one segment and the start of
@@ -57,14 +60,17 @@ public enum DissolvePlan {
 
             // at most half of either side, a whole number of output frames, and at least two
             let half = min(a.sourceDuration.seconds, b.sourceDuration.seconds) / 2
-            var n = Int((min(wanted, half) / frame.seconds).rounded(.down))
+            // 0.5 s at 30 fps is 15 frames, not 14: a hair of tolerance against floating-point division
+            var n = Int((min(wanted, half) / frame.seconds + 1e-6).rounded(.down))
             guard n >= 2 else { skip(); continue }
             let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
             let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
             guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
             // both sides must really have n frames' worth of footage after snapping to their own frame grids
             let tail = CMTimeSubtract(a.end.cmTime, tailStart), head = CMTimeSubtract(headEnd, b.start.cmTime)
+            debugLog("dissolve: wanted \(wanted) frame \(frame.seconds) n \(n) a.end \(a.end.seconds) tailStart \(tailStart.seconds) tail \(tail.seconds) b.start \(b.start.seconds) headEnd \(headEnd.seconds) head \(head.seconds)")
             n = min(n, Int((tail.seconds / frame.seconds + 0.5).rounded(.down)), Int((head.seconds / frame.seconds + 0.5).rounded(.down)))
+            debugLog("dissolve: n after snapping \(n)")
             guard n >= 2 else { skip(); continue }
 
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-\(UUID().uuidString).mov")

@@ -32,10 +32,14 @@ struct ConformTarget {
     }
 
     /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
+    /// The CLOSEST standard rate wins: 30 and 29.97 are both within 0.2 % of each other, and taking the first match
+    /// used to render 30 fps material at 29.97, a drift of a frame every 33 s.
     static func frameDuration(fps: Double) -> CMTime {
         guard fps > 1 else { return CMTime(value: 1, timescale: 30) }
-        for (v, t) in [(1001, 24000), (1001, 30000), (1001, 60000), (1001, 120000), (1, 24), (1, 25), (1, 30), (1, 48), (1, 50), (1, 60), (1, 120), (1, 240)] {
-            if abs(fps - Double(t) / Double(v)) < 0.002 * fps { return CMTime(value: CMTimeValue(v), timescale: CMTimeScale(t)) }
+        let standard = [(1001, 24000), (1001, 30000), (1001, 60000), (1001, 120000), (1, 24), (1, 25), (1, 30), (1, 48), (1, 50), (1, 60), (1, 120), (1, 240)]
+        if let (v, t) = standard.min(by: { abs(fps - Double($0.1) / Double($0.0)) < abs(fps - Double($1.1) / Double($1.0)) }),
+           abs(fps - Double(t) / Double(v)) < 0.002 * fps {
+            return CMTime(value: CMTimeValue(v), timescale: CMTimeScale(t))
         }
         return CMTime(value: 1000, timescale: CMTimeScale((fps * 1000).rounded()))
     }
