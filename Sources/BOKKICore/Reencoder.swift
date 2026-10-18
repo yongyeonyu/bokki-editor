@@ -77,6 +77,9 @@ public enum Reencoder {
         reader.add(output)
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        // a fine movie timescale: the piece's length is kept to the sample, not to the movie's coarse ticks (2400/s rounds
+        // every piece down by a few ticks, and the pieces are placed one after another)
+        writer.movieTimeScale = 90000
         let input = config.makeInput()
         writer.add(input)
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
@@ -105,9 +108,11 @@ public enum Reencoder {
                     guard let picture = shown ?? pending else { input.markAsFinished(); done.resume(); return }
                     // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
                     // the last picture runs to the end of the range, so the piece has exactly the range's length
-                    let length = k == count - 1 ? range.duration.seconds - Double(k) * frameSeconds : frameSeconds
-                    var timing = CMSampleTimingInfo(duration: CMTime(seconds: max(length, frameSeconds * 0.5), preferredTimescale: 90000),
-                                                    presentationTimeStamp: CMTime(seconds: target, preferredTimescale: 90000), decodeTimeStamp: .invalid)
+                    // each frame lasts from its own time to the next one's, so the rounding of the times does not add up over the frames
+                    let start = CMTime(seconds: target, preferredTimescale: 90000)
+                    let end = k == count - 1 ? range.duration : CMTime(seconds: Double(k + 1) * frameSeconds, preferredTimescale: 90000)
+                    let span = CMTimeMaximum(CMTimeSubtract(end, start), CMTime(seconds: frameSeconds * 0.5, preferredTimescale: 90000))
+                    var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: start, decodeTimeStamp: .invalid)
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
                     if let copy, input.append(copy) { written += 1 }

@@ -422,7 +422,7 @@ public enum CutExporter {
         var start = head.start
         while CMTimeCompare(start, head.end) < 0 {
             let remaining = CMTimeSubtract(head.end, start).seconds
-            if remaining < 0.05 { break }                  // rounding sliver: nothing left to re-encode
+            if gridRate == nil && remaining < 0.05 { break }   // rounding sliver: nothing left to re-encode
             // never leave a sliver at the end: a last piece under 2 s is joined into this one (the quality check needs frames)
             var length = remaining <= piece * 1.5 || remaining - piece < 2.0 ? remaining : piece
             var gridFrames: Int? = nil
@@ -430,12 +430,14 @@ public enum CutExporter {
                 // on the frame grid: whole frames per piece, so the pieces add up to exactly the grid's frame count
                 let total = Int((head.duration.seconds * gridRate + 1e-6).rounded(.down))
                 let done = Int(((CMTimeSubtract(start, head.start)).seconds * gridRate + 1e-6).rounded())
-                let frames = min(Int((piece * gridRate).rounded()), total - done)
+                let left = total - done
+                if left <= 0 { break }
+                // the same tail rule as above, in frames: the last piece takes every frame left (a tail of a few frames is never dropped)
+                let frames = remaining <= piece * 1.5 || remaining - piece < 2.0 ? left : min(Int((piece * gridRate).rounded()), left)
                 debugLog("grid piece: rate \(gridRate) total \(total) done \(done) frames \(frames)")
-                if frames <= 0 { break }
                 gridFrames = frames
                 // whole frames, except the last piece, which runs to the end of the head (the last frame is held a little longer)
-                length = done + frames >= total ? remaining : Double(frames) / gridRate
+                length = frames == left ? remaining : Double(frames) / gridRate
             }
             let part = CMTimeRange(start: start, duration: CMTime(seconds: length, preferredTimescale: 90000))
             let (url, stats, s): (URL, QualityVerifier.Stats, Double)
