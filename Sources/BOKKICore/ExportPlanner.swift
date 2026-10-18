@@ -72,6 +72,11 @@ enum ExportPlanner {
 
             // A copy may start where a key frame starts (or at the very beginning of the track): nothing earlier
             // has to be stored to decode it.
+            // Variable-rate footage (slow motion): a copy that starts inside the clip brings earlier frames along, which
+            // stay hidden in the file. Such a cut is re-encoded whole instead, so nothing deleted is left in it.
+            if grid.isVariableRate, let first = grid.times.first, CMTimeCompare(range.start, first) > 0 {
+                return ResolvedSegment(segment: segment, head: range, copy: nil)
+            }
             let clean = grid.cleanSyncTimes
             // a copy starts exactly on a clean key frame, or at the very first frame of the track (nothing precedes it)
             let atTrackStart = grid.times.first.map { CMTimeCompare(range.start, $0) <= 0 } ?? true

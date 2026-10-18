@@ -21,6 +21,19 @@ public struct FrameGrid: Sendable {
 
     public var count: Int { times.count }
 
+    /// True when the frame intervals are not uniform (slow-motion and other retimed footage). Copies from such a source
+    /// can carry frames of the previous GOP along, so cuts in them are re-encoded instead.
+    public var isVariableRate: Bool {
+        guard times.count > 30 else { return false }
+        var shortest = Double.infinity, longest = 0.0
+        for (a, b) in zip(times, times.dropFirst()) {
+            let d = b.seconds - a.seconds
+            guard d > 0.0001 else { continue }
+            shortest = min(shortest, d); longest = max(longest, d)
+        }
+        return shortest.isFinite && longest > shortest * 1.5
+    }
+
     init(times: [CMTime], syncTimes: [CMTime], cleanSyncTimes: [CMTime]? = nil, hasReordering: Bool, end: CMTime,
          audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
         self.times = times; self.syncTimes = syncTimes; self.cleanSyncTimes = cleanSyncTimes ?? syncTimes
