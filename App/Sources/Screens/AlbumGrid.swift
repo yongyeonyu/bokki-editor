@@ -162,16 +162,21 @@ struct AssetCell: View {
             }
             return
         }
+        // Play 2 s, jump 8 s ahead: one look every 10 s. The jump lands on the nearest key frame AFTER the target
+        // (a frame-exact seek into a 4K HEVC clip decodes a whole group of pictures first and stalls the picture),
+        // and the player keeps playing across the jump instead of pausing around it.
+        p.automaticallyWaitsToMinimizeStalling = false
         var t = 0.0
-        while !Task.isCancelled {                          // play 2 s, jump 8 s ahead: one look every 10 s
+        await p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+        p.play()
+        while !Task.isCancelled {
             time = t
-            await p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.3, preferredTimescale: 600))
-            if Task.isCancelled { return }
-            p.play()
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            p.pause()
+            if Task.isCancelled { return }
             t += 10
             if t + 1 >= length { t = 0 }
+            await p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+            if p.rate == 0 { p.play() }
         }
     }
 }
