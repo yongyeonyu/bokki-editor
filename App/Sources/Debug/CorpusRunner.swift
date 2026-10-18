@@ -18,13 +18,17 @@ enum CorpusRunner {
 
     struct Variant { var name: String; var parts: [(clip: Int, from: Double, to: Double, speed: Double, volume: Double)] }
 
-    static func run(library: PhotoLibrary, maxClips: Int = 30, maxSeconds: Double = 60, keepAll: Bool = false) async {
+    /// `since`: only videos added to the library after that moment (the ones `FormatRecorder` just filmed).
+    static func run(library: PhotoLibrary, maxClips: Int = 30, maxSeconds: Double = 60, keepAll: Bool = false, since: Date? = nil) async {
         try? FileManager.default.removeItem(at: docs.appendingPathComponent("corpus.log"))
         try? FileManager.default.removeItem(at: docs.appendingPathComponent("failures"))
         log("corpus start \(Date()) — \(library.videos.count) videos in library")
 
         var picked: [PHAsset] = []
-        library.videos.enumerateObjects { asset, _, _ in if asset.duration <= maxSeconds, asset.duration >= 1, asset.pixelWidth >= 480 || asset.pixelHeight >= 480 { picked.append(asset) } }
+        library.videos.enumerateObjects { asset, _, _ in
+            if let since, (asset.creationDate ?? .distantPast) < since { return }
+            if asset.duration <= maxSeconds, asset.duration >= 1, asset.pixelWidth >= 480 || asset.pixelHeight >= 480 { picked.append(asset) }
+        }
         picked.sort { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }
         picked = Array(picked.prefix(maxClips))
         log("testing \(picked.count) videos up to \(Int(maxSeconds)) s")

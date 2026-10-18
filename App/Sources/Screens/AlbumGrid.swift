@@ -98,14 +98,16 @@ struct AssetCell: View {
     @State private var image: UIImage?
     @State private var player: AVPlayer?
     @State private var time = 0.0
+    /// The player has a picture on screen; until then the still thumbnail stays up (no grey flash).
+    @State private var frameReady = false
     var body: some View {
         Color(.secondarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
                 if skimming, let player {
-                    PlayerView(player: player, gravity: .resizeAspectFill)
-                } else if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    PlayerView(player: player, gravity: .resizeAspectFill, onReadyForDisplay: { frameReady = $0 })
+                        .opacity(frameReady ? 1 : 0)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -141,17 +143,60 @@ struct AssetCell: View {
             .accessibilityAddTraits(.isButton)
             .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 300) }
             .task(id: skimming) { await skim() }
+            .onChange(of: frameReady) { _, ready in SkimLog.shared.log("[\(String(asset.localIdentifier.prefix(6)))] picture on screen: \(ready)") }
     }
 
     /// Runs while the cell previews; the task is cancelled when it stops.
     private func skim() async {
-        guard skimming else { player?.pause(); player = nil; time = 0; return }
-        guard let video = await library.localFileIfAvailable(for: asset) else { return }
+        guard skimming else { player?.pause(); player = nil; time = 0; frameReady = false; return }
+        let tag = String(asset.localIdentifier.prefix(6))
+        let began = Date()
+        func ms() -> String { String(format: "%.0f ms", Date().timeIntervalSince(began) * 1000) }
+        guard let video = await library.localFileIfAvailable(for: asset) else {
+            SkimLog.shared.log("[\(tag)] no plain local file (iCloud or slow-motion): stays a still")
+            return
+        }
+        SkimLog.shared.log("[\(tag)] file ready after \(ms()) (duration \(String(format: "%.1f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight))")
         let item = AVPlayerItem(asset: video)
         let p = AVPlayer(playerItem: item)
         p.isMuted = true
+        p.automaticallyWaitsToMinimizeStalling = false
         player = p
-        defer { p.pause(); if player === p { player = nil } }
+        SkimLog.shared.playerStarted()
+        var watchers: [NSKeyValueObservation] = []
+        if SkimLog.enabled {
+            watchers.append(item.observe(\.status, options: [.new]) { item, _ in
+                var detail = ""
+                if let e = item.error as NSError? {
+                    detail = " error: \(e.domain) \(e.code)"
+                    var inner = e.userInfo[NSUnderlyingErrorKey] as? NSError
+                    while let u = inner { detail += " <- \(u.domain) \(u.code)"; inner = u.userInfo[NSUnderlyingErrorKey] as? NSError }
+                }
+                SkimLog.shared.log("[\(tag)] item status \(item.status.rawValue) after \(ms())\(detail)")
+            })
+            watchers.append(p.observe(\.timeControlStatus, options: [.new]) { p, _ in
+                SkimLog.shared.log("[\(tag)] timeControlStatus \(p.timeControlStatus.rawValue)\(p.reasonForWaitingToPlay.map { " waiting: \($0.rawValue)" } ?? "")")
+            })
+        }
+        let stalls = NotificationCenter.default.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: nil) { _ in
+            SkimLog.shared.log("[\(tag)] PLAYBACK STALLED")
+        }
+        let failed = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: nil) { note in
+            SkimLog.shared.log("[\(tag)] FAILED TO PLAY TO END: \((note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError).map { "\($0.domain) \($0.code)" } ?? "?")")
+        }
+        let errorLog = NotificationCenter.default.addObserver(forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: nil) { _ in
+            if let e = item.errorLog()?.events.last { SkimLog.shared.log("[\(tag)] error log: \(e.errorDomain) \(e.errorStatusCode) \(e.errorComment ?? "")") }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(failed)
+            NotificationCenter.default.removeObserver(errorLog)
+            NotificationCenter.default.removeObserver(stalls)
+            watchers.forEach { $0.invalidate() }
+            p.pause()
+            if player === p { player = nil; frameReady = false }
+            SkimLog.shared.playerStopped()
+            SkimLog.shared.log("[\(tag)] stopped after \(ms())")
+        }
         let length = asset.duration
         if length < 10 {                                   // short: just play, and loop
             p.play()
@@ -165,7 +210,6 @@ struct AssetCell: View {
         // Play 2 s, jump 8 s ahead: one look every 10 s. The jump lands on the nearest key frame AFTER the target
         // (a frame-exact seek into a 4K HEVC clip decodes a whole group of pictures first and stalls the picture),
         // and the player keeps playing across the jump instead of pausing around it.
-        p.automaticallyWaitsToMinimizeStalling = false
         var t = 0.0
         await p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
         p.play()
@@ -175,7 +219,9 @@ struct AssetCell: View {
             if Task.isCancelled { return }
             t += 10
             if t + 1 >= length { t = 0 }
+            let hop = Date()
             await p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+            SkimLog.shared.log(String(format: "[%@] jump to %.0f s took %.0f ms (rate %.1f)", tag, t, Date().timeIntervalSince(hop) * 1000, p.rate))
             if p.rate == 0 { p.play() }
         }
     }
