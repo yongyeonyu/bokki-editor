@@ -199,15 +199,23 @@ public enum CutExporter {
                 if firstVideo {
                     var at = cursor
                     if item.head != nil, let pieces = headAssets[index] {
-                        // the re-encoded head is one or more pieces, placed one after another
+                        // The re-encoded head is one or more pieces, placed one after another on the PLANNED times: each piece starts
+                        // where the plan says, not where the previous file ended, so a tick of rounding per piece cannot add up.
+                        var planned = cursor
                         for (piece, length) in pieces {
                             let rendered = try await piece.loadTracks(withMediaType: .video)[0]
                             let available = try await rendered.load(.timeRange).duration
                             // exactly the piece's length: the re-encoder holds its last picture a little past it
                             let take = CMTimeMinimum(length, available)
-                            debugLog("insert head piece: take \(take.seconds) at \(at.seconds)")
-                            try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: rendered, at: at)
-                            at = CMTimeAdd(at, take)
+                            if CMTimeCompare(planned, at) > 0 {
+                                // a piece that came out short leaves a few ticks of gap before the next one
+                                try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
+                                at = planned
+                            }
+                            debugLog("insert head piece: take \(take.seconds) at \(planned.seconds)")
+                            try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: rendered, at: planned)
+                            at = CMTimeAdd(planned, take)
+                            planned = CMTimeAdd(planned, length)
                         }
                     }
                     if let copy = item.copy {

@@ -35,7 +35,8 @@ public enum CutVerifier {
         // The file keeps its length in whole movie ticks (1/timescale s): a cut that ends between two ticks can come out one
         // tick short, so one tick is allowed. Frames and sound are checked on their own.
         let lengthTolerance = 1 / Double(max(outDuration.timescale, 1))
-        if abs(outDuration.seconds - plan.totalDuration.seconds) <= lengthTolerance || CMTimeCompare(outDuration, plan.totalDuration) == 0 {
+        // (plus a nanosecond against floating-point error: a difference of exactly one tick is still one tick)
+        if abs(outDuration.seconds - plan.totalDuration.seconds) <= lengthTolerance + 1e-9 || CMTimeCompare(outDuration, plan.totalDuration) == 0 {
             ok(String(format: tr("Total length: %.6f s (matches the plan exactly)", "총 길이: %.6f초 (계획과 정확히 일치)"), outDuration.seconds))
         } else {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
@@ -100,7 +101,8 @@ public enum CutVerifier {
                     if grids[segment.source]!.isVariableRate, let v = try await src.loadTracks(withMediaType: .video).first {
                         let rate = Double(try await v.load(.nominalFrameRate))
                         let count = Int((head.duration.seconds * rate + 1e-6).rounded(.down))
-                        expected = (0..<count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 600) }
+                        // the expected grid times are exact to 1/90000 s: a coarser grid would add its own rounding to the comparison
+                        expected = (0..<count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 90000) }
                     }
                     let b = try await videoFrames(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
                     if b.shown.count != expected.count {

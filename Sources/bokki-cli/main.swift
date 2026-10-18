@@ -39,6 +39,7 @@ case "frames":
     let grid = try await FrameGrid.load(URL(fileURLWithPath: args[1]))
     print("frames: \(grid.count)  end: \(grid.end.seconds)s")
     print("first 5:", grid.times.prefix(5).map { String(format: "%.5f", $0.seconds) }.joined(separator: " "))
+    if args.count > 2 { for (i, t) in grid.times.enumerated() { print(i, String(format: "%.6f", t.seconds)) } }
     exit(0)
 case "verifycut":
     var rest = Array(args.dropFirst()); let snap = rest.contains("--snap"); let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : [], conformJoins: rest.contains("--conform")); rest.removeAll { $0 == "--snap" || $0 == "--no-privacy" || $0 == "--render-all" || $0 == "--conform" }
