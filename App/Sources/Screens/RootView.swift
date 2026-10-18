@@ -26,6 +26,7 @@ struct RootView: View {
     @State private var filter: VideoFilter = .all
     @State private var places = PlaceNames()
     @State private var tab: String?
+    @State private var visibleOrder: [String] = []
 
     init(library: PhotoLibrary, store: ProjectStore) {
         self.library = library
@@ -60,7 +61,7 @@ struct RootView: View {
                         HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                  onOpen: { openVideo($0) }, onMerge: { assets in Task { await start(with: assets) } },
                                  onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes,
-                                 group: $group, filter: $filter, places: places, tab: $tab)
+                                 group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder)
                     }
                 }
                     .sheet(isPresented: $showProjects) {
@@ -147,11 +148,13 @@ struct RootView: View {
 
     /// Swipe paging for a single video: opens the neighbouring album video (+1 = older). False at either end of the album.
     private func albumStep(_ delta: Int, from assetID: String) -> Bool {
-        let videos = library.videos
-        var current: Int?
-        videos.enumerateObjects { asset, index, stop in if asset.localIdentifier == assetID { current = index; stop.pointee = true } }
-        guard let current, (0..<videos.count).contains(current + delta) else { return false }
-        let next = videos.object(at: current + delta)
+        // the order the home grid showed (its filter, grouping and tab); the whole library when that is unknown
+        var order = visibleOrder
+        if order.isEmpty || !order.contains(assetID) {
+            let videos = library.videos
+            order = (0..<videos.count).map { videos.object(at: $0).localIdentifier }
+        }
+        guard let current = order.firstIndex(of: assetID), order.indices.contains(current + delta), let next = library.asset(id: order[current + delta]) else { return false }
         Task {
             if let existing = store.projects(containingAsset: next.localIdentifier).first(where: { $0.clips.count == 1 }) {
                 await open(project: existing, albumPaging: true)

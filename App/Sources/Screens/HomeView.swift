@@ -21,6 +21,8 @@ struct HomeView: View {
     let places: PlaceNames
     /// The selected tab (a group's section id) while grouping is on.
     @Binding var tab: String?
+    /// The ids of the videos the grid currently lists, in order: the editor pages through these on swipe.
+    @Binding var visibleOrder: [String]
 
     /// What the grid shows depends on these; the (whole-library) grouping is redone only when one of them changes.
     private struct SectionKey: Hashable {
@@ -43,7 +45,9 @@ struct HomeView: View {
             try? await Task.sleep(nanoseconds: 120_000_000)         // answers arriving in a burst are folded into one pass
             guard !Task.isCancelled else { return }
             sections = AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes)
+            visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) }
         }
+        .onChange(of: tab) { visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) } }
     }
 
     /// Without grouping the whole library; with grouping only the selected tab's videos (the tab bar names them).

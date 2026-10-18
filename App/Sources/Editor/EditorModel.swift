@@ -182,7 +182,12 @@ final class EditorModel {
         let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         var cursor = CMTime.zero
         let gain = audio.map { AVMutableAudioMixInputParameters(track: $0) }
-        for cut in project.cuts where !(kept && cut.isDeleted) {
+        // Dissolves in the preview: over the last part of a cut that dissolves, the next kept cut's first frames play on a
+        // second track and fade in. The timeline keeps its full length (the export is shorter by the dissolve), so the
+        // playhead and the strip stay in step; what the user sees at the boundary is the blend.
+        var overlay: AVMutableCompositionTrack?
+        var dissolves: [(range: CMTimeRange, layerIsNext: Bool)] = []
+        for (index, cut) in project.cuts.enumerated() where !(kept && cut.isDeleted) {
             let range = CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
             if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
@@ -192,12 +197,27 @@ final class EditorModel {
                 audio?.scaleTimeRange(placed, toDuration: cut.timelineDuration)
             }
             gain?.setVolume(Float(cut.effectiveVolume), at: cursor)
+            if let seconds = cut.transitionOut, project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
+               let nextSource = videoTracks[project.cuts[next].clipID] {
+                let length = CMTime(seconds: min(seconds, cut.timelineDuration.seconds / 2, project.cuts[next].timelineDuration.seconds / 2), preferredTimescale: 600)
+                if CMTimeCompare(length, .zero) > 0 {
+                    if overlay == nil { overlay = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
+                    let at = CMTimeSubtract(CMTimeAdd(cursor, cut.timelineDuration), length)
+                    let head = CMTimeRange(start: project.cuts[next].start.cmTime, duration: length)
+                    if (try? overlay?.insertTimeRange(head, of: nextSource, at: at)) != nil {
+                        dissolves.append((CMTimeRange(start: at, duration: length), true))
+                    }
+                }
+            }
             cursor = cursor + cut.timelineDuration
         }
         guard cursor > .zero else { return nil }
         video.preferredTransform = transform
+        overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
-        if let layout = previewLayout(composition: composition, track: video, kept: kept) { item.videoComposition = layout }
+        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept) {
+            item.videoComposition = layout
+        }
         item.audioTimePitchAlgorithm = .spectral
         if let gain {
             let mix = AVMutableAudioMix()
@@ -208,7 +228,8 @@ final class EditorModel {
     }
 
     /// When the clips differ in size or rotation, each cut is placed in the first clip's frame the way the export will place it.
-    private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, kept: Bool) -> AVVideoComposition? {
+    private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, overlay: AVMutableCompositionTrack?,
+                               dissolves: [CMTimeRange], kept: Bool) -> AVVideoComposition? {
         let shown = project.cuts.filter { !(kept && $0.isDeleted) }
         guard let reference = shown.first(where: { !$0.isDeleted })?.clipID ?? shown.first?.clipID,
               let refSize = naturalSizes[reference], let refTransform = clipTransforms[reference] else { return nil }
@@ -216,22 +237,37 @@ final class EditorModel {
             guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
             return size != refSize || t != refTransform
         }
-        guard differs else { return nil }
+        guard differs || !dissolves.isEmpty else { return nil }
+        func placement(_ clipID: UUID) -> CGAffineTransform? {
+            guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
+            // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
+            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: refSize, targetTransform: refTransform).concatenating(refTransform)
+        }
         var cursor = CMTime.zero
         var instructions: [AVVideoCompositionInstructionProtocol] = []
-        for cut in shown {
+        for (index, cut) in shown.enumerated() {
             let range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
             cursor = cursor + cut.timelineDuration
-            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-            if let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] {
-                // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
-                layer.setTransform(JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: refSize, targetTransform: refTransform).concatenating(refTransform), at: range.start)
+            // a dissolve at the end of this cut splits its instruction: plain part, then the blended part
+            let dissolve = dissolves.first { CMTimeCompare($0.end, range.end) == 0 && CMTimeCompare($0.start, range.start) > 0 }
+            let plain = dissolve.map { CMTimeRange(start: range.start, end: $0.start) } ?? range
+            for (part, blended) in [(plain, false), (dissolve, true)] {
+                guard let part, CMTimeCompare(part.duration, .zero) > 0 else { continue }
+                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+                if let t = placement(cut.clipID) { layer.setTransform(t, at: part.start) }
+                var layers: [AVVideoCompositionLayerInstruction] = [layer]
+                if blended, let overlay, let next = shown.dropFirst(index + 1).first(where: { !$0.isDeleted }) {
+                    let top = AVMutableVideoCompositionLayerInstruction(assetTrack: overlay)
+                    if let t = placement(next.clipID) { top.setTransform(t, at: part.start) }
+                    top.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1, timeRange: part)
+                    layers = [top, layer]                                           // the next cut fades in on top
+                }
+                let instruction = AVMutableVideoCompositionInstruction()
+                instruction.timeRange = part
+                instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+                instruction.layerInstructions = layers
+                instructions.append(instruction)
             }
-            let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = range
-            instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
-            instruction.layerInstructions = [layer]
-            instructions.append(instruction)
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size
@@ -372,6 +408,55 @@ final class EditorModel {
             try p.setMuted(muted, cutID: id)
         }
     }
+
+    /// One undo step that puts every clip back to its full, untouched length.
+    func revertToOriginal() {
+        selectedCutID = nil
+        perform { $0.resetToOriginal() }
+        flash(tr("Back to the original cuts", "원본 상태로 되돌렸습니다"))
+    }
+
+    // MARK: - Speed lane
+
+    /// The speeds the lane snaps to, slowest to fastest.
+    static let speedSteps: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
+    @ObservationIgnored private var speedDrag: (cutID: UUID, startStep: Int)?
+    /// Shown next to the finger while a speed is being dragged.
+    var speedDragLabel: String?
+
+    /// A vertical drag on the speed lane starts over the cut at timeline position `t`.
+    func speedDragBegan(atTimeline t: CMTime) {
+        guard let loc = project.location(atTimeline: t.clamped(.zero, duration)) else { return }
+        let cut = project.cuts[loc.index]
+        guard !cut.isDeleted else { return }
+        if !isPro() { paywall = .speedVolume; return }
+        if isPlaying { pause() }
+        selectedCutID = cut.id
+        let step = Self.speedSteps.firstIndex(of: cut.speed) ?? Self.speedSteps.indices.min { abs(Self.speedSteps[$0] - cut.speed) < abs(Self.speedSteps[$1] - cut.speed) }!
+        speedDrag = (cut.id, step)
+        speedDragLabel = Self.speedLabel(cut.speed)
+    }
+
+    /// `dy` points moved since the drag began (up = faster): one step every 18 points.
+    func speedDragMoved(dy: Double) {
+        guard let drag = speedDrag else { return }
+        let step = min(max(drag.startStep - Int((dy / 18).rounded()), 0), Self.speedSteps.count - 1)
+        let speed = Self.speedSteps[step]
+        var copy = project
+        guard (try? copy.setSpeed(speed, cutID: drag.cutID)) != nil else { return }
+        previewProject = copy
+        speedDragLabel = Self.speedLabel(speed)
+    }
+
+    func speedDragEnded() {
+        defer { speedDrag = nil; speedDragLabel = nil; previewProject = nil }
+        guard let drag = speedDrag, let preview = previewProject,
+              let speed = preview.cuts.first(where: { $0.id == drag.cutID })?.speed,
+              speed != project.cuts.first(where: { $0.id == drag.cutID })?.speed else { return }
+        perform { try $0.setSpeed(speed, cutID: drag.cutID) }
+    }
+
+    static func speedLabel(_ speed: Double) -> String { String(format: speed == speed.rounded() ? "%.0f×" : "%.2g×", speed) }
 
     /// Sets or removes (nil) the dissolve after a cut.
     func setDissolve(_ seconds: Double?, afterCutID id: UUID) {

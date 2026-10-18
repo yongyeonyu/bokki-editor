@@ -212,6 +212,18 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(cutlist.label.contains("dissolves=0.5"), "the default 0.5 s dissolve is on the cut")
     }
 
+    func testDraggingUpOnTheSpeedLaneSpeedsTheCutUp() {
+        waitForTimeline()
+        let lane = app.descendants(matching: .any)["speedLane"].firstMatch
+        XCTAssertTrue(lane.waitForExistence(timeout: 10))
+        let before = state().total
+        let from = lane.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -40)))        // two steps up: 1× -> 2×
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && state().total >= before - 0.01 { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertEqual(state().total, before / 2, accuracy: before * 0.05, "the cut plays at 2×, so the timeline is half as long")
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps

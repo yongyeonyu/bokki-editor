@@ -232,17 +232,23 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(p.cuts[1].start.seconds, 2)
     }
 
-    func testTrimOuterEdgesOnlyChangeThatCut() throws {
+    func testTrimAtAnOuterEdgeKeepsTheTrimmedFootageAsADeletedPiece() throws {
         var p = project(clip("a"))
         try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(600), snap: snap60)        // 1 s
-        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3000), snap: snap60)         // 5 s
-        XCTAssertEqual(p.cuts[0].start.seconds, 1)
-        XCTAssertEqual(p.cuts[0].end.seconds, 5)
-        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(2400)), 0)
-        // it can grow back up to the clip's limits, not beyond
-        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(6000), snap: snap60)
-        XCTAssertEqual(p.cuts[0].end.seconds, 10)
-        XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(6600), snap: { _, x in x }), "past the end of the clip")
+        try p.trim(cutID: p.cuts[1].id, edge: .end, to: t(3000), snap: snap60)         // 5 s  (the kept piece is now cuts[1])
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [true, false, true], "what was trimmed off stays on the timeline, deleted")
+        XCTAssertEqual(p.cuts[0].start.seconds, 0); XCTAssertEqual(p.cuts[0].end.seconds, 1)
+        XCTAssertEqual(p.cuts[1].start.seconds, 1); XCTAssertEqual(p.cuts[1].end.seconds, 5)
+        XCTAssertEqual(p.cuts[2].start.seconds, 5); XCTAssertEqual(p.cuts[2].end.seconds, 10)
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(2400)), 0)
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0, "the clip's full length stays visible")
+        // dragging the edge back out shrinks the deleted piece; all the way out swallows it
+        try p.trim(cutID: p.cuts[1].id, edge: .end, to: t(4800), snap: snap60)         // 8 s
+        XCTAssertEqual(p.cuts[2].start.seconds, 8)
+        try p.trim(cutID: p.cuts[1].id, edge: .end, to: t(6000), snap: snap60)         // 10 s: the clip's end
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [true, false])
+        XCTAssertEqual(p.cuts[1].end.seconds, 10)
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[1].id, edge: .end, to: t(6600), snap: { _, x in x }), "past the end of the clip")
         XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(-60), snap: { _, x in x }), "before the start of the clip")
     }
 
@@ -467,5 +473,17 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(back.version, 3)
         let v2 = try EditProject.decode(fixture("project-v2.json"))
         XCTAssertTrue(v2.cuts.allSatisfy { $0.transitionOut == nil })
+    }
+
+    func testResetToOriginalGivesEveryClipOneFullCut() throws {
+        var p = try twoClipProject()
+        try p.setTransition(0.3, afterCutID: p.cuts[0].id)
+        try p.setSpeed(2, cutID: p.cuts[2].id)
+        p.resetToOriginal()
+        XCTAssertEqual(p.cuts.count, 2)
+        XCTAssertEqual(p.cuts.map(\.clipID), p.clips.map(\.id))
+        XCTAssertTrue(p.cuts.allSatisfy { !$0.isDeleted && $0.speed == 1 && $0.volume == 1 && !$0.isMuted && $0.transitionOut == nil })
+        XCTAssertEqual(p.cuts[0].start.seconds, 0); XCTAssertEqual(p.cuts[0].end, p.clips[0].duration)
+        XCTAssertEqual(p.keptDuration.seconds, 20)
     }
 }

@@ -242,6 +242,12 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         touch()
     }
 
+    /// Every clip back to one full-length cut: no splits, deletions, speed, volume or dissolves. The clips stay.
+    public mutating func resetToOriginal() {
+        cuts = clips.map { Cut(clipID: $0.id, start: RationalTime(value: 0, timescale: $0.duration.timescale), end: $0.duration) }
+        touch()
+    }
+
     public mutating func removeClip(_ id: UUID) {
         clips.removeAll { $0.id == id }
         cuts.removeAll { $0.clipID == id }
@@ -397,9 +403,10 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public enum Edge: String, Codable, Sendable { case start, end }
 
     /// Moves the start or end of a cut to `sourceTime` (snapped to a frame by `snap`).
-    /// When the neighbouring cut is the contiguous piece of the same clip, the shared boundary moves for both
-    /// so the pieces keep tiling the clip; otherwise only this cut changes, limited by the clip's length.
-    /// Returns false when nothing changed (the target is the current edge).
+    /// When the neighbouring cut is the contiguous piece of the same clip, the shared boundary moves for both so the
+    /// pieces keep tiling the clip (a deleted neighbour may shrink to nothing and disappears). At an outer edge the
+    /// footage that is trimmed off stays on the timeline as a deleted piece, dimmed like a deletion, so the clip's
+    /// real length stays visible and the edge can be dragged back out. Returns false when nothing changed.
     @discardableResult
     public mutating func trim(cutID: UUID, edge: Edge, to sourceTime: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> Bool {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), let clip = clip(cuts[i].clipID) else { throw EditError.cutNotFound }
@@ -412,17 +419,30 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             let next = cuts[safe: i + 1]
             let tiles = next.map { $0.clipID == cut.clipID && $0.start == cut.end } ?? false
             let upper = tiles ? next!.end.cmTime : clip.duration.cmTime
-            guard CMTimeCompare(target, cut.start.cmTime) > 0, tiles ? CMTimeCompare(target, upper) < 0 : CMTimeCompare(target, upper) <= 0 else { throw EditError.onBoundary }
+            // a kept neighbour keeps at least one frame; a deleted one may be swallowed whole
+            let mayReach = !tiles || next!.isDeleted
+            guard CMTimeCompare(target, cut.start.cmTime) > 0, mayReach ? CMTimeCompare(target, upper) <= 0 : CMTimeCompare(target, upper) < 0 else { throw EditError.onBoundary }
             cuts[i].end = RationalTime(target)
-            if tiles { cuts[i + 1].start = RationalTime(target) }
+            if tiles {
+                if CMTimeCompare(target, upper) == 0 { cuts.remove(at: i + 1) } else { cuts[i + 1].start = RationalTime(target) }
+            } else if CMTimeCompare(target, upper) < 0 {
+                var off = cut; off.id = UUID(); off.start = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
+                cuts.insert(off, at: i + 1)
+            }
         case .start:
             if CMTimeCompare(target, cut.start.cmTime) == 0 { return false }
             let prev = i > 0 ? cuts[i - 1] : nil
             let tiles = prev.map { $0.clipID == cut.clipID && $0.end == cut.start } ?? false
             let lower = tiles ? prev!.start.cmTime : zero
-            guard CMTimeCompare(target, cut.end.cmTime) < 0, tiles ? CMTimeCompare(target, lower) > 0 : CMTimeCompare(target, lower) >= 0 else { throw EditError.onBoundary }
+            let mayReach = !tiles || prev!.isDeleted
+            guard CMTimeCompare(target, cut.end.cmTime) < 0, mayReach ? CMTimeCompare(target, lower) >= 0 : CMTimeCompare(target, lower) > 0 else { throw EditError.onBoundary }
             cuts[i].start = RationalTime(target)
-            if tiles { cuts[i - 1].end = RationalTime(target) }
+            if tiles {
+                if CMTimeCompare(target, lower) == 0 { cuts.remove(at: i - 1) } else { cuts[i - 1].end = RationalTime(target) }
+            } else if CMTimeCompare(target, lower) > 0 {
+                var off = cut; off.id = UUID(); off.end = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
+                cuts.insert(off, at: i)
+            }
         }
         touch()
         return true

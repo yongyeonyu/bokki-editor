@@ -14,6 +14,7 @@ struct EditorView: View {
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
+    @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
 
@@ -46,6 +47,10 @@ struct EditorView: View {
             if args.contains("-export") { await model.export() }
             if args.contains("-save") { _ = model.save() }
         }
+        .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
+            Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
+            Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
+        } message: { Text(tr("Every video goes back to its full length. Undo brings the edits back.", "모든 영상이 원래 길이로 돌아갑니다. 되돌리기로 편집을 다시 불러올 수 있습니다.")) }
         .confirmationDialog(tr("Discard changes?", "변경 사항을 버릴까요?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button(tr("Discard Changes", "변경 사항 버리기"), role: .destructive, action: onClose)
             Button(tr("Keep Editing", "계속 편집"), role: .cancel) {}
@@ -107,6 +112,8 @@ struct EditorView: View {
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
+                    Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
+                        .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
@@ -175,7 +182,15 @@ struct EditorView: View {
 
     private var readout: some View {
         HStack(spacing: 14) {
-            Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium)
+            // one frame back / forward, right next to the time they move
+            HStack(spacing: 2) {
+                Button { model.stepFrame(-1) } label: { Image(systemName: "chevron.left").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
+                    .accessibilityLabel(tr("Previous frame", "이전 프레임")).accessibilityIdentifier("frameBack")
+                Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium)
+                Button { model.stepFrame(1) } label: { Image(systemName: "chevron.right").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
+                    .accessibilityLabel(tr("Next frame", "다음 프레임")).accessibilityIdentifier("frameForward")
+            }
+            .tint(.primary)
             Text(tr("Total \(formatTime(model.duration))", "전체 \(formatTime(model.duration))")).foregroundStyle(.secondary)
             Text(tr("Kept \(formatTime(model.project.keptDuration))", "남김 \(formatTime(model.project.keptDuration))")).foregroundStyle(.secondary)
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).foregroundStyle(.red) }

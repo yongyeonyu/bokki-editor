@@ -27,6 +27,7 @@ struct TimelineView: View {
         GeometryReader { geo in
           VStack(spacing: 0) {
             bowTieRow(width: geo.size.width)
+            speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
             ZStack {
                 Canvas { context, size in
                     Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks)
@@ -80,10 +81,65 @@ struct TimelineView: View {
             .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
           }
         }
-        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight)
+        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight + Self.speedLaneHeight)
     }
 
     static let bowTieRowHeight: CGFloat = 22
+    static let speedLaneHeight: CGFloat = 30
+
+    /// A step graph of each cut's speed (1× on the middle line, faster above, slower below, log scale). Dragging up or
+    /// down on a cut changes its speed in the usual steps; the timeline below follows live.
+    @State private var speedDragging = false
+    private func speedLane(width: CGFloat, time: CMTime, pps: Double, project: EditProject, selected: UUID?) -> some View {
+        let label = model.speedDragLabel
+        return ZStack {
+            Canvas { context, size in
+                let mid = size.height / 2, center = size.width / 2
+                context.stroke(Path { $0.move(to: CGPoint(x: 0, y: mid)); $0.addLine(to: CGPoint(x: size.width, y: mid)) },
+                               with: .color(.secondary.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                var cursor = CMTime.zero
+                for cut in project.cuts {
+                    let x0 = center + (cursor.seconds - time.seconds) * pps
+                    let w = cut.timelineDuration.seconds * pps
+                    cursor = cursor + cut.timelineDuration
+                    guard x0 + w >= 0, x0 <= size.width, w > 0.5, !cut.isDeleted else { continue }
+                    // log2: 16× is the top, 0.25× the bottom, 1× the middle line
+                    let level = log2(cut.speed) / 4                                   // -1 ... 1
+                    let y = mid - CGFloat(level) * (size.height / 2 - 3)
+                    let bar = CGRect(x: max(x0, 0) + 0.75, y: min(y, mid), width: min(x0 + w, size.width) - max(x0, 0) - 1.5, height: abs(y - mid))
+                    let tint: Color = cut.speed == 1 ? .secondary.opacity(0.35) : .orange
+                    if bar.height > 0.5 { context.fill(Path(bar), with: .color(tint.opacity(0.35))) }
+                    context.stroke(Path { $0.move(to: CGPoint(x: bar.minX, y: y)); $0.addLine(to: CGPoint(x: bar.maxX, y: y)) },
+                                   with: .color(cut.id == selected ? .yellow : tint), lineWidth: cut.id == selected ? 2.5 : 1.5)
+                }
+            }
+            if let label {
+                Text(label).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(Color.orange, in: Capsule())
+                    .position(x: width / 2, y: -8)
+            }
+        }
+        .frame(width: width, height: Self.speedLaneHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    if !speedDragging {
+                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                        speedDragging = true
+                        model.speedDragBegan(atTimeline: CMTime(seconds: model.geometry.seconds(forX: Double(value.startLocation.x)), preferredTimescale: 600))
+                    }
+                    model.speedDragMoved(dy: Double(value.translation.height))
+                }
+                .onEnded { _ in
+                    if speedDragging { model.speedDragEnded() }
+                    speedDragging = false
+                }
+        )
+        .accessibilityElement()
+        .accessibilityIdentifier("speedLane")
+        .accessibilityLabel(tr("Speed", "속도"))
+    }
 
     /// Bow ties above the strip: one per boundary where a dissolve can sit (in the middle of a deleted gap when there is one).
     private func bowTieRow(width: CGFloat) -> some View {
