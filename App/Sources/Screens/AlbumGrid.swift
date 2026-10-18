@@ -21,8 +21,7 @@ struct AlbumGrid: View {
 
     /// The videos whose thumbnails are playing a quick preview, oldest first (one tap starts one; several can run at once).
     @State private var skimming: [String] = []
-    /// Players are not free: beyond this many the oldest preview stops.
-    private static let maxSkimming = 6
+
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -52,7 +51,7 @@ struct AlbumGrid: View {
             }
         }
         .id(library.revision)
-        .onChange(of: isSelecting) { skimming = [] }
+
     }
 
     private var defaultSections: [AssetSection] {
@@ -67,10 +66,8 @@ struct AlbumGrid: View {
             edited: store.isEdited(asset: asset.localIdentifier),
             order: selection.firstIndex(of: id).map { $0 + 1 },
             dimmed: excluded.contains(id),
-            // in Select mode every selected video previews; otherwise every tapped one does
-            skimming: isSelecting ? selection.contains(id) : skimming.contains(id),
-            // a previewing video offers an Edit button (outside Select mode); tapping the video itself stops the preview
-            onEdit: !isSelecting && skimming.contains(id) ? { onOpen(asset) } : nil
+            // every tapped video previews, and in Select mode every selected one too; Select mode does not stop them
+            skimming: skimming.contains(id) || (isSelecting && selection.contains(id))
         )
         .onTapGesture(count: 2) {
             guard !excluded.contains(id), !isSelecting, let onEnterSelect else { return }
@@ -84,7 +81,6 @@ struct AlbumGrid: View {
                 skimming.removeAll { $0 == id }     // a tap on a previewing video stops its preview
             } else {
                 skimming.append(id)                 // first tap: preview it (the others keep playing)
-                if skimming.count > Self.maxSkimming { skimming.removeFirst() }
             }
         }
     }
@@ -99,8 +95,6 @@ struct AssetCell: View {
     /// While previewing, the thumbnail plays 2 s of the video, jumps 8 s ahead, plays 2 s, and so on (a video under 10 s
     /// just plays through and loops). Muted, and only for plain on-device files.
     var skimming = false
-    /// Set while previewing outside Select mode: opens the editor for this video.
-    var onEdit: (() -> Void)?
     @State private var image: UIImage?
     @State private var player: AVPlayer?
     @State private var time = 0.0
@@ -117,16 +111,6 @@ struct AssetCell: View {
             .overlay(alignment: .bottomTrailing) {
                 Text(formatDuration(asset.duration)).font(.caption2).fontWeight(.semibold).foregroundStyle(.white)
                     .shadow(radius: 2).padding(5)
-            }
-            .overlay(alignment: .topTrailing) {
-                if let onEdit {
-                    Button(action: onEdit) {
-                        Label(tr("Edit", "편집"), systemImage: "scissors").font(.system(size: 11, weight: .bold)).labelStyle(.titleAndIcon)
-                            .padding(.horizontal, 8).padding(.vertical, 5).background(.ultraThinMaterial, in: Capsule())
-                    }
-                    .buttonStyle(.plain).padding(5)
-                    .accessibilityIdentifier("editPreview")
-                }
             }
             .overlay(alignment: .bottomLeading) {
                 if skimming, player != nil, asset.duration >= 10 {

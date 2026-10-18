@@ -159,10 +159,10 @@ final class TimelineGestureUITests: XCTestCase {
         let stopped = NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.descendants(matching: .any).matching(stopped).firstMatch)
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "one more tap stops the preview")
-        // start it again and open the editor with its Edit button
-        cells.firstMatch.tap()
-        XCTAssertTrue(app.buttons["editPreview"].waitForExistence(timeout: 20), "a previewing video offers Edit")
-        app.buttons["editPreview"].tap()
+        // one video selected: the bar's button edits it
+        cells.firstMatch.doubleTap()
+        XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10))
+        app.buttons["mergeVideos"].tap()
         waitForTimeline()
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")
@@ -174,8 +174,10 @@ final class TimelineGestureUITests: XCTestCase {
         app.launch()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
+        cells.element(boundBy: 1).tap()                                                   // preview a second video first
         cells.firstMatch.doubleTap()
         XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10), "a double tap enters Select mode")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).count, 2, "entering Select mode keeps the running previews")
         let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
         XCTAssertTrue(skimming.waitForExistence(timeout: 20), "the double-tapped video is selected and previews")
         cells.element(boundBy: 1).tap()

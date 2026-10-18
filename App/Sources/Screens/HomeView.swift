@@ -157,14 +157,17 @@ struct HomeView: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
             Button {
-                onMerge(selection.compactMap { library.asset(id: $0) })
+                let assets = selection.compactMap { library.asset(id: $0) }
+                if assets.count == 1 { onOpen(assets[0]) } else { onMerge(assets) }
             } label: {
-                Label(selection.count < 2 ? tr("Pick 2 or more videos", "영상을 2개 이상 고르세요") : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
-                      systemImage: "rectangle.stack.badge.plus")
+                Label(selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
+                      : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
+                      : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
+                      systemImage: selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus")
                     .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(selection.count < 2)
+            .disabled(selection.isEmpty)
             .padding(.horizontal, 16)
             .accessibilityIdentifier("mergeVideos")
         }

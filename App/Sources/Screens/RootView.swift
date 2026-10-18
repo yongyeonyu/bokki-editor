@@ -143,6 +143,7 @@ struct RootView: View {
     private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:], albumPaging: Bool = false) async {
         guard pro.hasAccess else { await closePresented(); paywall = .trialEnded; return }
         await closePresented()
+        isSelecting = false; selection = []          // the home grid starts clean when the editor is closed again
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
     }
 
