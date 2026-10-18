@@ -65,7 +65,7 @@ public enum Reencoder {
     /// Re-encodes `range` onto a fixed frame grid (`frameRate` frames a second, starting at zero): output frame k shows the
     /// latest source picture at or before k / frameRate. Used for variable-rate footage, whose own frame times would give
     /// a different number of frames than the grid the cut is measured on.
-    public static func renderOnGrid(asset: AVAsset, range: CMTimeRange, to url: URL, bitrateScale: Double, frameRate: Double) async throws -> Int {
+    public static func renderOnGrid(asset: AVAsset, range: CMTimeRange, to url: URL, bitrateScale: Double, frameRate: Double, frameCount: Int? = nil) async throws -> Int {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to re-encode.", "재인코딩할 영상 트랙이 없습니다."))
@@ -84,7 +84,8 @@ public enum Reencoder {
         writer.startSession(atSourceTime: .zero)
 
         let frameSeconds = 1.0 / frameRate
-        let count = Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))   // a hundredth of a frame of slack for timing rounding
+        // the frame count is the grid's: given by the caller, or the whole frames in the range (a hundredth of a frame of slack)
+        let count = frameCount ?? Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))
         // Frames are written when the encoder asks for them (the same callback style the other re-encoders use); a polling
         // loop can wait forever on the device. Only this queue touches the state below.
         var pending = output.copyNextSampleBuffer()
@@ -103,7 +104,9 @@ public enum Reencoder {
                     }
                     guard let picture = shown ?? pending else { input.markAsFinished(); done.resume(); return }
                     // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
-                    var timing = CMSampleTimingInfo(duration: CMTime(seconds: frameSeconds, preferredTimescale: 90000),
+                    // the last picture runs to the end of the range, so the piece has exactly the range's length
+                    let length = k == count - 1 ? range.duration.seconds - Double(k) * frameSeconds : frameSeconds
+                    var timing = CMSampleTimingInfo(duration: CMTime(seconds: max(length, frameSeconds * 0.5), preferredTimescale: 90000),
                                                     presentationTimeStamp: CMTime(seconds: target, preferredTimescale: 90000), decodeTimeStamp: .invalid)
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
@@ -112,7 +115,7 @@ public enum Reencoder {
                 }
             }
         }
-        writer.endSession(atSourceTime: CMTime(seconds: Double(count) * frameSeconds, preferredTimescale: 90000))
+        writer.endSession(atSourceTime: range.duration)
         await writer.finishWriting()
         if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Re-encoding failed.", "재인코딩에 실패했습니다.")) }
