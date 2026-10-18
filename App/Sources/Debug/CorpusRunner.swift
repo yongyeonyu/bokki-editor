@@ -19,15 +19,85 @@ enum CorpusRunner {
     struct Variant { var name: String; var parts: [(clip: Int, from: Double, to: Double, speed: Double, volume: Double)] }
 
     /// `since`: only videos added to the library after that moment (the ones `FormatRecorder` just filmed).
-    static func run(library: PhotoLibrary, maxClips: Int = 30, maxSeconds: Double = 60, keepAll: Bool = false, since: Date? = nil, slowMotionOnly: Bool = false) async {
+    static func run(library: PhotoLibrary, maxClips: Int = 30, maxSeconds: Double = 60, keepAll: Bool = false, since: Date? = nil, slowMotionOnly: Bool = false, timelapseOnly: Bool = false) async {
         try? FileManager.default.removeItem(at: docs.appendingPathComponent("corpus.log"))
         try? FileManager.default.removeItem(at: docs.appendingPathComponent("failures"))
         log("corpus start \(Date()) — \(library.videos.count) videos in library")
 
+        if timelapseOnly {   // every smart album of the device, to find the one Photos shows as "Timelapse"
+            let all = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .albumRegular, options: nil)
+            _ = all
+            for raw in [202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225] {
+                if let st = PHAssetCollectionSubtype(rawValue: raw) {
+                    let found = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: st, options: nil)
+                    found.enumerateObjects { album, _, _ in
+                        let count = PHAsset.fetchAssets(in: album, options: nil).count
+                        log("smart album \(raw) \(album.localizedTitle ?? "?"): \(count)")
+                    }
+                }
+            }
+        }
+        if timelapseOnly {   // the Photos "Timelapses" album
+            let albums = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumTimelapses, options: nil)
+            log("timelapse albums: \(albums.count)")
+            albums.enumerateObjects { album, _, _ in
+                let items = PHAsset.fetchAssets(in: album, options: nil)
+                log("timelapse album \(album.localizedTitle ?? "?"): \(items.count) videos")
+                items.enumerateObjects { asset, _, _ in
+                    log("timelapse: \(String(format: "%.1f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight), subtypes \(asset.mediaSubtypes.rawValue), created \(asset.creationDate.map { "\($0)" } ?? "?")")
+                }
+            }
+        }
+        if false {
+            var n = 0
+            library.videos.enumerateObjects { asset, _, _ in
+                // anything that is not a plain video, or that is long (a timelapse can be minutes)
+                if asset.mediaSubtypes.rawValue != 0 || asset.duration > 30 {
+                    if n < 60 { log("kind: \(String(format: "%.1f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight), subtypes \(asset.mediaSubtypes.rawValue), created \(asset.creationDate.map { "\($0)" } ?? "?")") }
+                    n += 1
+                }
+            }
+            log("kinds found: \(n)")
+        }
+        if timelapseOnly {   // what Photos hands the app for the newest slow-motion clips: class, duration, time mapping
+            var found: [PHAsset] = []
+            library.videos.enumerateObjects { asset, _, stop in
+                if asset.mediaSubtypes.contains(.videoHighFrameRate) { found.append(asset) }
+                if found.count >= 2 { stop.pointee = true }
+            }
+            for (n, asset) in found.enumerated() {
+                let av: AVAsset? = await withCheckedContinuation { (c: CheckedContinuation<AVAsset?, Never>) in
+                    let options = PHVideoRequestOptions()
+                    options.version = .current
+                    options.deliveryMode = .highQualityFormat
+                    options.isNetworkAccessAllowed = true
+                    let once = Once()
+                    PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, _ in once.run { c.resume(returning: av) } }
+                }
+                guard let av else { log("slomo \(n + 1): no AVAsset"); continue }
+                let d = (try? await av.load(.duration).seconds) ?? -1
+                log("slomo \(n + 1): \(type(of: av)) duration \(String(format: "%.2f", d)) s, PHAsset \(String(format: "%.2f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight)")
+                if let v = try? await av.loadTracks(withMediaType: .video).first {
+                    let segs = (try? await v.load(.segments)) ?? []
+                    log("slomo \(n + 1): video segments \(segs.count): " + segs.prefix(6).map { "src \(String(format: "%.3f", $0.timeMapping.source.start.seconds))+\(String(format: "%.3f", $0.timeMapping.source.duration.seconds)) -> dst \(String(format: "%.3f", $0.timeMapping.target.start.seconds))+\(String(format: "%.3f", $0.timeMapping.target.duration.seconds))" }.joined(separator: "; "))
+                    log("slomo \(n + 1): nominal \((try? await v.load(.nominalFrameRate)) ?? 0) fps, timeRange \(String(format: "%.3f", (try? await v.load(.timeRange).duration.seconds) ?? -1))")
+                }
+            }
+        }
         var picked: [PHAsset] = []
+        if timelapseOnly {   // the newest videos as Photos reports them (duration, size), to pick the two fan clips
+            var n = 0
+            library.videos.enumerateObjects { asset, _, stop in
+                log("candidate: \(String(format: "%.2f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight), created \(asset.creationDate.map { "\($0)" } ?? "?")")
+                n += 1
+                if n >= 15 { stop.pointee = true }
+            }
+        }
         library.videos.enumerateObjects { asset, _, _ in
             if let since, (asset.creationDate ?? .distantPast) < since { return }
             if slowMotionOnly, !asset.mediaSubtypes.contains(.videoHighFrameRate) { return }
+            // the newest timelapse-like clips: the Photos timelapse album, or anything made in the last hour
+            if timelapseOnly, !(asset.mediaSubtypes.contains(.videoTimelapse) || (asset.creationDate ?? .distantPast) > Date().addingTimeInterval(-3600)) { return }
             if asset.duration <= maxSeconds, asset.duration >= 1, asset.pixelWidth >= 480 || asset.pixelHeight >= 480 { picked.append(asset) }
         }
         picked.sort { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }

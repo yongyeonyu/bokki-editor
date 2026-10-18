@@ -58,7 +58,7 @@ enum ExportPlanner {
             }
             var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
             let sound = grids[segment.source]?.audioRange
-            let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? true
+            let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? false   // no sound track: nothing to change
             resolved.renderAudio = segment.volume != 1 && hasSound
             return resolved
         }

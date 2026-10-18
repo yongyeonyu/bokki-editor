@@ -260,6 +260,20 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
     }
 
+    /// Not an assertion test: selects five videos so their previews run together, for a system-log capture of the device.
+    func testPreviewFiveVideosAtOnceForProfiling() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-skimlog"]
+        app.launch()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
+        if CommandLine.arguments.contains("4K") || true { app.buttons["4K"].firstMatch.tap(); Thread.sleep(forTimeInterval: 3) }   // the heavy clips
+        app.buttons["selectVideos"].tap()
+        // cells 5...12 of the 4K list: past the short clips, so the 10 s hops happen; eight previews at once
+        for i in 5..<min(13, cells.count) { cells.element(boundBy: i).tap(); Thread.sleep(forTimeInterval: 0.4) }
+        Thread.sleep(forTimeInterval: 50)
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps
