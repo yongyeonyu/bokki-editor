@@ -63,12 +63,32 @@ final class ExportPlannerTests: XCTestCase {
         XCTAssertEqual(r.copy, CMTimeRange(start: t(1500), end: t(2700)))
     }
 
-    func testReorderedSourcesAreNotSplicedButReported() {
+    func testReorderedSourcesSpliceAtCleanKeyFrames() {
+        // B-frame source with clean key frames: the head is re-encoded up to the next clean key frame, the copy starts there
         let r = resolve(1500, 2700, reordering: true)
-        XCTAssertNil(r.head)
-        XCTAssertEqual(r.copy, CMTimeRange(start: t(1500), end: t(2700)))
-        XCTAssertTrue(r.privacyUnavailable)
+        XCTAssertEqual(r.head, CMTimeRange(start: t(1500), end: t(1800)))
+        XCTAssertEqual(r.copy, CMTimeRange(start: t(1800), end: t(2700)))
+        XCTAssertFalse(r.privacyUnavailable)
         XCTAssertFalse(resolve(1200, 2400, reordering: true).privacyUnavailable, "a keyframe start needs no privacy cut")
+    }
+
+    func testOpenGOPKeyFrameIsNotACopyStart() {
+        // the key frame at 1800 has leading pictures (displayed before it, decoded after it): a copy from it would pull
+        // them in as hidden frames, so the cut re-encodes up to the next clean key frame instead
+        var g = grid(reordering: true)
+        g = FrameGrid(times: g.times, syncTimes: g.syncTimes, cleanSyncTimes: g.syncTimes.filter { CMTimeCompare($0, t(1800)) != 0 },
+                      hasReordering: true, end: g.end)
+        let r = ExportPlanner.resolve(plan: plan(1800, 2700), grids: [source: g], options: ExportOptions(privacyCut: true))[0]
+        XCTAssertNotNil(r.head, "an open-GOP key frame at the cut is re-encoded, not copied")
+        XCTAssertEqual(r.copy, CMTimeRange(start: t(2400), end: t(2700)))
+    }
+
+    func testReorderedSourceWithoutCleanKeyFrameIsReported() {
+        var g = grid(reordering: true)
+        g = FrameGrid(times: g.times, syncTimes: g.syncTimes, cleanSyncTimes: [], hasReordering: true, end: g.end)
+        let r = ExportPlanner.resolve(plan: plan(1500, 2700), grids: [source: g], options: ExportOptions(privacyCut: true))[0]
+        XCTAssertNil(r.head)
+        XCTAssertTrue(r.privacyUnavailable)
     }
 
     func testMultipleSegmentsAreResolvedIndependently() {

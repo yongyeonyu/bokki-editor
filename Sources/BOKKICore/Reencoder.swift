@@ -40,6 +40,9 @@ public enum Reencoder {
                 while input.isReadyForMoreMediaData {
                     guard let sample = output.copyNextSampleBuffer() else { input.markAsFinished(); done.resume(); return }
                     guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                    // A reader that starts inside a GOP also hands out the frames it decoded to get there (leading pictures
+                    // before the range). They are not part of the range and must not be re-encoded into it.
+                    if CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample), range.start) < 0 { continue }
                     // shift so the range starts at 0; it is placed back at the right output time by the composition
                     var timing = CMSampleTimingInfo()
                     CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)

@@ -44,7 +44,9 @@ final class FormatRecorder: NSObject, AVCaptureFileOutputRecordingDelegate, @unc
         guard video else { log("no camera access"); return }
         try? "\(stamp.timeIntervalSince1970)".write(to: docs.appendingPathComponent("formats.stamp"), atomically: true, encoding: .utf8)
 
-        let plans = Self.plans()
+        // Apple Log takes the app down on the 18 Pro Max (reproduced twice, at its first 1080p30 take): skipped until that is understood.
+        // 4K HLG hangs the 18 Pro Max's capture (its 30 fps take never starts), so those are skipped on that phone for now.
+        let plans = Self.plans().filter { !$0.name.contains("applelog") && !$0.name.contains("prores-log") && !($0.name.contains("3840x2160") && $0.name.contains("hlg")) }
         log("\(plans.count) formats to film")
         var made = 0
         for (n, plan) in plans.enumerated() {
@@ -123,14 +125,8 @@ final class FormatRecorder: NSObject, AVCaptureFileOutputRecordingDelegate, @unc
         let session = AVCaptureSession()
         let output = AVCaptureMovieFileOutput()
         do {
-            try plan.device.lockForConfiguration()
-            plan.device.activeFormat = plan.format
-            if plan.format.supportedColorSpaces.contains(plan.colorSpace) { plan.device.activeColorSpace = plan.colorSpace }
-            else if plan.colorSpace != .sRGB { plan.device.unlockForConfiguration(); log("  \(plan.name): colour space not offered"); return nil }
-            let frame = CMTime(value: 1, timescale: CMTimeScale(plan.fps))
-            plan.device.activeVideoMinFrameDuration = frame
-            plan.device.activeVideoMaxFrameDuration = frame
-            plan.device.unlockForConfiguration()
+            // The input goes in first, with the input-priority preset; the format and the frame duration are set afterwards
+            // (setting them before adding the input is silently reset, which filmed everything at the format's top rate).
             session.beginConfiguration()
             session.sessionPreset = .inputPriority
             guard session.canAddOutput(output) else { session.commitConfiguration(); log("  \(plan.name): no output"); return nil }
@@ -142,11 +138,21 @@ final class FormatRecorder: NSObject, AVCaptureFileOutputRecordingDelegate, @unc
                 output.setOutputSettings([AVVideoCodecKey: plan.codec], for: connection)
             }
             session.commitConfiguration()
+            try plan.device.lockForConfiguration()
+            plan.device.activeFormat = plan.format
+            if plan.format.supportedColorSpaces.contains(plan.colorSpace) { plan.device.activeColorSpace = plan.colorSpace }
+            else if plan.colorSpace != .sRGB { plan.device.unlockForConfiguration(); log("  \(plan.name): colour space not offered"); return nil }
+            let frame = CMTime(value: 1, timescale: CMTimeScale(plan.fps))
+            plan.device.activeVideoMinFrameDuration = frame
+            plan.device.activeVideoMaxFrameDuration = frame
+            plan.device.unlockForConfiguration()
         } catch { log("  \(plan.name): setup failed: \(error.localizedDescription)"); return nil }
 
         await Task.detached { session.startRunning() }.value
         defer { session.stopRunning() }
         try? await Task.sleep(nanoseconds: 1_200_000_000)               // let exposure settle
+        let active = plan.device.activeVideoMinFrameDuration
+        if abs(1 / active.seconds - plan.fps) > 0.5 { log("  \(plan.name): camera runs at \(String(format: "%.2f", 1 / active.seconds)) fps, asked \(plan.fps)") }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("format-\(UUID().uuidString).mov")
         return await withCheckedContinuation { (c: CheckedContinuation<URL?, Never>) in
             finished = c

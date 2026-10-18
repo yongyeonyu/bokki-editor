@@ -72,12 +72,18 @@ enum ExportPlanner {
 
             // A copy may start where a key frame starts (or at the very beginning of the track): nothing earlier
             // has to be stored to decode it.
-            let startsOnKeyFrame = grid.syncTimes.first.map { CMTimeCompare(range.start, $0) <= 0 } ?? true
-                || grid.syncTimes.contains { CMTimeCompare($0, range.start) == 0 }
+            let clean = grid.cleanSyncTimes
+            // a copy starts exactly on a clean key frame, or at the very first frame of the track (nothing precedes it)
+            let atTrackStart = grid.times.first.map { CMTimeCompare(range.start, $0) <= 0 } ?? true
+            let startsOnKeyFrame = atTrackStart || clean.contains { CMTimeCompare($0, range.start) == 0 }
             if startsOnKeyFrame { return ResolvedSegment(segment: segment, head: nil, copy: range) }
-            if grid.hasReordering || skipped { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
+            // B-frame sources take the same path: the head is re-encoded and the copy starts on a clean key frame (see
+            // cleanSyncTimes). Only a cut with no clean key frame left to start from cannot be made private.
+            if skipped || (grid.hasReordering && clean.isEmpty) { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
 
-            if let next = grid.syncTimes.first(where: { CMTimeCompare($0, range.start) > 0 }), CMTimeCompare(next, range.end) < 0 {
+            // The re-encoded head runs up to the first clean key frame, so an open GOP at the cut (its leading pictures)
+            // is re-encoded with the head and the copy starts where nothing earlier is needed.
+            if let next = clean.first(where: { CMTimeCompare($0, range.start) > 0 }), CMTimeCompare(next, range.end) < 0 {
                 return ResolvedSegment(segment: segment,
                                        head: CMTimeRange(start: range.start, end: next),
                                        copy: CMTimeRange(start: next, end: range.end))

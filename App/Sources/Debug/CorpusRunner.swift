@@ -37,7 +37,9 @@ enum CorpusRunner {
         var loaded: [(name: String, url: URL, duration: Double)] = []
         for (n, asset) in picked.enumerated() {
             let name = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? "asset\(n)"
+            log("step: reading \(name)")
             guard let (_, video) = try? await library.makeClip(for: asset) else { log("SKIP \(name): can't be read as a plain file (slow-motion, composed, or iCloud failure)"); continue }
+            log("step: read \(name)")
             let seconds = (try? await video.load(.duration).seconds) ?? asset.duration
             loaded.append((name, video.url, seconds))
             log("--- [\(n)] \(name)  \(String(format: "%.2f", seconds)) s  \(await describe(video))")
@@ -104,8 +106,11 @@ enum CorpusRunner {
             lastPlan = plan
             guard !plan.segments.isEmpty else { log("SKIP \(label): empty after snapping"); return .pass }
             let options = ExportOptions(conformJoins: sources.count > 1)
+            log("step: export start [\(index)] \(variant.name)")
             let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: out, container: .mov, options: options) { _ in }
+            log("step: export done [\(index)] \(variant.name)")
             let report = try await CutVerifier.verify(plan: plan, output: out, options: used) { _ in }
+            log("step: verify done [\(index)] \(variant.name)")
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             if report.ok {
                 log("PASS \(label)  (\(seconds) s)" + (notes.isEmpty ? "" : "  notes: " + notes.joined(separator: " | ")))

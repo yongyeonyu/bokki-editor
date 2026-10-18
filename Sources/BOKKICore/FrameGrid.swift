@@ -6,6 +6,10 @@ public struct FrameGrid: Sendable {
     public let times: [CMTime]
     /// Presentation times of the key (sync) frames: the only places a copy can start without hidden lead-in frames.
     public let syncTimes: [CMTime]
+    /// The key frames a copy can start at without dragging in frames that come before it on the timeline: a key frame
+    /// that other frames are displayed before, but decoded after (an open GOP, typical for HEVC from iPhones), would pull
+    /// those frames into the copy, where they stay hidden and so keep deleted footage in the file.
+    public let cleanSyncTimes: [CMTime]
     /// True when frames are stored out of display order (B-frames). Such sources are not spliced with re-encoded video.
     public let hasReordering: Bool
     /// End of the last frame (the video track's end).
@@ -17,8 +21,10 @@ public struct FrameGrid: Sendable {
 
     public var count: Int { times.count }
 
-    init(times: [CMTime], syncTimes: [CMTime], hasReordering: Bool, end: CMTime, audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
-        self.times = times; self.syncTimes = syncTimes; self.hasReordering = hasReordering; self.end = end; self.audioRange = audioRange
+    init(times: [CMTime], syncTimes: [CMTime], cleanSyncTimes: [CMTime]? = nil, hasReordering: Bool, end: CMTime,
+         audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
+        self.times = times; self.syncTimes = syncTimes; self.cleanSyncTimes = cleanSyncTimes ?? syncTimes
+        self.hasReordering = hasReordering; self.end = end; self.audioRange = audioRange
     }
 
     public static func load(_ url: URL) async throws -> FrameGrid {
@@ -41,6 +47,7 @@ public struct FrameGrid: Sendable {
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
             var times: [CMTime] = [], sync: [CMTime] = []
+            var decodeOrder: [(pts: CMTime, sync: Bool)] = []
             var reordered = false
             while let sample = output.copyNextSampleBuffer() {
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
@@ -56,12 +63,20 @@ public struct FrameGrid: Sendable {
                         pts = CMTimeAdd(edit.target.start, CMTimeSubtract(pts, edit.source.start))
                     }
                     times.append(pts)
+                    decodeOrder.append((pts, !notSync))
                     if !notSync { sync.append(pts) }
                 }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
+            // a key frame is clean when no frame displayed before it is decoded after it (no leading pictures)
+            var clean: [CMTime] = []
+            for (i, frame) in decodeOrder.enumerated() where frame.sync {
+                let hasLeading = decodeOrder[(i + 1)...].contains { CMTimeCompare($0.pts, frame.pts) < 0 }
+                if !hasLeading { clean.append(frame.pts) }
+            }
             let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
-            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), hasReordering: reordered, end: end, audioRange: audioRange)
+            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), cleanSyncTimes: clean.sorted(by: order),
+                             hasReordering: reordered, end: end, audioRange: audioRange)
         }.value
     }
 
