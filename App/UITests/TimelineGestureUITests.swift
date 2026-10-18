@@ -174,6 +174,19 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "selecting does not open the editor")
     }
 
+    func testGroupingShowsOneTabPerGroup() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]
+        app.launch()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["groupTab"].exists, "no tabs without grouping")
+        app.buttons["groupMenu"].tap()
+        app.buttons["By date"].tap()
+        XCTAssertTrue(app.buttons["groupTab"].firstMatch.waitForExistence(timeout: 20), "grouping adds a tab per date")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "the selected tab lists its videos")
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps

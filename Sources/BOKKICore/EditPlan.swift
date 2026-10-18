@@ -33,21 +33,25 @@ public struct CutSegment: Codable, Hashable, Sendable {
     public var end: RationalTime
     public var speed: Double
     public var volume: Double
+    /// A cross-dissolve into the NEXT segment, in seconds (0.1...1.0). The two segments overlap by that long; the overlap
+    /// is the only part that is re-encoded (see `DissolvePlan`). Nil means a hard cut.
+    public var transitionOut: Double?
 
-    public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1) {
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil) {
         self.source = source
         self.start = start
         self.end = end
         self.speed = speed
         self.volume = volume
+        self.transitionOut = transitionOut
     }
 
     /// Convenience for a plain local file.
-    public init(source: URL, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1) {
-        self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume)
+    public init(source: URL, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil) {
+        self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -56,6 +60,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         end = try c.decode(RationalTime.self, forKey: .end)
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+        transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
     }
 
     /// The range in the SOURCE.

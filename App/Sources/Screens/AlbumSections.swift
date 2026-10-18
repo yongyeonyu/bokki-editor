@@ -66,6 +66,9 @@ enum AlbumSections {
                 if groups[name] == nil { order.append(name) }
                 groups[name, default: []].append(asset)
             }
+            // "No location" is the last tab, after the real places
+            let noLocation = tr("No location", "위치 없음")
+            if let i = order.firstIndex(of: noLocation) { order.append(order.remove(at: i)) }
             return order.map { AssetSection(id: "place-\($0)", title: $0, assets: groups[$0] ?? []) }
         case .format:
             return bucket(shown, key: { formatKey($0) }, title: { formatTitle($0) })

@@ -25,6 +25,7 @@ struct RootView: View {
     @State private var group: GroupMode = .none
     @State private var filter: VideoFilter = .all
     @State private var places = PlaceNames()
+    @State private var tab: String?
 
     init(library: PhotoLibrary, store: ProjectStore) {
         self.library = library
@@ -59,7 +60,7 @@ struct RootView: View {
                         HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                  onOpen: { openVideo($0) }, onMerge: { assets in Task { await start(with: assets) } },
                                  onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes,
-                                 group: $group, filter: $filter, places: places)
+                                 group: $group, filter: $filter, places: places, tab: $tab)
                     }
                 }
                     .sheet(isPresented: $showProjects) {

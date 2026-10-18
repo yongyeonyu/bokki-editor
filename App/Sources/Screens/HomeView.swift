@@ -19,6 +19,8 @@ struct HomeView: View {
     @Binding var group: GroupMode
     @Binding var filter: VideoFilter
     let places: PlaceNames
+    /// The selected tab (a group's section id) while grouping is on.
+    @Binding var tab: String?
 
     /// What the grid shows depends on these; the (whole-library) grouping is redone only when one of them changes.
     private struct SectionKey: Hashable {
@@ -30,8 +32,9 @@ struct HomeView: View {
         VStack(spacing: 0) {
             topBar
             controls
+            if group != .none, !sections.isEmpty { tabBar }
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
-                      sections: sections.isEmpty ? nil : sections, onOpen: onOpen)
+                      sections: shownSections, onOpen: onOpen)
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }
         }
@@ -41,6 +44,35 @@ struct HomeView: View {
             guard !Task.isCancelled else { return }
             sections = AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes)
         }
+    }
+
+    /// Without grouping the whole library; with grouping only the selected tab's videos (the tab bar names them).
+    private var shownSections: [AssetSection]? {
+        guard !sections.isEmpty else { return nil }
+        guard group != .none else { return sections }
+        let current = sections.first { $0.id == tab } ?? sections[0]
+        return [AssetSection(id: current.id, title: nil, assets: current.assets)]
+    }
+
+    /// One tab per group (a place, a date, a format, landscape/portrait), each with its number of videos.
+    private var tabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(sections) { section in
+                    let selected = (sections.first { $0.id == tab } ?? sections[0]).id == section.id
+                    Button { tab = section.id } label: {
+                        Text("\(section.title ?? "") · \(section.assets.count)").font(.footnote.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                            .overlay(alignment: .bottom) { Rectangle().fill(selected ? Color.accentColor : .clear).frame(height: 2) }
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("groupTab")
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.bottom, 4)
     }
 
     private var videos: [PHAsset] {

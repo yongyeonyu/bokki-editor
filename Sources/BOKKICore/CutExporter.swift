@@ -421,7 +421,7 @@ extension EditPlan {
             let g = grids[s.source]!
             let start = CMTimeCompare(s.start.cmTime, .zero) == 0 ? CMTime.zero : g.nearest(s.start.cmTime)
             let end = CMTimeCompare(s.end.cmTime, g.end) >= 0 ? g.end : g.nearest(s.end.cmTime)
-            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume)
+            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut)
         })
     }
 }

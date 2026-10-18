@@ -310,7 +310,7 @@ final class EditProjectTests: XCTestCase {
 
     func testGoldenV2ProjectKeepsSpeedVolumeAndMute() throws {
         let p = try EditProject.decode(fixture("project-v2.json"))
-        XCTAssertEqual(p.version, 2)
+        XCTAssertEqual(p.version, EditProject.currentVersion, "an older file is brought to the current format on load")
         XCTAssertEqual(p.cuts[1].speed, 0.5)
         XCTAssertEqual(p.cuts[1].volume, 1.5)
         XCTAssertTrue(p.cuts[1].isMuted)
@@ -397,5 +397,75 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(p.timelineTime(forKept: CMTime(seconds: 1.5, preferredTimescale: 600)).seconds, 4, accuracy: 1e-6)
         XCTAssertEqual(p.keptDuration.seconds, 5, accuracy: 1e-6)
         XCTAssertEqual(p.timelineDuration.seconds, 7.5, accuracy: 1e-6)
+    }
+
+    // MARK: - Dissolves
+
+    /// Two clips, each split in two, the second half of the first deleted: kept cuts are a1, (gap) , b0, b1.
+    func twoClipProject() throws -> EditProject {
+        var p = project(clip("a"), clip("b"))
+        try p.split(atTimeline: t(3000), snap: snap60)          // a: 0-5 | 5-10
+        try p.setDeleted(true, cutID: p.cuts[1].id)             // a's second half is deleted
+        return p
+    }
+
+    func testDissolveNeedsAnotherKeptCutThatIsNotTheSameFootage() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertFalse(p.canDissolve(afterCutAt: 0), "two halves of one continuous piece cannot dissolve")
+        XCTAssertFalse(p.canDissolve(afterCutAt: 1), "the last cut has nothing after it")
+        XCTAssertThrowsError(try p.setTransition(0.5, afterCutID: p.cuts[0].id))
+
+        var q = try twoClipProject()
+        XCTAssertTrue(q.canDissolve(afterCutAt: 0), "a deleted gap before the next kept cut is bridged")
+        XCTAssertFalse(q.canDissolve(afterCutAt: 1), "a deleted cut carries no dissolve")
+        XCTAssertNoThrow(try q.setTransition(0.5, afterCutID: q.cuts[0].id))
+        XCTAssertEqual(q.cuts[0].transitionOut, 0.5)
+    }
+
+    func testDissolveLengthIsClampedToTenthsBetweenOneTenthAndOneSecond() throws {
+        var p = try twoClipProject()
+        let id = p.cuts[0].id
+        try p.setTransition(0.02, afterCutID: id); XCTAssertEqual(p.cuts[0].transitionOut, 0.1)
+        try p.setTransition(7, afterCutID: id); XCTAssertEqual(p.cuts[0].transitionOut, 1.0)
+        try p.setTransition(0.46, afterCutID: id); XCTAssertEqual(p.cuts[0].transitionOut, 0.5)
+        XCTAssertFalse(try p.setTransition(0.5, afterCutID: id), "same value is a no-op")
+        XCTAssertTrue(try p.setTransition(nil, afterCutID: id)); XCTAssertNil(p.cuts[0].transitionOut)
+    }
+
+    func testRetimedCutsDoNotDissolve() throws {
+        var p = try twoClipProject()
+        try p.setSpeed(2, cutID: p.cuts[2].id)
+        XCTAssertFalse(p.canDissolve(afterCutAt: 0))
+    }
+
+    func testSplitKeepsTheDissolveOnTheRightHalfOnly() throws {
+        var p = try twoClipProject()
+        try p.setTransition(0.4, afterCutID: p.cuts[0].id)
+        try p.split(atTimeline: t(1200), snap: snap60)
+        XCTAssertNil(p.cuts[0].transitionOut)
+        XCTAssertEqual(p.cuts[1].transitionOut, 0.4)
+    }
+
+    func testPlanCarriesOnlyValidDissolvesAndNeverOffTheLastSegment() throws {
+        var p = try twoClipProject()
+        try p.setTransition(0.4, afterCutID: p.cuts[0].id)
+        var plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments[0].transitionOut, 0.4)
+        XCTAssertNil(plan.segments.last?.transitionOut)
+        // restoring the gap makes the two halves one continuous piece again: the dissolve is dropped from the plan
+        try p.setDeleted(false, cutID: p.cuts[1].id)
+        plan = try p.editPlan(sourceURL: url)
+        XCTAssertNil(plan.segments[0].transitionOut)
+    }
+
+    func testDissolveSurvivesJSONAndOldFilesDecodeWithoutIt() throws {
+        var p = try twoClipProject()
+        try p.setTransition(0.7, afterCutID: p.cuts[0].id)
+        let back = try EditProject.decode(try p.jsonData())
+        XCTAssertEqual(back.cuts[0].transitionOut, 0.7)
+        XCTAssertEqual(back.version, 3)
+        let v2 = try EditProject.decode(fixture("project-v2.json"))
+        XCTAssertTrue(v2.cuts.allSatisfy { $0.transitionOut == nil })
     }
 }

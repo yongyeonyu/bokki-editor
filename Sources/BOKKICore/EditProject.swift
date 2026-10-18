@@ -57,6 +57,8 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
 public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public static let speedRange = 0.25...16.0
     public static let volumeRange = 0.0...2.0
+    /// Length of a cross-dissolve at a cut boundary.
+    public static let transitionRange = 0.1...1.0
 
     public var id: UUID
     public var clipID: UUID
@@ -66,9 +68,12 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public var speed: Double
     public var volume: Double
     public var isMuted: Bool
+    /// Cross-dissolve into the next KEPT cut, in seconds (`transitionRange`); nil is a hard cut. Deleted cuts between
+    /// the two are the "gap" the dissolve bridges.
+    public var transitionOut: Double?
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
-                speed: Double = 1, volume: Double = 1, isMuted: Bool = false) {
+                speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil) {
         self.id = id
         self.clipID = clipID
         self.start = start
@@ -77,9 +82,10 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.speed = speed
         self.volume = volume
         self.isMuted = isMuted
+        self.transitionOut = transitionOut
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -92,6 +98,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -154,7 +161,7 @@ public enum EditError: LocalizedError {
 /// The app-side edit data saved as JSON. The timeline is the clips' cuts laid out end to end in
 /// order, INCLUDING deleted ones, so the user sees (and can restore) everything.
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version: Int
     public var id: UUID
@@ -220,7 +227,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return project
     }
 
-    /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), which decode with defaults.
+    /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), 2 -> 3 the optional
+    /// transitionOut; both decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
     static func migrate(_ project: inout EditProject, from version: Int) {
         if version < Self.currentVersion { project.version = Self.currentVersion }
     }
@@ -294,6 +302,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         var left = cut, right = cut
         left.id = UUID(); right.id = UUID()
         left.end = RationalTime(at)
+        left.transitionOut = nil               // the dissolve leaves the cut at its end: the right half keeps it
         right.start = RationalTime(at)
         cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
         touch()
@@ -313,6 +322,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard a.clipID == b.clipID, a.end == b.start, a.hasSameSettings(as: b) else { throw EditError.onBoundary }
         var joined = a
         joined.end = b.end
+        joined.transitionOut = b.transitionOut
         cuts.replaceSubrange(i...(i + 1), with: [joined])
         touch()
     }
@@ -344,6 +354,40 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
         guard cuts[i].isMuted != muted else { return false }
         cuts[i].isMuted = muted
+        touch()
+        return true
+    }
+
+    // MARK: - Transitions
+
+    /// The kept cut that follows `cutIndex` (deleted cuts in between are skipped), or nil for the last kept cut.
+    public func nextKeptIndex(after cutIndex: Int) -> Int? {
+        guard cuts.indices.contains(cutIndex) else { return nil }
+        return cuts.indices.first { $0 > cutIndex && !cuts[$0].isDeleted }
+    }
+
+    /// Whether a dissolve can sit after this cut: it is kept, another kept cut follows, and the two are not one
+    /// continuous piece of footage (a dissolve inside seamless footage would blend a shot with itself), and neither
+    /// is retimed (a dissolve is rendered from the plain footage).
+    public func canDissolve(afterCutAt index: Int) -> Bool {
+        guard cuts.indices.contains(index), !cuts[index].isDeleted, let next = nextKeptIndex(after: index) else { return false }
+        let a = cuts[index], b = cuts[next]
+        if next == index + 1, a.clipID == b.clipID, a.end == b.start { return false }
+        return a.speed == 1 && b.speed == 1
+    }
+
+    /// Sets (or with nil removes) the dissolve after a cut. The length is clamped to `Cut.transitionRange`.
+    @discardableResult
+    public mutating func setTransition(_ seconds: Double?, afterCutID id: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        var value: Double?
+        if let seconds {
+            guard canDissolve(afterCutAt: i) else { throw EditError.onBoundary }
+            let clamped = min(max(seconds, Cut.transitionRange.lowerBound), Cut.transitionRange.upperBound)
+            value = (clamped * 10).rounded() / 10                  // tenths of a second
+        }
+        guard cuts[i].transitionOut != value else { return false }
+        cuts[i].transitionOut = value
         touch()
         return true
     }
@@ -419,6 +463,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 var left = cut, right = cut
                 left.id = UUID(); right.id = UUID()
                 left.end = RationalTime(at)
+                left.transitionOut = nil
                 right.start = RationalTime(at)
                 replacement = [left, inserted, right]
             }
@@ -492,17 +537,22 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// exports exactly like the original (one segment, no extra edit-list entries).
     public func editPlan(source: (ClipRef) -> SourceRef) throws -> EditPlan {
         var segments: [CutSegment] = []
-        for cut in cuts where !cut.isDeleted {
+        for (index, cut) in cuts.enumerated() where !cut.isDeleted {
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
             let ref = source(clip)
-            let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume)
+            // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
+            let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
+            let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
+                                       transitionOut: dissolve)
             if let last = segments.last, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume {
                 segments[segments.count - 1].end = cut.end
+                segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut
             } else {
                 segments.append(candidate)
             }
         }
         guard !segments.isEmpty else { throw EditError.noKeptCuts }
+        segments[segments.count - 1].transitionOut = nil           // a dissolve that leaves the last segment goes nowhere
         return EditPlan(segments: segments)
     }
 
