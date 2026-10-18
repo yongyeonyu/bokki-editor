@@ -137,7 +137,7 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["Not now"].tap()
     }
 
-    func testHomeIsTheAlbumGridAndATapOpensTheEditor() {
+    func testHomeIsTheAlbumGridTapSkimsAndASecondTapEdits() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
         app.launch()
@@ -149,15 +149,13 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["openProjects"].tap()
         XCTAssertTrue(app.buttons["closeProjects"].waitForExistence(timeout: 10))
         app.buttons["closeProjects"].tap()
-        // holding a thumbnail skims the video; Close returns to the grid
-        cells.firstMatch.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Skim"].waitForExistence(timeout: 10), "holding a video offers Skim")
-        app.buttons["Skim"].tap()
-        XCTAssertTrue(app.buttons["closeSkim"].waitForExistence(timeout: 20), "Skim opens the quick look")
-        app.buttons["closeSkim"].tap()
-        // tapping a thumbnail opens the editor; Cancel returns to the grid
+        // one tap selects the video and starts skimming it in the thumbnail
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
         cells.firstMatch.tap()
+        let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
+        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "one tap starts skimming the video")
+        // a second tap on the skimming video opens the editor
+        skimming.tap()
         waitForTimeline()
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")

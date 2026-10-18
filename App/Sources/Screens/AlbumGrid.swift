@@ -1,3 +1,4 @@
+import AVFoundation
 import BOKKICore
 import Photos
 import SwiftUI
@@ -12,10 +13,11 @@ struct AlbumGrid: View {
     var excluded: Set<String> = []
     /// Nil means one plain grid of every video in the library.
     var sections: [AssetSection]? = nil
+    /// Second tap on a video that is already being skimmed (outside selection).
     let onOpen: (PHAsset) -> Void
-    /// Holding a thumbnail (outside selection) — the home screen skims the video.
-    var onHold: ((PHAsset) -> Void)?
 
+    /// The one video whose thumbnail is cycling through its frames (one tap starts it).
+    @State private var skimming: String?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -53,25 +55,22 @@ struct AlbumGrid: View {
     }
 
     @ViewBuilder private func cell(_ asset: PHAsset) -> some View {
+        let id = asset.localIdentifier
         AssetCell(
             library: library, asset: asset,
             edited: store.isEdited(asset: asset.localIdentifier),
-            order: selection.firstIndex(of: asset.localIdentifier).map { $0 + 1 },
-            dimmed: excluded.contains(asset.localIdentifier)
+            order: selection.firstIndex(of: id).map { $0 + 1 },
+            dimmed: excluded.contains(id),
+            skimming: skimming == id && !isSelecting
         )
         .onTapGesture {
-            guard !excluded.contains(asset.localIdentifier) else { return }
+            guard !excluded.contains(id) else { return }
             if isSelecting {
-                if let i = selection.firstIndex(of: asset.localIdentifier) { selection.remove(at: i) } else { selection.append(asset.localIdentifier) }
+                if let i = selection.firstIndex(of: id) { selection.remove(at: i) } else { selection.append(id) }
+            } else if skimming == id {
+                onOpen(asset)                       // second tap on the skimming video: edit it
             } else {
-                onOpen(asset)
-            }
-        }
-        // Press and hold opens the system menu; "Skim" there is the quick look. A plain long-press gesture
-        // competes with the grid's scrolling, the menu is the standard iOS way and is reliable.
-        .contextMenu {
-            if !isSelecting, let onHold, !excluded.contains(asset.localIdentifier) {
-                Button { onHold(asset) } label: { Label(tr("Skim", "빠르게 보기"), systemImage: "forward.frame") }
+                skimming = id                       // first tap: select it and skim through it
             }
         }
     }
@@ -83,17 +82,31 @@ struct AssetCell: View {
     let edited: Bool
     let order: Int?
     var dimmed = false
+    /// While skimming, the thumbnail shows the video every 10 s, one frame after another.
+    var skimming = false
     @State private var image: UIImage?
+    @State private var frames: [(time: Double, image: UIImage)] = []
+    @State private var index = 0
 
     var body: some View {
         Color(.secondarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                if skimming, !frames.isEmpty {
+                    Image(uiImage: frames[index].image).resizable().scaledToFill()
+                } else if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 Text(formatDuration(asset.duration)).font(.caption2).fontWeight(.semibold).foregroundStyle(.white)
                     .shadow(radius: 2).padding(5)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if skimming, !frames.isEmpty {
+                    Text(formatDuration(frames[index].time)).font(.caption2.monospacedDigit().weight(.bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.55), in: Capsule()).padding(5)
+                }
             }
             .overlay(alignment: .topLeading) {
                 if edited {
@@ -113,9 +126,43 @@ struct AssetCell: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("asset-cell")
+            .accessibilityValue(skimming ? tr("skimming", "훑어보는 중") : "")
             .accessibilityLabel(tr("Video, \(formatDuration(asset.duration))", "비디오, \(formatDuration(asset.duration))") + (edited ? tr(", edited", ", 편집됨") : ""))
             .accessibilityAddTraits(.isButton)
             .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 300) }
+            .task(id: skimming) { await skim() }
+    }
+
+    /// Makes one small frame every 10 s, then cycles them until the cell stops skimming (the task is cancelled).
+    private func skim() async {
+        guard skimming else { frames = []; index = 0; return }
+        if frames.isEmpty { frames = await skimFrames() }
+        guard !frames.isEmpty else { return }
+        while skimming, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard skimming, !Task.isCancelled else { return }
+            index = (index + 1) % frames.count
+        }
+    }
+
+    private func skimFrames() async -> [(time: Double, image: UIImage)] {
+        guard let video = try? await library.localVideo(for: asset) else { return [] }
+        let generator = AVAssetImageGenerator(asset: video)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 300, height: 300)
+        generator.requestedTimeToleranceBefore = .positiveInfinity
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+        var result: [(time: Double, image: UIImage)] = []
+        var t = 0.0
+        let end = asset.duration
+        while t < max(end, 0.1) {
+            if Task.isCancelled { return [] }
+            if let cg = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image {
+                result.append((t, UIImage(cgImage: cg)))
+            }
+            t += 10
+        }
+        return result
     }
 }
 

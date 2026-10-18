@@ -11,7 +11,6 @@ struct HomeView: View {
     @Binding var isSelecting: Bool
     @Binding var selection: [String]
     let onOpen: (PHAsset) -> Void
-    let onSkim: (PHAsset) -> Void
     let onMerge: ([PHAsset]) -> Void
     let onProjects: () -> Void
     let onSettings: () -> Void
@@ -27,7 +26,7 @@ struct HomeView: View {
             controls
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
                       sections: AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes),
-                      onOpen: onOpen, onHold: onSkim)
+                      onOpen: onOpen)
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }
         }

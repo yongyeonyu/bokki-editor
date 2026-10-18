@@ -27,7 +27,6 @@ struct RootView: View {
         self.store = store
         _shapes = State(initialValue: ShapeCache(library: library))
     }
-    @State private var skim: PHAsset?
     @State private var showProjects = CommandLine.arguments.contains("-projects")
     @State private var showSettings = CommandLine.arguments.contains("-settings")
     @State private var isSelecting = false
@@ -54,13 +53,10 @@ struct RootView: View {
                         .id(item.id)
                     } else {
                         HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
-                                 onOpen: { openVideo($0) }, onSkim: { skim = $0 }, onMerge: { assets in Task { await start(with: assets) } },
+                                 onOpen: { openVideo($0) }, onMerge: { assets in Task { await start(with: assets) } },
                                  onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes)
                     }
                 }
-                    .fullScreenCover(item: $skim) { asset in
-                        QuickSkim(library: library, asset: asset, onEdit: { skim = nil; openVideo(asset) }, onClose: { skim = nil })
-                    }
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
                             if pro.hasAccess { Task { await open(project: project) } } else { Task { await closePresented(); paywall = .trialEnded } }
@@ -130,8 +126,8 @@ struct RootView: View {
 
     /// Closes the album / projects / settings so something else can be shown over the home screen.
     private func closePresented() async {
-        guard skim != nil || showProjects || showSettings else { return }
-        skim = nil; showProjects = false; showSettings = false
+        guard showProjects || showSettings else { return }
+        showProjects = false; showSettings = false
         isSelecting = false; selection = []
         try? await Task.sleep(nanoseconds: 450_000_000)
     }
