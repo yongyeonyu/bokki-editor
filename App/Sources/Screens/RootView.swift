@@ -82,6 +82,11 @@ struct RootView: View {
             let args = CommandLine.arguments
             #if DEBUG
             if args.contains("-recordslomo"), library.hasAccess, !didCorpus { didCorpus = true; await SlowMoRecorder().run(library: library); return }
+            if args.contains("-corpus-slowmo"), library.hasAccess, !didCorpus {
+                didCorpus = true
+                await CorpusRunner.run(library: library, maxClips: 10, maxSeconds: 600, slowMotionOnly: true)
+                return
+            }
             if args.contains("-recordformats"), library.hasAccess, !didCorpus {
                 didCorpus = true
                 let started = Date()

@@ -187,8 +187,16 @@ final class EditorModel {
         // playhead and the strip stay in step; what the user sees at the boundary is the blend.
         var overlay: AVMutableCompositionTrack?
         var dissolves: [(range: CMTimeRange, layerIsNext: Bool)] = []
+        // A cut that follows a dissolve starts after the dissolve's length: the dissolve already shows its first part
+        // (exactly as the export does), so the picture must not start over at its beginning.
+        var headSkip: [UUID: CMTime] = [:]
         for (index, cut) in project.cuts.enumerated() where !(kept && cut.isDeleted) {
-            let range = CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime)
+            if index > 0, let seconds = project.cuts[index - 1].transitionOut, project.canDissolve(afterCutAt: index - 1), project.nextKeptIndex(after: index - 1) == index {
+                let length = CMTime(seconds: min(seconds, project.cuts[index - 1].timelineDuration.seconds / 2, cut.timelineDuration.seconds / 2), preferredTimescale: 600)
+                headSkip[cut.id] = length
+            }
+            let skip = headSkip[cut.id] ?? .zero
+            let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, skip), end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
             if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
             if cut.speed != 1 {   // the preview retimes the piece the same way the export does
@@ -197,6 +205,7 @@ final class EditorModel {
                 audio?.scaleTimeRange(placed, toDuration: cut.timelineDuration)
             }
             gain?.setVolume(Float(cut.effectiveVolume), at: cursor)
+            cursor = cursor + CMTimeSubtract(cut.timelineDuration, skip)
             if let seconds = cut.transitionOut, project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
                let nextSource = videoTracks[project.cuts[next].clipID] {
                 let length = CMTime(seconds: min(seconds, cut.timelineDuration.seconds / 2, project.cuts[next].timelineDuration.seconds / 2), preferredTimescale: 600)
@@ -209,7 +218,6 @@ final class EditorModel {
                     }
                 }
             }
-            cursor = cursor + cut.timelineDuration
         }
         guard cursor > .zero else { return nil }
         video.preferredTransform = transform
