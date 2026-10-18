@@ -82,8 +82,8 @@ public enum CutExporter {
                 tempFiles.append(url)
                 fullAssets[index] = AVURLAsset(url: url)
                 renderedSeconds += item.segment.duration.seconds
-                if info.skippedAudioTracks > 0, item.segment.speed != 1 {
-                    notes.append(tr("Extra audio tracks (such as spatial audio) were silenced in a cut whose speed changed.", "속도를 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
+                if info.skippedAudioTracks > 0, item.segment.speed != 1 || item.segment.volume != 1 || item.conform {
+                    notes.append(tr("Extra audio tracks (such as spatial audio) were silenced in a cut that was re-encoded with a changed speed, volume or format.", "속도·볼륨·형식을 바꿔 재인코딩한 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
                 }
                 debugLog("segment ok: \(info.frames) frames psnr \(stats.averagePSNR)")
             } else if item.renderAudio {
@@ -167,7 +167,8 @@ public enum CutExporter {
                         try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
                     }
                     // Extra audio (spatial) is passed through on the unchanged timeline; a speed change can't stretch it, so it stays silent.
-                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1
+                    // A changed volume or a conformed (other-format) clip cannot be passed through untouched either.
+                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && !item.conform
                     if !passThrough { continue }
                 }
                 if item.renderAudio, pair.type == .audio {
