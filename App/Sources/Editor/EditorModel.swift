@@ -373,6 +373,26 @@ final class EditorModel {
         }
     }
 
+    /// Sets or removes (nil) the dissolve after a cut.
+    func setDissolve(_ seconds: Double?, afterCutID id: UUID) {
+        if seconds != nil, !isPro() { paywall = .reencode; return }
+        perform { try $0.setTransition(seconds, afterCutID: id) }
+    }
+
+    /// Where a dissolve can go: the timeline position of each eligible boundary (the middle of a deleted gap when
+    /// one lies between the two cuts), with the cut it belongs to and its current length.
+    struct DissolveSpot: Identifiable { let id: UUID; let cutID: UUID; let seconds: Double; let active: Double? }
+    var dissolveSpots: [DissolveSpot] {
+        let p = displayProject
+        var spots: [DissolveSpot] = []
+        for i in p.cuts.indices where p.canDissolve(afterCutAt: i) {
+            guard let next = p.nextKeptIndex(after: i) else { continue }
+            let from = p.timelineRange(ofCutAt: i).end.seconds, to = p.timelineStart(ofCutAt: next).seconds
+            spots.append(DissolveSpot(id: p.cuts[i].id, cutID: p.cuts[i].id, seconds: (from + to) / 2, active: p.cuts[i].transitionOut))
+        }
+        return spots
+    }
+
     func toggleDeleteOfTarget() {
         guard let cut = targetCut else { return }
         selectedCutID = cut.id
@@ -484,6 +504,7 @@ final class EditorModel {
         if isPlaying { pause() }
         do {
             let plan = try project.editPlan { self.videos[$0.id]!.url }
+            // the preview is estimated without rendering the dissolves (that happens in the export itself)
             exportPreview = try await CutExporter.preview(plan: plan, options: exportOptions())
             canFallBack = false
             startExport()
@@ -510,6 +531,7 @@ final class EditorModel {
         guard !isPro() else { return nil }
         if Set(project.cuts.filter { !$0.isDeleted }.map(\.clipID)).count > 1 { return .joins }
         if project.cuts.contains(where: { !$0.isDeleted && $0.needsRender }) { return .speedVolume }
+        if project.cuts.indices.contains(where: { project.cuts[$0].transitionOut != nil && project.canDissolve(afterCutAt: $0) }) { return .reencode }
         return nil
     }
 
@@ -523,13 +545,17 @@ final class EditorModel {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
-            let plan = try project.editPlan { self.videos[$0.id]!.url }
+            // dissolves are rendered first, as short clips the rest of the export copies like any other footage
+            let prepared = try await DissolvePlan.prepare(try project.editPlan { self.videos[$0.id]!.url })
+            defer { prepared.cleanup() }
+            let plan = prepared.plan
             var options = exportOptions()
-            if fallback { options.forceRender = Set(plan.segments.indices) }
+            if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
-            let (notes, usedOptions) = try await CutExporter.exportAdaptive(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
+            let (exportNotes, usedOptions) = try await CutExporter.exportAdaptive(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
                 Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
             }
+            let notes = prepared.notes + exportNotes
             try Task.checkCancellation()
             exportStage = .verifying(0)
             let report = try await CutVerifier.verify(plan: plan, output: temp, options: usedOptions) { [weak self] p in
@@ -912,6 +938,7 @@ extension EditorModel {
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
         let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;touches=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), touchLog.joined(separator: " "), cuts)
+        let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), touchLog.joined(separator: " "), dissolves, cuts)
     }
 }

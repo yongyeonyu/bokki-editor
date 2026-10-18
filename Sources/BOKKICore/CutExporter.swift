@@ -32,7 +32,7 @@ public enum CutExporter {
         let sources = plan.sources
         let assets = SourceAssets(provider: provider)
         // The reference clip (the format with the most kept footage) sets the output format and is copied as is.
-        guard let join = try await Compatibility.analyse(sources, weights: plan.sourceWeights, provider: provider) else {
+        guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else {
             throw CoreError(tr("There is nothing to export.", "내보낼 구간이 없습니다."))
         }
         let reference = join.reference, issues = join.issues
@@ -111,7 +111,7 @@ public enum CutExporter {
 
         let copyMetadataTracks: Bool
         if container == .mov {
-            copyMetadataTracks = try await Compatibility.sameMetadataLayout(sources, provider: provider)
+            copyMetadataTracks = try await Compatibility.sameMetadataLayout(plan.originalSources, provider: provider)
             if !copyMetadataTracks { notes.append(tr("The videos have different auxiliary metadata tracks, so those tracks (mebx) were not copied.", "영상마다 보조 메타데이터 트랙 구성이 달라 보조 트랙(mebx)은 복사하지 않았습니다.")) }
         } else {
             copyMetadataTracks = false
@@ -181,6 +181,8 @@ public enum CutExporter {
                 }
 
                 guard let source = byType[pair.type]?[safe: pair.index] else {
+                    // a rendered dissolve has no extra audio or metadata tracks: those stay silent for its few frames
+                    if segment.prerendered { continue }
                     throw CoreError(tr("\(segment.source.displayName) has no \(pair.type.rawValue) track \(pair.index + 1).", "\(segment.source.displayName)에 \(pair.type.rawValue) 트랙 \(pair.index + 1)이 없습니다."))
                 }
                 if firstVideo {
@@ -258,7 +260,7 @@ public enum CutExporter {
     /// The sources that must be re-encoded to the reference clip's format for this plan (empty unless `conformJoins`).
     public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
         guard options.conformJoins else { return [] }
-        let issues = try await Compatibility.issues(for: plan.sources, weights: plan.sourceWeights, provider: provider)
+        let issues = try await Compatibility.issues(for: plan.originalSources, weights: plan.sourceWeights, provider: provider)
         guard issues.allSatisfy(\.isConformable) else { return [] }
         return Set(issues.map(\.source))
     }

@@ -47,6 +47,8 @@ struct ResolvedSegment {
 enum ExportPlanner {
     static func resolve(plan: EditPlan, grids: [SourceRef: FrameGrid], options: ExportOptions, conform: Set<SourceRef> = []) -> [ResolvedSegment] {
         plan.segments.enumerated().map { index, segment in
+            // A dissolve this engine rendered starts on a key frame and holds nothing deleted: a plain copy.
+            if segment.prerendered { return ResolvedSegment(segment: segment, head: nil, copy: segment.range) }
             if conform.contains(segment.source) {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, conform: true)
             }
@@ -88,7 +90,7 @@ enum ExportPlanner {
 
 /// What an export will do, before it runs: how much is copied exactly and how much is re-encoded, and why.
 public struct ExportPreview: Sendable {
-    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback, join }
+    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback, join, dissolve }
 
     public struct Item: Sendable {
         public var reason: Reason
@@ -126,6 +128,11 @@ extension CutExporter {
         for item in resolved {
             let name = item.segment.source.displayName
             let out = item.segment.duration.seconds
+            if item.segment.prerendered {
+                video += out; audio += out
+                items.append(.init(reason: .dissolve, seconds: out, source: name))
+                continue
+            }
             if item.renderAll {
                 video += out; audio += out
                 items.append(.init(reason: item.conform ? .join : (item.forcedFallback ? .fallback : .speed), seconds: out, source: name))

@@ -43,12 +43,12 @@ public enum CutVerifier {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
         }
 
-        let inventoryReference = try await Compatibility.analyse(plan.sources, weights: plan.sourceWeights, provider: provider)?.reference
+        let inventoryReference = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)?.reference
         try await inventory(plan: plan, reference: inventoryReference, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
         // Conformed cuts are checked against the reference clip (the format with the most kept footage), as the exporter chose it.
-        let reference = try await Compatibility.analyse(plan.sources, weights: plan.sourceWeights, provider: provider)?.reference ?? plan.sources[0]
+        let reference = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)?.reference ?? plan.sources[0]
         let firstAsset = try await sources.asset(for: reference)
         let srcFirstVideoTrack = try await firstAsset.loadTracks(withMediaType: .video).first
         let grids = try await CutExporter.loadGrids(plan, assets: sources)

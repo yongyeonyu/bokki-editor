@@ -36,14 +36,19 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// A cross-dissolve into the NEXT segment, in seconds (0.1...1.0). The two segments overlap by that long; the overlap
     /// is the only part that is re-encoded (see `DissolvePlan`). Nil means a hard cut.
     public var transitionOut: Double?
+    /// The source is a clip this engine rendered itself (a dissolve) in the join's format: copied as is, never
+    /// compared with the other clips, and not counted as original footage.
+    public var prerendered: Bool
 
-    public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil) {
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil,
+                prerendered: Bool = false) {
         self.source = source
         self.start = start
         self.end = end
         self.speed = speed
         self.volume = volume
         self.transitionOut = transitionOut
+        self.prerendered = prerendered
     }
 
     /// Convenience for a plain local file.
@@ -51,7 +56,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +66,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
+        prerendered = try c.decodeIfPresent(Bool.self, forKey: .prerendered) ?? false
     }
 
     /// The range in the SOURCE.
@@ -86,6 +92,13 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public var sources: [SourceRef] {
         var seen = Set<SourceRef>(), result: [SourceRef] = []
         for s in segments where seen.insert(s.source).inserted { result.append(s.source) }
+        return result
+    }
+
+    /// The user's own clips: the sources that take part in the format comparison (prerendered dissolves do not).
+    public var originalSources: [SourceRef] {
+        var seen = Set<SourceRef>(), result: [SourceRef] = []
+        for s in segments where !s.prerendered && seen.insert(s.source).inserted { result.append(s.source) }
         return result
     }
 

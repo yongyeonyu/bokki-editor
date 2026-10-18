@@ -300,7 +300,7 @@ public enum Renderer {
     /// `keepVideo(sourceIndex, nextOutputIndex)` decides which video frames are written (nil = all).
     /// `holdLastVideoFrameUntil` stretches the last video frame to that time; `padAudioUntil` appends silence so the
     /// sound reaches that time when the decoded audio stops short of it.
-    private static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
+    static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
                              keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()

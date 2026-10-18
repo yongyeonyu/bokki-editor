@@ -13,6 +13,7 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var showAddClips = false
     @State private var showAdjust = false
+    @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
 
@@ -58,6 +59,10 @@ struct EditorView: View {
             }
         }
         .sheet(item: Binding(get: { model.paywall }, set: { model.paywall = $0 })) { PaywallSheet(feature: $0) }
+        .sheet(item: $dissolveSpot) { spot in
+            DissolveSheet(current: spot.active) { seconds in model.setDissolve(seconds, afterCutID: spot.cutID) }
+                .presentationDetents([.height(260)])
+        }
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted in model.adjustTarget(speed: speed, volume: volume, muted: muted) } }
         }
@@ -188,7 +193,7 @@ struct EditorView: View {
             }
             .tint(.primary)
             .accessibilityLabel(model.isPlaying ? tr("Pause", "일시정지") : tr("Play", "재생"))
-            TimelineView(model: model)
+            TimelineView(model: model, onDissolve: { dissolveSpot = $0 })
                 .overlay(alignment: .topLeading) { uiTestProbe }
         }
         .padding(.horizontal, 12)
@@ -319,6 +324,46 @@ struct AdjustSheet: View {
     private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }
 }
 
+// MARK: - Dissolve
+
+/// Length of the cross-dissolve at one cut boundary, 0.1 to 1.0 s. Only that stretch is re-encoded.
+struct DissolveSheet: View {
+    let current: Double?
+    let apply: (Double?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var seconds: Double
+
+    init(current: Double?, apply: @escaping (Double?) -> Void) {
+        self.current = current
+        self.apply = apply
+        _seconds = State(initialValue: current ?? 0.5)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Text(String(format: tr("%.1f s", "%.1f초"), seconds)).font(.system(.title, design: .rounded)).fontWeight(.semibold).monospacedDigit()
+                Slider(value: $seconds, in: Cut.transitionRange, step: 0.1) { Text(tr("Dissolve", "디졸브")) }
+                    .accessibilityIdentifier("dissolveLength")
+                Text(tr("The two cuts blend into each other for this long; only this stretch is re-encoded.", "두 컷이 이 시간 동안 서로 겹치며 바뀝니다. 이 구간만 재인코딩됩니다."))
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if current != nil {
+                    Button(tr("Remove dissolve", "디졸브 없애기"), role: .destructive) { apply(nil); dismiss() }
+                }
+            }
+            .padding(24)
+            .navigationTitle(tr("Dissolve", "디졸브"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Apply", "적용")) { apply(seconds); dismiss() }.fontWeight(.semibold).accessibilityIdentifier("applyDissolve")
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Export progress
 
 struct ExportSheet: View {
@@ -388,7 +433,8 @@ struct ExportSheet: View {
         case .speed: return tr("\(s) s re-encoded for the speed change", "속도 변경으로 \(s)초를 재인코딩합니다")
         case .volume: return tr("\(s) s: sound re-encoded for the volume change (picture is copied)", "볼륨 변경으로 \(s)초의 소리를 재인코딩합니다 (영상은 복사)")
         case .fallback: return tr("\(s) s re-encoded (fallback)", "\(s)초를 재인코딩합니다 (대체 경로)")
-        case .join: return tr("\(s) s of a video that differs from the first one is re-encoded to match it", "첫 영상과 형식이 다른 영상 \(s)초를 첫 영상에 맞춰 재인코딩합니다")
+        case .join: return tr("\(s) s of a video in another format is re-encoded to match the rest", "형식이 다른 영상 \(s)초를 나머지에 맞춰 재인코딩합니다")
+        case .dissolve: return tr("\(s) s of dissolves re-encoded (the cuts around them are copied)", "디졸브 \(s)초를 재인코딩합니다 (주변 컷은 복사)")
         }
     }
 

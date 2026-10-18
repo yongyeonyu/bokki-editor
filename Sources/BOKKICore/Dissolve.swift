@@ -1,0 +1,212 @@
+import AVFoundation
+
+/// A plan whose cross-dissolves have been rendered into short intermediate clips, ready to export like any other plan.
+/// Keep it alive until the export and its verification are done, then call `cleanup()`.
+public struct PreparedPlan: Sendable {
+    /// The segments to export and verify: the dissolve parts are ordinary segments of the intermediate clips.
+    public let plan: EditPlan
+    /// Things the user should hear about (a dissolve that was skipped, how much was re-encoded for dissolves).
+    public let notes: [String]
+    /// Seconds of the output that are dissolve (re-encoded); everything else around them is still a copy.
+    public let dissolveSeconds: Double
+    let files: [URL]
+
+    public func cleanup() { for url in files { try? FileManager.default.removeItem(at: url) } }
+}
+
+/// Cross-dissolves between segments. Only the dissolve itself is re-encoded: the end of one segment and the start of
+/// the next are blended into a short clip (in the format of the join's reference clip), and the segments around it are
+/// shortened by what the clip replaces. They stay stream copies, exactly as without a dissolve.
+///
+///     before:   [ A .............. ][ B .............. ]
+///     after:    [ A' ......... ][ D ][ B' ........... ]      D = A's last L + B's first L, blended; the output is L shorter
+public enum DissolvePlan {
+    /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
+    public static func prepare(_ plan: EditPlan, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
+        guard plan.segments.contains(where: { $0.transitionOut != nil }) else {
+            return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
+        }
+        let assets = SourceAssets(provider: provider)
+        let grids = try await CutExporter.loadGrids(plan, assets: assets)
+        // the dissolve is rendered in the format the whole join is exported in, so it is copied like the rest
+        guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else {
+            return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
+        }
+        let target = try await ConformTarget.make(asset: try await assets.asset(for: join.reference))
+        let frame = target.frameDuration
+
+        var result: [CutSegment] = []
+        var files: [URL] = []
+        var notes: [String] = []
+        var rendered = 0.0
+        var skipped = 0
+        var current = plan.segments[0]
+        for i in plan.segments.indices {
+            var a = current
+            let wanted = a.transitionOut
+            a.transitionOut = nil
+            guard i + 1 < plan.segments.count, let wanted else {
+                result.append(a)
+                if i + 1 < plan.segments.count { current = plan.segments[i + 1] }
+                continue
+            }
+            let b = plan.segments[i + 1]
+
+            func skip() { skipped += 1; result.append(a); current = b }
+            guard a.speed == 1, b.speed == 1, let ga = grids[a.source], let gb = grids[b.source] else { skip(); continue }
+
+            // at most half of either side, a whole number of output frames, and at least two
+            let half = min(a.sourceDuration.seconds, b.sourceDuration.seconds) / 2
+            var n = Int((min(wanted, half) / frame.seconds).rounded(.down))
+            guard n >= 2 else { skip(); continue }
+            let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
+            let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
+            guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
+            // both sides must really have n frames' worth of footage after snapping to their own frame grids
+            let tail = CMTimeSubtract(a.end.cmTime, tailStart), head = CMTimeSubtract(headEnd, b.start.cmTime)
+            n = min(n, Int((tail.seconds / frame.seconds + 0.5).rounded(.down)), Int((head.seconds / frame.seconds + 0.5).rounded(.down)))
+            guard n >= 2 else { skip(); continue }
+
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-\(UUID().uuidString).mov")
+            files.append(url)
+            let info = try await Renderer.renderDissolve(
+                a: try await assets.asset(for: a.source), aStart: tailStart,
+                b: try await assets.asset(for: b.source), bStart: b.start.cmTime,
+                frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
+            guard info.frames == n else {
+                throw CoreError(tr("A dissolve came out with \(info.frames) frames instead of \(n).", "디졸브가 \(n)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))
+            }
+            let clipGrid = try await FrameGrid.load(AVURLAsset(url: url), name: url.lastPathComponent)
+            let dissolve = CutSegment(source: SourceRef(url: url), start: RationalTime(.zero), end: RationalTime(clipGrid.end), prerendered: true)
+            rendered += clipGrid.end.seconds
+
+            a.end = RationalTime(tailStart)
+            result.append(a)
+            result.append(dissolve)
+            var rest = b
+            rest.start = RationalTime(headEnd)
+            current = rest
+        }
+        if skipped > 0 {
+            notes.append(tr("\(skipped) dissolve(s) were skipped because the neighbouring cuts are too short or have a changed speed.", "이웃한 컷이 너무 짧거나 속도가 달라 디졸브 \(skipped)개를 건너뛰었습니다."))
+        }
+        if rendered > 0 {
+            notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
+        }
+        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered, files: files)
+    }
+}
+
+extension Renderer {
+    /// `frames` output frames (at the target's frame rate) that cross-dissolve from the footage of `a` starting at
+    /// `aStart` into the footage of `b` starting at `bStart`, with the sound cross-faded. One movie starting at time zero,
+    /// in the target's codec, colour, size and sound format.
+    static func renderDissolve(
+        a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
+    ) async throws -> Info {
+        guard let videoA = try await a.loadTracks(withMediaType: .video).first, let videoB = try await b.loadTracks(withMediaType: .video).first else {
+            throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
+        }
+        let length = CMTimeMultiply(target.frameDuration, multiplier: Int32(frames))
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale)
+
+        let composition = AVMutableComposition()
+        guard let cvA = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let cvB = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw CoreError(tr("Couldn't prepare the render.", "렌더링을 준비하지 못했습니다."))
+        }
+        // never ask a source for footage it does not have
+        let aLength = CMTimeMinimum(length, CMTimeSubtract(try await videoA.load(.timeRange).end, aStart))
+        let bLength = CMTimeMinimum(length, CMTimeSubtract(try await videoB.load(.timeRange).end, bStart))
+        try cvA.insertTimeRange(CMTimeRange(start: aStart, duration: aLength), of: videoA, at: .zero)
+        try cvB.insertTimeRange(CMTimeRange(start: bStart, duration: bLength), of: videoB, at: .zero)
+
+        // sound: whichever side has some is cross-faded (A fades out, B fades in)
+        var voices: [(track: AVMutableCompositionTrack, source: AVAssetTrack, fadesOut: Bool)] = []
+        for (asset, start, span, fadesOut) in [(a, aStart, aLength, true), (b, bStart, bLength, false)] {
+            guard let source = try await decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) else { continue }
+            let wanted = CMTimeRange(start: start, duration: span)
+            if let sound = try await FrameGrid.soundRange(of: asset) {
+                let overlap = wanted.intersection(sound)
+                if overlap.isEmpty || overlap.duration.seconds < 0.001 { continue }
+            }
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            try track.insertTimeRange(wanted, of: source, at: .zero)
+            voices.append((track, source, fadesOut))
+        }
+        // exactly `frames` frames: anything the sources add beyond that is cut off
+        if CMTimeCompare(composition.duration, length) > 0 {
+            composition.removeTimeRange(CMTimeRange(start: length, end: composition.duration))
+        }
+        let total = composition.duration
+        guard CMTimeCompare(total, .zero) > 0 else { throw CoreError(tr("Nothing to dissolve.", "디졸브할 장면이 없습니다.")) }
+
+        let naturalA = try await videoA.load(.naturalSize), transformA = try await videoA.load(.preferredTransform)
+        let naturalB = try await videoB.load(.naturalSize), transformB = try await videoB.load(.preferredTransform)
+        let layerA = AVMutableVideoCompositionLayerInstruction(assetTrack: cvA)
+        layerA.setTransform(target.layerTransform(forSource: naturalA, transform: transformA), at: .zero)
+        layerA.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: CMTimeRange(start: .zero, duration: total))
+        let layerB = AVMutableVideoCompositionLayerInstruction(assetTrack: cvB)
+        layerB.setTransform(target.layerTransform(forSource: naturalB, transform: transformB), at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: total)
+        instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+        instruction.layerInstructions = [layerA, layerB]            // the first layer is on top: A fades away over B
+        let vc = AVMutableVideoComposition()
+        vc.renderSize = target.storedSize
+        vc.frameDuration = target.frameDuration
+        vc.instructions = [instruction]
+        if let p = CMFormatDescriptionGetExtension(target.format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String,
+           let t = CMFormatDescriptionGetExtension(target.format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
+           let m = CMFormatDescriptionGetExtension(target.format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String {
+            vc.colorPrimaries = p; vc.colorTransferFunction = t; vc.colorYCbCrMatrix = m
+        }
+
+        let reader = try AVAssetReader(asset: composition)
+        let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: [cvA, cvB], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
+        videoOut.videoComposition = vc
+        reader.add(videoOut)
+
+        var audioOut: AVAssetReaderAudioMixOutput?
+        var audioInput: AVAssetWriterInput?
+        if let first = voices.first {
+            var (pcm, aac) = try await audioSettings(for: first.source)
+            if target.hasAudio {
+                pcm = CutVerifier.pcmSettings(sampleRate: target.audioRate, channels: target.audioChannels)
+                aac[AVSampleRateKey] = target.audioRate; aac[AVNumberOfChannelsKey] = target.audioChannels
+                aac[AVEncoderBitRateKey] = min(128_000 * target.audioChannels / 2 + 64_000 * target.audioChannels / 2, 160_000 * target.audioChannels)
+            }
+            let out = AVAssetReaderAudioMixOutput(audioTracks: voices.map(\.track), audioSettings: pcm)
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = voices.map { voice in
+                let parameters = AVMutableAudioMixInputParameters(track: voice.track)
+                parameters.setVolumeRamp(fromStartVolume: voice.fadesOut ? 1 : 0, toEndVolume: voice.fadesOut ? 0 : 1, timeRange: CMTimeRange(start: .zero, duration: total))
+                return parameters
+            }
+            out.audioMix = mix
+            reader.add(out)
+            audioOut = out
+            audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: aac)
+        }
+
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let videoIn = config.makeInput()
+        writer.add(videoIn)
+        if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
+        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
+        guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start rendering.", "렌더링을 시작하지 못했습니다.")) }
+        writer.startSession(atSourceTime: .zero)
+
+        let counter = Reencoder.FrameCounter()
+        var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = [(videoIn, videoOut)]
+        if let audioInput, let audioOut { pairs.append((audioInput, audioOut)) }
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: nil, holdLastVideoFrameUntil: length, padAudioUntil: length)
+        if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
+        writer.endSession(atSourceTime: length)
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
+        guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
+        return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: 0)
+    }
+}

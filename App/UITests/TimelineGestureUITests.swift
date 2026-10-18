@@ -187,6 +187,31 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "the selected tab lists its videos")
     }
 
+    func testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
+        XCTAssertFalse(app.buttons["dissolveSpot"].exists, "one continuous clip has no boundary to dissolve on")
+        app.buttons["More"].tap()
+        app.buttons["Add videos"].tap()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertGreaterThan(cells.count, 1)
+        var picked = false
+        for i in 0..<cells.count where !picked {
+            cells.element(boundBy: i).tap()
+            if app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.isEnabled { picked = true }
+        }
+        XCTAssertTrue(picked)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.tap()
+        let spot = app.buttons["dissolveSpot"].firstMatch
+        XCTAssertTrue(spot.waitForExistence(timeout: 40), "the boundary with the inserted video offers a dissolve")
+        spot.tap()
+        XCTAssertTrue(app.buttons["applyDissolve"].waitForExistence(timeout: 10))
+        app.buttons["applyDissolve"].tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && !cutlist.label.contains("dissolves=0.5") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(cutlist.label.contains("dissolves=0.5"), "the default 0.5 s dissolve is on the cut")
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps

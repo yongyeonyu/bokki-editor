@@ -159,7 +159,9 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return (clip, video)
     }
 
-    /// Adds the file as a NEW item (never touches the original), keeping the original's date and location.
+    /// Adds the file as a NEW item (never touches the original). It is dated now, so it appears at the top of the
+    /// library like a fresh recording (an original's old date would sort it back in time, out of sight); the location
+    /// is the original's.
     func saveVideo(at url: URL, like original: PHAsset?) async throws -> String {
         let box = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
@@ -167,7 +169,7 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
             let options = PHAssetResourceCreationOptions()
             options.shouldMoveFile = false
             request.addResource(with: .video, fileURL: url, options: options)
-            request.creationDate = original?.creationDate
+            request.creationDate = Date()
             request.location = original?.location
             box.id = request.placeholderForCreatedAsset?.localIdentifier
         }
@@ -182,7 +184,7 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
             if let data = image.heicData() ?? image.jpegData(compressionQuality: 0.95) {
                 request.addResource(with: .photo, data: data, options: nil)
             }
-            request.creationDate = original?.creationDate
+            request.creationDate = Date()
             request.location = original?.location
         }
     }

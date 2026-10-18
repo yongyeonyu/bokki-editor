@@ -7,6 +7,8 @@ import SwiftUI
 struct TimelineView: View {
     let model: EditorModel
     static let stripHeight: CGFloat = 60
+    /// Tapping a bow tie opens the dissolve sheet for that boundary.
+    var onDissolve: ((EditorModel.DissolveSpot) -> Void)?
 
     @State private var touching = false
     @GestureState private var pressing = false
@@ -23,6 +25,8 @@ struct TimelineView: View {
         let peaks = model.peaks
 
         GeometryReader { geo in
+          VStack(spacing: 0) {
+            bowTieRow(width: geo.size.width)
             ZStack {
                 Canvas { context, size in
                     Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks)
@@ -35,6 +39,7 @@ struct TimelineView: View {
                     .overlay(Capsule().stroke(Color.black.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.25), radius: 1.5)
                     .allowsHitTesting(false)
+
             }
             .contentShape(Rectangle())
             .onAppear { model.viewportWidth = Double(geo.size.width) }
@@ -73,8 +78,41 @@ struct TimelineView: View {
             .accessibilityAdjustableAction { direction in model.stepFrame(direction == .increment ? 1 : -1) }
             .accessibilityAction(named: tr("Split", "분할")) { model.split() }
             .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
+          }
         }
-        .frame(height: Self.stripHeight + 12)
+        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight)
+    }
+
+    static let bowTieRowHeight: CGFloat = 22
+
+    /// Bow ties above the strip: one per boundary where a dissolve can sit (in the middle of a deleted gap when there is one).
+    private func bowTieRow(width: CGFloat) -> some View {
+        let g = model.geometry
+        return ZStack {
+            ForEach(model.dissolveSpots) { spot in
+                let x = g.x(forSeconds: spot.seconds)
+                if x > -20, x < width + 20 {
+                    Button { onDissolve?(spot) } label: {
+                        HStack(spacing: 3) {
+                            BowTie()
+                                .fill(spot.active != nil ? Color.orange : Color.secondary.opacity(0.7))
+                                .frame(width: 18, height: 12)
+                            if let active = spot.active {
+                                Text(String(format: "%.1fs", active)).font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: x, y: Self.bowTieRowHeight / 2)
+                    .accessibilityLabel(spot.active != nil ? tr("Dissolve, \(spot.active!) seconds", "디졸브 \(spot.active!)초") : tr("Add dissolve", "디졸브 추가"))
+                    .accessibilityIdentifier("dissolveSpot")
+                }
+            }
+        }
+        .frame(width: width, height: Self.bowTieRowHeight)
     }
 
     // MARK: - Drawing
@@ -214,5 +252,15 @@ struct TimelineView: View {
             x += step
         }
         layer.fill(path, with: .color(.white.opacity(0.92)))
+    }
+}
+
+/// Two triangles meeting at a point: the film editor's mark for a transition.
+struct BowTie: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.midY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY)); p.closeSubpath()
+        p.move(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.midY)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY)); p.closeSubpath()
+        return p
     }
 }
