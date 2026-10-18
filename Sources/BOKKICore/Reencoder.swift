@@ -62,6 +62,61 @@ public enum Reencoder {
         guard frames.count > 0 else { throw CoreError(tr("Re-encoding produced no frames.", "재인코딩 결과에 프레임이 없습니다.")) }
     }
 
+    /// Re-encodes `range` onto a fixed frame grid (`frameRate` frames a second, starting at zero): output frame k shows the
+    /// latest source picture at or before k / frameRate. Used for variable-rate footage, whose own frame times would give
+    /// a different number of frames than the grid the cut is measured on.
+    public static func renderOnGrid(asset: AVAsset, range: CMTimeRange, to url: URL, bitrateScale: Double, frameRate: Double) async throws -> Int {
+        guard let video = try await asset.loadTracks(withMediaType: .video).first,
+              let format = try await video.load(.formatDescriptions).first else {
+            throw CoreError(tr("No video track to re-encode.", "재인코딩할 영상 트랙이 없습니다."))
+        }
+        let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale)
+        let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = range
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
+        reader.add(output)
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = config.makeInput()
+        writer.add(input)
+        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
+        guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
+        writer.startSession(atSourceTime: .zero)
+
+        let frame = CMTime(value: 1, timescale: CMTimeScale((frameRate * 1000).rounded())) // 1/(frameRate) with millisecond-ish precision
+        let frameSeconds = 1.0 / frameRate
+        let count = Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))   // a hundredth of a frame of slack for timing rounding
+        var pending = output.copyNextSampleBuffer()
+        var shown: CMSampleBuffer?
+        var written = 0
+        for k in 0..<count {
+            let target = Double(k) * frameSeconds
+            // the picture shown at this grid time: the latest source picture not after it
+            while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
+                shown = next
+                pending = output.copyNextSampleBuffer()
+            }
+            guard let picture = shown ?? pending else { break }
+            // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
+            var timing = CMSampleTimingInfo(duration: CMTime(seconds: frameSeconds, preferredTimescale: 90000),
+                                            presentationTimeStamp: CMTime(seconds: target, preferredTimescale: 90000), decodeTimeStamp: .invalid)
+            var copy: CMSampleBuffer?
+            CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+            guard let copy else { continue }
+            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
+            if input.append(copy) { written += 1 }
+        }
+        _ = frame
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: Double(count) * frameSeconds, preferredTimescale: 90000))
+        await writer.finishWriting()
+        if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
+        guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Re-encoding failed.", "재인코딩에 실패했습니다.")) }
+        guard written > 0 else { throw CoreError(tr("Re-encoding produced no frames.", "재인코딩 결과에 프레임이 없습니다.")) }
+        debugLog("grid: wanted \(count) frames, wrote \(written)")
+        return written
+    }
+
     final class FrameCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0

@@ -66,7 +66,12 @@ public enum CutExporter {
             if let head = item.head {
                 debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
                 let urls: [(url: URL, duration: CMTime)], stats: QualityVerifier.Stats, scale: Double
-                do { (urls, stats, scale) = try await renderHead(source: source, head: head) }
+                // variable-rate footage (slow motion): the re-encoded head goes onto the frame grid of the source's rate
+                var gridRate: Double? = nil
+                if let g = grids[item.segment.source], g.isVariableRate, let v = try await source.loadTracks(withMediaType: .video).first {
+                    gridRate = Double(try await v.load(.nominalFrameRate))
+                }
+                do { (urls, stats, scale) = try await renderHead(source: source, head: head, gridRate: gridRate) }
                 catch let error as CoreError { throw PrivacyHeadError(segment: index, detail: error.message) }
                 debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale) in \(urls.count) piece(s)")
                 tempFiles.append(contentsOf: urls.map { $0.url })
@@ -411,7 +416,7 @@ public enum CutExporter {
 
     /// Re-encodes a head in pieces of a few seconds (memory stays small for long slow-motion stretches). The pieces are
     /// returned in order and placed one after another by the exporter.
-    static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {
+    static func renderHead(source: AVAsset, head: CMTimeRange, gridRate: Double? = nil) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {
         let piece = 4.0
         var urls: [(url: URL, duration: CMTime)] = [], frames = 0, psnrSum = 0.0, worst = Double.infinity, scale = 0.0
         var start = head.start
@@ -419,10 +424,19 @@ public enum CutExporter {
             let remaining = CMTimeSubtract(head.end, start).seconds
             if remaining < 0.05 { break }                  // rounding sliver: nothing left to re-encode
             // never leave a sliver at the end: a last piece under 2 s is joined into this one (the quality check needs frames)
-            let length = remaining <= piece * 1.5 || remaining - piece < 2.0 ? remaining : piece
-            let part = CMTimeRange(start: start, duration: CMTime(seconds: length, preferredTimescale: 600))
+            var length = remaining <= piece * 1.5 || remaining - piece < 2.0 ? remaining : piece
+            if let gridRate {
+                // on the frame grid: whole frames per piece, so the pieces add up to exactly the grid's frame count
+                let total = Int((head.duration.seconds * gridRate + 1e-6).rounded(.down))
+                let done = Int(((CMTimeSubtract(start, head.start)).seconds * gridRate + 1e-6).rounded())
+                let frames = min(Int((piece * gridRate).rounded()), total - done)
+                debugLog("grid piece: rate \(gridRate) total \(total) done \(done) frames \(frames)")
+                if frames <= 0 { break }
+                length = Double(frames) / gridRate
+            }
+            let part = CMTimeRange(start: start, duration: CMTime(seconds: length, preferredTimescale: 90000))
             let (url, stats, s): (URL, QualityVerifier.Stats, Double)
-            do { (url, stats, s) = try await renderHeadPiece(source: source, head: part) }
+            do { (url, stats, s) = try await renderHeadPiece(source: source, head: part, gridRate: gridRate) }
             catch { urls.forEach { try? FileManager.default.removeItem(at: $0.url) }; throw error }
             urls.append((url, part.duration))
             frames += stats.frames; psnrSum += stats.averagePSNR * Double(stats.frames); worst = min(worst, stats.minimumPSNR)
@@ -433,8 +447,14 @@ public enum CutExporter {
         return (urls, QualityVerifier.Stats(frames: frames, averagePSNR: average, minimumPSNR: worst), scale)
     }
 
-    static func renderHeadPiece(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
+    static func renderHeadPiece(source: AVAsset, head: CMTimeRange, gridRate: Double? = nil) async throws -> (URL, QualityVerifier.Stats, Double) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-head-\(UUID().uuidString).mov")
+        if let gridRate {
+            // on the frame grid the picture is the source's own picture at each grid time: the cut's verifier checks the
+            // frame count and the grid times, so the piece is not compared frame by frame here
+            let frames = try await Reencoder.renderOnGrid(asset: source, range: head, to: url, bitrateScale: Reencoder.bitrateLadder[0], frameRate: gridRate)
+            return (url, QualityVerifier.Stats(frames: frames, averagePSNR: .nan, minimumPSNR: .nan), Reencoder.bitrateLadder[0])
+        }
         var last: QualityVerifier.Stats?
         for scale in Reencoder.bitrateLadder {
             try await Reencoder.render(asset: source, range: head, to: url, bitrateScale: scale)

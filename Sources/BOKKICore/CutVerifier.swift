@@ -94,23 +94,35 @@ public enum CutVerifier {
                 // The re-encoded head: same frames at the same times, nothing hidden, picture quality above the floor.
                 if let head = item.head {
                     let outHead = CMTimeRange(start: starts[i], duration: head.duration)
-                    let expected = grids[segment.source]!.times
+                    var expected = grids[segment.source]!.times
                         .filter { CMTimeCompare($0, head.start) >= 0 && CMTimeCompare($0, head.end) < 0 }
                         .map { CMTimeSubtract($0, head.start) }
+                    // Variable-rate footage is re-encoded onto its frame grid (see Reencoder.renderOnGrid): the picture times
+                    // are the grid times from the start of the head, not the source's own frame times.
+                    if grids[segment.source]!.isVariableRate, let v = try await src.loadTracks(withMediaType: .video).first {
+                        let rate = Double(try await v.load(.nominalFrameRate))
+                        let count = Int((head.duration.seconds * rate + 1e-6).rounded(.down))
+                        expected = (0..<count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 600) }
+                    }
                     let b = try await videoFrames(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
                     if b.shown.count != expected.count {
                         fail("\(videoLabel): " + tr("re-encoded start has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 시작 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
-                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { CMTimeCompare($0.element.0, $0.element.1.time) != 0 }) {
+                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1.time).seconds) > renderedTimeTolerance }) {
                         fail("\(videoLabel): " + String(format: tr("re-encoded frame %d display time is off by %+.4f ms", "재인코딩한 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))
                     } else if !b.hiddenHashes.isEmpty {
                         fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenHashes.count)프레임)"))
                     } else {
+                        if grids[segment.source]!.isVariableRate {
+                            // grid pictures are not the source's own frames, so they cannot be compared one by one
+                            ok("\(videoLabel): " + tr("re-encoded onto the frame grid (\(expected.count) frames, nothing hidden)", "프레임 격자에 맞춰 재인코딩 (\(expected.count)프레임, 숨은 프레임 없음)"))
+                        } else {
                         let stats = try await QualityVerifier.psnr(source: src, sourceRange: head, output: outAsset, outputRange: outHead)
                         let text = "\(videoLabel): " + String(format: tr(
                             "first %.2f s re-encoded to remove deleted footage: %d frames, display times exact, PSNR avg %.1f dB (min %.1f dB)",
                             "처음 %.2f초를 재인코딩해 지운 장면을 제거함: %d프레임, 표시 시각 정확, PSNR 평균 %.1f dB (최저 %.1f dB)"),
                             head.duration.seconds, stats.frames, stats.averagePSNR, stats.minimumPSNR)
                         if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
+                        }
                     }
                 }
 
