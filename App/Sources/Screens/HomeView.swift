@@ -144,7 +144,7 @@ struct HomeView: View {
         .frame(width: 56, height: 56)
         .overlay(alignment: .topLeading) {
             Text("\(index + 1)").font(.caption2.bold()).foregroundStyle(.white)
-                .frame(width: 18, height: 18).background(Color.green, in: Circle()).padding(3)
+                .frame(width: 18, height: 18).background(Color.selectionGreen, in: Circle()).padding(3)
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .draggable(id)

@@ -125,10 +125,10 @@ struct AssetCell: View {
             .overlay(alignment: .topTrailing) {
                 if let order {
                     Text("\(order)").font(.caption.bold()).foregroundStyle(.white).frame(width: 24, height: 24)
-                        .background(Color.green, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
+                        .background(Color.selectionGreen, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
                 }
             }
-            .overlay { if order != nil || skimming { Rectangle().stroke(Color.green, lineWidth: 3) } }
+            .overlay { if order != nil || skimming { Rectangle().strokeBorder(Color.selectionGreen, lineWidth: 3) } }   // inside the cell: a full 3 pt, not half of it clipped
             .overlay { if dimmed { Color(.systemBackground).opacity(0.65) } }
             .clipped()
             .contentShape(Rectangle())
@@ -214,4 +214,9 @@ struct AddClipsSheet: View {
                 }
         }
     }
+}
+
+extension Color {
+    /// The green of a selected video: saturated and dark enough to read on bright and dark thumbnails alike.
+    static let selectionGreen = Color(red: 0.0, green: 0.68, blue: 0.16)
 }
