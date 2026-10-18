@@ -6,12 +6,14 @@ import SwiftUI
 /// just added scrolls into view and pulses once.
 struct ClipStrip: View {
     let model: EditorModel
+    /// The "+" tile at the end opens the album to add more videos.
+    var onAdd: (() -> Void)?
 
     var body: some View {
         let project = model.project
         let order = model.clipOrder
         let current = model.cutAtPlayhead?.clipID
-        if order.count > 1 {
+        if order.count > 1 || onAdd != nil {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -19,6 +21,7 @@ struct ClipStrip: View {
                             tile(index: index, id: id, project: project, isCurrent: id == current)
                                 .id(id)
                         }
+                        if let onAdd { addTile(onAdd) }
                     }
                     .padding(.horizontal, 12)
                 }
@@ -30,6 +33,19 @@ struct ClipStrip: View {
             .frame(height: 74)
             .accessibilityIdentifier("clipStrip")
         }
+    }
+
+    /// A dashed "+" tile, always visible at the end: add more videos to the same project.
+    private func addTile(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(Color.accentColor)
+                .frame(width: 66, height: 66)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color.accentColor.opacity(0.7)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("Add videos", "영상 추가"))
+        .accessibilityIdentifier("addVideosTile")
+        .id("addTile")
     }
 
     private func tile(index: Int, id: UUID, project: EditProject, isCurrent: Bool) -> some View {

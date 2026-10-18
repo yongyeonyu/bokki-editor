@@ -100,9 +100,16 @@ public enum Renderer {
         let config = try await VideoEncoderConfig.make(for: conform?.video ?? video, format: conform?.format ?? format, bitrateScale: bitrateScale)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         var sourceAudio = try await decodableAudioTrack(in: audioTracks)
+        // Where the rendered sound must stop, in output time: the source's sound may end before the cut does (a screen
+        // recording whose microphone stopped early). The mix output would otherwise fill the rest with silence samples.
+        var soundEnd = segment.duration
         if sourceAudio != nil, let sound = try await FrameGrid.soundRange(of: asset) {
             let overlap = segment.range.intersection(sound)
             if overlap.isEmpty || overlap.duration.seconds < 0.001 { sourceAudio = nil }   // the sound ended before this cut
+            else if CMTimeCompare(overlap.end, segment.range.end) < 0 {
+                let covered = CMTimeSubtract(overlap.end, segment.range.start)
+                soundEnd = segment.speed == 1 ? covered : retimedLength(covered, speed: segment.speed)
+            }
         }
 
         // Retime on a composition so the reader hands out frames and sound already at the new speed.
@@ -188,7 +195,8 @@ public enum Renderer {
         }
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration, padAudioUntil: segment.duration)
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration,
+                   padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
@@ -208,6 +216,10 @@ public enum Renderer {
             throw CoreError(tr("Couldn't prepare the audio render.", "오디오 렌더링을 준비하지 못했습니다."))
         }
         try ca.insertTimeRange(range, of: source, at: .zero)
+        var soundEnd = range.duration
+        if let sound = try await FrameGrid.soundRange(of: asset), CMTimeCompare(sound.end, range.end) < 0 {
+            soundEnd = CMTimeMaximum(CMTimeSubtract(sound.end, range.start), .zero)
+        }
 
         let (pcm, aac) = try await audioSettings(for: source)
         let reader = try AVAssetReader(asset: composition)
@@ -222,7 +234,7 @@ public enum Renderer {
         writer.add(input)
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CoreError(tr("Couldn't start the audio render.", "오디오 렌더링을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
-        await pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil, padAudioUntil: range.duration)
+        await pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the sound.", "소리를 읽지 못했습니다.")) }
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Audio rendering failed.", "오디오 렌더링에 실패했습니다.")) }
@@ -283,7 +295,7 @@ public enum Renderer {
 
     /// The most a render's sound is padded to reach the cut's end: covers resampling rounding (observed: 16 samples),
     /// never a track that really stops earlier.
-    static let maxAudioPad = 0.05
+    static let maxAudioPad = 0.01
 
     /// Silent PCM in the same format as the samples before it, from `start` to `end` (nil when nothing is missing).
     static func silence(from start: CMTime, to end: CMTime, format: CMFormatDescription) -> CMSampleBuffer? {
@@ -305,11 +317,28 @@ public enum Renderer {
         return sample
     }
 
+    /// A copy of a PCM buffer cut off at `end` (nil when nothing of it lies before `end`).
+    static func trimmed(_ sample: CMSampleBuffer, at end: CMTime) -> CMSampleBuffer? {
+        let start = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard CMTimeCompare(start, end) < 0 else { return nil }
+        let count = CMSampleBufferGetNumSamples(sample)
+        guard count > 1, let format = CMSampleBufferGetFormatDescription(sample),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mSampleRate > 0 else { return sample }
+        let keep = Int((CMTimeSubtract(end, start).seconds * asbd.mSampleRate).rounded())
+        guard keep < count else { return sample }
+        guard keep > 0 else { return nil }
+        var copy: CMSampleBuffer?
+        CMSampleBufferCopySampleBufferForRange(allocator: kCFAllocatorDefault, sampleBuffer: sample, sampleRange: CFRangeMake(0, keep), sampleBufferOut: &copy)
+        return copy ?? sample
+    }
+
     /// `keepVideo(sourceIndex, nextOutputIndex)` decides which video frames are written (nil = all).
     /// `holdLastVideoFrameUntil` stretches the last video frame to that time; `padAudioUntil` appends silence so the
-    /// sound reaches that time when the decoded audio stops short of it.
+    /// sound reaches that time when the decoded audio stops a hair short of it; `trimAudioAt` drops sound past that time
+    /// (the mix output renders a source's missing tail as silence samples, which the source never had).
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
-                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil) async {
+                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
+                             trimAudioAt: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
             for (input, output) in pairs {
@@ -326,7 +355,7 @@ public enum Renderer {
                             if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
                             held = nil; input.markAsFinished(); group.leave(); return
                         }
-                        guard let sample = output.copyNextSampleBuffer() else {
+                        guard let raw = output.copyNextSampleBuffer() else {
                             if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
                             // Only a resampler's rounding is filled in (a few samples). Sound that genuinely ends before the cut
                             // does (a screen recording, a clip whose audio stops early) is left short, as the source has it.
@@ -337,8 +366,13 @@ public enum Renderer {
                             }
                             input.markAsFinished(); group.leave(); return
                         }
-                        guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                        guard CMSampleBufferGetNumSamples(raw) > 0 else { continue }
+                        var sample = raw
                         if !isVideo {
+                            if let end = trimAudioAt {
+                                guard let cut = trimmed(sample, at: end) else { continue }     // past the end of the source's sound
+                                sample = cut
+                            }
                             audioEnd = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(sample), CMSampleBufferGetDuration(sample))
                             audioFormat = CMSampleBufferGetFormatDescription(sample)
                         }

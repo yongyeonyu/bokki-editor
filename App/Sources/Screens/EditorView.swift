@@ -80,7 +80,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
-            ClipStrip(model: model)
+            ClipStrip(model: model, onAdd: { showAddClips = true })
             readout
             timelineRow
             toolbar

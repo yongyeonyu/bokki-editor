@@ -137,7 +137,7 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["Not now"].tap()
     }
 
-    func testHomeIsTheAlbumGridTapSkimsAndASecondTapEdits() {
+    func testHomeIsTheAlbumGridTapPreviewsAndAnotherTapStopsIt() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
         app.launch()
@@ -154,8 +154,15 @@ final class TimelineGestureUITests: XCTestCase {
         cells.firstMatch.tap()
         let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
         XCTAssertTrue(skimming.waitForExistence(timeout: 20), "one tap starts skimming the video")
-        // a second tap on the skimming video opens the editor
+        // a tap on the previewing video stops the preview
         skimming.tap()
+        let stopped = NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.descendants(matching: .any).matching(stopped).firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "one more tap stops the preview")
+        // start it again and open the editor with its Edit button
+        cells.firstMatch.tap()
+        XCTAssertTrue(app.buttons["editPreview"].waitForExistence(timeout: 20), "a previewing video offers Edit")
+        app.buttons["editPreview"].tap()
         waitForTimeline()
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")
@@ -167,10 +174,12 @@ final class TimelineGestureUITests: XCTestCase {
         app.launch()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
-        app.buttons["selectVideos"].tap()
-        cells.firstMatch.tap()
+        cells.firstMatch.doubleTap()
+        XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10), "a double tap enters Select mode")
         let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
-        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "a video selected in Select mode skims too")
+        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "the double-tapped video is selected and previews")
+        cells.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Merge 2'")).firstMatch.waitForExistence(timeout: 10), "one more tap adds a second video")
         XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "selecting does not open the editor")
     }
 
@@ -187,12 +196,26 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "the selected tab lists its videos")
     }
 
+    func testSplittingOneVideoOffersADissolveAtTheSplit() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
+        XCTAssertFalse(app.buttons["dissolveSpot"].exists, "one unsplit clip has no boundary")
+        splitAtPlayhead()
+        let spot = app.buttons["dissolveSpot"].firstMatch
+        XCTAssertTrue(spot.waitForExistence(timeout: 10), "a split makes a boundary that can dissolve")
+        spot.tap()
+        XCTAssertTrue(app.buttons["applyDissolve"].waitForExistence(timeout: 10))
+        app.buttons["applyDissolve"].tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && !cutlist.label.contains("dissolves=0.5") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(cutlist.label.contains("dissolves=0.5"), "the dissolve is on the split")
+    }
+
     func testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos() {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
         XCTAssertFalse(app.buttons["dissolveSpot"].exists, "one continuous clip has no boundary to dissolve on")
-        app.buttons["More"].tap()
-        app.buttons["Add videos"].tap()
+        app.buttons["addVideosTile"].tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertGreaterThan(cells.count, 1)
         var picked = false
@@ -224,6 +247,17 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(state().total, before / 2, accuracy: before * 0.05, "the cut plays at 2×, so the timeline is half as long")
     }
 
+    func testPlusTileAtTheEndOfTheClipStripAddsVideos() {
+        waitForTimeline()
+        let plus = app.buttons["addVideosTile"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10), "a visible + tile, not only the More menu")
+        plus.tap()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the + tile opens the album")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps
@@ -241,8 +275,7 @@ final class TimelineGestureUITests: XCTestCase {
         let before = state()
         XCTAssertEqual(before.cuts.count, 1)
 
-        app.buttons["More"].tap()
-        app.buttons["Add videos"].tap()                                                       // added videos always go in at the playhead
+        app.buttons["addVideosTile"].tap()                                                       // added videos always go in at the playhead
         // any other video of the library (the one being edited is dimmed and ignored); the first enabled cell is fine
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertGreaterThan(cells.count, 1)

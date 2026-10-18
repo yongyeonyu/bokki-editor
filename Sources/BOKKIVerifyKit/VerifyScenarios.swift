@@ -46,6 +46,7 @@ public enum VerifyScenarios {
         .init(name: "A1+B join (must be refused)", parts: [.init(clip: "A1", from: 0, to: 100), .init(clip: "B", from: 0, to: 100)], expectRefusal: true),
         // a cross-dissolve: only the overlap is re-encoded (a short rendered clip), the cuts around it stay exact copies
         .init(name: "A1+A2 dissolve 0.5 s", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.5), .init(clip: "A2", from: 60, to: 200)]),
+        .init(name: "A1 split in two, dissolve 0.4 s at the split", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.4), .init(clip: "A1", from: 150, to: 300)]),
         .init(name: "A1 delete middle, dissolve 0.3 s over the gap", parts: [.init(clip: "A1", from: 0, to: 100, dissolve: 0.3), .init(clip: "A1", from: 200, to: 360)]),
     ]
 

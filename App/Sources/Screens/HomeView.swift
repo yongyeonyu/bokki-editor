@@ -36,7 +36,8 @@ struct HomeView: View {
             controls
             if group != .none, !sections.isEmpty { tabBar }
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
-                      sections: shownSections, onOpen: onOpen)
+                      sections: shownSections, onOpen: onOpen,
+                      onEnterSelect: { asset in isSelecting = true; selection = [asset.localIdentifier] })
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }
         }

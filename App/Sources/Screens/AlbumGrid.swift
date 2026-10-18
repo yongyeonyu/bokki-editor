@@ -16,8 +16,13 @@ struct AlbumGrid: View {
     /// Second tap on a video that is already being skimmed (outside selection).
     let onOpen: (PHAsset) -> Void
 
-    /// The one video whose thumbnail is cycling through its frames (one tap starts it).
-    @State private var skimming: String?
+    /// Double-tapping a video (outside selection) starts Select mode with it selected.
+    var onEnterSelect: ((PHAsset) -> Void)?
+
+    /// The videos whose thumbnails are playing a quick preview, oldest first (one tap starts one; several can run at once).
+    @State private var skimming: [String] = []
+    /// Players are not free: beyond this many the oldest preview stops.
+    private static let maxSkimming = 6
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
@@ -47,7 +52,7 @@ struct AlbumGrid: View {
             }
         }
         .id(library.revision)
-        .onChange(of: isSelecting) { skimming = nil }
+        .onChange(of: isSelecting) { skimming = [] }
     }
 
     private var defaultSections: [AssetSection] {
@@ -62,17 +67,24 @@ struct AlbumGrid: View {
             edited: store.isEdited(asset: asset.localIdentifier),
             order: selection.firstIndex(of: id).map { $0 + 1 },
             dimmed: excluded.contains(id),
-            // in Select mode every selected video keeps skimming; otherwise only the one tapped
-            skimming: isSelecting ? selection.contains(id) : skimming == id
+            // in Select mode every selected video previews; otherwise every tapped one does
+            skimming: isSelecting ? selection.contains(id) : skimming.contains(id),
+            // a previewing video offers an Edit button (outside Select mode); tapping the video itself stops the preview
+            onEdit: !isSelecting && skimming.contains(id) ? { onOpen(asset) } : nil
         )
+        .onTapGesture(count: 2) {
+            guard !excluded.contains(id), !isSelecting, let onEnterSelect else { return }
+            onEnterSelect(asset)                    // double tap: Select mode, with this video selected
+        }
         .onTapGesture {
             guard !excluded.contains(id) else { return }
             if isSelecting {
                 if let i = selection.firstIndex(of: id) { selection.remove(at: i) } else { selection.append(id) }
-            } else if skimming == id {
-                onOpen(asset)                       // second tap on the skimming video: edit it
+            } else if skimming.contains(id) {
+                skimming.removeAll { $0 == id }     // a tap on a previewing video stops its preview
             } else {
-                skimming = id                       // first tap: select it and skim through it
+                skimming.append(id)                 // first tap: preview it (the others keep playing)
+                if skimming.count > Self.maxSkimming { skimming.removeFirst() }
             }
         }
     }
@@ -84,22 +96,20 @@ struct AssetCell: View {
     let edited: Bool
     let order: Int?
     var dimmed = false
-    /// While skimming, the thumbnail shows the video every 10 s, one frame after another.
+    /// While previewing, the thumbnail plays 2 s of the video, jumps 8 s ahead, plays 2 s, and so on (a video under 10 s
+    /// just plays through and loops). Muted, and only for plain on-device files.
     var skimming = false
+    /// Set while previewing outside Select mode: opens the editor for this video.
+    var onEdit: (() -> Void)?
     @State private var image: UIImage?
-    @State private var frames: [(time: Double, image: UIImage)] = []
-    @State private var index = 0
-    /// A video shorter than 10 s has nothing to skip: it just plays (muted, looping) in its own thumbnail.
     @State private var player: AVPlayer?
-
+    @State private var time = 0.0
     var body: some View {
         Color(.secondarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if skimming, let player {
                     PlayerView(player: player, gravity: .resizeAspectFill)
-                } else if skimming, !frames.isEmpty {
-                    Image(uiImage: frames[index].image).resizable().scaledToFill()
                 } else if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 }
@@ -108,9 +118,19 @@ struct AssetCell: View {
                 Text(formatDuration(asset.duration)).font(.caption2).fontWeight(.semibold).foregroundStyle(.white)
                     .shadow(radius: 2).padding(5)
             }
+            .overlay(alignment: .topTrailing) {
+                if let onEdit {
+                    Button(action: onEdit) {
+                        Label(tr("Edit", "편집"), systemImage: "scissors").font(.system(size: 11, weight: .bold)).labelStyle(.titleAndIcon)
+                            .padding(.horizontal, 8).padding(.vertical, 5).background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain).padding(5)
+                    .accessibilityIdentifier("editPreview")
+                }
+            }
             .overlay(alignment: .bottomLeading) {
-                if skimming, !frames.isEmpty {
-                    Text(formatDuration(frames[index].time)).font(.caption2.monospacedDigit().weight(.bold)).foregroundStyle(.white)
+                if skimming, player != nil, asset.duration >= 10 {
+                    Text(formatDuration(time)).font(.caption2.monospacedDigit().weight(.bold)).foregroundStyle(.white)
                         .padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.55), in: Capsule()).padding(5)
                 }
             }
@@ -139,54 +159,36 @@ struct AssetCell: View {
             .task(id: skimming) { await skim() }
     }
 
-    /// Makes one small frame every 10 s, then cycles them until the cell stops skimming (the task is cancelled).
+    /// Runs while the cell previews; the task is cancelled when it stops.
     private func skim() async {
-        guard skimming else { frames = []; index = 0; player?.pause(); player = nil; return }
-        if asset.duration < 10 { await playShort(); return }
-        if frames.isEmpty { frames = await skimFrames() }
-        guard !frames.isEmpty else { return }
-        while skimming, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            guard skimming, !Task.isCancelled else { return }
-            index = (index + 1) % frames.count
-        }
-    }
-
-    /// Plays a short video in the cell until the cell stops skimming (the task is cancelled). Only plain on-device files.
-    private func playShort() async {
+        guard skimming else { player?.pause(); player = nil; time = 0; return }
         guard let video = await library.localFileIfAvailable(for: asset) else { return }
         let item = AVPlayerItem(asset: video)
         let p = AVPlayer(playerItem: item)
         p.isMuted = true
         player = p
-        p.play()
-        for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: item) {
-            if Task.isCancelled { break }
-            await p.seek(to: .zero)
+        defer { p.pause(); if player === p { player = nil } }
+        let length = asset.duration
+        if length < 10 {                                   // short: just play, and loop
             p.play()
-        }
-        p.pause()
-        if player === p { player = nil }
-    }
-
-    private func skimFrames() async -> [(time: Double, image: UIImage)] {
-        guard let video = await library.localFileIfAvailable(for: asset) else { return [] }
-        let generator = AVAssetImageGenerator(asset: video)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 300, height: 300)
-        generator.requestedTimeToleranceBefore = .positiveInfinity
-        generator.requestedTimeToleranceAfter = .positiveInfinity
-        var result: [(time: Double, image: UIImage)] = []
-        var t = 0.0
-        let end = asset.duration
-        while t < max(end, 0.1), result.count < 60 {            // at most 60 small frames (10 minutes at 10 s)
-            if Task.isCancelled { return [] }
-            if let cg = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image {
-                result.append((t, UIImage(cgImage: cg)))
+            for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: item) {
+                if Task.isCancelled { return }
+                await p.seek(to: .zero)
+                p.play()
             }
-            t += 10
+            return
         }
-        return result
+        var t = 0.0
+        while !Task.isCancelled {                          // play 2 s, jump 8 s ahead: one look every 10 s
+            time = t
+            await p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.3, preferredTimescale: 600))
+            if Task.isCancelled { return }
+            p.play()
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            p.pause()
+            t += 10
+            if t + 1 >= length { t = 0 }
+        }
     }
 }
 

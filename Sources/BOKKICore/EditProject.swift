@@ -372,14 +372,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return cuts.indices.first { $0 > cutIndex && !cuts[$0].isDeleted }
     }
 
-    /// Whether a dissolve can sit after this cut: it is kept, another kept cut follows, and the two are not one
-    /// continuous piece of footage (a dissolve inside seamless footage would blend a shot with itself), and neither
-    /// is retimed (a dissolve is rendered from the plain footage).
+    /// Whether a dissolve can sit after this cut: it is kept, another kept cut follows, and neither is retimed (a
+    /// dissolve is rendered from the plain footage). A boundary inside one continuous piece of footage (a plain split)
+    /// counts too: the dissolve overlaps the end of one cut with the start of the next, so it takes `length` seconds out
+    /// of the middle and blends over the gap, like a dissolve over a deleted stretch.
     public func canDissolve(afterCutAt index: Int) -> Bool {
         guard cuts.indices.contains(index), !cuts[index].isDeleted, let next = nextKeptIndex(after: index) else { return false }
-        let a = cuts[index], b = cuts[next]
-        if next == index + 1, a.clipID == b.clipID, a.end == b.start { return false }
-        return a.speed == 1 && b.speed == 1
+        return cuts[index].speed == 1 && cuts[next].speed == 1
     }
 
     /// Sets (or with nil removes) the dissolve after a cut. The length is clamped to `Cut.transitionRange`.
@@ -564,7 +563,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
             let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
                                        transitionOut: dissolve)
-            if let last = segments.last, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume {
+            // pieces merge back into one segment only when nothing dissolves between them
+            if let last = segments.last, last.transitionOut == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume {
                 segments[segments.count - 1].end = cut.end
                 segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut
             } else {

@@ -415,18 +415,28 @@ final class EditProjectTests: XCTestCase {
         return p
     }
 
-    func testDissolveNeedsAnotherKeptCutThatIsNotTheSameFootage() throws {
+    func testDissolveNeedsAnotherKeptCutAfterIt() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)
-        XCTAssertFalse(p.canDissolve(afterCutAt: 0), "two halves of one continuous piece cannot dissolve")
+        XCTAssertTrue(p.canDissolve(afterCutAt: 0), "a plain split of one video can dissolve too")
         XCTAssertFalse(p.canDissolve(afterCutAt: 1), "the last cut has nothing after it")
-        XCTAssertThrowsError(try p.setTransition(0.5, afterCutID: p.cuts[0].id))
+        XCTAssertNoThrow(try p.setTransition(0.4, afterCutID: p.cuts[0].id))
 
         var q = try twoClipProject()
         XCTAssertTrue(q.canDissolve(afterCutAt: 0), "a deleted gap before the next kept cut is bridged")
         XCTAssertFalse(q.canDissolve(afterCutAt: 1), "a deleted cut carries no dissolve")
         XCTAssertNoThrow(try q.setTransition(0.5, afterCutID: q.cuts[0].id))
         XCTAssertEqual(q.cuts[0].transitionOut, 0.5)
+    }
+
+    func testASplitWithADissolveStaysTwoSegmentsInThePlan() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertEqual(try p.editPlan(sourceURL: url).segments.count, 1, "without a dissolve a split exports as one piece")
+        try p.setTransition(0.4, afterCutID: p.cuts[0].id)
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments.count, 2)
+        XCTAssertEqual(plan.segments[0].transitionOut, 0.4)
     }
 
     func testDissolveLengthIsClampedToTenthsBetweenOneTenthAndOneSecond() throws {
@@ -459,8 +469,8 @@ final class EditProjectTests: XCTestCase {
         var plan = try p.editPlan(sourceURL: url)
         XCTAssertEqual(plan.segments[0].transitionOut, 0.4)
         XCTAssertNil(plan.segments.last?.transitionOut)
-        // restoring the gap makes the two halves one continuous piece again: the dissolve is dropped from the plan
-        try p.setDeleted(false, cutID: p.cuts[1].id)
+        // a cut that was retimed after the dissolve was set: the dissolve is dropped from the plan
+        try p.setSpeed(2, cutID: p.cuts[2].id)
         plan = try p.editPlan(sourceURL: url)
         XCTAssertNil(plan.segments[0].transitionOut)
     }
