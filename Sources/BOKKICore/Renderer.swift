@@ -281,6 +281,10 @@ public enum Renderer {
         return copy ?? sample
     }
 
+    /// The most a render's sound is padded to reach the cut's end: covers resampling rounding (observed: 16 samples),
+    /// never a track that really stops earlier.
+    static let maxAudioPad = 0.05
+
     /// Silent PCM in the same format as the samples before it, from `start` to `end` (nil when nothing is missing).
     static func silence(from start: CMTime, to end: CMTime, format: CMFormatDescription) -> CMSampleBuffer? {
         guard let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mBytesPerFrame > 0,
@@ -324,7 +328,10 @@ public enum Renderer {
                         }
                         guard let sample = output.copyNextSampleBuffer() else {
                             if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
-                            if !isVideo, let end = padAudioUntil, audioEnd.isValid, CMTimeCompare(audioEnd, end) < 0, let format = audioFormat,
+                            // Only a resampler's rounding is filled in (a few samples). Sound that genuinely ends before the cut
+                            // does (a screen recording, a clip whose audio stops early) is left short, as the source has it.
+                            if !isVideo, let end = padAudioUntil, audioEnd.isValid, CMTimeCompare(audioEnd, end) < 0,
+                               CMTimeSubtract(end, audioEnd).seconds < Renderer.maxAudioPad, let format = audioFormat,
                                let pad = silence(from: audioEnd, to: end, format: format) {
                                 _ = input.append(pad)
                             }
