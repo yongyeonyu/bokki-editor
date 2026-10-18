@@ -83,31 +83,35 @@ public enum Reencoder {
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
 
-        let frame = CMTime(value: 1, timescale: CMTimeScale((frameRate * 1000).rounded())) // 1/(frameRate) with millisecond-ish precision
         let frameSeconds = 1.0 / frameRate
         let count = Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))   // a hundredth of a frame of slack for timing rounding
+        // Frames are written when the encoder asks for them (the same callback style the other re-encoders use); a polling
+        // loop can wait forever on the device. Only this queue touches the state below.
         var pending = output.copyNextSampleBuffer()
         var shown: CMSampleBuffer?
+        var k = 0
         var written = 0
-        for k in 0..<count {
-            let target = Double(k) * frameSeconds
-            // the picture shown at this grid time: the latest source picture not after it
-            while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
-                shown = next
-                pending = output.copyNextSampleBuffer()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.grid")) {
+                while input.isReadyForMoreMediaData {
+                    guard k < count else { input.markAsFinished(); done.resume(); return }
+                    let target = Double(k) * frameSeconds
+                    // the picture shown at this grid time: the latest source picture not after it
+                    while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
+                        shown = next
+                        pending = output.copyNextSampleBuffer()
+                    }
+                    guard let picture = shown ?? pending else { input.markAsFinished(); done.resume(); return }
+                    // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
+                    var timing = CMSampleTimingInfo(duration: CMTime(seconds: frameSeconds, preferredTimescale: 90000),
+                                                    presentationTimeStamp: CMTime(seconds: target, preferredTimescale: 90000), decodeTimeStamp: .invalid)
+                    var copy: CMSampleBuffer?
+                    CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+                    if let copy, input.append(copy) { written += 1 }
+                    k += 1
+                }
             }
-            guard let picture = shown ?? pending else { break }
-            // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
-            var timing = CMSampleTimingInfo(duration: CMTime(seconds: frameSeconds, preferredTimescale: 90000),
-                                            presentationTimeStamp: CMTime(seconds: target, preferredTimescale: 90000), decodeTimeStamp: .invalid)
-            var copy: CMSampleBuffer?
-            CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
-            guard let copy else { continue }
-            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
-            if input.append(copy) { written += 1 }
         }
-        _ = frame
-        input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(seconds: Double(count) * frameSeconds, preferredTimescale: 90000))
         await writer.finishWriting()
         if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
