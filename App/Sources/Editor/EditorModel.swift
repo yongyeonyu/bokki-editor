@@ -46,6 +46,8 @@ final class EditorModel {
     var dragMode: TimelineInteraction.Mode = .idle
     var viewportWidth: Double = 0
     private(set) var hasUnsavedChanges = false
+    /// True once the user actually changed something (a fresh, untouched video is "unsaved" but has no edits worth keeping).
+    var hasEdits: Bool { !undoStack.isEmpty || (!isNewProject && hasUnsavedChanges) }
 
     let player = AVPlayer()
     @ObservationIgnored private let library: PhotoLibrary

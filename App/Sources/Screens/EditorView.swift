@@ -150,9 +150,9 @@ struct EditorView: View {
                     let direction = dx < 0 ? 1 : -1
                     if model.clipOrder.count <= 1, let step = onAlbumStep, let assetID = model.project.clips.first?.assetIdentifier {
                         // Single album video: keep the edit points (JSON) before moving on; stops at the ends of the album.
-                        let hadEdits = model.hasUnsavedChanges
-                        if hadEdits { model.save() }
-                        if step(direction, assetID) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                        if model.hasEdits, !model.save() {                 // never move on and lose the edits
+                            withAnimation(.spring(duration: 0.25)) { pageOffset = 0 }
+                        } else if step(direction, assetID) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                         else { withAnimation(.spring(duration: 0.25)) { pageOffset = 0 } }
                     } else if model.stepClip(direction) {
                         // the new page slides in from the side the finger moved towards
@@ -221,8 +221,7 @@ struct EditorView: View {
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
             tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
         }
-        // Frame stepping and fit-to-width stay reachable without buttons: VoiceOver adjusts the timeline by one
-        // frame, and pinching out past the widest zoom fits the whole timeline.
+        // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 70, 100)) }
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())

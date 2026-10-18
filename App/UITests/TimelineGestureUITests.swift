@@ -161,6 +161,19 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")
     }
 
+    func testSelectModeSkimsTheVideoYouSelect() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]
+        app.launch()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
+        app.buttons["selectVideos"].tap()
+        cells.firstMatch.tap()
+        let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
+        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "a video selected in Select mode skims too")
+        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "selecting does not open the editor")
+    }
+
     func testPinchZoomsTheTimeline() {
         waitForTimeline()
         let before = state().pps

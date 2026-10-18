@@ -16,21 +16,31 @@ struct HomeView: View {
     let onSettings: () -> Void
     let onTrial: () -> Void
     let shapes: ShapeCache
-    @State private var group: GroupMode = .none
-    @State private var filter: VideoFilter = .all
-    @State private var places = PlaceNames()
+    @Binding var group: GroupMode
+    @Binding var filter: VideoFilter
+    let places: PlaceNames
+
+    /// What the grid shows depends on these; the (whole-library) grouping is redone only when one of them changes.
+    private struct SectionKey: Hashable {
+        var revision: Int, group: GroupMode, filter: VideoFilter, shapes: Int, places: Int
+    }
+    @State private var sections: [AssetSection] = []
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
             controls
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
-                      sections: AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes),
-                      onOpen: onOpen)
+                      sections: sections.isEmpty ? nil : sections, onOpen: onOpen)
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }
         }
         .background(Color(.systemBackground))
+        .task(id: SectionKey(revision: library.revision, group: group, filter: filter, shapes: shapes.version, places: places.version)) {
+            try? await Task.sleep(nanoseconds: 120_000_000)         // answers arriving in a burst are folded into one pass
+            guard !Task.isCancelled else { return }
+            sections = AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes)
+        }
     }
 
     private var videos: [PHAsset] {
@@ -134,7 +144,7 @@ struct HomeView: View {
         .frame(width: 56, height: 56)
         .overlay(alignment: .topLeading) {
             Text("\(index + 1)").font(.caption2.bold()).foregroundStyle(.white)
-                .frame(width: 18, height: 18).background(Color.accentColor, in: Circle()).padding(3)
+                .frame(width: 18, height: 18).background(Color.green, in: Circle()).padding(3)
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .draggable(id)

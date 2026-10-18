@@ -44,4 +44,18 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertEqual(plan.sourceWeights[a]!, 7, accuracy: 1e-9)
         XCTAssertEqual(plan.sourceWeights[b]!, 10, accuracy: 1e-9)
     }
+
+    func testDifferentColourTransferSplitsTheGroup() {
+        // same size/codec/fps, but one clip is HLG (HDR): they must not count as one format group
+        let a = signature(), b = signature(transfer: "ITU_R_2100_HLG")
+        XCTAssertFalse(a.issues(comparedWith: b).isEmpty)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [a, b, b], seconds: [10, 6, 6]), 1)
+    }
+
+    func testPlanWeightsAreSourceSecondsNotOutputSeconds() {
+        let a = SourceRef(id: "a")
+        func t(_ s: Double) -> RationalTime { RationalTime(value: Int64(s * 600), timescale: 600) }
+        let plan = EditPlan(segments: [CutSegment(source: a, start: t(0), end: t(10), speed: 2)])
+        XCTAssertEqual(plan.sourceWeights[a]!, 10, accuracy: 1e-9)       // 10 s of footage, even though it plays for 5 s
+    }
 }

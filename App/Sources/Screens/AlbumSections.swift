@@ -121,6 +121,8 @@ final class ShapeCache {
     private let library: PhotoLibrary
     private var landscape: [String: Bool] = [:]
     @ObservationIgnored private var pending: Set<String> = []
+    /// Bumped whenever an answer arrives, so the grid recomputes its sections (outside of `body`).
+    private(set) var version = 0
 
     init(library: PhotoLibrary) { self.library = library }
 
@@ -136,8 +138,8 @@ final class ShapeCache {
         pending.insert(id)
         Task {
             let size = await library.displaySize(for: asset)
-            if let size { landscape[id] = size.width >= size.height }
-            pending.remove(id)
+            // no answer (for example iCloud-only): keep the id pending so it is not asked again every render
+            if let size { landscape[id] = size.width >= size.height; version += 1; pending.remove(id) }
         }
     }
 }
@@ -149,21 +151,33 @@ final class PlaceNames {
     /// Observed on purpose: when a name arrives, the grid that read it is redrawn.
     private var names: [String: String] = [:]
     @ObservationIgnored private var pending: Set<String> = []
+    @ObservationIgnored private var tail: Task<Void, Never>?
+    private(set) var version = 0
 
     func cachedName(for location: CLLocation) -> String? {
         let key = Self.key(location)
         if let name = names[key] { return name }
-        if !pending.contains(key) { pending.insert(key); Task { await lookUp(location, key: key) } }
+        if !pending.contains(key) {
+            pending.insert(key)
+            // One lookup at a time with a short gap: the geocoder allows only about 50 requests a minute.
+            let previous = tail
+            tail = Task { await previous?.value; await lookUp(location, key: key); try? await Task.sleep(nanoseconds: 1_200_000_000) }
+        }
         return nil
     }
 
     private func lookUp(_ location: CLLocation, key: String) async {
         let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
-        let p = placemarks?.first
-        let name = [p?.subLocality ?? p?.locality, p?.locality == p?.subLocality ? nil : p?.administrativeArea].compactMap { $0 }.first
-            ?? p?.name ?? tr("Unknown place", "알 수 없는 장소")
+        guard let p = placemarks?.first else {
+            // offline or rate-limited: not remembered as a place; asked again later
+            Task { try? await Task.sleep(nanoseconds: 30_000_000_000); pending.remove(key) }
+            return
+        }
+        let name = [p.subLocality ?? p.locality, p.locality == p.subLocality ? nil : p.administrativeArea].compactMap { $0 }.first
+            ?? p.name ?? tr("Unknown place", "알 수 없는 장소")
         names[key] = name
         pending.remove(key)
+        version += 1
     }
 
     /// Rounded to about 0.01° (≈1 km), so nearby videos share one lookup.

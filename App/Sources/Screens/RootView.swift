@@ -21,6 +21,10 @@ struct RootView: View {
 
     @State private var launch: EditorLaunch?
     @State private var shapes: ShapeCache
+    // kept here so the grouping, filter and place names survive opening and closing the editor
+    @State private var group: GroupMode = .none
+    @State private var filter: VideoFilter = .all
+    @State private var places = PlaceNames()
 
     init(library: PhotoLibrary, store: ProjectStore) {
         self.library = library
@@ -54,7 +58,8 @@ struct RootView: View {
                     } else {
                         HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                  onOpen: { openVideo($0) }, onMerge: { assets in Task { await start(with: assets) } },
-                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes)
+                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes,
+                                 group: $group, filter: $filter, places: places)
                     }
                 }
                     .sheet(isPresented: $showProjects) {
@@ -134,6 +139,7 @@ struct RootView: View {
 
     /// Opens the editor; first closes the album or the projects sheet so the editor can come up.
     private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:], albumPaging: Bool = false) async {
+        guard pro.hasAccess else { await closePresented(); paywall = .trialEnded; return }
         await closePresented()
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
     }

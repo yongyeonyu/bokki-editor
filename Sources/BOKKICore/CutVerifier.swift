@@ -43,7 +43,8 @@ public enum CutVerifier {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
         }
 
-        try await inventory(plan: plan, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
+        let inventoryReference = try await Compatibility.analyse(plan.sources, weights: plan.sourceWeights, provider: provider)?.reference
+        try await inventory(plan: plan, reference: inventoryReference, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
         // Conformed cuts are checked against the reference clip (the format with the most kept footage), as the exporter chose it.
@@ -192,12 +193,12 @@ public enum CutVerifier {
 
     // MARK: - Track inventory
 
-    /// Reports tracks the output does not carry (or carries in a different form) compared with the first source.
+    /// Reports tracks the output does not carry (or carries in a different form) compared with the reference source.
     private static func inventory(
-        plan: EditPlan, sources: SourceAssets, output: AVURLAsset,
+        plan: EditPlan, reference: SourceRef?, sources: SourceAssets, output: AVURLAsset,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
-        guard let first = plan.sources.first else { return }
+        guard let first = reference ?? plan.sources.first else { return }
         let src = try await sources.asset(for: first)
         var soundExpected = false
         for segment in plan.segments { if try await hasSound(in: try await sources.asset(for: segment.source), range: segment.range) { soundExpected = true } }

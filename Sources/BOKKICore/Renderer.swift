@@ -279,7 +279,8 @@ public enum Renderer {
 
     /// Silent PCM in the same format as the samples before it, from `start` to `end` (nil when nothing is missing).
     static func silence(from start: CMTime, to end: CMTime, format: CMFormatDescription) -> CMSampleBuffer? {
-        guard let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mBytesPerFrame > 0 else { return nil }
+        guard let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mBytesPerFrame > 0,
+              asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0 else { return nil }   // interleaved PCM only (what the renderer writes)
         let frames = Int((CMTimeSubtract(end, start).seconds * asbd.mSampleRate).rounded(.up))
         guard frames > 0 else { return nil }
         let bytesPerFrame = Int(asbd.mBytesPerFrame), bytes = frames * bytesPerFrame

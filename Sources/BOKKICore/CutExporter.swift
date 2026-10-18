@@ -169,7 +169,8 @@ public enum CutExporter {
                     // Extra audio (spatial) is passed through on the unchanged timeline; a speed change can't stretch it, so it stays silent.
                     // A changed volume or a conformed (other-format) clip cannot be passed through untouched either.
                     let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && !item.conform
-                    if !passThrough { continue }
+                    // a clip without that extra track (another recording) just leaves a silent gap on it
+                    if !passThrough || byType[pair.type]?[safe: pair.index] == nil { continue }
                 }
                 if item.renderAudio, pair.type == .audio {
                     if firstAudio, let asset = audioAssets[index], let track = try await asset.loadTracks(withMediaType: .audio).first {

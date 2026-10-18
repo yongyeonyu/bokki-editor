@@ -47,6 +47,7 @@ struct AlbumGrid: View {
             }
         }
         .id(library.revision)
+        .onChange(of: isSelecting) { skimming = nil }
     }
 
     private var defaultSections: [AssetSection] {
@@ -61,12 +62,19 @@ struct AlbumGrid: View {
             edited: store.isEdited(asset: asset.localIdentifier),
             order: selection.firstIndex(of: id).map { $0 + 1 },
             dimmed: excluded.contains(id),
-            skimming: skimming == id && !isSelecting
+            skimming: skimming == id
         )
         .onTapGesture {
             guard !excluded.contains(id) else { return }
             if isSelecting {
-                if let i = selection.firstIndex(of: id) { selection.remove(at: i) } else { selection.append(id) }
+                // selecting a video also skims it (the one picked last); unselecting stops it
+                if let i = selection.firstIndex(of: id) {
+                    selection.remove(at: i)
+                    if skimming == id { skimming = nil }
+                } else {
+                    selection.append(id)
+                    skimming = id
+                }
             } else if skimming == id {
                 onOpen(asset)                       // second tap on the skimming video: edit it
             } else {
@@ -117,10 +125,10 @@ struct AssetCell: View {
             .overlay(alignment: .topTrailing) {
                 if let order {
                     Text("\(order)").font(.caption.bold()).foregroundStyle(.white).frame(width: 24, height: 24)
-                        .background(Color.accentColor, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
+                        .background(Color.green, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
                 }
             }
-            .overlay { if order != nil { Rectangle().stroke(Color.accentColor, lineWidth: 3) } }
+            .overlay { if order != nil || skimming { Rectangle().stroke(Color.green, lineWidth: 3) } }
             .overlay { if dimmed { Color(.systemBackground).opacity(0.65) } }
             .clipped()
             .contentShape(Rectangle())
@@ -146,7 +154,7 @@ struct AssetCell: View {
     }
 
     private func skimFrames() async -> [(time: Double, image: UIImage)] {
-        guard let video = try? await library.localVideo(for: asset) else { return [] }
+        guard let video = await library.localFileIfAvailable(for: asset) else { return [] }
         let generator = AVAssetImageGenerator(asset: video)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 300, height: 300)
@@ -155,7 +163,7 @@ struct AssetCell: View {
         var result: [(time: Double, image: UIImage)] = []
         var t = 0.0
         let end = asset.duration
-        while t < max(end, 0.1) {
+        while t < max(end, 0.1), result.count < 60 {            // at most 60 small frames (10 minutes at 10 s)
             if Task.isCancelled { return [] }
             if let cg = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image {
                 result.append((t, UIImage(cgImage: cg)))

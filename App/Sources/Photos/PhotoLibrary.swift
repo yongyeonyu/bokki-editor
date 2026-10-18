@@ -92,6 +92,22 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
+    /// The video only if it already sits on this device as a plain file: nothing is downloaded, converted or copied.
+    /// Used for the quick skim; slow-motion (composed) and iCloud-only videos answer nil and keep their still thumbnail.
+    func localFileIfAvailable(for asset: PHAsset) async -> AVURLAsset? {
+        guard !asset.mediaSubtypes.contains(.videoHighFrameRate) else { return nil }
+        let options = PHVideoRequestOptions()
+        options.version = .current
+        options.deliveryMode = .fastFormat
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { (c: CheckedContinuation<AVURLAsset?, Never>) in
+            let once = Once()
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, _ in
+                once.run { c.resume(returning: av as? AVURLAsset) }
+            }
+        }
+    }
+
     /// The video as a local file. The Photos library is read in place, nothing is copied; iCloud-only
     /// originals are downloaded first.
     func localVideo(for asset: PHAsset) async throws -> AVURLAsset {
