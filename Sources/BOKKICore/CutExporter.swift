@@ -54,7 +54,7 @@ public enum CutExporter {
         //  - audio: a volume change or mute (the picture stays a copy)
         // Intermediate assets are kept alive until the export finishes: composition tracks reference them.
         var tempFiles: [URL] = []
-        var headAssets: [Int: AVURLAsset] = [:]
+        var headAssets: [Int: [(AVURLAsset, CMTime)]] = [:]
         var fullAssets: [Int: AVURLAsset] = [:]
         var audioAssets: [Int: AVURLAsset] = [:]
         // BOKKI_KEEP_TEMP=1 keeps the intermediate renders for inspection (debugging only).
@@ -65,12 +65,12 @@ public enum CutExporter {
             let source = try await assets.asset(for: item.segment.source)
             if let head = item.head {
                 debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
-                let url: URL, stats: QualityVerifier.Stats, scale: Double
-                do { (url, stats, scale) = try await renderHead(source: source, head: head) }
+                let urls: [(url: URL, duration: CMTime)], stats: QualityVerifier.Stats, scale: Double
+                do { (urls, stats, scale) = try await renderHead(source: source, head: head) }
                 catch let error as CoreError { throw PrivacyHeadError(segment: index, detail: error.message) }
-                debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale)")
-                tempFiles.append(url)
-                headAssets[index] = AVURLAsset(url: url)
+                debugLog("head ok: \(stats.frames) frames psnr \(stats.averagePSNR) min \(stats.minimumPSNR) scale \(scale) in \(urls.count) piece(s)")
+                tempFiles.append(contentsOf: urls.map { $0.url })
+                headAssets[index] = urls.map { (AVURLAsset(url: $0.url), $0.duration) }
                 reencodedSeconds += head.duration.seconds
                 if scale > Reencoder.bitrateLadder[0] {
                     notes.append(String(format: tr("A cut start needed a higher re-encode quality (PSNR %.1f dB).", "컷 시작 부분은 더 높은 화질로 재인코딩했습니다 (PSNR %.1f dB)."), stats.averagePSNR))
@@ -193,12 +193,17 @@ public enum CutExporter {
                 }
                 if firstVideo {
                     var at = cursor
-                    if let head = item.head, let asset = headAssets[index] {
-                        let rendered = try await asset.loadTracks(withMediaType: .video)[0]
-                        let available = try await rendered.load(.timeRange).duration
-                        debugLog("insert head: available \(available.seconds) head \(head.duration.seconds) at \(at.seconds)")
-                        try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(head.duration, available)), of: rendered, at: at)
-                        at = CMTimeAdd(at, head.duration)
+                    if item.head != nil, let pieces = headAssets[index] {
+                        // the re-encoded head is one or more pieces, placed one after another
+                        for (piece, length) in pieces {
+                            let rendered = try await piece.loadTracks(withMediaType: .video)[0]
+                            let available = try await rendered.load(.timeRange).duration
+                            // exactly the piece's length: the re-encoder holds its last picture a little past it
+                            let take = CMTimeMinimum(length, available)
+                            debugLog("insert head piece: take \(take.seconds) at \(at.seconds)")
+                            try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: rendered, at: at)
+                            at = CMTimeAdd(at, take)
+                        }
                     }
                     if let copy = item.copy {
                         debugLog("insert copy \(copy.start.seconds)..\(copy.end.seconds) at \(at.seconds)")
@@ -404,7 +409,31 @@ public enum CutExporter {
         throw CoreError(tr("Export failed.", "내보내기에 실패했습니다."))
     }
 
-    static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
+    /// Re-encodes a head in pieces of a few seconds (memory stays small for long slow-motion stretches). The pieces are
+    /// returned in order and placed one after another by the exporter.
+    static func renderHead(source: AVAsset, head: CMTimeRange) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {
+        let piece = 4.0
+        var urls: [(url: URL, duration: CMTime)] = [], frames = 0, psnrSum = 0.0, worst = Double.infinity, scale = 0.0
+        var start = head.start
+        while CMTimeCompare(start, head.end) < 0 {
+            let remaining = CMTimeSubtract(head.end, start).seconds
+            if remaining < 0.05 { break }                  // rounding sliver: nothing left to re-encode
+            // never leave a sliver at the end: a last piece under 2 s is joined into this one (the quality check needs frames)
+            let length = remaining <= piece * 1.5 || remaining - piece < 2.0 ? remaining : piece
+            let part = CMTimeRange(start: start, duration: CMTime(seconds: length, preferredTimescale: 600))
+            let (url, stats, s): (URL, QualityVerifier.Stats, Double)
+            do { (url, stats, s) = try await renderHeadPiece(source: source, head: part) }
+            catch { urls.forEach { try? FileManager.default.removeItem(at: $0.url) }; throw error }
+            urls.append((url, part.duration))
+            frames += stats.frames; psnrSum += stats.averagePSNR * Double(stats.frames); worst = min(worst, stats.minimumPSNR)
+            scale = max(scale, s)
+            start = CMTimeAdd(start, part.duration)
+        }
+        let average = frames > 0 ? psnrSum / Double(frames) : 0
+        return (urls, QualityVerifier.Stats(frames: frames, averagePSNR: average, minimumPSNR: worst), scale)
+    }
+
+    static func renderHeadPiece(source: AVAsset, head: CMTimeRange) async throws -> (URL, QualityVerifier.Stats, Double) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-head-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
         for scale in Reencoder.bitrateLadder {
