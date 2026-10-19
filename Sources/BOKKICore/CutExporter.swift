@@ -61,6 +61,16 @@ public enum CutExporter {
         defer { if ProcessInfo.processInfo.environment["BOKKI_KEEP_TEMP"] == nil { for url in tempFiles { try? FileManager.default.removeItem(at: url) } } }
         var notes: [String] = []
         var reencodedSeconds = 0.0, renderedSeconds = 0.0
+        // Progress while the cuts are re-encoded (this used to stay at 0 % until the final write): the frames the renders
+        // write, against the frames the plan re-encodes. The final write then takes the last tenth.
+        let renderFrames = resolved.reduce(0) { sum, item in
+            guard let grid = grids[item.segment.source] else { return sum }
+            func frames(in range: CMTimeRange) -> Int { grid.times.filter { range.containsTime($0) }.count }
+            return sum + (item.head.map(frames) ?? 0) + (item.renderAll ? frames(in: item.segment.range) : 0)
+        }
+        let meter = ProgressMeter(total: renderFrames, report: progress)
+        let finalShare = renderFrames > 0 ? 0.1 : 1.0
+        try await Reencoder.$frameTick.withValue({ meter.tick() }) {
         for (index, item) in resolved.enumerated() {
             let source = try await assets.asset(for: item.segment.source)
             if let head = item.head {
@@ -100,6 +110,7 @@ public enum CutExporter {
                     notes.append(tr("Extra audio tracks (such as spatial audio) are silenced in a cut whose volume changed.", "볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
                 }
             }
+        }
         }
         if renderedSeconds > 0 {
             notes.append(tr("Camera data tracks (timed metadata) are not carried in re-encoded cuts.", "재인코딩한 컷에는 카메라 데이터 트랙(시간 메타데이터)이 포함되지 않습니다."))
@@ -272,7 +283,8 @@ public enum CutExporter {
         }
 
         do {
-            try await runExport(session, to: destination, as: container.fileType, progress: progress)
+            // the final write takes the last tenth when cuts were re-encoded first (they reported 0 ... 0.9)
+            try await runExport(session, to: destination, as: container.fileType, progress: { progress(1 - finalShare + finalShare * $0) })
         } catch is CancellationError {
             try? FileManager.default.removeItem(at: destination)
             throw CancellationError()
@@ -559,4 +571,23 @@ extension EditPlan {
 
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+
+/// Turns frame ticks from the renders into export progress (0 ... 0.9), at most a few updates a second.
+final class ProgressMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let total: Int
+    private let report: @Sendable (Double) -> Void
+    private var done = 0, last = Date.distantPast
+    init(total: Int, report: @escaping @Sendable (Double) -> Void) { self.total = total; self.report = report }
+    func tick() {
+        lock.lock()
+        done += 1
+        let now = Date(), due = now.timeIntervalSince(last) > 0.2
+        if due { last = now }
+        let fraction = total > 0 ? min(Double(done) / Double(total), 1) : 0
+        lock.unlock()
+        if due { report(0.9 * fraction) }
+    }
 }

@@ -71,7 +71,9 @@ case "cut":
         if auto {
             // export, verify, and re-encode only the cuts that fail (what the app does)
             let (notes, report, _) = try await CutExporter.exportVerified(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov,
-                                                                          options: options, onRound: { print("round \($0)") }, progress: { _ in }, verifyProgress: { _ in })
+                                                                          options: options, onRound: { print("round \($0)") },
+                                                                          progress: { p in if ProcessInfo.processInfo.environment["BOKKI_PROGRESS"] != nil { print(String(format: "progress %.2f", p)) } },
+                                                                          verifyProgress: { _ in })
             (prepared.notes + notes).forEach { print("note: \($0)") }
             print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")
             report.details.forEach { print("  \($0)") }

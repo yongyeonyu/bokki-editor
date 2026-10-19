@@ -23,15 +23,21 @@ public struct FrameGrid: Sendable {
 
     /// True when the frame intervals are not uniform (slow-motion and other retimed footage). Copies from such a source
     /// can carry frames of the previous GOP along, so cuts in them are re-encoded instead.
+    /// A camera that drops or doubles a frame now and then keeps its frame rate: only when more than 2 % of the intervals
+    /// (and at least 4) are more than 25 % away from the typical one is the footage variable-rate. A single long interval
+    /// used to be enough, which sent every later cut of an ordinary 60 fps clip to a full re-encode.
     public var isVariableRate: Bool {
         guard times.count > 30 else { return false }
-        var shortest = Double.infinity, longest = 0.0
+        var intervals: [Double] = []
+        intervals.reserveCapacity(times.count)
         for (a, b) in zip(times, times.dropFirst()) {
             let d = b.seconds - a.seconds
-            guard d > 0.0001 else { continue }
-            shortest = min(shortest, d); longest = max(longest, d)
+            if d > 0.0001 { intervals.append(d) }
         }
-        return shortest.isFinite && longest > shortest * 1.5
+        guard intervals.count > 30 else { return false }
+        let typical = intervals.sorted()[intervals.count / 2]
+        let off = intervals.reduce(0) { $0 + (abs($1 - typical) > typical * 0.25 ? 1 : 0) }
+        return off > max(3, intervals.count / 50)
     }
 
     init(times: [CMTime], syncTimes: [CMTime], cleanSyncTimes: [CMTime]? = nil, hasReordering: Bool, end: CMTime,

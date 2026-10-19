@@ -123,4 +123,21 @@ final class ExportPlannerTests: XCTestCase {
         XCTAssertFalse(resolved[1].renderAll)
         XCTAssertTrue(resolved[1].renderAudio)
     }
+
+    func testAFewDroppedFramesDoNotMakeAClipVariableRate() {
+        // 60 fps, 10 s, with two dropped frames (two intervals twice as long): an ordinary camera clip
+        var times: [CMTime] = []
+        var k = 0
+        for i in 0..<600 where i != 200 && i != 400 { times.append(CMTime(value: CMTimeValue(i * 10), timescale: 600)); k += 1 }
+        let ordinary = FrameGrid(times: times, syncTimes: [times[0]], hasReordering: false, end: CMTime(value: 6000, timescale: 600))
+        XCTAssertFalse(ordinary.isVariableRate, "a couple of dropped frames keep the frame rate")
+        // slow motion flattened to 30 fps with a 2 s stretch at 1/240 s spacing: variable-rate
+        var slow: [CMTime] = []
+        var t = 0.0
+        while t < 4 { slow.append(CMTime(seconds: t, preferredTimescale: 2400)); t += 1.0 / 30 }
+        while t < 6 { slow.append(CMTime(seconds: t, preferredTimescale: 2400)); t += 1.0 / 240 }
+        while t < 10 { slow.append(CMTime(seconds: t, preferredTimescale: 2400)); t += 1.0 / 30 }
+        let retimed = FrameGrid(times: slow, syncTimes: [slow[0]], hasReordering: false, end: CMTime(value: 24000, timescale: 2400))
+        XCTAssertTrue(retimed.isVariableRate, "a retimed stretch makes the clip variable-rate")
+    }
 }

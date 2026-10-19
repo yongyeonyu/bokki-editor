@@ -99,6 +99,7 @@ public enum Reencoder {
         var shown: CMSampleBuffer?
         var k = 0
         var written = 0
+        let onFrame = Reencoder.frameTick
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.grid")) {
                 while input.isReadyForMoreMediaData {
@@ -119,7 +120,7 @@ public enum Reencoder {
                     var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: CMTime(value: startTick, timescale: CMTimeScale(ticks)), decodeTimeStamp: .invalid)
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
-                    if let copy, input.append(copy) { written += 1 }
+                    if let copy, input.append(copy) { written += 1; onFrame?() }
                     k += 1
                 }
             }
@@ -133,10 +134,14 @@ public enum Reencoder {
         return written
     }
 
+    /// Called once per written frame by every render started inside `$frameTick.withValue` (export progress).
+    @TaskLocal static var frameTick: (@Sendable () -> Void)?
+
     final class FrameCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0
-        func increment() { lock.lock(); value += 1; lock.unlock() }
+        private let tick = Reencoder.frameTick          // captured where the render starts (a task), called from its queues
+        func increment() { lock.lock(); value += 1; lock.unlock(); tick?() }
         var count: Int { lock.lock(); defer { lock.unlock() }; return value }
     }
 }
