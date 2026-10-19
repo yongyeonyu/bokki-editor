@@ -211,7 +211,8 @@ final class EditorModel {
                 let length = CMTime(seconds: min(seconds, cut.timelineDuration.seconds / 2, project.cuts[next].timelineDuration.seconds / 2), preferredTimescale: 600)
                 if CMTimeCompare(length, .zero) > 0 {
                     if overlay == nil { overlay = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
-                    let at = CMTimeSubtract(CMTimeAdd(cursor, cut.timelineDuration), length)
+                    // `cursor` is already at the end of this cut: the dissolve sits over the last `length` seconds of it
+                    let at = CMTimeSubtract(cursor, length)
                     let head = CMTimeRange(start: project.cuts[next].start.cmTime, duration: length)
                     if (try? overlay?.insertTimeRange(head, of: nextSource, at: at)) != nil {
                         dissolves.append((CMTimeRange(start: at, duration: length), true))
