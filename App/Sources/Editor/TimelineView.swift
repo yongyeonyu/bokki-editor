@@ -322,7 +322,12 @@ struct TimelineView: View {
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0
             for i in i0...i1 { amp = max(amp, peaks[i]) }
-            let wanted = max(1.5, CGFloat(amp) * 20 * gain)
+            // fades shape the bars: ramp up over fadeIn timeline seconds, down over fadeOut
+            let local = Double(x - rect.minX) / pps, total = Double(rect.width) / pps
+            var env = 1.0
+            if cut.fadeIn > 0 { env = min(env, local / cut.fadeIn) }
+            if cut.fadeOut > 0 { env = min(env, (total - local) / cut.fadeOut) }
+            let wanted = max(1.5, CGFloat(amp) * 20 * gain * CGFloat(min(max(env, 0), 1)))
             let barHeight = min(wanted, maxBar)
             let bar = CGRect(x: x, y: band.midY - barHeight / 2, width: step - 0.6, height: barHeight)
             if wanted > maxBar { clipped.addRect(bar) } else { path.addRect(bar) }

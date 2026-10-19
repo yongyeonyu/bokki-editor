@@ -44,6 +44,12 @@ struct SettingsView: View {
                     Text(tr("Changes the app's menus and messages right away.", "앱의 메뉴와 메시지가 바로 바뀝니다."))
                 }
 
+                Section {
+                    Toggle(tr("Smooth sound at cut joins", "컷 이음새 소리 부드럽게"), isOn: $settings.smoothJoins)
+                } footer: {
+                    Text(tr("Adds an 8 ms fade where cuts meet to avoid clicks. The sound at those joins is re-encoded.", "컷이 이어지는 곳에 8ms 페이드를 넣어 '톡' 소리를 막습니다. 해당 이음새의 소리는 재인코딩됩니다."))
+                }
+
                 #if DEBUG
                 Section {
                     Button(tr("Run library diagnostic", "라이브러리 진단 실행")) {

@@ -39,9 +39,12 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// The source is a clip this engine rendered itself (a dissolve) in the join's format: copied as is, never
     /// compared with the other clips, and not counted as original footage.
     public var prerendered: Bool
+    /// Sound fade in / out at the ends of the segment, in seconds (0 = none).
+    public var fadeIn: Double
+    public var fadeOut: Double
 
     public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil,
-                prerendered: Bool = false) {
+                prerendered: Bool = false, fadeIn: Double = 0, fadeOut: Double = 0) {
         self.source = source
         self.start = start
         self.end = end
@@ -49,6 +52,8 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.volume = volume
         self.transitionOut = transitionOut
         self.prerendered = prerendered
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
     }
 
     /// Convenience for a plain local file.
@@ -56,7 +61,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered, fadeIn, fadeOut }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -67,6 +72,8 @@ public struct CutSegment: Codable, Hashable, Sendable {
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
         prerendered = try c.decodeIfPresent(Bool.self, forKey: .prerendered) ?? false
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
     }
 
     /// The range in the SOURCE.

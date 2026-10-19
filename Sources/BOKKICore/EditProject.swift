@@ -57,6 +57,8 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
 public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public static let speedRange = 0.25...16.0
     public static let volumeRange = 0.0...2.0
+    /// Length of a sound fade in or out at the ends of a cut.
+    public static let fadeRange = 0.0...3.0
     /// Length of a cross-dissolve at a cut boundary.
     public static let transitionRange = 0.1...1.0
 
@@ -71,9 +73,13 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// Cross-dissolve into the next KEPT cut, in seconds (`transitionRange`); nil is a hard cut. Deleted cuts between
     /// the two are the "gap" the dissolve bridges.
     public var transitionOut: Double?
+    /// Sound fade in at the start and out at the end of the cut, in seconds (`fadeRange`); 0 is none. Only the sound is
+    /// re-encoded for it; the picture stays a copy.
+    public var fadeIn: Double
+    public var fadeOut: Double
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
-                speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil) {
+                speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0) {
         self.id = id
         self.clipID = clipID
         self.start = start
@@ -83,9 +89,11 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.volume = volume
         self.isMuted = isMuted
         self.transitionOut = transitionOut
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -99,6 +107,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -122,11 +132,11 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public var effectiveVolume: Double { isMuted ? 0 : volume }
 
     /// True when the piece cannot be a plain copy of the source.
-    public var needsRender: Bool { speed != 1 || effectiveVolume != 1 }
+    public var needsRender: Bool { speed != 1 || effectiveVolume != 1 || fadeIn > 0 || fadeOut > 0 }
 
     /// Pieces that may be merged back into one: same state, same settings.
     func hasSameSettings(as other: Cut) -> Bool {
-        isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted
+        isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeIn == other.fadeIn && fadeOut == other.fadeOut
     }
 }
 
@@ -167,7 +177,7 @@ public enum DissolveFrame {
 }
 
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     public var version: Int
     public var id: UUID
@@ -333,6 +343,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         left.id = UUID(); right.id = UUID()
         left.end = RationalTime(at)
         left.transitionOut = nil               // the dissolve leaves the cut at its end: the right half keeps it
+        left.fadeOut = 0; right.fadeIn = 0     // a fade belongs to the end it was set at
         right.start = RationalTime(at)
         cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
         touch()
@@ -375,6 +386,18 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         let clamped = min(max(volume, Cut.volumeRange.lowerBound), Cut.volumeRange.upperBound)
         guard cuts[i].volume != clamped else { return false }
         cuts[i].volume = clamped
+        touch()
+        return true
+    }
+
+    @discardableResult
+    public mutating func setFades(fadeIn: Double, fadeOut: Double, cutID: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        func clamp(_ x: Double) -> Double { ((min(max(x, Cut.fadeRange.lowerBound), Cut.fadeRange.upperBound)) * 10).rounded() / 10 }
+        let (a, b) = (clamp(fadeIn), clamp(fadeOut))
+        guard cuts[i].fadeIn != a || cuts[i].fadeOut != b else { return false }
+        cuts[i].fadeIn = a
+        cuts[i].fadeOut = b
         touch()
         return true
     }
@@ -578,13 +601,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// The kept cuts as an `EditPlan`; contiguous cuts of the same clip are merged so an unedited split
     /// exports exactly like the original (one segment, no extra edit-list entries).
-    public func editPlan(source: (ClipRef) -> SourceRef) throws -> EditPlan {
-        try editPlanWithMap(source: source).plan
+    public func editPlan(source: (ClipRef) -> SourceRef, joinFade: Double = 0) throws -> EditPlan {
+        try editPlanWithMap(source: source, joinFade: joinFade).plan
     }
 
     /// The plan, and for every cut the index of the plan segment it went into (nil for deleted cuts). Cuts that merge
     /// into one segment share its index.
-    public func editPlanWithMap(source: (ClipRef) -> SourceRef) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
+    public func editPlanWithMap(source: (ClipRef) -> SourceRef, joinFade: Double = 0) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
         var segments: [CutSegment] = []
         var segmentOfCut = [Int?](repeating: nil, count: cuts.count)
         for (index, cut) in cuts.enumerated() where !cut.isDeleted {
@@ -593,11 +616,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
             let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
-                                       transitionOut: dissolve)
-            // pieces merge back into one segment only when nothing dissolves between them
-            if let last = segments.last, last.transitionOut == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume {
+                                       transitionOut: dissolve, fadeIn: cut.fadeIn, fadeOut: cut.fadeOut)
+            // pieces merge back into one segment only when nothing dissolves between them and no fade sits at the join
+            if let last = segments.last, last.transitionOut == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
+               last.fadeOut == 0, candidate.fadeIn == 0 {
                 segments[segments.count - 1].end = cut.end
                 segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut
+                segments[segments.count - 1].fadeOut = candidate.fadeOut
             } else {
                 segments.append(candidate)
             }
@@ -605,6 +630,15 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         }
         guard !segments.isEmpty else { throw EditError.noKeptCuts }
         segments[segments.count - 1].transitionOut = nil           // a dissolve that leaves the last segment goes nowhere
+        // a cut that jumps (not the continuation of the previous one) gets a short fade on both sides of the join: no click
+        if joinFade > 0 {
+            for i in segments.indices.dropLast() {
+                let a = segments[i], b = segments[i + 1]
+                guard !b.prerendered, !a.prerendered, a.source != b.source || a.end != b.start else { continue }
+                segments[i].fadeOut = max(segments[i].fadeOut, joinFade)
+                segments[i + 1].fadeIn = max(segments[i + 1].fadeIn, joinFade)
+            }
+        }
         return (EditPlan(segments: segments), segmentOfCut)
     }
 

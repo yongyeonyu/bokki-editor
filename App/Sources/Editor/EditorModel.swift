@@ -465,13 +465,15 @@ final class EditorModel {
     }
 
     /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
-    func adjustTarget(speed: Double, volume: Double, muted: Bool) {
+    func adjustTarget(speed: Double, volume: Double, muted: Bool, fadeIn: Double? = nil, fadeOut: Double? = nil) {
         guard let id = targetCut?.id else { return }
-        if (speed != 1 || volume != 1 || muted) && !isPro() { paywall = .speedVolume; return }
+        let fades = (fadeIn ?? targetCut?.fadeIn ?? 0) > 0 || (fadeOut ?? targetCut?.fadeOut ?? 0) > 0
+        if (speed != 1 || volume != 1 || muted || fades) && !isPro() { paywall = .speedVolume; return }
         perform { p in
             try p.setSpeed(speed, cutID: id)
             try p.setVolume(volume, cutID: id)
             try p.setMuted(muted, cutID: id)
+            if let fadeIn, let fadeOut { try p.setFades(fadeIn: fadeIn, fadeOut: fadeOut, cutID: id) }
         }
     }
 
@@ -668,7 +670,7 @@ final class EditorModel {
     private func refreshKinds() async {
         guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil && grids[$0.id] != nil }) else { cutKinds = [:]; return }
         do {
-            let (plan, segmentOfCut) = try project.editPlanWithMap { SourceRef(url: self.videos[$0.id]!.url) }
+            let (plan, segmentOfCut) = try project.editPlanWithMap(source: { SourceRef(url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
             var known: [SourceRef: FrameGrid] = [:]
             for clip in project.clips { if let video = videos[clip.id], let grid = grids[clip.id] { known[SourceRef(url: video.url)] = grid } }
             let kinds = try await CutExporter.segmentKinds(plan: plan, options: exportOptions(), grids: known)
@@ -773,7 +775,7 @@ final class EditorModel {
         if let locked = lockedFeatureInProject() { paywall = locked; return }
         if isPlaying { pause() }
         do {
-            let plan = try project.editPlan { self.videos[$0.id]!.url }
+            let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
             // the preview is estimated without rendering the dissolves (that happens in the export itself)
             exportPreview = try await CutExporter.preview(plan: plan, options: exportOptions())
             canFallBack = false
@@ -820,7 +822,7 @@ final class EditorModel {
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
-            let prepared = try await DissolvePlan.prepare(try project.editPlan { self.videos[$0.id]!.url })
+            let prepared = try await DissolvePlan.prepare(try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade))
             defer { prepared.cleanup() }
             let plan = prepared.plan
             var options = exportOptions()

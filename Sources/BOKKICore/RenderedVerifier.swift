@@ -153,6 +153,8 @@ extension CutVerifier {
             }
             if ea.rms < 0.003 {
                 level = 0   // (almost) silent source, below about -50 dBFS: the encoder's own noise would dominate any comparison
+            } else if segment.fadeIn > 0 || segment.fadeOut > 0 {
+                level = 0   // a fade changes the overall level on purpose; the alignment below still holds
             } else {
                 level = 20 * log10(max(eb.rms, 1e-9) / (ea.rms * volume))
                 // a time stretcher changes loudness by a few dB; at other speeds this only catches silence or clipping

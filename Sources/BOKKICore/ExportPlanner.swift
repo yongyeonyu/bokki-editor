@@ -14,8 +14,12 @@ public struct ExportOptions: Sendable, Equatable {
     /// the reference clip (the format with the most kept footage) is re-encoded to that clip's format (scaled to fit, frame rate converted, sound resampled).
     /// Without this such joins are refused. (A Pro feature in the app.)
     public var conformJoins: Bool
+    /// Seconds of sound fade out / in at every cut that jumps (the footage on either side is not continuous), so the join
+    /// does not click. 0 keeps the sound of such cuts an exact copy. The editor builds the plan with it (`editPlanWithMap`).
+    public var joinFade: Double
 
-    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false) {
+    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false, joinFade: Double = 0) {
+        self.joinFade = joinFade
         self.privacyCut = privacyCut
         self.forceRender = forceRender
         self.skipPrivacy = skipPrivacy
@@ -59,7 +63,7 @@ enum ExportPlanner {
             var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
             let sound = grids[segment.source]?.audioRange
             let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? false   // no sound track: nothing to change
-            resolved.renderAudio = segment.volume != 1 && hasSound
+            resolved.renderAudio = (segment.volume != 1 || segment.fadeIn > 0 || segment.fadeOut > 0) && hasSound
             return resolved
         }
     }

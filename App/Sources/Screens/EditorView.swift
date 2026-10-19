@@ -81,7 +81,7 @@ struct EditorView: View {
                 .presentationDetents([.height(260)])
         }
         .sheet(isPresented: $showAdjust) {
-            if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted in model.adjustTarget(speed: speed, volume: volume, muted: muted) } }
+            if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) } }
         }
         .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.cancelExport() } })) {
             ExportSheet(model: model).interactiveDismissDisabled(model.isExporting)
@@ -345,17 +345,21 @@ private extension View {
 
 struct AdjustSheet: View {
     let cut: Cut
-    let apply: (Double, Double, Bool) -> Void
+    let apply: (Double, Double, Bool, Double, Double) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var fadeIn: Double
+    @State private var fadeOut: Double
     @State private var speed: Double
     @State private var volume: Double
     @State private var muted: Bool
 
     private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 
-    init(cut: Cut, apply: @escaping (Double, Double, Bool) -> Void) {
+    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void) {
         self.cut = cut
         self.apply = apply
+        _fadeIn = State(initialValue: cut.fadeIn)
+        _fadeOut = State(initialValue: cut.fadeOut)
         _speed = State(initialValue: cut.speed)
         _volume = State(initialValue: cut.volume)
         _muted = State(initialValue: cut.isMuted)
@@ -378,7 +382,13 @@ struct AdjustSheet: View {
                     Text(muted ? tr("Muted", "음소거") : "\(Int((volume * 100).rounded()))%")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if speed != 1 || muted || volume != 1 {
+                Section(tr("Sound fade", "소리 페이드")) {
+                    Slider(value: $fadeIn, in: Cut.fadeRange, step: 0.1).disabled(muted)
+                    Text(tr("Fade in: ", "페이드 인: ") + String(format: "%.1f s", fadeIn)).font(.footnote).foregroundStyle(.secondary)
+                    Slider(value: $fadeOut, in: Cut.fadeRange, step: 0.1).disabled(muted)
+                    Text(tr("Fade out: ", "페이드 아웃: ") + String(format: "%.1f s", fadeOut)).font(.footnote).foregroundStyle(.secondary)
+                }
+                if speed != 1 || muted || volume != 1 || fadeIn > 0 || fadeOut > 0 {
                     Section {
                         Label(speed != 1
                               ? tr("This cut will be re-encoded at the original quality settings. The rest stays an exact copy.", "이 컷은 원본과 같은 화질 설정으로 재인코딩되고, 나머지는 그대로 복사됩니다.")
@@ -393,11 +403,11 @@ struct AdjustSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("Apply", "적용")) { apply(speed, volume, muted); dismiss() }.fontWeight(.semibold)
+                    Button(tr("Apply", "적용")) { apply(speed, volume, muted, fadeIn, fadeOut); dismiss() }.fontWeight(.semibold)
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }

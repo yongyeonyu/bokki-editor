@@ -368,6 +368,30 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(p.cuts.count, 1)
     }
 
+    func testFadesClampSplitClearsInnerFadesAndPlanKeepsThem() throws {
+        var p = project(clip("a"))
+        let id = p.cuts[0].id
+        try p.setFades(fadeIn: 9, fadeOut: 0.54, cutID: id)
+        XCTAssertEqual(p.cuts[0].fadeIn, 3); XCTAssertEqual(p.cuts[0].fadeOut, 0.5)
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertEqual(p.cuts[0].fadeIn, 3); XCTAssertEqual(p.cuts[0].fadeOut, 0)
+        XCTAssertEqual(p.cuts[1].fadeIn, 0); XCTAssertEqual(p.cuts[1].fadeOut, 0.5)
+        let plan = try p.editPlan { _ in SourceRef(url: URL(fileURLWithPath: "/a.mov")) }
+        XCTAssertEqual(plan.segments.count, 1)                  // the halves are continuous with no fade between: one segment, outer fades kept
+        XCTAssertEqual(plan.segments[0].fadeIn, 3); XCTAssertEqual(plan.segments[0].fadeOut, 0.5)
+        try p.setFades(fadeIn: 0, fadeOut: 1, cutID: p.cuts[0].id)   // a fade at the join keeps the pieces apart
+        let apart = try p.editPlan { _ in SourceRef(url: URL(fileURLWithPath: "/a.mov")) }
+        XCTAssertEqual(apart.segments.count, 2)
+        // a continuation needs no join fade, a jump does
+        var q = project(clip("a"))
+        try q.split(atTimeline: t(1800), snap: snap60)
+        try q.split(atTimeline: t(3600), snap: snap60)
+        try q.setDeleted(true, cutID: q.cuts[1].id)
+        let jump = try q.editPlan(source: { _ in SourceRef(url: URL(fileURLWithPath: "/a.mov")) }, joinFade: 0.008)
+        XCTAssertEqual(jump.segments.count, 2)
+        XCTAssertEqual(jump.segments[0].fadeOut, 0.008); XCTAssertEqual(jump.segments[1].fadeIn, 0.008)
+    }
+
     func testSettingsAreClampedAndNoOpsReportNoChange() throws {
         var p = project(clip("a"))
         let id = p.cuts[0].id
@@ -510,7 +534,7 @@ final class EditProjectTests: XCTestCase {
         try p.setTransition(0.7, afterCutID: p.cuts[0].id)
         let back = try EditProject.decode(try p.jsonData())
         XCTAssertEqual(back.cuts[0].transitionOut, 0.7)
-        XCTAssertEqual(back.version, 3)
+        XCTAssertEqual(back.version, 4)
         let v2 = try EditProject.decode(fixture("project-v2.json"))
         XCTAssertTrue(v2.cuts.allSatisfy { $0.transitionOut == nil })
     }

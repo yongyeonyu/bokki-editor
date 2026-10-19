@@ -104,7 +104,7 @@ public enum CutExporter {
             } else if item.renderAudio {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-audio-\(UUID().uuidString).mov")
                 tempFiles.append(url)
-                try await Renderer.renderAudio(asset: source, range: item.segment.range, volume: item.segment.volume, to: url)
+                try await Renderer.renderAudio(asset: source, range: item.segment.range, volume: item.segment.volume, fadeIn: item.segment.fadeIn, fadeOut: item.segment.fadeOut, to: url)
                 audioAssets[index] = AVURLAsset(url: url)
                 if try await source.loadTracks(withMediaType: .audio).count > 1 {
                     notes.append(tr("Extra audio tracks (such as spatial audio) are silenced in a cut whose volume changed.", "볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
@@ -184,7 +184,7 @@ public enum CutExporter {
                     }
                     // Extra audio (spatial) is passed through on the unchanged timeline; a speed change can't stretch it, so it stays silent.
                     // A changed volume or a conformed (other-format) clip cannot be passed through untouched either.
-                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && !item.conform
+                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && segment.fadeIn == 0 && segment.fadeOut == 0 && !item.conform
                     // a clip without that extra track (another recording) just leaves a silent gap on it
                     if !passThrough || byType[pair.type]?[safe: pair.index] == nil {
                         // an empty stretch keeps the track in the file (silent), so the output has the same tracks as the source
@@ -564,7 +564,7 @@ extension EditPlan {
             let g = grids[s.source]!
             let start = CMTimeCompare(s.start.cmTime, .zero) == 0 ? CMTime.zero : g.nearest(s.start.cmTime)
             let end = CMTimeCompare(s.end.cmTime, g.end) >= 0 ? g.end : g.nearest(s.end.cmTime)
-            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut)
+            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut, prerendered: s.prerendered, fadeIn: s.fadeIn, fadeOut: s.fadeOut)
         })
     }
 }

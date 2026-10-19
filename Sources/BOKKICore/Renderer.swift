@@ -186,7 +186,9 @@ public enum Renderer {
             }
             let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
             out.audioTimePitchAlgorithm = ProcessInfo.processInfo.environment["BOKKI_PITCH"] == "time" ? .timeDomain : .spectral          // keep the voice's pitch when the speed changes
-            if gain != 1 { out.audioMix = volumeMix(for: ca, volume: gain) }
+            if gain != 1 || segment.fadeIn > 0 || segment.fadeOut > 0 {
+                out.audioMix = volumeMix(for: ca, volume: gain, fadeIn: segment.fadeIn, fadeOut: segment.fadeOut, duration: segment.duration)
+            }
             reader.add(out)
             audioOut = out
             audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
@@ -224,7 +226,7 @@ public enum Renderer {
     }
 
     /// Only the sound of `range`, at `volume`, as an AAC movie that starts at time zero (the picture is copied elsewhere).
-    public static func renderAudio(asset: AVAsset, range: CMTimeRange, volume: Double, to url: URL) async throws {
+    public static func renderAudio(asset: AVAsset, range: CMTimeRange, volume: Double, fadeIn: Double = 0, fadeOut: Double = 0, to url: URL) async throws {
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard let source = try await decodableAudioTrack(in: audioTracks) else {
             throw CoreError(tr("This video's sound can't be re-encoded.", "이 영상의 소리는 재인코딩할 수 없습니다."))
@@ -242,7 +244,7 @@ public enum Renderer {
         let (pcm, write) = try await audioSettings(for: source)
         let reader = try AVAssetReader(asset: composition)
         let out = AVAssetReaderAudioMixOutput(audioTracks: [ca], audioSettings: pcm)
-        if volume != 1 { out.audioMix = volumeMix(for: ca, volume: volume) }
+        if volume != 1 || fadeIn > 0 || fadeOut > 0 { out.audioMix = volumeMix(for: ca, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut, duration: range.duration) }
         reader.add(out)
 
         try? FileManager.default.removeItem(at: url)
@@ -308,9 +310,21 @@ public enum Renderer {
         return (pcm, aac)
     }
 
-    static func volumeMix(for track: AVAssetTrack, volume: Double) -> AVAudioMix {
+    /// The gain of a track, with a fade in at the start and a fade out at the end (seconds on the rendered timeline).
+    static func volumeMix(for track: AVAssetTrack, volume: Double, fadeIn: Double = 0, fadeOut: Double = 0, duration: CMTime = .invalid) -> AVAudioMix {
         let parameters = AVMutableAudioMixInputParameters(track: track)
         parameters.setVolume(Float(volume), at: .zero)
+        if duration.isValid, duration.seconds > 0 {
+            let limit = duration.seconds / 2                              // the two fades never overlap
+            let inLength = CMTime(seconds: min(fadeIn, limit), preferredTimescale: 600)
+            let outLength = CMTime(seconds: min(fadeOut, limit), preferredTimescale: 600)
+            if inLength.seconds > 0 {
+                parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: Float(volume), timeRange: CMTimeRange(start: .zero, duration: inLength))
+            }
+            if outLength.seconds > 0 {
+                parameters.setVolumeRamp(fromStartVolume: Float(volume), toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(duration, outLength), duration: outLength))
+            }
+        }
         let mix = AVMutableAudioMix()
         mix.inputParameters = [parameters]
         return mix
