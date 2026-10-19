@@ -56,9 +56,9 @@ case "compat":
     exit(issues.isEmpty ? 0 : 1)
 case "cut":
     var rest = Array(args.dropFirst())
-    let snap = rest.contains("--snap"), doVerify = rest.contains("--verify")
+    let snap = rest.contains("--snap"), doVerify = rest.contains("--verify"), auto = rest.contains("--auto")
     let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : [], conformJoins: rest.contains("--conform"))
-    rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--no-privacy" || $0 == "--render-all" || $0 == "--conform" }
+    rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--auto" || $0 == "--no-privacy" || $0 == "--render-all" || $0 == "--conform" }
     guard rest.count >= 3, let flag = rest.firstIndex(of: "-o"), flag + 1 < rest.count else { fatalError("usage: bokki-cli cut <plan.json> -o <out> [--snap] [--verify]") }
     let dest = URL(fileURLWithPath: rest[flag + 1])
     do {
@@ -68,6 +68,16 @@ case "cut":
         defer { prepared.cleanup() }
         plan = prepared.plan
         try? FileManager.default.removeItem(at: dest)
+        if auto {
+            // export, verify, and re-encode only the cuts that fail (what the app does)
+            let (notes, report, _) = try await CutExporter.exportVerified(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov,
+                                                                          options: options, onRound: { print("round \($0)") }, progress: { _ in }, verifyProgress: { _ in })
+            (prepared.notes + notes).forEach { print("note: \($0)") }
+            print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")
+            report.details.forEach { print("  \($0)") }
+            print(report.ok ? "CUT VERIFIED" : "CUT MISMATCH")
+            exit(report.ok ? 0 : 1)
+        }
         let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov, options: options) { _ in }
         (prepared.notes + notes).forEach { print("note: \($0)") }
         print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")

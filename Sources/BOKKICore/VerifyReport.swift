@@ -12,10 +12,13 @@ public enum FindingSeverity: String, Sendable, Codable {
 public struct VerifyFinding: Sendable, Hashable, Codable {
     public var severity: FindingSeverity
     public var text: String
+    /// The plan segment (0-based) the finding is about; nil for findings about the whole file (length, track inventory).
+    public var segment: Int?
 
-    public init(_ severity: FindingSeverity, _ text: String) {
+    public init(_ severity: FindingSeverity, _ text: String, segment: Int? = nil) {
         self.severity = severity
         self.text = text
+        self.segment = segment
     }
 }
 
@@ -27,6 +30,9 @@ public struct VerifyReport: Sendable {
     public var details: [String] { findings.map(\.text) }
     public var failures: [String] { findings.filter { $0.severity == .failure }.map(\.text) }
     public var notes: [String] { findings.filter { $0.severity == .note }.map(\.text) }
+    /// The segments with a failure, and whether some failure belongs to no single segment.
+    public var failedSegments: Set<Int> { Set(findings.compactMap { $0.severity == .failure ? $0.segment : nil }) }
+    public var hasUnattributedFailure: Bool { findings.contains { $0.severity == .failure && $0.segment == nil } }
 
     public init(findings: [VerifyFinding]) {
         self.findings = findings

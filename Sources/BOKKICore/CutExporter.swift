@@ -437,6 +437,52 @@ public enum CutExporter {
         throw CoreError(tr("Export failed.", "내보내기에 실패했습니다."))
     }
 
+    /// Exports, verifies, and when the verification finds a problem re-exports with only the cuts that failed rendered
+    /// (re-encoded) instead of copied; the cuts that verified stay exact copies. Problems that belong to no single cut
+    /// render every cut. It stops when nothing is left to render: the returned report then says what is still wrong.
+    /// - Parameter onRound: called with the round number (0 for the first export) when an export starts.
+    public static func exportVerified(
+        plan: EditPlan,
+        destination: URL,
+        container: OutputContainer = .mov,
+        options: ExportOptions = ExportOptions(),
+        provider: SourceAssetProvider = FileSourceProvider(),
+        onRound: @escaping @Sendable (Int) -> Void = { _ in },
+        progress: @escaping @Sendable (Double) -> Void,
+        verifyProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (notes: [String], report: VerifyReport, options: ExportOptions) {
+        var used = options
+        var rendered: [Int] = []             // cuts re-encoded because their copy failed verification, in the order found
+        let renderable = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered })
+        var round = 0
+        while true {
+            onRound(round)
+            let (notes, usedOptions) = try await exportAdaptive(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress)
+            let report = try await CutVerifier.verify(plan: plan, output: destination, options: usedOptions, provider: provider, progress: verifyProgress)
+            var extra = notes
+            if !rendered.isEmpty {
+                extra.append(tr("\(rendered.count) cut(s) couldn't be copied exactly, so they were re-encoded; the others are exact copies.",
+                                "정확히 복사할 수 없는 컷 \(rendered.count)개는 재인코딩했고, 나머지는 그대로 복사했습니다."))
+            }
+            if report.ok { return (extra, report, usedOptions) }
+            // what to render next: the cuts that failed and are not rendered yet; else every cut; else give up
+            let failed = report.failedSegments.intersection(renderable).subtracting(usedOptions.forceRender)
+            var next = usedOptions
+            if !report.hasUnattributedFailure, !failed.isEmpty {
+                next.forceRender.formUnion(failed)
+                rendered.append(contentsOf: failed.sorted())
+            } else if !usedOptions.forceRender.isSuperset(of: renderable) {
+                next.forceRender = renderable
+                rendered = renderable.sorted()
+            } else {
+                return (extra, report, usedOptions)
+            }
+            try? FileManager.default.removeItem(at: destination)
+            used = next
+            round += 1
+        }
+    }
+
     /// Re-encodes a head in pieces of a few seconds (memory stays small for long slow-motion stretches). The pieces are
     /// returned in order and placed one after another by the exporter.
     static func renderHead(source: AVAsset, head: CMTimeRange, gridRate: Double? = nil) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {

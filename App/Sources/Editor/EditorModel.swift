@@ -650,15 +650,19 @@ final class EditorModel {
             var options = exportOptions()
             if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
-            let (exportNotes, usedOptions) = try await CutExporter.exportAdaptive(plan: plan, destination: temp, container: .mov, options: options) { [weak self] p in
-                Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
-            }
+            // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
+            // the cuts that verified stay exact copies.
+            let (exportNotes, report, _) = try await CutExporter.exportVerified(
+                plan: plan, destination: temp, container: .mov, options: options,
+                onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
+                progress: { [weak self] p in
+                    Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
+                },
+                verifyProgress: { [weak self] p in
+                    Task { @MainActor in if let self, self.exportStage != .idle, self.exportStage != .saving { self.exportStage = .verifying(p) } }
+                })
             let notes = prepared.notes + exportNotes
             try Task.checkCancellation()
-            exportStage = .verifying(0)
-            let report = try await CutVerifier.verify(plan: plan, output: temp, options: usedOptions) { [weak self] p in
-                Task { @MainActor in if case .verifying = self?.exportStage { self?.exportStage = .verifying(p) } }
-            }
             guard report.ok else {
                 canFallBack = !fallback
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))

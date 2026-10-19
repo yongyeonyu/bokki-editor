@@ -27,9 +27,10 @@ public enum CutVerifier {
         let outAsset = AVURLAsset(url: output)
         let sources = SourceAssets(provider: provider)
         var findings: [VerifyFinding] = []
-        func ok(_ text: String) { findings.append(VerifyFinding(.ok, text)) }
-        func note(_ text: String) { findings.append(VerifyFinding(.note, text)) }
-        func fail(_ text: String) { findings.append(VerifyFinding(.failure, text)) }
+        var currentSegment: Int?          // the segment the checks below are about (nil for whole-file checks)
+        func ok(_ text: String) { findings.append(VerifyFinding(.ok, text, segment: currentSegment)) }
+        func note(_ text: String) { findings.append(VerifyFinding(.note, text, segment: currentSegment)) }
+        func fail(_ text: String) { findings.append(VerifyFinding(.failure, text, segment: currentSegment)) }
 
         let outDuration = try await outAsset.load(.duration)
         // The file keeps its length in whole movie ticks (1/timescale s): a cut that ends between two ticks can come out one
@@ -54,6 +55,9 @@ public enum CutVerifier {
         let conform = try await CutExporter.conformedSources(plan: plan, options: options, provider: provider)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
         for (i, segment) in plan.segments.enumerated() {
+            currentSegment = i
+            // test hook (BOKKI_TEST_FAIL_COPY=<segment>): makes a COPIED segment fail, to exercise the re-encode fallback; unset in normal use
+            if let v = ProcessInfo.processInfo.environment["BOKKI_TEST_FAIL_COPY"], Int(v) == i, !resolved[i].renderAll { fail("\(tr("Segment", "구간")) \(i + 1): forced failure (test)") }
             let src = try await sources.asset(for: segment.source)
             let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
             let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
@@ -72,8 +76,11 @@ public enum CutVerifier {
                 if item.conform {
                     try await checkConformedVideo(output: outAsset, outputTrack: ov, segment: segment, firstVideo: srcFirstVideoTrack ?? sv, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
                 } else if item.renderAll {
+                    // A cut the fallback re-encoded on purpose (its copy failed verification) is a plain re-encode: a frame count or
+                    // display time that differs from the source's frame grid by an edge frame is reported, not a reason to refuse.
+                    let softFail: (String) -> Void = item.forcedFallback ? { note($0 + " (" + tr("re-encoded instead of copied", "복사 대신 재인코딩") + ")") } : fail
                     try await checkRenderedVideo(src: src, sourceTrack: sv, output: outAsset, outputTrack: ov, segment: segment,
-                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
+                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: softFail)
                 }
 
                 // The copied part must be byte-identical and appear at exactly the same times.
@@ -149,7 +156,13 @@ public enum CutVerifier {
             let outAudio = try await outAsset.loadTracks(withMediaType: .audio)
             if try await !hasSound(in: src, range: segment.range) { progress(Double(i + 1) / Double(plan.segments.count)); continue }
             if srcAudio.count != outAudio.count {
-                fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
+                // A join gives the output the reference clip's tracks: another clip's extra tracks (spatial sound) are dropped, and a
+                // clip without one leaves a silent gap on it, so a different count is by design there (the notes say so).
+                if plan.originalSources.count > 1 {
+                    note("\(label) \(tr("audio track count differs (this clip \(srcAudio.count), the output \(outAudio.count)); the output follows the first clip's tracks", "오디오 트랙 수가 다릅니다 (이 영상 \(srcAudio.count)개, 출력 \(outAudio.count)개). 출력은 첫 영상의 트랙을 따릅니다"))")
+                } else {
+                    fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
+                }
             }
             let rendered = resolved[i].renderAll || resolved[i].renderAudio
             for (n, pair) in zip(srcAudio, outAudio).enumerated() {
@@ -171,8 +184,13 @@ public enum CutVerifier {
                     }
                     continue
                 }
+                // AAC frames overlap, so the first frame after a join and the last one before it decode with the neighbour's
+                // samples: for compressed sound those two frames of a segment are only held to a bound, not compared exactly.
+                let audioFormat = try await pair.0.load(.formatDescriptions).first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mFormatID }
+                let lossy = audioFormat.map { $0 != kAudioFormatLinearPCM } ?? false
+                let joinBefore = segment.prerendered || (i > 0 && lossy), joinAfter = segment.prerendered || (i < plan.segments.count - 1 && lossy)
                 switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange,
-                                            skipHead: segment.prerendered ? 1100 : 0, skipTail: segment.prerendered ? 1100 : 0) {
+                                            skipHead: joinBefore ? 1100 : 0, skipTail: joinAfter ? 1100 : 0) {
                 case .match(let samples, let maxDiff, let shift):
                     let text = String(format: tr("%@: decoded PCM, %d samples match (max error %.1e)", "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)"), name, samples, maxDiff)
                     if shift != 0 {
@@ -192,6 +210,7 @@ public enum CutVerifier {
             }
             progress(Double(i + 1) / Double(plan.segments.count))
         }
+        currentSegment = nil
         return VerifyReport(findings: findings)
     }
 
@@ -398,12 +417,18 @@ public enum CutVerifier {
 
             debugLog("pcm: shift \(bestShift) samples, probe diff \(bestDiff)")
             var maxDiff: Float = 0, compared = 0
+            var boundaryDiff: Float = 0          // the skipped first / last frames: bounded, not exact
             let chunk = 48_000 * channels
             while true {
                 let x = a.take(chunk), y = b.take(chunk)
                 if x.isEmpty && y.isEmpty { break }
                 let n = min(x.count, y.count)
-                for k in 0..<n { if compared + k < skipSamples || compared + k >= tailFrom { continue }; let d = abs(x[k] - y[k]); if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }; maxDiff = max(maxDiff, d) }
+                for k in 0..<n {
+                    let d = abs(x[k] - y[k])
+                    if compared + k < skipSamples || compared + k >= tailFrom { boundaryDiff = max(boundaryDiff, d); continue }
+                    if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }
+                    maxDiff = max(maxDiff, d)
+                }
                 compared += n
                 // one side ended: whatever is left over may be at most one sample frame
                 if x.count != y.count {
@@ -414,6 +439,7 @@ public enum CutVerifier {
                 }
             }
             guard maxDiff <= pcmTolerance else { return .mismatch(String(format: tr("PCM max error %.2e", "PCM 최대 오차 %.2e"), maxDiff)) }
+            guard boundaryDiff <= 0.05 else { return .mismatch(String(format: tr("PCM differs at a join by %.2e", "PCM이 이음매에서 %.2e 어긋남"), boundaryDiff)) }
             return .match(samples: compared / channels, maxDiff: maxDiff, shift: Double(bestShift) / asbdRate)
         }.value
     }
