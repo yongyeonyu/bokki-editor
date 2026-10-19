@@ -81,7 +81,7 @@ public enum CutVerifier {
                     let outCopy = CMTimeRange(start: CMTimeAdd(starts[i], item.headDuration), duration: copy.duration)
                     let a = try await videoFrames(asset: src, track: sv, range: copy, origin: copy.start, mapping: srcMapping)
                     let b = try await videoFrames(asset: outAsset, track: ov, range: outCopy, origin: outCopy.start, mapping: outMapping)
-                    if let problem = compareVideo(a, b) {
+                    if let problem = compareVideo(a, b, tolerance: 1 / Double(max(outDuration.timescale, 1))) {
                         fail("\(videoLabel): \(tr("mismatch", "불일치")) — \(problem)")
                     } else {
                         ok("\(videoLabel): " + tr(
@@ -318,11 +318,12 @@ public enum CutVerifier {
         return Data(hasher.finalize())
     }
 
-    static func compareVideo(_ a: VideoRead, _ b: VideoRead) -> String? {
+    /// `tolerance`: how far a display time may differ (one movie tick: the file stores times in whole ticks).
+    static func compareVideo(_ a: VideoRead, _ b: VideoRead, tolerance: Double = 0) -> String? {
         guard a.shown.count == b.shown.count else { return tr("shown frame count \(a.shown.count)/\(b.shown.count)", "보이는 프레임 수 \(a.shown.count)/\(b.shown.count)") }
         for (i, (x, y)) in zip(a.shown, b.shown).enumerated() {
             if x.hash != y.hash { return tr("frame \(i) data differs", "\(i)번째 프레임 데이터가 다름") }
-            if CMTimeCompare(x.time, y.time) != 0 {
+            if abs(CMTimeSubtract(y.time, x.time).seconds) > tolerance {
                 return String(format: tr("frame %d display time is off by %+.4f ms", "%d번째 프레임 표시 시각이 %+.4fms 어긋남"), i, CMTimeSubtract(y.time, x.time).seconds * 1000)
             }
         }

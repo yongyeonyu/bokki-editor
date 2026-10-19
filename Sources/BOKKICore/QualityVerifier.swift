@@ -38,25 +38,46 @@ public enum QualityVerifier {
         let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String ?? ""
         let tenBit = bits >= 10 || transfer.contains("HLG") || transfer.contains("2084")
 
+        let nominalRate = Double(try await sv.load(.nominalFrameRate))
         return try await Task.detached(priority: .utility) {
             let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
-            var index = 0, written = 0
-            var x = a.next()
-            while x != nil {
-                defer { index += 1; x = a.next() }
-                if speed > 1 {   // a sped-up render keeps only some frames; compare exactly those
+            if speed > 1 {
+                // a sped-up render keeps only some frames; compare exactly those, in order
+                var index = 0, written = 0
+                var x = a.next()
+                while let frame = x {
+                    defer { index += 1; x = a.next() }
                     guard index == Renderer.keptIndex(written, speed: speed) else { continue }
                     written += 1
+                    guard let y = b.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                    let value = Self.lumaPSNR(frame.picture, y.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
+                    sum += value; minimum = min(minimum, value); count += 1
                 }
-                guard let y = b.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
-                let value = Self.lumaPSNR(x!, y, peak: peak, tenBit: tenBit, stride: max(stride, 1))
-                sum += value; minimum = min(minimum, value); count += 1
-            }
-            if b.next() != nil || count == 0 {
-                throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
+                if b.next() != nil || count == 0 {
+                    throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
+                }
+            } else {
+                // Pair the pictures by their display time, not by their count: the two ranges can start or end a fraction of a
+                // frame apart, which adds or drops one picture at the edge without changing any picture. Each source picture
+                // takes the output picture shown at the same time (within half a frame); the display times are verified elsewhere.
+                let half = 0.5 / max(nominalRate, 1)
+                var pending = b.next()
+                var x = a.next()
+                while let frame = x {
+                    defer { x = a.next() }
+                    let at = CMTimeSubtract(frame.time, sourceRange.start).seconds
+                    while let p = pending, CMTimeSubtract(p.time, outputRange.start).seconds < at - half { pending = b.next() }
+                    guard let p = pending, abs(CMTimeSubtract(p.time, outputRange.start).seconds - at) <= half else { continue }
+                    let value = Self.lumaPSNR(frame.picture, p.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
+                    sum += value; minimum = min(minimum, value); count += 1
+                    pending = b.next()
+                }
+                if count == 0 {
+                    throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
+                }
             }
             return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum)
         }.value
@@ -106,7 +127,7 @@ public enum QualityVerifier {
             guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video for the quality check.", "화질 확인을 위해 영상을 읽지 못했습니다.")) }
         }
 
-        func next() -> CVPixelBuffer? {
+        func next() -> (time: CMTime, picture: CVPixelBuffer)? {
             while window.count < 8, !ended {
                 guard let sample = output.copyNextSampleBuffer() else { ended = true; break }
                 guard CMSampleBufferGetNumSamples(sample) > 0, let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
@@ -114,7 +135,8 @@ public enum QualityVerifier {
             }
             guard !window.isEmpty else { return nil }
             let i = window.indices.min { CMTimeCompare(window[$0].0, window[$1].0) < 0 }!
-            return window.remove(at: i).1
+            let (time, picture) = window.remove(at: i)
+            return (time, picture)
         }
     }
 }
