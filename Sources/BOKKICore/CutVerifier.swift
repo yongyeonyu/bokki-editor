@@ -171,7 +171,8 @@ public enum CutVerifier {
                     }
                     continue
                 }
-                switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange) {
+                switch try await comparePCM(src: src, srcTrack: pair.0, srcRange: segment.range, out: outAsset, outTrack: pair.1, outRange: outRange,
+                                            skipHead: segment.prerendered ? 1100 : 0, skipTail: segment.prerendered ? 1100 : 0) {
                 case .match(let samples, let maxDiff, let shift):
                     let text = String(format: tr("%@: decoded PCM, %d samples match (max error %.1e)", "%@: 디코딩 PCM %d샘플 일치 (최대 오차 %.1e)"), name, samples, maxDiff)
                     if shift != 0 {
@@ -345,13 +346,20 @@ public enum CutVerifier {
     /// Decodes both sides to float PCM and compares them in chunks, so memory stays flat for long clips.
     static func comparePCM(
         src: AVAsset, srcTrack: AVAssetTrack, srcRange: CMTimeRange,
-        out: AVAsset, outTrack: AVAssetTrack, outRange: CMTimeRange
+        out: AVAsset, outTrack: AVAssetTrack, outRange: CMTimeRange,
+        skipHead: Int = 0, skipTail: Int = 0
     ) async throws -> PCMResult {
         guard let format = try await srcTrack.load(.formatDescriptions).first,
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return .notDecodable }
         let channels = max(Int(asbd.mChannelsPerFrame), 1)
         let asbdRate = asbd.mSampleRate
         let settings = pcmSettings(sampleRate: asbd.mSampleRate, channels: channels)
+        // `skipHead` sample frames at the start are not compared: AAC frames overlap, so the first frame after a join of
+        // packets from another file (a rendered dissolve) decodes with the neighbour's tail, not with its own priming.
+        let skipSamples = skipHead * channels
+        // the same at the end: the last frame decodes with the next packet's head (`skipTail` sample frames are not compared)
+        let totalSamples = Int((outRange.duration.seconds * asbd.mSampleRate).rounded()) * channels
+        let tailFrom = skipTail > 0 ? totalSamples - skipTail * channels : Int.max
 
         return try await Task.detached(priority: .utility) { () -> PCMResult in
             guard let a = PCMStream(asset: src, track: srcTrack, range: srcRange, settings: settings),
@@ -374,7 +382,9 @@ public enum CutVerifier {
                 let n = min(headA.count - offA, headB.count - offB, probe)
                 guard n > 0 else { continue }
                 var d: Float = 0
-                for k in 0..<n { d = max(d, abs(headA[offA + k] - headB[offB + k])) }
+                var where_ = 0
+                for k in min(skipSamples, n)..<n where k < tailFrom { let v = abs(headA[offA + k] - headB[offB + k]); if v > d { d = v; where_ = k } }
+                debugLog("pcm probe: shift \(shift) n \(n / channels) max diff \(d) at frame \(where_ / channels) skip \(skipSamples / channels)")
                 if d < bestDiff { bestDiff = d; bestShift = shift }
                 if shift == 0 && d <= pcmTolerance { break }
             }
@@ -393,7 +403,7 @@ public enum CutVerifier {
                 let x = a.take(chunk), y = b.take(chunk)
                 if x.isEmpty && y.isEmpty { break }
                 let n = min(x.count, y.count)
-                for k in 0..<n { let d = abs(x[k] - y[k]); if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }; maxDiff = max(maxDiff, d) }
+                for k in 0..<n { if compared + k < skipSamples || compared + k >= tailFrom { continue }; let d = abs(x[k] - y[k]); if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }; maxDiff = max(maxDiff, d) }
                 compared += n
                 // one side ended: whatever is left over may be at most one sample frame
                 if x.count != y.count {

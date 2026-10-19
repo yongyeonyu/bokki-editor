@@ -44,14 +44,16 @@ public enum QualityVerifier {
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
-            if speed > 1 {
-                // a sped-up render keeps only some frames; compare exactly those, in order
+            if speed != 1 {
+                // a retimed render has its own frame times: compare in order (a sped-up one keeps only some frames)
                 var index = 0, written = 0
                 var x = a.next()
                 while let frame = x {
                     defer { index += 1; x = a.next() }
-                    guard index == Renderer.keptIndex(written, speed: speed) else { continue }
-                    written += 1
+                    if speed > 1 {
+                        guard index == Renderer.keptIndex(written, speed: speed) else { continue }
+                        written += 1
+                    }
                     guard let y = b.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
                     let value = Self.lumaPSNR(frame.picture, y.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
                     sum += value; minimum = min(minimum, value); count += 1
