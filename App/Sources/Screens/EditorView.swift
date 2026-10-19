@@ -228,6 +228,7 @@ struct EditorView: View {
     }
 
     private var readout: some View {
+        VStack(spacing: 0) {
         HStack(spacing: 14) {
             // one frame back / forward, right next to the time they move
             HStack(spacing: 2) {
@@ -243,7 +244,23 @@ struct EditorView: View {
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).foregroundStyle(.red) }
         }
         .font(.system(.caption, design: .monospaced))
-        .padding(.bottom, 6)
+        .padding(.bottom, 2)
+        // what the export will do: green = exact copy, orange = re-encoded (the lines under the cuts show where)
+        if let summary = model.losslessSummary {
+            HStack(spacing: 10) {
+                Label(tr("Exact copy \(formatTime(CMTime(seconds: summary.copied, preferredTimescale: 600)))", "무손실 \(formatTime(CMTime(seconds: summary.copied, preferredTimescale: 600)))"), systemImage: "circle.fill")
+                    .foregroundStyle(Color(red: 0.0, green: 0.74, blue: 0.3))
+                if summary.reencoded > 0.05 {
+                    Label(tr("Re-encoded \(formatTime(CMTime(seconds: summary.reencoded, preferredTimescale: 600)))", "재인코딩 \(formatTime(CMTime(seconds: summary.reencoded, preferredTimescale: 600)))"), systemImage: "circle.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .labelStyle(SmallDotLabelStyle())
+            .font(.system(.caption2, design: .monospaced))
+            .padding(.bottom, 4)
+            .accessibilityIdentifier("losslessSummary")
+        }
+        }
     }
 
     private var timelineRow: some View {
@@ -522,5 +539,12 @@ struct ExportSheet: View {
             if let progress { ProgressView(value: progress).padding(.horizontal, 20); Text("\(Int(progress * 100))%").font(.caption).foregroundStyle(.secondary) }
             else { ProgressView() }
         }
+    }
+}
+
+/// A label with a small dot instead of a full-size icon.
+private struct SmallDotLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.icon.font(.system(size: 6)); configuration.title }
     }
 }

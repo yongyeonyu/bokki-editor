@@ -23,6 +23,7 @@ struct TimelineView: View {
         let dragMode = model.dragMode
         let thumbnails = model.thumbnails
         let peaks = model.peaks
+        let kinds = model.cutKinds
 
         GeometryReader { geo in
           VStack(spacing: 0) {
@@ -30,7 +31,7 @@ struct TimelineView: View {
             speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
             ZStack {
                 Canvas { context, size in
-                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks)
+                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
                 }
                 .frame(width: geo.size.width, height: Self.stripHeight)
 
@@ -173,7 +174,8 @@ struct TimelineView: View {
 
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject,
-        selected: UUID?, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]]
+        selected: UUID?, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
+        kinds: [UUID: CutExporter.SegmentKind] = [:]
     ) {
         let h = stripHeight
         let originY = (size.height - h) / 2
@@ -206,6 +208,7 @@ struct TimelineView: View {
                 }
             }
 
+            if !cut.isDeleted, let kind = kinds[cut.id] { drawKindLine(&context, kind: kind, rect: inner, pps: pps) }
             if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
 
             if cut.id == selected {
@@ -226,9 +229,29 @@ struct TimelineView: View {
         }
     }
 
-    /// Marks a cut that will be re-encoded: an orange base line plus its speed and volume.
+    /// The line under a cut says what the export does with it: green = exact copy, green with an orange start = copied but
+    /// the start is re-encoded (a cut inside a group of pictures, or a dissolve), yellow = only the sound is re-encoded,
+    /// orange = picture and sound are re-encoded.
+    private static func drawKindLine(_ context: inout GraphicsContext, kind: CutExporter.SegmentKind, rect: CGRect, pps: Double) {
+        let line = CGRect(x: rect.minX + 2, y: rect.maxY - 3, width: max(rect.width - 4, 0), height: 3)
+        guard line.width > 0 else { return }
+        let green = Color(red: 0.0, green: 0.74, blue: 0.3)
+        switch kind {
+        case .exact:
+            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(green))
+        case .partial(let seconds):
+            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(green))
+            let head = min(max(CGFloat(seconds * pps), 4), line.width)
+            context.fill(Path(roundedRect: CGRect(x: line.minX, y: line.minY, width: head, height: line.height), cornerRadius: 1.5), with: .color(.orange))
+        case .sound:
+            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.yellow))
+        case .render:
+            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.orange))
+        }
+    }
+
+    /// Marks a cut whose speed or volume was changed: a badge with the values.
     private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect) {
-        context.fill(Path(CGRect(x: rect.minX + 2, y: rect.maxY - 2.5, width: max(rect.width - 4, 0), height: 2.5)), with: .color(.orange))
         guard rect.width > 30 else { return }
         var parts: [String] = []
         if cut.speed != 1 { parts.append(String(format: cut.speed == cut.speed.rounded() ? "%.0f×" : "%.2g×", cut.speed)) }

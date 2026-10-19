@@ -204,6 +204,7 @@ final class EditorModel {
                 transform = try await track.load(.preferredTransform)
             }
             await updateDissolveFrame()
+            scheduleKinds()
             rebuildItems()
             time = snapped(time.clamped(.zero, duration))
             player.isMuted = isMuted
@@ -617,6 +618,7 @@ final class EditorModel {
         project = newProject
         hasUnsavedChanges = true
         scheduleAutosave()
+        scheduleKinds()
         if let id = selectedCutID, !project.cuts.contains(where: { $0.id == id }) { selectedCutID = nil }
         time = snapped(time)
         rebuildItems()
@@ -629,6 +631,60 @@ final class EditorModel {
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             if !Task.isCancelled { self?.toast = nil }
+        }
+    }
+
+    // MARK: - What the export will copy and what it will re-encode
+
+    /// Per kept cut: copied as is, copied with the start re-encoded, sound re-encoded, or re-encoded whole. Computed a moment
+    /// after each edit from the same planner the export uses, so the timeline shows what will happen before it does.
+    private(set) var cutKinds: [UUID: CutExporter.SegmentKind] = [:]
+    @ObservationIgnored private var kindsTask: Task<Void, Never>?
+
+    /// Seconds of the kept footage that stay an exact copy, and seconds that are re-encoded (picture or sound).
+    var losslessSummary: (copied: Double, reencoded: Double)? {
+        guard !cutKinds.isEmpty else { return nil }
+        var copied = 0.0, reencoded = 0.0
+        for cut in project.cuts where !cut.isDeleted {
+            guard let kind = cutKinds[cut.id] else { continue }
+            let seconds = cut.timelineDuration.seconds
+            switch kind {
+            case .exact: copied += seconds
+            case .partial(let head): copied += max(seconds - head, 0); reencoded += min(head, seconds)
+            case .sound, .render: reencoded += seconds
+            }
+        }
+        return (copied, reencoded)
+    }
+
+    private func scheduleKinds() {
+        kindsTask?.cancel()
+        kindsTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !Task.isCancelled { await self?.refreshKinds() }
+        }
+    }
+
+    private func refreshKinds() async {
+        guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil && grids[$0.id] != nil }) else { cutKinds = [:]; return }
+        do {
+            let (plan, segmentOfCut) = try project.editPlanWithMap { SourceRef(url: self.videos[$0.id]!.url) }
+            var known: [SourceRef: FrameGrid] = [:]
+            for clip in project.clips { if let video = videos[clip.id], let grid = grids[clip.id] { known[SourceRef(url: video.url)] = grid } }
+            let kinds = try await CutExporter.segmentKinds(plan: plan, options: exportOptions(), grids: known)
+            var result: [UUID: CutExporter.SegmentKind] = [:]
+            for (index, cut) in project.cuts.enumerated() {
+                guard let segment = segmentOfCut[index], kinds.indices.contains(segment) else { continue }
+                var kind = kinds[segment]
+                // a dissolve re-encodes a short stretch of this cut even when the rest is copied
+                if case .exact = kind, project.canDissolve(afterCutAt: index), cut.transitionOut != nil {
+                    kind = .partial(seconds: project.dissolveLength(afterCutAt: index).seconds)
+                }
+                result[cut.id] = kind
+            }
+            cutKinds = result
+        } catch {
+            cutKinds = [:]
         }
     }
 

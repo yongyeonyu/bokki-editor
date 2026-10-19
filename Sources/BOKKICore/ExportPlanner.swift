@@ -125,6 +125,38 @@ public struct ExportPreview: Sendable {
 
 extension CutExporter {
     /// Dry run: reads the frame structure of the sources and reports what `export` would re-encode.
+    /// What an export will do with a plan segment (the timeline shows it per cut).
+    public enum SegmentKind: Sendable, Equatable {
+        /// Copied as is: the lossless case.
+        case exact
+        /// Copied, with its start re-encoded (a cut that begins inside a group of pictures) for `seconds`.
+        case partial(seconds: Double)
+        /// The picture is copied, the sound is re-encoded (a volume change or mute).
+        case sound
+        /// Picture and sound are re-encoded (speed change, a clip brought to the join's format, a dissolve file).
+        case render
+    }
+
+    /// The kind of every plan segment, in order. `grids` can be passed when the caller has them already (the editor
+    /// keeps each clip's frame grid), so the sources are not read again for the frame times.
+    public static func segmentKinds(
+        plan: EditPlan,
+        options: ExportOptions = ExportOptions(),
+        provider: SourceAssetProvider = FileSourceProvider(),
+        grids knownGrids: [SourceRef: FrameGrid]? = nil
+    ) async throws -> [SegmentKind] {
+        let assets = SourceAssets(provider: provider)
+        let grids: [SourceRef: FrameGrid]
+        if let knownGrids { grids = knownGrids } else { grids = try await loadGrids(plan, assets: assets) }
+        let conform = try await conformedSources(plan: plan, options: options, provider: provider)
+        return ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform).map { item in
+            if item.segment.prerendered || item.renderAll { return .render }
+            if item.renderAudio { return .sound }
+            if let head = item.head { return .partial(seconds: head.duration.seconds) }
+            return .exact
+        }
+    }
+
     public static func preview(
         plan: EditPlan,
         options: ExportOptions = ExportOptions(),

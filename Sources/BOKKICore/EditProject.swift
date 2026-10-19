@@ -579,7 +579,14 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// The kept cuts as an `EditPlan`; contiguous cuts of the same clip are merged so an unedited split
     /// exports exactly like the original (one segment, no extra edit-list entries).
     public func editPlan(source: (ClipRef) -> SourceRef) throws -> EditPlan {
+        try editPlanWithMap(source: source).plan
+    }
+
+    /// The plan, and for every cut the index of the plan segment it went into (nil for deleted cuts). Cuts that merge
+    /// into one segment share its index.
+    public func editPlanWithMap(source: (ClipRef) -> SourceRef) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
         var segments: [CutSegment] = []
+        var segmentOfCut = [Int?](repeating: nil, count: cuts.count)
         for (index, cut) in cuts.enumerated() where !cut.isDeleted {
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
             let ref = source(clip)
@@ -594,10 +601,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             } else {
                 segments.append(candidate)
             }
+            segmentOfCut[index] = segments.count - 1
         }
         guard !segments.isEmpty else { throw EditError.noKeptCuts }
         segments[segments.count - 1].transitionOut = nil           // a dissolve that leaves the last segment goes nowhere
-        return EditPlan(segments: segments)
+        return (EditPlan(segments: segments), segmentOfCut)
     }
 
     /// Convenience for plain local files.

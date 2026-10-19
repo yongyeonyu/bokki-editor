@@ -442,6 +442,23 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(try p.location(atTimeline: t(2800))?.index, 1, "4.67 s is inside the overlap: the next cut")
     }
 
+    func testThePlanKnowsWhichSegmentEachCutWentInto() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)                       // two cuts of one clip
+        var (plan, map) = try p.editPlanWithMap { SourceRef(url: self.url($0)) }
+        XCTAssertEqual(plan.segments.count, 1, "an unedited split exports as one segment")
+        XCTAssertEqual(map, [0, 0], "both cuts share the segment")
+        try p.setDeleted(true, cutID: p.cuts[0].id)
+        (plan, map) = try p.editPlanWithMap { SourceRef(url: self.url($0)) }
+        XCTAssertEqual(map, [nil, 0], "a deleted cut belongs to no segment")
+        var q = project(clip("a"))
+        try q.split(atTimeline: t(3000), snap: snap60)
+        try q.setTransition(0.4, afterCutID: q.cuts[0].id)
+        (plan, map) = try q.editPlanWithMap { SourceRef(url: self.url($0)) }
+        XCTAssertEqual(plan.segments.count, 2, "a dissolve keeps the cuts apart")
+        XCTAssertEqual(map, [0, 1])
+    }
+
     func testASplitWithADissolveStaysTwoSegmentsInThePlan() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)
