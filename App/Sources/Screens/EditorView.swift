@@ -441,9 +441,11 @@ struct ExportSheet: View {
                      ? tr("Exporting (copy + re-encode where needed)", "내보내는 중 (복사 + 필요한 부분만 재인코딩)")
                      : tr("Exporting without re-encoding", "재인코딩 없이 내보내는 중"), progress: p)
                 if let preview = model.exportPreview, !preview.isFullyLossless { report(preview) }
+                estimateLine(progress: p)
                 cancelButton
             case .verifying(let p):
                 step(tr("Verifying every frame and sample against the original", "원본과 한 프레임·한 샘플까지 같은지 검증하는 중"), progress: p)
+                Text(tr("Keep BOKKI open until it is saved.", "저장이 끝날 때까지 앱을 열어 두세요.")).font(.footnote).foregroundStyle(.secondary)
                 cancelButton
             case .saving:
                 step(tr("Saving to your library", "앨범에 저장하는 중"), progress: nil)
@@ -469,6 +471,20 @@ struct ExportSheet: View {
         }
         .padding(28)
         .presentationDetents([.height(380)])
+    }
+
+    /// "About 85 MB · about 2 min left" (the time is the elapsed time scaled by the progress, shown once there is enough to go on).
+    private func estimateLine(progress p: Double) -> some View {
+        var parts: [String] = []
+        if model.estimatedExportBytes > 0 {
+            parts.append(tr("About ", "예상 용량 약 ") + ByteCountFormatter.string(fromByteCount: model.estimatedExportBytes, countStyle: .file))
+        }
+        if let start = model.exportStartedAt, p > 0.03, p < 1 {
+            let remaining = Date().timeIntervalSince(start) * (1 - p) / p
+            parts.append(remaining < 60 ? tr("about \(Int(remaining.rounded(.up))) s left", "약 \(Int(remaining.rounded(.up)))초 남음")
+                                         : tr("about \(Int((remaining / 60).rounded(.up))) min left", "약 \(Int((remaining / 60).rounded(.up)))분 남음"))
+        }
+        return Text(parts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
     }
 
     private var cancelButton: some View {

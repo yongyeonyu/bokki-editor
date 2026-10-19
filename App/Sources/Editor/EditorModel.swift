@@ -1,4 +1,5 @@
 import AVFoundation
+import UserNotifications
 import BOKKIVerifyKit
 import BOKKICore
 import Observation
@@ -59,7 +60,7 @@ final class EditorModel {
     @ObservationIgnored private var transform: CGAffineTransform = .identity
     @ObservationIgnored private var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
-    struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String }
+    struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String; var bitsPerSecond: Double = 0 }
     private(set) var clipInfo: [UUID: ClipInfo] = [:]
     /// The info of the video under the playhead (the first video when the timeline is empty or the playhead is past the end).
     var currentInfo: ClipInfo? {
@@ -181,7 +182,7 @@ final class EditorModel {
         clipInfo[clip.id] = ClipInfo(
             name: clip.filename, size: "\(Int(abs(shown.width)))×\(Int(abs(shown.height)))",
             frameRate: fps > 0 ? String(format: "%.2f fps", fps).replacingOccurrences(of: ".00 fps", with: " fps") : "— fps",
-            audio: audio, bitRate: bit.isEmpty ? "—" : bit)
+            audio: audio, bitRate: bit.isEmpty ? "—" : bit, bitsPerSecond: videoRate + audioRate)
     }
 
     func load() async {
@@ -631,6 +632,44 @@ final class EditorModel {
         }
     }
 
+    // MARK: - Export care (awake, background time, notification, estimates)
+
+    /// When the running export started, and about how big the file will be (the kept footage at its own bit rates).
+    private(set) var exportStartedAt: Date?
+    private(set) var estimatedExportBytes: Int64 = 0
+    @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+
+    private func estimateExportBytes() -> Int64 {
+        let bits = project.cuts.filter { !$0.isDeleted }.reduce(0.0) { sum, cut in
+            sum + cut.timelineDuration.seconds * (clipInfo[cut.clipID]?.bitsPerSecond ?? 0)
+        }
+        return Int64(bits / 8)
+    }
+
+    /// The screen stays on while the export runs, and the app asks the system for the extra minutes a backgrounded app gets.
+    private func beginExportCare() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "bokki.export") { [weak self] in
+            // out of background time: the encoder is stopped by the system; say so instead of staying silent
+            self?.notifyIfAway(title: tr("Export paused", "내보내기가 멈췄습니다"), body: tr("Open BOKKI to continue; keep it open until the export is done.", "BOKKI를 열어 이어서 진행하세요. 끝날 때까지 앱을 열어 두세요."))
+            self?.endExportCare()
+        }
+    }
+
+    private func endExportCare() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask); backgroundTask = .invalid }
+    }
+
+    /// A local notification, only when the app is not on screen.
+    private func notifyIfAway(title: String, body: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title; content.body = body; content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     // MARK: - Saving
 
     /// UserDefaults key of the project the app reopens on launch (the edit in progress).
@@ -717,6 +756,10 @@ final class EditorModel {
         if isPlaying { pause() }
         exportStage = .exporting(0)
         canFallBack = false
+        exportStartedAt = Date()
+        estimatedExportBytes = estimateExportBytes()
+        beginExportCare()
+        defer { endExportCare() }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
@@ -753,6 +796,7 @@ final class EditorModel {
             save()
             exportStage = .done(notes: notes + report.notes)
             UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
+            notifyIfAway(title: tr("Export finished", "내보내기 완료"), body: tr("The video is in your library.", "영상을 앨범에 저장했습니다."))
             if CommandLine.arguments.contains("-export") {
                 var text = "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)"
                 // read the saved video back from Photos and look at its content (frame numbers and tone bursts of the test clips)
@@ -765,6 +809,7 @@ final class EditorModel {
             exportStage = .idle
         } catch {
             exportStage = .failed(error.localizedDescription)
+            notifyIfAway(title: tr("Export failed", "내보내지 못했습니다"), body: error.localizedDescription)
             if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT FAILED: \(error.localizedDescription)") }
         }
     }
