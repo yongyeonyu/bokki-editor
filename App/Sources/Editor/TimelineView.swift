@@ -97,11 +97,9 @@ struct TimelineView: View {
                 let mid = size.height / 2, center = size.width / 2
                 context.stroke(Path { $0.move(to: CGPoint(x: 0, y: mid)); $0.addLine(to: CGPoint(x: size.width, y: mid)) },
                                with: .color(.secondary.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                var cursor = CMTime.zero
-                for cut in project.cuts {
-                    let x0 = center + (cursor.seconds - time.seconds) * pps
+                for (index, cut) in project.cuts.enumerated() {
+                    let x0 = center + (project.timelineStart(ofCutAt: index).seconds - time.seconds) * pps
                     let w = cut.timelineDuration.seconds * pps
-                    cursor = cursor + cut.timelineDuration
                     guard x0 + w >= 0, x0 <= size.width, w > 0.5, !cut.isDeleted else { continue }
                     // log2: 16× is the top, 0.25× the bottom, 1× the middle line
                     let level = log2(cut.speed) / 4                                   // -1 ... 1
@@ -180,12 +178,9 @@ struct TimelineView: View {
         let h = stripHeight
         let originY = (size.height - h) / 2
         let center = size.width / 2
-        var cursor = CMTime.zero
-
-        for cut in project.cuts {
-            let startX = center + (cursor.seconds - time.seconds) * pps
+        for (index, cut) in project.cuts.enumerated() {
+            let startX = center + (project.timelineStart(ofCutAt: index).seconds - time.seconds) * pps
             let width = cut.timelineDuration.seconds * pps
-            cursor = cursor + cut.timelineDuration
             guard startX + width >= 0, startX <= size.width, width > 0.5 else { continue }
             guard let clip = project.clip(cut.clipID) else { continue }
 

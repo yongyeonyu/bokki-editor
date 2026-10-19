@@ -429,6 +429,19 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(q.cuts[0].transitionOut, 0.5)
     }
 
+    func testADissolveOverlapTakesItsLengthOutOfTheTimeline() throws {
+        var p = project(clip("a"))                      // a 10 s clip
+        let whole = p.timelineDuration.seconds
+        try p.split(atTimeline: t(3000), snap: snap60)
+        XCTAssertEqual(p.timelineDuration.seconds, whole, accuracy: 0.001, "a plain split keeps the length")
+        try p.setTransition(0.5, afterCutID: p.cuts[0].id)
+        XCTAssertEqual(p.timelineDuration.seconds, whole - 0.5, accuracy: 0.001, "a 0.5 s dissolve overlaps 0.5 s")
+        XCTAssertEqual(p.keptDuration.seconds, whole - 0.5, accuracy: 0.001)
+        XCTAssertEqual(p.timelineStart(ofCutAt: 1).seconds, 5.0 - 0.5, accuracy: 0.001, "the second cut starts 0.5 s early")
+        XCTAssertEqual(try p.location(atTimeline: t(2600))?.index, 0, "4.33 s is before the overlap")
+        XCTAssertEqual(try p.location(atTimeline: t(2800))?.index, 1, "4.67 s is inside the overlap: the next cut")
+    }
+
     func testASplitWithADissolveStaysTwoSegmentsInThePlan() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)

@@ -190,11 +190,10 @@ final class EditorModel {
         // A cut that follows a dissolve starts after the dissolve's length: the dissolve already shows its first part
         // (exactly as the export does), so the picture must not start over at its beginning.
         var headSkip: [UUID: CMTime] = [:]
+        for index in project.cuts.indices where project.canDissolve(afterCutAt: index) {
+            if let next = project.nextKeptIndex(after: index) { headSkip[project.cuts[next].id] = project.dissolveLength(afterCutAt: index) }
+        }
         for (index, cut) in project.cuts.enumerated() where !(kept && cut.isDeleted) {
-            if index > 0, let seconds = project.cuts[index - 1].transitionOut, project.canDissolve(afterCutAt: index - 1), project.nextKeptIndex(after: index - 1) == index {
-                let length = CMTime(seconds: min(seconds, project.cuts[index - 1].timelineDuration.seconds / 2, cut.timelineDuration.seconds / 2), preferredTimescale: 600)
-                headSkip[cut.id] = length
-            }
             let skip = headSkip[cut.id] ?? .zero
             let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, skip), end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
@@ -206,9 +205,9 @@ final class EditorModel {
             }
             gain?.setVolume(Float(cut.effectiveVolume), at: cursor)
             cursor = cursor + CMTimeSubtract(cut.timelineDuration, skip)
-            if let seconds = cut.transitionOut, project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
+            if project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
                let nextSource = videoTracks[project.cuts[next].clipID] {
-                let length = CMTime(seconds: min(seconds, cut.timelineDuration.seconds / 2, project.cuts[next].timelineDuration.seconds / 2), preferredTimescale: 600)
+                let length = project.dissolveLength(afterCutAt: index)   // the same length the timeline and the export use
                 if CMTimeCompare(length, .zero) > 0 {
                     if overlay == nil { overlay = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
                     // `cursor` is already at the end of this cut: the dissolve sits over the last `length` seconds of it

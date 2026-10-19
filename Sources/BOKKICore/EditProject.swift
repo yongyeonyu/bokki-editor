@@ -258,35 +258,50 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     // MARK: - Timeline geometry
 
-    /// Total length of the timeline (deleted cuts included).
-    public var timelineDuration: CMTime { cuts.reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) } }
+    /// Total length of the timeline (deleted cuts included). A dissolve takes its length out: the next kept cut starts
+    /// that much earlier, so the two cuts overlap for the dissolve's length.
+    public var timelineDuration: CMTime { timelineStart(ofCutAt: cuts.count) }
 
-    /// Length that will be played/exported (deleted cuts excluded).
-    public var keptDuration: CMTime { cuts.filter { !$0.isDeleted }.reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) } }
+    /// Length that will be played/exported (deleted cuts excluded), with the dissolves taken out.
+    public var keptDuration: CMTime {
+        let kept = cuts.indices.filter { !cuts[$0].isDeleted }.reduce(CMTime.zero) { CMTimeAdd($0, cuts[$1].timelineDuration) }
+        return cuts.indices.reduce(kept) { CMTimeSubtract($0, dissolveLength(afterCutAt: $1)) }
+    }
 
     public var hasKeptCuts: Bool { cuts.contains { !$0.isDeleted } }
 
+    /// The length of the dissolve after a cut, as it is rendered: the requested length, at most half of each cut.
+    /// Zero when no dissolve sits after the cut.
+    public func dissolveLength(afterCutAt index: Int) -> CMTime {
+        guard let seconds = cuts.indices.contains(index) ? cuts[index].transitionOut : nil,
+              canDissolve(afterCutAt: index), let next = nextKeptIndex(after: index) else { return .zero }
+        let length = min(seconds, cuts[index].timelineDuration.seconds / 2, cuts[next].timelineDuration.seconds / 2)
+        return CMTime(seconds: length, preferredTimescale: 600)
+    }
+
+    /// Where a cut starts on the timeline: the cuts before it, less the dissolves that overlap into it.
     public func timelineStart(ofCutAt index: Int) -> CMTime {
-        cuts.prefix(index).reduce(.zero) { CMTimeAdd($0, $1.timelineDuration) }
+        var start = cuts.prefix(index).reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
+        for i in cuts.indices where i < index {
+            if let next = nextKeptIndex(after: i), next <= index {
+                start = CMTimeSubtract(start, dissolveLength(afterCutAt: i))
+            }
+        }
+        return start
     }
 
     public func timelineRange(ofCutAt index: Int) -> CMTimeRange {
         CMTimeRange(start: timelineStart(ofCutAt: index), duration: cuts[index].timelineDuration)
     }
 
-    /// The cut under a timeline position and the source-clip time there. A position exactly on a
-    /// boundary belongs to the cut that STARTS there (the last instant maps to the final cut).
+    /// The cut under a timeline position and the source-clip time there. A position in a dissolve's overlap belongs to
+    /// the cut that starts there (the last instant maps to the final cut).
     public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
         guard CMTimeCompare(t, .zero) >= 0, CMTimeCompare(t, timelineDuration) <= 0, !cuts.isEmpty else { return nil }
-        var cursor = CMTime.zero
-        for (i, cut) in cuts.enumerated() {
-            let end = CMTimeAdd(cursor, cut.timelineDuration)
-            if CMTimeCompare(t, end) < 0 || i == cuts.count - 1 {
-                return (i, CMTimeAdd(cut.start.cmTime, cut.sourceOffset(forTimelineOffset: CMTimeSubtract(t, cursor))))
-            }
-            cursor = end
-        }
-        return nil
+        var index = 0
+        for i in cuts.indices where CMTimeCompare(timelineStart(ofCutAt: i), t) <= 0 { index = i }
+        let cut = cuts[index]
+        return (index, CMTimeAdd(cut.start.cmTime, cut.sourceOffset(forTimelineOffset: CMTimeSubtract(t, timelineStart(ofCutAt: index)))))
     }
 
     /// Timeline position of a source time inside a given cut.
