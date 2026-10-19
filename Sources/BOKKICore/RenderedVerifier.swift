@@ -28,7 +28,7 @@ extension CutVerifier {
         let effective = segment.sourceDuration.seconds / segment.duration.seconds
         let expected = kept.map { CMTimeSubtract(inRange[$0], range.start).seconds / effective }
         let mapping = try await outputTrack.load(.segments)
-        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping)
+        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
         guard read.shown.count == expected.count else {
             fail("\(label): " + tr("re-encoded cut has \(read.shown.count) frames, expected \(expected.count)", "재인코딩한 컷의 프레임이 \(read.shown.count)개입니다 (예상 \(expected.count)개)"))
             return
@@ -62,7 +62,7 @@ extension CutVerifier {
         let frameSeconds = ConformTarget.frameDuration(fps: fps).seconds
         let expected = segment.duration.seconds / frameSeconds
         let mapping = try await outputTrack.load(.segments)
-        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping)
+        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
         // Footage that does not deliver a frame every tick (screen recordings) gives fewer frames, never more.
         guard Double(read.shown.count) <= expected + 1.01, !read.shown.isEmpty else {
             fail("\(label): " + tr("converted cut has \(read.shown.count) frames, at most \(Int(expected.rounded())) expected", "변환한 컷의 프레임이 \(read.shown.count)개입니다 (최대 \(Int(expected.rounded()))개 예상)"))
@@ -119,6 +119,9 @@ extension CutVerifier {
         // folds (L + R) / 2 and spreads a mono voice to both channels unchanged.
         let outChannels = try await Renderer.channelCount(of: outTrack)
         let outSettings = pcmSettings(sampleRate: rate, channels: outChannels)
+        // the last cut of the file may carry the encoder's final AAC packet (up to 1024 samples) past the last picture
+        let outTrackEnd = try await outTrack.load(.timeRange).end
+        let atFileEnd = CMTimeCompare(outRange.end, CMTimeSubtract(outTrackEnd, CMTime(seconds: 0.06, preferredTimescale: 600))) >= 0
 
         return try await Task.detached(priority: .utility) { () -> RenderedAudioResult in
             guard let a = PCMStream(asset: src, track: srcTrack, range: segment.range, settings: settings),
@@ -136,6 +139,7 @@ extension CutVerifier {
             debugLog("rendered audio: source \(Double(ea.samples) / rate) s in range, covered \(covered), expected \(expectedSeconds), output \(outSeconds), segment.duration \(segment.duration.seconds)")
             // the time stretcher can leave a short silent tail; it grows with the slow-down factor
             var allowed = speed == 1 ? 0.005 : 0.03 * max(1, 1 / speed)
+            if atFileEnd, delta > 0 { allowed = max(allowed, 1100 / rate) }
             // when the source sound ends before the cut does, the stretcher's flush leaves up to ~0.15 s of decay after it
             if speed != 1, let present = sourceAudioRange, CMTimeCompare(present.end, segment.range.end) < 0, delta > 0 { allowed = 0.15 }
             if abs(delta) > allowed {

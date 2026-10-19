@@ -266,11 +266,13 @@ public enum CutVerifier {
     }
 
     static func videoFrames(
-        asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: [AVAssetTrackSegment]?
+        asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: [AVAssetTrackSegment]?, startSlack: Double = 0
     ) async throws -> VideoRead {
         try await Task.detached(priority: .utility) {
             let reader = try AVAssetReader(asset: asset)
-            reader.timeRange = range
+            // `startSlack`: a render placed in the file starts a movie tick or so before its first picture (times are stored in 1/600 s);
+            // asking the reader for that sliver would make it decode from the previous cut's keyframe and report its frames as hidden
+            reader.timeRange = startSlack > 0 ? CMTimeRange(start: CMTimeAdd(range.start, CMTime(seconds: startSlack, preferredTimescale: 90000)), end: range.end) : range
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
             reader.add(output)

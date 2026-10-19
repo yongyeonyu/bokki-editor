@@ -344,9 +344,20 @@ final class EditorModel {
         return layout
     }
 
+    @ObservationIgnored private var itemObservers: [NSKeyValueObservation] = []
+
     private func rebuildItems() {
         fullItem = makeItem(kept: false)
         keptItem = makeItem(kept: true)
+        // a preview that cannot be built says so instead of staying blank
+        itemObservers = [fullItem, keptItem].compactMap { $0 }.map { item in
+            item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                guard item.status == .failed else { return }
+                let message = item.error.map { "\($0.localizedDescription) \(($0 as NSError).code)" } ?? "?"
+                NSLog("BOKKI preview failed: \(message) \(String(describing: item.error))")
+                Task { @MainActor in self?.flash(tr("The preview couldn't be built: ", "미리보기를 만들지 못했습니다: ") + message) }
+            }
+        }
         if !isPlaying {
             player.replaceCurrentItem(with: fullItem)
             seekFull(time)
