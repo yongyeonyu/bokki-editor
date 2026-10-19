@@ -35,13 +35,12 @@ public enum CompatibilityIssue: Hashable, Sendable {
 extension CompatibilityIssue {
     static func isHDR(_ transfer: String) -> Bool { transfer.contains("HLG") || transfer.contains("2084") || transfer.contains("PQ") }
 
-    /// Whether a re-encode can make the clip match the first one. Different dynamic range (SDR/HDR) cannot be
-    /// converted faithfully here, so it stays a refusal.
+    /// Whether a re-encode can make the clip match the first one. A different colour space or dynamic range (SDR next
+    /// to HDR) is converted by the render: the video composition delivers the frames in the reference clip's colour
+    /// properties, so the picture is tone mapped (HDR to SDR) or lifted into the HDR container (SDR to HDR).
     public var isConformable: Bool {
         switch self {
         case .noVideoTrack: false
-        // untagged SDR next to tagged SDR is just a labelling difference; HDR against anything else is not
-        case .colorSpace(let a, let b): !Self.isHDR(a) && !Self.isHDR(b)
         default: true
         }
     }

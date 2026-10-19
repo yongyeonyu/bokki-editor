@@ -28,6 +28,13 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [10, 10]), 0)
     }
 
+    func testHDRAndSDRAreConformedNotRefused() {
+        // a different colour space or dynamic range is converted by the render (tone mapped or lifted into HLG)
+        XCTAssertTrue(CompatibilityIssue.colorSpace("ITU_R_2100_HLG", "ITU_R_709_2").isConformable, "HDR next to SDR is conformed")
+        XCTAssertTrue(CompatibilityIssue.colorSpace("ITU_R_709_2", "ITU_R_2100_HLG").isConformable, "SDR next to HDR is conformed")
+        XCTAssertFalse(CompatibilityIssue.noVideoTrack.isConformable, "a clip without picture still cannot be joined")
+    }
+
     func testSingleFormatNeedsNoReencode() {
         let signatures = [signature(), signature(), signature()]
         XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [1, 2, 3]), 0)

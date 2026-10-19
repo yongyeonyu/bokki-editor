@@ -128,7 +128,15 @@ public enum Renderer {
         if conform == nil { cv.preferredTransform = config.transform }
         var ca: AVMutableCompositionTrack?
         if let sourceAudio, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try track.insertTimeRange(segment.range, of: sourceAudio, at: .zero)
+            // The reader hands out whole compressed packets: asked for exactly the cut, it can drop the last partial one (33 ms
+            // short on a 44.1 kHz AAC clip). A plain-speed render reads a little past the cut, as far as the source has sound;
+            // `trimAudioAt` below cuts the sound to the exact length.
+            var audioRange = segment.range
+            if segment.speed == 1, let sound = try await FrameGrid.soundRange(of: asset) {
+                let end = CMTimeMinimum(CMTimeAdd(segment.range.end, CMTime(seconds: 0.1, preferredTimescale: 600)), sound.end)
+                if CMTimeCompare(end, segment.range.end) > 0 { audioRange = CMTimeRange(start: segment.range.start, end: end) }
+            }
+            try track.insertTimeRange(audioRange, of: sourceAudio, at: .zero)
             ca = track
         }
         if segment.speed != 1 {
