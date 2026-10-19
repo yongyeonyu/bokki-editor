@@ -27,6 +27,7 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait", "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
           "MARKETING_VERSION": "1.0", "CURRENT_PROJECT_VERSION": "19", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
+          "CODE_SIGN_ENTITLEMENTS": "BOKKI.entitlements", "INFOPLIST_FILE": "Info-extra.plist",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 
 # keys that exist only in Debug builds (test tools that record a slow-motion clip); never shipped

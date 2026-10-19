@@ -9,6 +9,9 @@ struct SettingsView: View {
     @State private var showPaywall = false
     @State private var diagnostic = AssetDiagnostic()
     @State private var showDiagnostic = false
+    @Environment(ProjectStore.self) private var store
+    @State private var cloud = CloudFolder()
+    @State private var chosenProject: EditProject?
 
     var body: some View {
         @Bindable var settings = settings
@@ -50,6 +53,27 @@ struct SettingsView: View {
                     Text(tr("Adds an 8 ms fade where cuts meet to avoid clicks. The sound at those joins is re-encoded.", "컷이 이어지는 곳에 8ms 페이드를 넣어 '톡' 소리를 막습니다. 해당 이음새의 소리는 재인코딩됩니다."))
                 }
 
+                Section {
+                    Button(tr("Upload logs to iCloud Drive", "로그를 iCloud Drive에 올리기")) { Task { await cloud.uploadLogs() } }
+                        .disabled(cloud.isWorking)
+                    Menu(tr("Upload a project's videos…", "프로젝트 영상 올리기…")) {
+                        ForEach(store.projects.prefix(10)) { project in
+                            Button("\(project.name) (\(project.clips.count))") { chosenProject = project }
+                        }
+                    }
+                    .disabled(cloud.isWorking || store.projects.isEmpty)
+                    switch cloud.state {
+                    case .idle: EmptyView()
+                    case .working(let text): HStack { ProgressView(); Text(text).font(.footnote) }
+                    case .done(let text): Text(text).font(.footnote).foregroundStyle(.green)
+                    case .failed(let text): Text(text).font(.footnote).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("iCloud Drive")
+                } footer: {
+                    Text(tr("Copies logs, or the original videos of a project you pick, into the \"BOKKI Editor\" folder in iCloud Drive so they can be checked on a Mac. Nothing is uploaded unless you tap here.", "로그나, 고른 프로젝트의 원본 영상을 iCloud Drive의 'BOKKI Editor' 폴더에 복사해 Mac에서 확인할 수 있게 합니다. 여기서 누르기 전에는 아무것도 올라가지 않습니다."))
+                }
+
                 #if DEBUG
                 Section {
                     Button(tr("Run library diagnostic", "라이브러리 진단 실행")) {
@@ -66,7 +90,7 @@ struct SettingsView: View {
                 } header: {
                     Text(tr("About", "정보"))
                 } footer: {
-                    Text(tr("Lossless first. Your originals are never modified, and your photos never leave this device.", "무손실 우선. 원본은 절대 변경되지 않고, 사진은 이 기기를 벗어나지 않습니다."))
+                    Text(tr("Lossless first. Your originals are never modified, and your photos stay on this device unless you upload them from the iCloud Drive section.", "무손실 우선. 원본은 절대 변경되지 않고, 사진은 위 iCloud Drive에서 직접 올리지 않는 한 이 기기를 벗어나지 않습니다."))
                 }
             }
             .navigationTitle(tr("Settings", "설정"))
@@ -74,6 +98,14 @@ struct SettingsView: View {
                 if let onClose { ToolbarItem(placement: .topBarTrailing) { Button(tr("Done", "완료"), action: onClose).fontWeight(.semibold).accessibilityIdentifier("closeSettings") } }
             }
             .sheet(isPresented: $showPaywall) { PaywallSheet(feature: .trialEnded) }
+            .task { await cloud.refreshAvailability() }
+            .confirmationDialog(tr("Upload the original videos of this project to iCloud Drive?", "이 프로젝트의 원본 영상을 iCloud Drive에 올릴까요?"),
+                                isPresented: Binding(get: { chosenProject != nil }, set: { if !$0 { chosenProject = nil } }), titleVisibility: .visible) {
+                Button(tr("Upload", "올리기")) { if let project = chosenProject { Task { await cloud.uploadVideos(of: project, library: library) } } }
+                Button(tr("Cancel", "취소"), role: .cancel) {}
+            } message: {
+                Text(tr("The videos use iCloud storage and leave this device. Your originals stay unchanged.", "영상이 iCloud 저장 공간을 쓰고 기기를 벗어납니다. 원본은 그대로 유지됩니다."))
+            }
             .sheet(isPresented: $showDiagnostic) {
                 NavigationStack {
                     ScrollView {

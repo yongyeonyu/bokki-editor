@@ -365,6 +365,7 @@ final class EditorModel {
                 guard item.status == .failed else { return }
                 let message = item.error.map { "\($0.localizedDescription) \(($0 as NSError).code)" } ?? "?"
                 NSLog("BOKKI preview failed: \(message) \(String(describing: item.error))")
+                AppLog.shared.log("preview failed: \(message) \(String(describing: item.error))")
                 Task { @MainActor in self?.flash(tr("The preview couldn't be built: ", "미리보기를 만들지 못했습니다: ") + message) }
             }
         }
@@ -928,6 +929,7 @@ final class EditorModel {
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
             exportStage = .done(notes: notes + report.notes)
+            AppLog.shared.log("export ok: \(project.clips.count) clips, verified \(report.ok), notes: \((notes + report.notes).joined(separator: " | "))")
             UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
             notifyIfAway(title: tr("Export finished", "내보내기 완료"), body: tr("The video is in your library.", "영상을 앨범에 저장했습니다."))
             if CommandLine.arguments.contains("-export") {
@@ -942,6 +944,7 @@ final class EditorModel {
             exportStage = .idle
         } catch {
             exportStage = .failed(error.localizedDescription)
+            AppLog.shared.log("export failed: \(error.localizedDescription)")
             notifyIfAway(title: tr("Export failed", "내보내지 못했습니다"), body: error.localizedDescription)
             if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT FAILED: \(error.localizedDescription)") }
         }
