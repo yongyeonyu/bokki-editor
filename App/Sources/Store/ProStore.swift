@@ -45,7 +45,9 @@ final class ProStore {
 
     init() {
         #if DEBUG
-        // Test builds only: `-pro` unlocks everything without a purchase.
+        // Development builds (Debug only) are Pro, so the features can be worked on; `-free` shows the free version and the
+        // paywall again. Release builds (TestFlight, App Store) are not affected: they still need a purchase.
+        isPro = !CommandLine.arguments.contains("-free")
         if CommandLine.arguments.contains("-pro") { isPro = true }
         if CommandLine.arguments.contains("-trial-expired") { debugTrialExpired = true }
         #endif
