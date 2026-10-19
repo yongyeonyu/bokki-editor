@@ -237,7 +237,7 @@ struct EditorView: View {
             HStack(spacing: 2) {
                 Button { model.stepFrame(-1) } label: { Image(systemName: "chevron.left").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
                     .accessibilityLabel(tr("Previous frame", "이전 프레임")).accessibilityIdentifier("frameBack")
-                Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium)
+                Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium).lineLimit(1).fixedSize()
                 Button { model.stepFrame(1) } label: { Image(systemName: "chevron.right").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
                     .accessibilityLabel(tr("Next frame", "다음 프레임")).accessibilityIdentifier("frameForward")
             }
@@ -247,6 +247,7 @@ struct EditorView: View {
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).foregroundStyle(.red) }
         }
         .font(.system(.caption, design: .monospaced))
+        .lineLimit(1).minimumScaleFactor(0.7)
         .padding(.bottom, 2)
         // what the export will do: green = exact copy, orange = re-encoded (the lines under the cuts show where)
         if let summary = model.losslessSummary {
