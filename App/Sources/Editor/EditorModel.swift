@@ -673,7 +673,7 @@ final class EditorModel {
             let (plan, segmentOfCut) = try project.editPlanWithMap(source: { SourceRef(url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
             var known: [SourceRef: FrameGrid] = [:]
             for clip in project.clips { if let video = videos[clip.id], let grid = grids[clip.id] { known[SourceRef(url: video.url)] = grid } }
-            let kinds = try await CutExporter.segmentKinds(plan: plan, options: exportOptions(), grids: known)
+            let kinds = try await CutExporter.segmentKinds(plan: plan, options: await options(for: plan), grids: known)
             var result: [UUID: CutExporter.SegmentKind] = [:]
             for (index, cut) in project.cuts.enumerated() {
                 guard let segment = segmentOfCut[index], kinds.indices.contains(segment) else { continue }
@@ -697,11 +697,62 @@ final class EditorModel {
     private(set) var estimatedExportBytes: Int64 = 0
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
-    private func estimateExportBytes() -> Int64 {
-        let bits = project.cuts.filter { !$0.isDeleted }.reduce(0.0) { sum, cut in
-            sum + cut.timelineDuration.seconds * (clipInfo[cut.clipID]?.bitsPerSecond ?? 0)
+    private func estimateExportBytes(spec: OutputSpec? = nil) -> Int64 {
+        let kept = project.cuts.filter { !$0.isDeleted }
+        var bits = kept.reduce(0.0) { sum, cut in sum + cut.timelineDuration.seconds * (clipInfo[cut.clipID]?.bitsPerSecond ?? 0) }
+        if let spec {
+            // a chosen canvas or preset sets the bit rate by picture size (see VideoEncoderConfig)
+            let seconds = kept.reduce(0.0) { $0 + $1.timelineDuration.seconds }
+            let pixels = Double(spec.width * spec.height)
+            if let bpp = spec.bitsPerPixel { bits = seconds * pixels * 30 * bpp }
+            else if let reference = referenceSize, reference.width > 0 { bits = bits * pixels / Double(reference.width * reference.height) }
         }
         return Int64(bits / 8)
+    }
+
+    // MARK: - Output (canvas and size presets)
+
+    var outputCanvas: OutputSpec.Canvas = .original { didSet { outputChanged() } }
+    var outputPreset: OutputSpec.Preset = .original { didSet { outputChanged() } }
+    var outputFit: OutputSpec.Fit = .fit { didSet { outputChanged() } }
+    var showOutputOptions = false
+    /// Display size of the reference clip (the picture size the export has without a choice), filled in by `refreshOutput`.
+    private(set) var referenceSize: CGSize?
+    /// What the current choice gives: the frame and the estimated file size (nil spec = the export stays as it is).
+    private(set) var outputSpec: OutputSpec?
+    private(set) var outputEstimateBytes: Int64 = 0
+    var isOutputOriginal: Bool { outputCanvas == .original && outputPreset == .original }
+
+    private func outputChanged() {
+        Task { await refreshOutput() }
+        scheduleKinds()
+    }
+
+    /// Recomputes the frame and size estimate for the choice made in the output sheet.
+    func refreshOutput() async {
+        guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil }),
+              let plan = try? project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }),
+              let size = try? await CutExporter.referenceDisplaySize(plan: plan) else { outputSpec = nil; return }
+        referenceSize = size
+        outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size)
+        outputEstimateBytes = estimateExportBytes(spec: outputSpec)
+    }
+
+    /// The export options for `plan`: the settings' options plus the chosen canvas and preset.
+    func options(for plan: EditPlan) async -> ExportOptions {
+        var options = exportOptions()
+        if !isOutputOriginal, let size = try? await CutExporter.referenceDisplaySize(plan: plan) {
+            options.output = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size)
+        }
+        return options
+    }
+
+    /// The Export button: opens the output sheet (canvas, size), where the export is started.
+    func openOutputOptions() async {
+        guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
+        if isPlaying { pause() }
+        await refreshOutput()
+        showOutputOptions = true
     }
 
     /// The screen stays on while the export runs, and the app asks the system for the extra minutes a backgrounded app gets.
@@ -773,11 +824,12 @@ final class EditorModel {
     func requestExport() async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if let locked = lockedFeatureInProject() { paywall = locked; return }
+        if !isOutputOriginal && !isPro() { paywall = .reencode; return }
         if isPlaying { pause() }
         do {
             let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
             // the preview is estimated without rendering the dissolves (that happens in the export itself)
-            exportPreview = try await CutExporter.preview(plan: plan, options: exportOptions())
+            exportPreview = try await CutExporter.preview(plan: plan, options: await options(for: plan))
             canFallBack = false
             startExport()
         } catch {
@@ -810,22 +862,24 @@ final class EditorModel {
     func export(fallback: Bool = false) async {
         if fallback && !isPro() { exportStage = .idle; paywall = .reencode; return }
         if let locked = lockedFeatureInProject() { paywall = locked; return }
+        if !isOutputOriginal && !isPro() { paywall = .reencode; return }
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
         canFallBack = false
         exportStartedAt = Date()
-        estimatedExportBytes = estimateExportBytes()
         beginExportCare()
         defer { endExportCare() }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
-            let prepared = try await DissolvePlan.prepare(try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade))
+            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
+            var options = await options(for: wanted)
+            estimatedExportBytes = estimateExportBytes(spec: options.output)
+            let prepared = try await DissolvePlan.prepare(wanted, output: options.output)
             defer { prepared.cleanup() }
             let plan = prepared.plan
-            var options = exportOptions()
             if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):

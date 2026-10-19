@@ -155,9 +155,11 @@ struct VideoEncoderConfig {
     var timescale: Int32
     var tenBit: Bool
 
-    static func make(for video: AVAssetTrack, format: CMFormatDescription, bitrateScale: Double) async throws -> VideoEncoderConfig {
-        let size = try await video.load(.naturalSize)
-        let transform = try await video.load(.preferredTransform)
+    static func make(for video: AVAssetTrack, format: CMFormatDescription, bitrateScale: Double, output: OutputSpec? = nil) async throws -> VideoEncoderConfig {
+        let referenceSize = try await video.load(.naturalSize)
+        let size = output?.size ?? referenceSize
+        let sourceTransform = try await video.load(.preferredTransform)
+        let transform = output == nil ? sourceTransform : CGAffineTransform.identity
         let fps = try await video.load(.nominalFrameRate)
         let sourceRate = try await video.load(.estimatedDataRate)
         let timescale = try await video.load(.naturalTimeScale)
@@ -174,8 +176,15 @@ struct VideoEncoderConfig {
         let transfer = ext(kCMFormatDescriptionExtension_TransferFunction) ?? ""
         let tenBit = codec == .hevc && (bits >= 10 || transfer.contains("HLG") || transfer.contains("2084"))
 
+        // a chosen canvas or preset sets the bitrate by picture size: bits per pixel per frame, or the reference's rate scaled with the pixels
+        var bitrate = max(Double(sourceRate), 8_000_000)
+        if let output {
+            let pixels = Double(output.width * output.height)
+            if let bpp = output.bitsPerPixel { bitrate = pixels * Double(fps > 0 ? fps : 30) * bpp }
+            else { bitrate = max(Double(sourceRate) * pixels / max(Double(referenceSize.width * referenceSize.height), 1), 2_000_000) }
+        }
         var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: Int(max(Double(sourceRate), 8_000_000) * bitrateScale),
+            AVVideoAverageBitRateKey: Int(bitrate * bitrateScale),
             AVVideoAllowFrameReorderingKey: false,
             AVVideoMaxKeyFrameIntervalKey: 600,
         ]

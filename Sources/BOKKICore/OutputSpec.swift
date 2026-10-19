@@ -1,0 +1,73 @@
+import CoreGraphics
+import Foundation
+
+/// The size and quality the export is brought to when the user picks a canvas shape or a preset. Every cut is then re-encoded
+/// into this frame (the codec, colour and sound format still follow the reference clip), so nothing is a stream copy.
+public struct OutputSpec: Sendable, Equatable {
+    /// How a picture that does not have the canvas's shape is placed: whole picture with black bars (`fit`), or the canvas
+    /// filled and the overflow cropped (`fill`).
+    public enum Fit: String, Sendable, CaseIterable { case fit, fill }
+
+    /// Shape of the canvas.
+    public enum Canvas: String, Sendable, CaseIterable {
+        case original, portrait, square, landscape
+        /// width : height, nil for the reference clip's own shape
+        public var ratio: Double? {
+            switch self {
+            case .original: nil
+            case .portrait: 9.0 / 16.0
+            case .square: 1
+            case .landscape: 16.0 / 9.0
+            }
+        }
+    }
+
+    /// Size and quality preset.
+    public enum Preset: String, Sendable, CaseIterable {
+        case original, hd1080, hd720, small
+        /// Shorter side of the frame in pixels (1080p: 1080), nil for the reference clip's own
+        public var shortSide: Double? {
+            switch self {
+            case .original: nil
+            case .hd1080: 1080
+            case .hd720: 720
+            case .small: 480
+            }
+        }
+        /// Bits per pixel per frame, nil to scale the reference clip's bitrate with the picture size
+        public var bitsPerPixel: Double? {
+            switch self {
+            case .original: nil
+            case .hd1080: 0.09
+            case .hd720: 0.1
+            case .small: 0.06
+            }
+        }
+    }
+
+    /// Display size of the output in pixels (even numbers).
+    public var width: Int
+    public var height: Int
+    public var fit: Fit
+    public var bitsPerPixel: Double?
+
+    public init(width: Int, height: Int, fit: Fit, bitsPerPixel: Double?) {
+        self.width = width; self.height = height; self.fit = fit; self.bitsPerPixel = bitsPerPixel
+    }
+
+    /// The spec for a choice, or nil when the choice leaves the export exactly as it would be (original canvas and preset).
+    /// `reference` is the display size of the reference clip. The frame's shorter side is the preset's (never more than the reference's own).
+    public static func make(canvas: Canvas, preset: Preset, fit: Fit, reference: CGSize) -> OutputSpec? {
+        guard canvas != .original || preset != .original, reference.width > 0, reference.height > 0 else { return nil }
+        let ratio = canvas.ratio ?? Double(reference.width / reference.height)
+        let referenceShort = Double(min(reference.width, reference.height))
+        let short = min(preset.shortSide ?? referenceShort, referenceShort)
+        var w = ratio >= 1 ? short * ratio : short
+        var h = ratio >= 1 ? short : short / ratio
+        w = (w / 2).rounded() * 2; h = (h / 2).rounded() * 2
+        if canvas == .original && preset == .original { return nil }
+        return OutputSpec(width: max(Int(w), 2), height: max(Int(h), 2), fit: fit, bitsPerPixel: preset.bitsPerPixel)
+    }
+
+    public var size: CGSize { CGSize(width: width, height: height) }
+}

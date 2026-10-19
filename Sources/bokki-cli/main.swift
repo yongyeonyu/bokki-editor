@@ -57,14 +57,24 @@ case "compat":
 case "cut":
     var rest = Array(args.dropFirst())
     let snap = rest.contains("--snap"), doVerify = rest.contains("--verify"), auto = rest.contains("--auto")
-    let options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : [], conformJoins: rest.contains("--conform"))
+    var options = ExportOptions(privacyCut: !rest.contains("--no-privacy"), forceRender: rest.contains("--render-all") ? Set(0..<1000) : [], conformJoins: rest.contains("--conform"))
+    // --canvas=9:16|1:1|16:9  --preset=1080|720|small  --fill
+    func flagValue(_ name: String) -> String? { rest.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) } }
+    let canvasFlag = flagValue("canvas"), presetFlag = flagValue("preset"), fillFlag = rest.contains("--fill")
+    rest.removeAll { $0.hasPrefix("--canvas=") || $0.hasPrefix("--preset=") || $0 == "--fill" }
     rest.removeAll { $0 == "--snap" || $0 == "--verify" || $0 == "--auto" || $0 == "--no-privacy" || $0 == "--render-all" || $0 == "--conform" }
     guard rest.count >= 3, let flag = rest.firstIndex(of: "-o"), flag + 1 < rest.count else { fatalError("usage: bokki-cli cut <plan.json> -o <out> [--snap] [--verify]") }
     let dest = URL(fileURLWithPath: rest[flag + 1])
     do {
         var plan = try EditPlan.load(from: URL(fileURLWithPath: rest[0]))
         if snap { plan = try await plan.snappedToFrames() }
-        let prepared = try await DissolvePlan.prepare(plan)
+        if canvasFlag != nil || presetFlag != nil, let size = try await CutExporter.referenceDisplaySize(plan: plan) {
+            let canvas: OutputSpec.Canvas = ["9:16": .portrait, "1:1": .square, "16:9": .landscape][canvasFlag ?? ""] ?? .original
+            let preset: OutputSpec.Preset = ["1080": .hd1080, "720": .hd720, "small": .small][presetFlag ?? ""] ?? .original
+            options.output = OutputSpec.make(canvas: canvas, preset: preset, fit: fillFlag ? .fill : .fit, reference: size)
+            print("output: \(options.output.map { "\($0.width)x\($0.height) \($0.fit.rawValue)" } ?? "original")")
+        }
+        let prepared = try await DissolvePlan.prepare(plan, output: options.output)
         defer { prepared.cleanup() }
         plan = prepared.plan
         try? FileManager.default.removeItem(at: dest)

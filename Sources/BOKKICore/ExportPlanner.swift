@@ -17,9 +17,12 @@ public struct ExportOptions: Sendable, Equatable {
     /// Seconds of sound fade out / in at every cut that jumps (the footage on either side is not continuous), so the join
     /// does not click. 0 keeps the sound of such cuts an exact copy. The editor builds the plan with it (`editPlanWithMap`).
     public var joinFade: Double
+    /// Canvas shape / size / quality chosen for the export. When set, every cut is re-encoded into that frame.
+    public var output: OutputSpec?
 
-    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false, joinFade: Double = 0) {
+    public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false, joinFade: Double = 0, output: OutputSpec? = nil) {
         self.joinFade = joinFade
+        self.output = output
         self.privacyCut = privacyCut
         self.forceRender = forceRender
         self.skipPrivacy = skipPrivacy

@@ -83,6 +83,9 @@ struct EditorView: View {
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) } }
         }
+        .sheet(isPresented: $model.showOutputOptions) {
+            OutputSheet(model: model) { model.showOutputOptions = false; Task { await model.requestExport() } }
+        }
         .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.cancelExport() } })) {
             ExportSheet(model: model).interactiveDismissDisabled(model.isExporting)
         }
@@ -114,7 +117,7 @@ struct EditorView: View {
                 }
                 Spacer()
                 // Export is on the bar, not in the menu: it is what the edit is for
-                pill(tr("Export", "내보내기"), tint: true) { Task { await model.requestExport() } }
+                pill(tr("Export", "내보내기"), tint: true) { Task { await model.openOutputOptions() } }
                     .opacity(model.project.hasKeptCuts ? 1 : 0.35).disabled(!model.project.hasKeptCuts)
                     .accessibilityIdentifier("exportVideo")
             }
@@ -454,6 +457,64 @@ struct DissolveSheet: View {
 }
 
 // MARK: - Export progress
+
+// MARK: - Output (canvas, size)
+
+/// Shown by the Export button: the shape of the frame and the size/quality of the file. "Original" keeps the lossless-first export.
+struct OutputSheet: View {
+    @Bindable var model: EditorModel
+    let start: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(tr("Frame shape", "화면 비율")) {
+                    Picker(tr("Frame shape", "화면 비율"), selection: $model.outputCanvas) {
+                        Text(tr("Original", "원본")).tag(OutputSpec.Canvas.original)
+                        Text("9:16").tag(OutputSpec.Canvas.portrait)
+                        Text("1:1").tag(OutputSpec.Canvas.square)
+                        Text("16:9").tag(OutputSpec.Canvas.landscape)
+                    }
+                    .pickerStyle(.segmented)
+                    if model.outputCanvas != .original {
+                        Picker(tr("Picture", "화면 채우기"), selection: $model.outputFit) {
+                            Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(OutputSpec.Fit.fit)
+                            Text(tr("Fill (crop)", "채우기 (잘라냄)")).tag(OutputSpec.Fit.fill)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                Section(tr("Size and quality", "크기·화질")) {
+                    Picker(tr("Size and quality", "크기·화질"), selection: $model.outputPreset) {
+                        Text(tr("Original", "원본 그대로")).tag(OutputSpec.Preset.original)
+                        Text("1080p").tag(OutputSpec.Preset.hd1080)
+                        Text("720p").tag(OutputSpec.Preset.hd720)
+                        Text(tr("Small file", "작은 용량")).tag(OutputSpec.Preset.small)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section {
+                    if let spec = model.outputSpec {
+                        Label(tr("\(spec.width)×\(spec.height) · every cut is re-encoded and verified", "\(spec.width)×\(spec.height) · 모든 컷을 재인코딩하고 검증합니다"), systemImage: "arrow.triangle.2.circlepath")
+                        Text(tr("About ", "예상 용량 약 ") + ByteCountFormatter.string(fromByteCount: model.outputEstimateBytes, countStyle: .file))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Label(tr("Unchanged picture is copied exactly; only what must change is re-encoded.", "바뀌지 않는 영상은 그대로 복사하고, 바꿔야 하는 부분만 재인코딩합니다."), systemImage: "checkmark.seal")
+                            .font(.footnote)
+                    }
+                }
+            }
+            .navigationTitle(tr("Export", "내보내기"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Export", "내보내기"), action: start).fontWeight(.semibold).accessibilityIdentifier("startExport") }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
 
 struct ExportSheet: View {
     let model: EditorModel

@@ -37,7 +37,9 @@ public enum CutExporter {
         }
         let reference = join.reference, issues = join.issues
         var conform = Set<SourceRef>()
-        if !issues.isEmpty {
+        if options.output != nil {
+            conform = Set(plan.sources)                      // a chosen canvas or preset: nothing can stay a stream copy
+        } else if !issues.isEmpty {
             guard options.conformJoins, issues.allSatisfy(\.isConformable) else {
                 throw CoreError(tr("These videos can't be joined without re-encoding.\n", "무손실로 이어붙일 수 없는 조합입니다.\n") + issues.map(\.message).joined(separator: "\n"))
             }
@@ -46,7 +48,7 @@ public enum CutExporter {
         let grids = try await loadGrids(plan, assets: assets)
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
-        let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: reference))
+        let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: reference), output: options.output)
 
         // Everything that cannot be a plain copy is rendered into intermediate files first:
         //  - head: the first GOP of a mid-GOP cut (privacy cut)
@@ -308,8 +310,18 @@ public enum CutExporter {
         return notes
     }
 
+    /// The display size (rotation applied) of the reference clip of a plan: the picture size the export has without a canvas choice.
+    public static func referenceDisplaySize(plan: EditPlan, provider: SourceAssetProvider = FileSourceProvider()) async throws -> CGSize? {
+        guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else { return nil }
+        let asset = try await SourceAssets(provider: provider).asset(for: join.reference)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else { return nil }
+        let rect = CGRect(origin: .zero, size: try await video.load(.naturalSize)).applying(try await video.load(.preferredTransform))
+        return CGSize(width: abs(rect.width), height: abs(rect.height))
+    }
+
     /// The sources that must be re-encoded to the reference clip's format for this plan (empty unless `conformJoins`).
     public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
+        if options.output != nil { return Set(plan.sources) }
         guard options.conformJoins else { return [] }
         let issues = try await Compatibility.issues(for: plan.originalSources, weights: plan.sourceWeights, provider: provider)
         guard issues.allSatisfy(\.isConformable) else { return [] }

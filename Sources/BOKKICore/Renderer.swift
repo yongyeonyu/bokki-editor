@@ -16,8 +16,10 @@ struct ConformTarget {
     /// The reference's first audio track: rendered sound is written in ITS format (LPCM stays LPCM, AAC stays AAC), so the
     /// output track never mixes two sound formats.
     var audioTrack: AVAssetTrack?
+    /// Set when the user chose a canvas or preset: the frame is this size (not the reference clip's) and the pictures fill it or fit in it.
+    var output: OutputSpec?
 
-    static func make(asset: AVAsset) async throws -> ConformTarget {
+    static func make(asset: AVAsset, output: OutputSpec? = nil) async throws -> ConformTarget {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to match.", "기준 영상 트랙이 없습니다."))
@@ -32,8 +34,12 @@ struct ConformTarget {
             hasAudio = true
             audioTrack = audio
         }
-        return ConformTarget(video: video, format: format, storedSize: try await video.load(.naturalSize), transform: try await video.load(.preferredTransform),
-                             frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio, audioTrack: audioTrack)
+        let storedSize: CGSize, transform: CGAffineTransform
+        if let output { storedSize = output.size; transform = .identity }
+        else { storedSize = try await video.load(.naturalSize); transform = try await video.load(.preferredTransform) }
+        return ConformTarget(video: video, format: format, storedSize: storedSize,
+                             transform: transform,
+                             frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio, audioTrack: audioTrack, output: output)
     }
 
     /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
@@ -52,7 +58,7 @@ struct ConformTarget {
     /// Where a source's stored pixels must go so that, shown with the first clip's rotation, the picture fits
     /// the first clip's display size (scaled to fit, centred, black bars where the shapes differ).
     func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform) -> CGAffineTransform {
-        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform)
+        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform, fill: output?.fit == .fill)
     }
 }
 
@@ -62,10 +68,11 @@ public enum JoinLayout {
     /// The layer transform for a clip's stored pixels: shown with the first clip's rotation, scaled to fit its
     /// display size and centred, with black bars where the shapes differ.
     public static func transform(naturalSize natural: CGSize, preferredTransform sourceTransform: CGAffineTransform,
-                                 targetNaturalSize storedSize: CGSize, targetTransform transform: CGAffineTransform) -> CGAffineTransform {
+                                 targetNaturalSize storedSize: CGSize, targetTransform transform: CGAffineTransform, fill: Bool = false) -> CGAffineTransform {
         let sourceRect = CGRect(origin: .zero, size: natural).applying(sourceTransform)
         let targetRect = CGRect(origin: .zero, size: storedSize).applying(transform)
-        let scale = min(targetRect.width / sourceRect.width, targetRect.height / sourceRect.height)
+        let ratios = (targetRect.width / sourceRect.width, targetRect.height / sourceRect.height)
+        let scale = fill ? max(ratios.0, ratios.1) : min(ratios.0, ratios.1)
         let dx = (targetRect.width - sourceRect.width * scale) / 2, dy = (targetRect.height - sourceRect.height * scale) / 2
         return sourceTransform
             .concatenating(CGAffineTransform(translationX: -sourceRect.minX, y: -sourceRect.minY))
@@ -102,7 +109,7 @@ public enum Renderer {
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
         }
-        let config = try await VideoEncoderConfig.make(for: conform?.video ?? video, format: conform?.format ?? format, bitrateScale: bitrateScale)
+        let config = try await VideoEncoderConfig.make(for: conform?.video ?? video, format: conform?.format ?? format, bitrateScale: bitrateScale, output: conform?.output)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         var sourceAudio = try await decodableAudioTrack(in: audioTracks)
         // Where the rendered sound must stop, in output time: the source's sound may end before the cut does (a screen

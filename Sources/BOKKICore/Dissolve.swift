@@ -25,7 +25,7 @@ public struct PreparedPlan: Sendable {
 ///     after:    [ A' ......... ][ D ][ B' ........... ]      D = A's last L + B's first L, blended; the output is L shorter
 public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
-    public static func prepare(_ plan: EditPlan, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
+    public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
         guard plan.segments.contains(where: { $0.transitionOut != nil }) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
@@ -35,7 +35,7 @@ public enum DissolvePlan {
         guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
-        let target = try await ConformTarget.make(asset: try await assets.asset(for: join.reference))
+        let target = try await ConformTarget.make(asset: try await assets.asset(for: join.reference), output: output)
         let frame = target.frameDuration
 
         var result: [CutSegment] = []
@@ -114,7 +114,7 @@ extension Renderer {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
         }
         let length = CMTimeMultiply(target.frameDuration, multiplier: Int32(frames))
-        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale)
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output)
 
         let composition = AVMutableComposition()
         guard let cvA = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
