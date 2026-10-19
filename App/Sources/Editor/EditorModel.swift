@@ -261,7 +261,17 @@ final class EditorModel {
                 video.scaleTimeRange(placed, toDuration: cut.timelineDuration)
                 audio?.scaleTimeRange(placed, toDuration: cut.timelineDuration)
             }
-            gain?.setVolume(Float(cut.effectiveVolume), at: cursor)
+            // the preview plays the cut's sound fades like the export: ramp up over the fade in, down over the fade out
+            if let gain {
+                let level = Float(cut.effectiveVolume), length = cut.timelineDuration
+                let fadeIn = min(cut.fadeIn, length.seconds), fadeOut = min(cut.fadeOut, length.seconds)
+                if fadeIn > 0 { gain.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: cursor, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) }
+                else { gain.setVolume(level, at: cursor) }
+                if fadeOut > 0 {
+                    let from = CMTimeAdd(cursor, CMTimeSubtract(length, CMTime(seconds: fadeOut, preferredTimescale: 600)))
+                    gain.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
+                }
+            }
             cursor = cursor + CMTimeSubtract(cut.timelineDuration, skip)
             if project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
                let nextSource = videoTracks[project.cuts[next].clipID] {

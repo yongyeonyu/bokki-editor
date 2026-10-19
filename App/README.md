@@ -28,9 +28,9 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 
 ## 동작 규칙
 - 원본은 수정·삭제하지 않습니다. 편집 정보는 `Application Support/BOKKI/Projects/<id>.json`.
-- `완료`를 눌러야 저장되고, `취소`는 변경을 버립니다(확인 창).
+- 모든 편집은 자동 저장되고(`ProjectStore`), 앱을 다시 열면 마지막 편집이 돌아옵니다. 더보기 → "새 편집 시작"으로 비웁니다.
 - 내보내기는 `CutVerifier`가 영상 바이트·표시 시각·오디오 PCM까지 계획과 일치함을 확인한 뒤에만 앨범에 저장합니다.
-- 서로 다른 설정의 영상은 무손실로 이어붙일 수 없어 추가 단계에서 사유와 함께 거부합니다.
+- 서로 다른 설정의 영상도 묻지 않고 합칩니다: 검증된 구간은 복사하고, 안 되는 구간만 자동 재인코딩합니다. 내보내기 전 시트에서 화면 비율(9:16·1:1·16:9)과 크기(1080p·720p·작은 용량)를 고르면 전체를 재인코딩합니다(Pro).
 
 ## 테스트
 - 엔진·모델·타임라인 로직: 저장소 루트에서 `swift test` (macOS) 또는 `xcodebuild test -scheme BOKKIEditor-Package -destination 'platform=iOS Simulator,id=<UDID>'`.
