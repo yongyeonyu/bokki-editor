@@ -8,6 +8,11 @@ struct EditorView: View {
     /// Set when this is a single album video: swiping past the video moves to the neighbouring album video
     /// (delta, current asset id) and returns false at either end of the album.
     var onAlbumStep: ((Int, String) -> Bool)?
+    /// Projects and settings open from the More menu (the app starts in the editor, there is no home screen).
+    var onProjects: (() -> Void)? = nil
+    var onSettings: (() -> Void)? = nil
+    /// The album the + opens (exclude, add, close). Without one the plain add-videos sheet is used.
+    var picker: ((_ exclude: Set<String>, _ add: @escaping ([PHAsset]) -> Void, _ close: @escaping () -> Void) -> AnyView)? = nil
     let onClose: () -> Void
 
     @State private var confirmDiscard = false
@@ -59,8 +64,12 @@ struct EditorView: View {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $showAddClips) {
-            AddClipsSheet(library: library, exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in
-                Task { await model.insertClips(assets, atPlayhead: true) }
+            let exclude = Set(model.project.clips.map(\.assetIdentifier))
+            let add: ([PHAsset]) -> Void = { assets in Task { await model.insertClips(assets, atPlayhead: true) } }
+            if let picker {
+                picker(exclude, add, { showAddClips = false })
+            } else {
+                AddClipsSheet(library: library, exclude: exclude, onAdd: add)
             }
         }
         .sheet(item: Binding(get: { model.paywall }, set: { model.paywall = $0 })) { PaywallSheet(feature: $0) }
@@ -95,10 +104,12 @@ struct EditorView: View {
         VStack(spacing: 10) {
             HStack {
                 pill(tr("Cancel", "취소")) { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() }
+                    .opacity(model.project.clips.isEmpty ? 0 : 1).disabled(model.project.clips.isEmpty)
                 Spacer()
                 Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 pill(tr("Save", "저장"), tint: true) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
+                    .opacity(model.project.clips.isEmpty ? 0 : 1).disabled(model.project.clips.isEmpty)
             }
             HStack {
                 Button { model.isMuted.toggle() } label: {
@@ -112,6 +123,8 @@ struct EditorView: View {
                         .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
+                    if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
+                    if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
                     Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
                         .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
                 } label: {
@@ -130,7 +143,22 @@ struct EditorView: View {
 
     private var preview: some View {
         ZStack {
-            PlayerView(player: model.player)
+            if model.project.clips.isEmpty {
+                // nothing added yet: the + adds videos (the app starts here)
+                Color(.secondarySystemBackground)
+                Button { showAddClips = true } label: {
+                    VStack(spacing: 10) {
+                        Image(systemName: "plus").font(.system(size: 48, weight: .light))
+                        Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 170, height: 170)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 26))
+                }
+                .accessibilityIdentifier("addFirstVideos")
+            } else {
+                PlayerView(player: model.player)
+            }
             if let toast = model.toast {
                 VStack {
                     Spacer()

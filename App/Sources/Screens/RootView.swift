@@ -20,6 +20,8 @@ struct RootView: View {
     @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
+    /// The editor the app starts in (and returns to when an edit is closed): no videos yet, the + adds them.
+    @State private var emptyLaunch = EditorLaunch(project: RootView.newProject(), isNew: true)
     @State private var shapes: ShapeCache
     // kept here so the grouping, filter and place names survive opening and closing the editor
     @State private var group: GroupMode = .none
@@ -47,22 +49,28 @@ struct RootView: View {
         Group {
             if library.hasAccess {
                 Group {
-                    if let item = launch {
-                        // Home IS the editor: the picked video loads here, more videos join the same timeline.
-                        EditorView(
-                            model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                                        exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
-                                        isPro: { [pro] in pro.hasAccess }),
-                            library: library,
-                            onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil
-                        ) { launch = nil }
-                        .id(item.id)
-                    } else {
-                        HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
-                                 onOpen: { openVideo($0) }, onMerge: { assets in Task { await start(with: assets) } },
-                                 onProjects: { showProjects = true }, onSettings: { showSettings = true }, onTrial: { paywall = .trialEnded }, shapes: shapes,
-                                 group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder)
-                    }
+                    // The app starts in the editor: empty, with a + that opens the album. Picked videos load in place and more
+                    // videos join the same timeline.
+                    let item = launch ?? emptyLaunch
+                    EditorView(
+                        model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
+                                    exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
+                                    isPro: { [pro] in pro.hasAccess }),
+                        library: library,
+                        onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil,
+                        onProjects: { showProjects = true },
+                        onSettings: { showSettings = true },
+                        picker: { exclude, add, close in
+                            AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
+                                             onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
+                                             onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
+                                             onProjects: {}, onSettings: {}, onTrial: { paywall = .trialEnded }, shapes: shapes,
+                                             group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
+                                             addMode: true, excluded: exclude,
+                                             onClose: { isSelecting = false; selection = []; close() }))
+                        }
+                    ) { resetEditor() }
+                    .id(item.id)
                 }
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
@@ -128,6 +136,21 @@ struct RootView: View {
             await start(with: [library.videos.object(at: n < 0 ? library.videos.count + n : n)])
         }
         .overlay { if busy { busyCard } }
+    }
+
+    /// A new, empty project named after the time (the editor the app starts in).
+    static func newProject() -> EditProject {
+        let formatter = DateFormatter()
+        formatter.locale = AppLanguage.current.locale
+        formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 HH:mm 편집" : "'Edit' MMM d, h:mm a"
+        return EditProject(name: formatter.string(from: Date()))
+    }
+
+    /// Closing an edit returns to the empty editor.
+    private func resetEditor() {
+        launch = nil
+        emptyLaunch = EditorLaunch(project: RootView.newProject(), isNew: true)
+        isSelecting = false; selection = []
     }
 
     /// Opens one video for editing. A video edited before opens where it was left; there is nothing to ask
@@ -199,10 +222,7 @@ struct RootView: View {
                 let join = try await JoinCheck.evaluate(clips.map { $0.1.url })
                 guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
             }
-            let formatter = DateFormatter()
-            formatter.locale = AppLanguage.current.locale
-            formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 HH:mm 편집" : "'Edit' MMM d, h:mm a"
-            var project = EditProject(name: formatter.string(from: Date()))
+            var project = RootView.newProject()
             var prefetched: [UUID: AVURLAsset] = [:]
             for (clip, video) in clips { project.addClip(clip); prefetched[clip.id] = video }
             await open(project: project, isNew: true, prefetched: prefetched, albumPaging: assets.count == 1)

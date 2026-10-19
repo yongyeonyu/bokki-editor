@@ -137,58 +137,55 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["Not now"].tap()
     }
 
-    func testHomeIsTheAlbumGridTapPreviewsAndAnotherTapStopsIt() {
+    func testStartIsTheEditorAndPlusOpensTheAlbumPicker() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: stay on the home screen
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: the app starts in the empty editor
         app.launch()
-        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60), "the home screen is the album grid")
-        app.buttons["openSettings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 60), "the start screen is the editor, with a + in the preview")
+        XCTAssertFalse(app.buttons["Cancel"].firstMatch.isHittable, "nothing to cancel in an empty editor")
+        // projects and settings open from the More menu
+        app.buttons["More"].tap()
+        app.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["closeSettings"].waitForExistence(timeout: 10))
         app.buttons["closeSettings"].tap()
-        app.buttons["openProjects"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Projects"].tap()
         XCTAssertTrue(app.buttons["closeProjects"].waitForExistence(timeout: 10))
         app.buttons["closeProjects"].tap()
-        // one tap selects the video and starts skimming it in the thumbnail
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
+        // the + opens the album; one tap picks a video, the bar's button adds it
+        app.descendants(matching: .any)["addFirstVideos"].firstMatch.tap()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60), "the + opens the album")
         cells.firstMatch.tap()
-        let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
-        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "one tap starts skimming the video")
-        // a tap on the previewing video stops the preview
-        skimming.tap()
-        let stopped = NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.descendants(matching: .any).matching(stopped).firstMatch)
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "one more tap stops the preview")
-        // one video selected: the bar's button edits it
-        cells.firstMatch.doubleTap()
         XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10))
         app.buttons["mergeVideos"].tap()
         waitForTimeline()
+        // cancelling the edit returns to the empty editor
         app.buttons["Cancel"].firstMatch.tap()
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the album grid")
+        app.buttons["Discard Changes"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the empty editor")
     }
 
-    func testSelectModeSkimsTheVideoYouSelect() {
+    func testThePickerKeepsSelectOnAndMergesTwoVideos() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]
         app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 60))
+        app.descendants(matching: .any)["addFirstVideos"].firstMatch.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
-        cells.element(boundBy: 1).tap()                                                   // preview a second video first
-        cells.firstMatch.doubleTap()
-        XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10), "a double tap enters Select mode")
-        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).count, 2, "entering Select mode keeps the running previews")
-        let skimming = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'asset-cell' AND value == 'skimming'")).firstMatch
-        XCTAssertTrue(skimming.waitForExistence(timeout: 20), "the double-tapped video is selected and previews")
+        cells.firstMatch.tap()
         cells.element(boundBy: 1).tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Merge 2'")).firstMatch.waitForExistence(timeout: 10), "one more tap adds a second video")
-        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "selecting does not open the editor")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add 2'")).firstMatch.waitForExistence(timeout: 10), "two taps pick two videos")
+        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "picking does not open the editor yet")
     }
 
     func testGroupingShowsOneTabPerGroup() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]
         app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 60))
+        app.descendants(matching: .any)["addFirstVideos"].firstMatch.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["groupTab"].exists, "no tabs without grouping")
@@ -265,10 +262,11 @@ final class TimelineGestureUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-skimlog"]
         app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 60))
+        app.descendants(matching: .any)["addFirstVideos"].firstMatch.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
         if CommandLine.arguments.contains("4K") || true { app.buttons["4K"].firstMatch.tap(); Thread.sleep(forTimeInterval: 3) }   // the heavy clips
-        app.buttons["selectVideos"].tap()
         // cells 5...12 of the 4K list: past the short clips, so the 10 s hops happen; eight previews at once
         for i in 5..<min(13, cells.count) { cells.element(boundBy: i).tap(); Thread.sleep(forTimeInterval: 0.4) }
         Thread.sleep(forTimeInterval: 50)

@@ -913,7 +913,9 @@ extension EditorModel {
     /// Adds videos, either after the last cut or at the playhead (splitting the cut under it).
     func insertClips(_ assets: [PHAsset], atPlayhead: Bool) async {
         guard atPlayhead else { await addClips(assets); return }
-        guard isPro() else { paywall = .joins; return }
+        // the first video of an empty project is plain editing (the app starts empty), more videos are a join
+        let firstOnly = project.clips.isEmpty && assets.count == 1
+        guard isPro() else { paywall = firstOnly ? .trialEnded : .joins; return }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }

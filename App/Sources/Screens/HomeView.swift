@@ -23,6 +23,11 @@ struct HomeView: View {
     @Binding var tab: String?
     /// The ids of the videos the grid currently lists, in order: the editor pages through these on swipe.
     @Binding var visibleOrder: [String]
+    /// Picker mode (opened from the editor's +): Select is always on, the button adds the picked videos, and the top bar has a close button.
+    var addMode = false
+    /// Videos already in the project: they cannot be picked again.
+    var excluded: Set<String> = []
+    var onClose: (() -> Void)?
 
     /// What the grid shows depends on these; the (whole-library) grouping is redone only when one of them changes.
     private struct SectionKey: Hashable {
@@ -35,13 +40,14 @@ struct HomeView: View {
             topBar
             controls
             if group != .none, !sections.isEmpty { tabBar }
-            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection,
+            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection, excluded: excluded,
                       sections: shownSections, onOpen: onOpen,
                       onEnterSelect: { asset in isSelecting = true; selection = [asset.localIdentifier] })
                 .accessibilityIdentifier("homeGrid")
             if isSelecting { mergeBar }
         }
         .background(Color(.systemBackground))
+        .onAppear { if addMode { isSelecting = true; selection = [] } }
         .task(id: SectionKey(revision: library.revision, group: group, filter: filter, shapes: shapes.version, places: places.version)) {
             try? await Task.sleep(nanoseconds: 120_000_000)         // answers arriving in a burst are folded into one pass
             guard !Task.isCancelled else { return }
@@ -117,8 +123,13 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack {
-            Button(action: onProjects) { Image(systemName: "folder").frame(width: 44, height: 44) }
-                .glass().accessibilityLabel(tr("Projects", "프로젝트")).accessibilityIdentifier("openProjects")
+            if addMode {
+                Button { onClose?() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                    .glass().accessibilityLabel(tr("Close", "닫기")).accessibilityIdentifier("closePicker")
+            } else {
+                Button(action: onProjects) { Image(systemName: "folder").frame(width: 44, height: 44) }
+                    .glass().accessibilityLabel(tr("Projects", "프로젝트")).accessibilityIdentifier("openProjects")
+            }
             Spacer()
             if isSelecting {
                 Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(.subheadline).foregroundStyle(.secondary)
@@ -129,12 +140,14 @@ struct HomeView: View {
                 .tint(.primary).background(.regularMaterial, in: Capsule())
             }
             Spacer()
-            Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
-                .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9)
-                .tint(.primary).background(.regularMaterial, in: Capsule())
-                .accessibilityIdentifier("selectVideos")
-            Button(action: onSettings) { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                .glass().accessibilityLabel(tr("Settings", "설정")).accessibilityIdentifier("openSettings")
+            if !addMode {
+                Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
+                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9)
+                    .tint(.primary).background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("selectVideos")
+                Button(action: onSettings) { Image(systemName: "gearshape").frame(width: 44, height: 44) }
+                    .glass().accessibilityLabel(tr("Settings", "설정")).accessibilityIdentifier("openSettings")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -158,12 +171,13 @@ struct HomeView: View {
             }
             Button {
                 let assets = selection.compactMap { library.asset(id: $0) }
-                if assets.count == 1 { onOpen(assets[0]) } else { onMerge(assets) }
+                if assets.count == 1, !addMode { onOpen(assets[0]) } else { onMerge(assets) }
             } label: {
                 Label(selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
+                      : addMode ? tr("Add \(selection.count) video\(selection.count == 1 ? "" : "s")", "영상 \(selection.count)개 추가")
                       : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
                       : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
-                      systemImage: selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus")
+                      systemImage: addMode ? "plus" : selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus")
                     .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
             }
             .buttonStyle(.borderedProminent)
