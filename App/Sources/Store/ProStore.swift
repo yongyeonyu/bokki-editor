@@ -45,11 +45,14 @@ final class ProStore {
 
     init() {
         #if DEBUG
-        // Development builds (Debug only) are Pro, so the features can be worked on; `-free` shows the free version and the
-        // paywall again. Release builds (TestFlight, App Store) are not affected: they still need a purchase.
+        // Development builds are Pro, so the features can be worked on; `-free` shows the free version and the paywall.
         isPro = !CommandLine.arguments.contains("-free")
         if CommandLine.arguments.contains("-pro") { isPro = true }
         if CommandLine.arguments.contains("-trial-expired") { debugTrialExpired = true }
+        #else
+        // TEMPORARY (TestFlight phase): every build is Pro for now. Remove this line before the App Store submission,
+        // so the purchase is required again.
+        isPro = true
         #endif
         trialStart = TrialClock.keychainFirstLaunch()
         updates = Task { [weak self] in
