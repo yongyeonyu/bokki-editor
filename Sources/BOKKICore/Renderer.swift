@@ -421,3 +421,8 @@ public enum Renderer {
         }
     }
 }
+
+/// The output frame duration a dissolve is measured in for this footage (the same value the export uses).
+public func dissolveFrameDuration(for asset: AVAsset) async throws -> CMTime {
+    try await ConformTarget.make(asset: asset).frameDuration
+}

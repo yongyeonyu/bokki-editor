@@ -147,6 +147,11 @@ final class EditorModel {
             if let first = project.clips.first, let track = videoTracks[first.id] {
                 transform = try await track.load(.preferredTransform)
             }
+            // dissolves are measured in whole frames of the footage, as the export renders them
+            if let first = project.clips.first, let video = videos[first.id],
+               let frame = try? await BOKKICore.dissolveFrameDuration(for: AVURLAsset(url: video.url)) {
+                DissolveFrame.duration = frame
+            }
             rebuildItems()
             time = snapped(time.clamped(.zero, duration))
             player.isMuted = isMuted

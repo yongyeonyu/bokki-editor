@@ -160,6 +160,12 @@ public enum EditError: LocalizedError {
 
 /// The app-side edit data saved as JSON. The timeline is the clips' cuts laid out end to end in
 /// order, INCLUDING deleted ones, so the user sees (and can restore) everything.
+/// The frame duration dissolves are measured in. The editor sets it from the footage (`ConformTarget`), so the timeline
+/// shows the exact length the export renders.
+public enum DissolveFrame {
+    public nonisolated(unsafe) static var duration = CMTime(value: 1, timescale: 30)
+}
+
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public static let currentVersion = 3
 
@@ -275,8 +281,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func dissolveLength(afterCutAt index: Int) -> CMTime {
         guard let seconds = cuts.indices.contains(index) ? cuts[index].transitionOut : nil,
               canDissolve(afterCutAt: index), let next = nextKeptIndex(after: index) else { return .zero }
-        let length = min(seconds, cuts[index].timelineDuration.seconds / 2, cuts[next].timelineDuration.seconds / 2)
-        return CMTime(seconds: length, preferredTimescale: 600)
+        let limit = min(seconds, cuts[index].timelineDuration.seconds / 2, cuts[next].timelineDuration.seconds / 2)
+        // whole output frames, exactly as the export renders them (see DissolveFrame)
+        let frame = DissolveFrame.duration
+        let frames = (limit / frame.seconds).rounded()
+        return CMTime(value: CMTimeValue(frames) * frame.value, timescale: frame.timescale)
     }
 
     /// Where a cut starts on the timeline: the cuts before it, less the dissolves that overlap into it.

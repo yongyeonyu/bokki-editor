@@ -60,8 +60,8 @@ public enum DissolvePlan {
 
             // at most half of either side, a whole number of output frames, and at least two
             let half = min(a.sourceDuration.seconds, b.sourceDuration.seconds) / 2
-            // 0.5 s at 30 fps is 15 frames, not 14: a hair of tolerance against floating-point division
-            var n = Int((min(wanted, half) / frame.seconds + 1e-6).rounded(.down))
+            // rounded to the nearest frame: 0.5 s at 29.97 fps is 15 frames (not 14, which is 33 ms short of what the timeline shows)
+            var n = Int((min(wanted, half) / frame.seconds).rounded())
             guard n >= 2 else { skip(); continue }
             let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
             let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
