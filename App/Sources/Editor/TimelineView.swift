@@ -285,12 +285,13 @@ struct TimelineView: View {
             if x1 > x0 { layer.fill(Path(CGRect(x: x0, y: band.midY - 0.75, width: x1 - x0, height: 1.5)), with: .color(.white.opacity(0.55))) }
             return
         }
-        let gain = CGFloat(min(cut.volume, 1))
+        let gain = CGFloat(cut.volume)           // amplified sound is drawn amplified; a bar taller than the band is clipped (orange)
+        let maxBar = band.height - 2
         let perSecond = Double(Waveform.bucketsPerSecond)
         let step: CGFloat = 2
         var x = max(rect.minX, 0)
         let endX = min(rect.maxX, canvasWidth)
-        var path = Path()
+        var path = Path(), clipped = Path()
         while x < endX {
             let t0 = cut.start.seconds + Double(x - rect.minX) / pps * cut.speed
             let t1 = t0 + Double(step) / pps * cut.speed
@@ -298,11 +299,14 @@ struct TimelineView: View {
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0
             for i in i0...i1 { amp = max(amp, peaks[i]) }
-            let barHeight = max(1.5, CGFloat(amp) * 20 * gain)
-            path.addRect(CGRect(x: x, y: band.midY - barHeight / 2, width: step - 0.6, height: barHeight))
+            let wanted = max(1.5, CGFloat(amp) * 20 * gain)
+            let barHeight = min(wanted, maxBar)
+            let bar = CGRect(x: x, y: band.midY - barHeight / 2, width: step - 0.6, height: barHeight)
+            if wanted > maxBar { clipped.addRect(bar) } else { path.addRect(bar) }
             x += step
         }
         layer.fill(path, with: .color(.white.opacity(0.92)))
+        layer.fill(clipped, with: .color(.orange))
     }
 }
 

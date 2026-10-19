@@ -16,6 +16,7 @@ struct EditorView: View {
     let onClose: () -> Void
 
     @State private var confirmDiscard = false
+    @State private var deviceVolume = DeviceVolume()
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
@@ -101,28 +102,25 @@ struct EditorView: View {
     // MARK: - Pieces
 
     private var topBar: some View {
-        VStack(spacing: 10) {
+        let empty = model.project.clips.isEmpty
+        return VStack(spacing: 10) {
             HStack {
-                pill(tr("Cancel", "취소")) { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() }
-                    .opacity(model.project.clips.isEmpty ? 0 : 1).disabled(model.project.clips.isEmpty)
+                pill(tr("Save", "저장")) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
+                    .opacity(empty ? 0 : 1).disabled(empty)
                 Spacer()
                 Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                pill(tr("Save", "저장"), tint: true) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
-                    .opacity(model.project.clips.isEmpty ? 0 : 1).disabled(model.project.clips.isEmpty)
+                // Export is on the bar, not in the menu: it is what the edit is for
+                pill(tr("Export", "내보내기"), tint: true) { Task { await model.requestExport() } }
+                    .opacity(model.project.hasKeptCuts ? 1 : 0.35).disabled(!model.project.hasKeptCuts)
+                    .accessibilityIdentifier("exportVideo")
             }
-            HStack {
-                Button { model.isMuted.toggle() } label: {
-                    Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 44, height: 44)
-                }
-                .glassCircle()
-                .accessibilityLabel(model.isMuted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
-                Spacer()
+            HStack(alignment: .center, spacing: 10) {
+                infoLine
                 Menu {
-                    Button { Task { await model.requestExport() } } label: { Label(tr("Save as video", "영상으로 저장"), systemImage: "square.and.arrow.up") }
-                        .disabled(!model.project.hasKeptCuts)
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
+                    if !empty { Button { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
                     if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                     if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
                     Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
@@ -136,6 +134,20 @@ struct EditorView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+
+    /// The name, size, frame rate, sound and bit rate of the video under the playhead.
+    private var infoLine: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let info = model.currentInfo {
+                Text(info.name).font(.caption.weight(.semibold)).lineLimit(1)
+                Text("\(info.size) · \(info.frameRate) · \(info.audio) · \(info.bitRate)").font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            } else {
+                Text(tr("Add a video to start", "영상을 추가해 시작하세요")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("videoInfo")
     }
 
     /// The preview pages by swipe: between the videos of a project, or through the album for a single video.
@@ -168,6 +180,10 @@ struct EditorView: View {
                 .transition(.opacity)
             }
         }
+        .overlay(alignment: .trailing) {
+            if !model.project.clips.isEmpty { VolumeBar(volume: deviceVolume, muted: $model.isMuted).padding(.trailing, 8) }
+        }
+        .background(HiddenVolumeView(volume: deviceVolume).frame(width: 1, height: 1))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .offset(x: pageOffset)

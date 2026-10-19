@@ -58,6 +58,14 @@ final class EditorModel {
     @ObservationIgnored private var audioTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored private var transform: CGAffineTransform = .identity
     @ObservationIgnored private var naturalSizes: [UUID: CGSize] = [:]
+    /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
+    struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String }
+    private(set) var clipInfo: [UUID: ClipInfo] = [:]
+    /// The info of the video under the playhead (the first video when the timeline is empty or the playhead is past the end).
+    var currentInfo: ClipInfo? {
+        if let cut = cutAtPlayhead, let info = clipInfo[cut.clipID] { return info }
+        return project.clips.first.flatMap { clipInfo[$0.id] }
+    }
     @ObservationIgnored private var clipTransforms: [UUID: CGAffineTransform] = [:]
     @ObservationIgnored private var undoStack: [EditProject] = []
     @ObservationIgnored private var redoStack: [EditProject] = []
@@ -130,6 +138,52 @@ final class EditorModel {
         clipTransforms[clip.id] = try await track.load(.preferredTransform)
     }
 
+    /// Dissolves are measured in whole frames of the video the join is matched to (the one with the most pixels), as the
+    /// export renders them.
+    private func updateDissolveFrame() async {
+        guard let reference = project.clips.enumerated().max(by: { a, b in
+            let pa = a.element.pixelWidth * a.element.pixelHeight, pb = b.element.pixelWidth * b.element.pixelHeight
+            return pa != pb ? pa < pb : a.offset > b.offset          // equal pixels: the earlier clip
+        })?.element, let video = videos[reference.id],
+              let frame = try? await BOKKICore.dissolveFrameDuration(for: AVURLAsset(url: video.url)) else { return }
+        DissolveFrame.duration = frame
+    }
+
+    /// Reads the figures the info line shows (from the file's tracks, so they are the video's own, not the album's).
+    private func recordInfo(of clip: ClipRef) async {
+        guard let video = videoTracks[clip.id] else { return }
+        let natural = (try? await video.load(.naturalSize)) ?? .zero
+        let transform = (try? await video.load(.preferredTransform)) ?? .identity
+        let shown = natural.applying(transform)
+        let fps = Double((try? await video.load(.nominalFrameRate)) ?? 0)
+        let videoRate = Double((try? await video.load(.estimatedDataRate)) ?? 0)
+        var audio = tr("no sound", "소리 없음"), audioRate = 0.0
+        if let track = audioTracks[clip.id] {
+            audioRate = Double((try? await track.load(.estimatedDataRate)) ?? 0)
+            if let format = try? await track.load(.formatDescriptions).first,
+               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+                let codec: String
+                switch asbd.mFormatID {
+                case kAudioFormatMPEG4AAC: codec = "AAC"
+                case kAudioFormatLinearPCM: codec = "PCM"
+                case kAudioFormatAC3: codec = "AC-3"
+                case kAudioFormatEnhancedAC3: codec = "E-AC-3"
+                case kAudioFormatAppleLossless: codec = "ALAC"
+                default: codec = "audio"
+                }
+                let channels = asbd.mChannelsPerFrame == 1 ? tr("mono", "모노") : asbd.mChannelsPerFrame == 2 ? tr("stereo", "스테레오") : "\(asbd.mChannelsPerFrame)ch"
+                let khz = asbd.mSampleRate / 1000
+                audio = "\(codec) \(String(format: khz == khz.rounded() ? "%.0f" : "%.1f", khz)) kHz \(channels)"
+            }
+        }
+        func rate(_ bps: Double) -> String { bps >= 1_000_000 ? String(format: "%.1f Mbps", bps / 1_000_000) : String(format: "%.0f kbps", bps / 1000) }
+        let bit = videoRate + audioRate > 0 ? rate(videoRate + audioRate) : ""        // picture and sound together
+        clipInfo[clip.id] = ClipInfo(
+            name: clip.filename, size: "\(Int(abs(shown.width)))×\(Int(abs(shown.height)))",
+            frameRate: fps > 0 ? String(format: "%.2f fps", fps).replacingOccurrences(of: ".00 fps", with: " fps") : "— fps",
+            audio: audio, bitRate: bit.isEmpty ? "—" : bit)
+    }
+
     func load() async {
         loadState = .loading
         do {
@@ -143,15 +197,12 @@ final class EditorModel {
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
                 try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
             }
             if let first = project.clips.first, let track = videoTracks[first.id] {
                 transform = try await track.load(.preferredTransform)
             }
-            // dissolves are measured in whole frames of the footage, as the export renders them
-            if let first = project.clips.first, let video = videos[first.id],
-               let frame = try? await BOKKICore.dissolveFrameDuration(for: AVURLAsset(url: video.url)) {
-                DissolveFrame.duration = frame
-            }
+            await updateDissolveFrame()
             rebuildItems()
             time = snapped(time.clamped(.zero, duration))
             player.isMuted = isMuted
@@ -768,6 +819,7 @@ extension EditorModel {
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
                 try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
             }
             let clips = added.map(\.0)
             perform { p in clips.forEach { p.addClip($0) } }
@@ -933,6 +985,7 @@ extension EditorModel {
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
                 try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
             }
             var at = time
             perform { p in
@@ -942,6 +995,7 @@ extension EditorModel {
                 }
             }
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            await updateDissolveFrame()
             lastAddedClipID = added.last?.0.id
             let addedID = added.last?.0.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }

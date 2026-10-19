@@ -1,0 +1,82 @@
+import AVFoundation
+import BOKKICore
+import MediaPlayer
+import SwiftUI
+import UIKit
+
+/// The device's media volume. It is read from the audio session (so the hardware buttons move the bar) and set through the
+/// slider of a hidden `MPVolumeView`, the only public way to move the system volume.
+@MainActor @Observable
+final class DeviceVolume {
+    var value: Float = AVAudioSession.sharedInstance().outputVolume
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+    @ObservationIgnored fileprivate weak var slider: UISlider?
+
+    init() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let volume = change.newValue else { return }
+            Task { @MainActor in self?.value = volume }
+        }
+    }
+
+    func set(_ volume: Float) {
+        value = volume
+        slider?.setValue(volume, animated: false)
+        slider?.sendActions(for: .valueChanged)
+    }
+}
+
+/// An invisible `MPVolumeView`: it has to be in the view hierarchy for its slider to change the system volume (and it keeps the
+/// system volume overlay from covering the editor while the bar is dragged).
+struct HiddenVolumeView: UIViewRepresentable {
+    let volume: DeviceVolume
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        view.alpha = 0.011
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: MPVolumeView, context: Context) {
+        volume.slider = view.subviews.compactMap { $0 as? UISlider }.first
+    }
+}
+
+/// A vertical bar at the side of the preview: drag it to set the device volume; the speaker on top mutes the preview.
+struct VolumeBar: View {
+    let volume: DeviceVolume
+    @Binding var muted: Bool
+    var height: CGFloat = 170
+
+    private var symbol: String {
+        if muted || volume.value <= 0.01 { return "speaker.slash.fill" }
+        return volume.value < 0.34 ? "speaker.wave.1.fill" : volume.value < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Button { muted.toggle() } label: {
+                Image(systemName: symbol).font(.footnote).frame(width: 30, height: 30)
+            }
+            .accessibilityLabel(muted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    Capsule().fill(.white.opacity(0.28))
+                    Capsule().fill(.white.opacity(muted ? 0.45 : 0.95)).frame(height: max(geo.size.height * CGFloat(volume.value), 6))
+                }
+                .contentShape(Rectangle().inset(by: -14))
+                .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                    volume.set(Float(1 - min(max(drag.location.y / geo.size.height, 0), 1)))
+                    if muted { muted = false }
+                })
+            }
+            .frame(width: 7, height: height)
+            .accessibilityIdentifier("volumeBar")
+        }
+        .foregroundStyle(.white)
+        .padding(.vertical, 8).padding(.horizontal, 7)
+        .background(.black.opacity(0.35), in: Capsule())
+    }
+}

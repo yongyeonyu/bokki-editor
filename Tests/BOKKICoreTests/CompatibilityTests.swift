@@ -11,20 +11,24 @@ final class CompatibilityTests: XCTestCase {
                         audio: [.init(codec: "aac ", sampleRate: 48_000, channels: 2)], metadataTracks: 0)
     }
 
-    func testTheGroupWithTheMostFootageIsTheReferenceWhateverTheOrder() {
-        // 20 s of 1080p30 first, then 5 min + 3 min of 4K60: the 4K60 group wins and only the 20 s is re-encoded.
-        let signatures = [signature(width: 1920, height: 1080, fps: 30), signature(), signature()]
-        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [20, 300, 180]), 1)
+    func testTheHighestResolutionClipIsTheReferenceWhateverTheOrderAndLength() {
+        // 5 min of 1080p30 and 20 s of 4K60: the join is matched to the 4K60 clip, however little of it there is
+        let signatures = [signature(width: 1920, height: 1080, fps: 30), signature()]
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [300, 20]), 1)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures.reversed(), seconds: [20, 300]), 0)
     }
 
-    func testOneLongOddClipOutweighsSeveralShortOnes() {
-        let signatures = [signature(), signature(fps: 30), signature(fps: 30), signature(fps: 30)]
-        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [100, 10, 10, 10]), 0)
-        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [25, 10, 10, 10]), 1)
+    func testEqualResolutionPrefersTheHigherFrameRateThenTheMostFootage() {
+        let signatures = [signature(fps: 30), signature(), signature(fps: 30)]
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [500, 10, 500]), 1, "the 60 fps clip wins on frame rate")
+        // same resolution and frame rate, two formats (HDR vs SDR): the group with more footage wins
+        let hdr = signature(transfer: "ITU_R_2100_HLG")
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [signature(), hdr, hdr], seconds: [100, 30, 30]), 0)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [signature(), hdr, hdr], seconds: [100, 60, 60]), 1)
     }
 
     func testTieGoesToTheEarliestClip() {
-        let signatures = [signature(fps: 30), signature()]
+        let signatures = [signature(), signature()]
         XCTAssertEqual(Compatibility.referenceIndex(signatures: signatures, seconds: [10, 10]), 0)
     }
 

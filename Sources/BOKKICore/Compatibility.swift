@@ -172,13 +172,18 @@ public enum Compatibility {
         return JoinAnalysis(reference: sources[best], issues: issues)
     }
 
-    /// The index of the clip whose format group (clips with no issues against it) has the most seconds; the
-    /// earliest clip on a tie. Compatibility is symmetric, so "same group as i" is just "no issues against i".
+    /// The index of the clip the whole join is matched to: the one with the most pixels, so the output keeps the best
+    /// picture of the project (its size, frame rate and bit rate; clips with fewer pixels are brought up to it). Equal
+    /// pixels: the higher frame rate; then the format group (clips with no issues against it) with the most seconds, so
+    /// the most footage stays an exact copy; then the earliest clip. Compatibility is symmetric, so "same group as i" is
+    /// just "no issues against i".
     static func referenceIndex(signatures: [FormatSignature], seconds: [Double]) -> Int {
-        var best = 0, bestWeight = -1.0
+        var best = 0
+        var bestKey = (pixels: -1, frameRate: -1.0, weight: -1.0)
         for i in signatures.indices {
             let weight = signatures.indices.filter { signatures[i].issues(comparedWith: signatures[$0]).isEmpty }.reduce(0) { $0 + seconds[$1] }
-            if weight > bestWeight { best = i; bestWeight = weight }
+            let key = (pixels: signatures[i].width * signatures[i].height, frameRate: signatures[i].frameRate.rounded(), weight: weight)
+            if (key.pixels, key.frameRate, key.weight) > (bestKey.pixels, bestKey.frameRate, bestKey.weight) { best = i; bestKey = key }
         }
         return best
     }
