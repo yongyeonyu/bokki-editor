@@ -615,6 +615,7 @@ final class EditorModel {
     private func apply(_ newProject: EditProject) {
         project = newProject
         hasUnsavedChanges = true
+        scheduleAutosave()
         if let id = selectedCutID, !project.cuts.contains(where: { $0.id == id }) { selectedCutID = nil }
         time = snapped(time)
         rebuildItems()
@@ -631,6 +632,31 @@ final class EditorModel {
     }
 
     // MARK: - Saving
+
+    /// UserDefaults key of the project the app reopens on launch (the edit in progress).
+    static let restoreKey = "bokki.restoreProjectID"
+    @ObservationIgnored private var autosaveTask: Task<Void, Never>?
+
+    /// Every edit is saved a moment later (and when the app leaves the screen): nothing is lost if the app is closed.
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        autosaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if !Task.isCancelled { self?.autosaveNow() }
+        }
+    }
+
+    /// Writes the edit now (no pause, no toast). An empty project is never written.
+    func autosaveNow() {
+        autosaveTask?.cancel()
+        guard !project.clips.isEmpty else { return }
+        project.playhead = RationalTime(time)
+        guard store.save(project) else { return }
+        hasUnsavedChanges = false
+        isNewProject = false
+        UserDefaults.standard.set(project.id.uuidString, forKey: Self.restoreKey)
+    }
+
 
     /// Writes the edit data (JSON) into the app. The Photos original is untouched.
     @discardableResult
@@ -726,6 +752,7 @@ final class EditorModel {
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
             exportStage = .done(notes: notes + report.notes)
+            UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
             if CommandLine.arguments.contains("-export") {
                 var text = "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)"
                 // read the saved video back from Photos and look at its content (frame numbers and tone bursts of the test clips)

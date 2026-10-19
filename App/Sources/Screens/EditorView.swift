@@ -17,6 +17,7 @@ struct EditorView: View {
 
     @State private var confirmDiscard = false
     @State private var deviceVolume = DeviceVolume()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
@@ -53,6 +54,7 @@ struct EditorView: View {
             if args.contains("-export") { await model.export() }
             if args.contains("-save") { _ = model.save() }
         }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -105,10 +107,11 @@ struct EditorView: View {
         let empty = model.project.clips.isEmpty
         return VStack(spacing: 10) {
             HStack {
-                pill(tr("Save", "저장")) { if model.save() { model.flash(tr("Saved", "저장됨")) } }
-                    .opacity(empty ? 0 : 1).disabled(empty)
-                Spacer()
-                Text(model.project.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // every edit is saved by itself: the bar shows the project's name and that it is kept
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.project.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    if !empty { Label(tr("Saved automatically", "자동 저장됨"), systemImage: "checkmark.icloud").font(.caption2).foregroundStyle(.secondary) }
+                }
                 Spacer()
                 // Export is on the bar, not in the menu: it is what the edit is for
                 pill(tr("Export", "내보내기"), tint: true) { Task { await model.requestExport() } }
@@ -120,7 +123,7 @@ struct EditorView: View {
                 Menu {
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
-                    if !empty { Button { model.hasUnsavedChanges ? (confirmDiscard = true) : onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
+                    if !empty { Button { model.autosaveNow(); onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
                     if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                     if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
                     Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }

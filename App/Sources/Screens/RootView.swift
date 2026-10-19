@@ -43,6 +43,7 @@ struct RootView: View {
     @State private var startGeneration = 0
     @State private var alertMessage: String?
     @State private var didAutoOpen = false
+    @State private var didRestore = false
     @State private var didCorpus = false
 
     var body: some View {
@@ -129,6 +130,14 @@ struct RootView: View {
                 if k < matches.count { didAutoOpen = true; await start(with: [matches[k]]) }
                 return
             }
+            // the edit that was in progress comes back (not for the debug and UI-test launches, which start empty or open a video)
+            if launch == nil, !didRestore, library.hasAccess, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-demo"),
+               let text = UserDefaults.standard.string(forKey: EditorModel.restoreKey), let id = UUID(uuidString: text),
+               let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty {
+                didRestore = true
+                await open(project: project)
+                return
+            }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
                   library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }
             didAutoOpen = true
@@ -148,6 +157,7 @@ struct RootView: View {
 
     /// Closing an edit returns to the empty editor.
     private func resetEditor() {
+        UserDefaults.standard.removeObject(forKey: EditorModel.restoreKey)
         launch = nil
         emptyLaunch = EditorLaunch(project: RootView.newProject(), isNew: true)
         isSelecting = false; selection = []
