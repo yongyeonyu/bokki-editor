@@ -30,6 +30,7 @@ struct TimelineView: View {
 
         GeometryReader { geo in
           VStack(spacing: 0) {
+            ruler(width: geo.size.width, time: time, pps: pps)
             // the dissolve and speed rows are only for a selected cut: the timeline stays plain until you need them
             if helpers {
                 bowTieRow(width: geo.size.width)
@@ -106,6 +107,33 @@ struct TimelineView: View {
         .frame(height: totalHeight(project: project, helpers: helpers))
     }
 
+    static let rulerHeight: CGFloat = 18
+
+    /// Time ruler: ticks and m:ss labels that follow the zoom (about 60 points between labels).
+    private func ruler(width: CGFloat, time: CMTime, pps: Double) -> some View {
+        Canvas { context, size in
+            let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+            let major = steps.first { $0 * pps >= 60 } ?? 600
+            let minor = major / 5
+            let center = size.width / 2
+            let first = max(0, ((time.seconds - Double(center) / pps) / minor).rounded(.down))
+            var t = first * minor
+            let end = time.seconds + Double(center) / pps
+            while t <= end {
+                let x = center + (t - time.seconds) * pps
+                let isMajor = abs(t / major - (t / major).rounded()) < 0.001
+                context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)), with: .color(.secondary.opacity(isMajor ? 0.8 : 0.45)))
+                if isMajor {
+                    let whole = Int(t.rounded()), label = major < 1 ? String(format: "%d:%04.1f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60)) : String(format: "%d:%02d", whole / 60, whole % 60)
+                    context.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary), at: CGPoint(x: x + 3, y: 6), anchor: .leading)
+                }
+                t += minor
+            }
+        }
+        .frame(width: width, height: Self.rulerHeight)
+        .allowsHitTesting(false)
+    }
+
     static let overlayLaneHeight: CGFloat = 38
     static let audioLaneHeight: CGFloat = 34
     static let subtitleLaneHeight: CGFloat = 30
@@ -117,7 +145,7 @@ struct TimelineView: View {
     /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
     /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
-        var h = Self.stripHeight + 12
+        var h = Self.stripHeight + 12 + Self.rulerHeight
         if helpers { h += Self.bowTieRowHeight + Self.speedLaneHeight }
         h += CGFloat(model.laneCount(.overlay)) * Self.overlayLaneHeight
         h += CGFloat(model.laneCount(.audio)) * Self.audioLaneHeight

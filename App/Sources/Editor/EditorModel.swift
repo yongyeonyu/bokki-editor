@@ -549,7 +549,7 @@ final class EditorModel {
         if isPlaying { pause() }
         time = snapped(t)
         // the playhead sticks to the end of any segment (clip, overlay, sound, subtitle)
-        let reach = 10 / pointsPerSecond
+        let reach = 5 / pointsPerSecond
         if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }), abs(point - t.seconds) <= reach {
             if abs(point - time.seconds) > 0.0001 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             time = CMTime(seconds: point, preferredTimescale: 600).clamped(.zero, duration)
@@ -1903,7 +1903,7 @@ extension EditorModel {
 
     /// The nearest sticking point (playhead, start, cut/layer edges, end) within a few points of a time; `nil` when none is near.
     private func nearestStick(to seconds: Double, excluding id: UUID?) -> Double? {
-        let reach = 10 / pointsPerSecond
+        let reach = 5 / pointsPerSecond
         var best: (distance: Double, value: Double)?
         for point in project.snapPoints(excluding: id) + [time.seconds] where abs(point - seconds) <= reach {
             if best == nil || abs(point - seconds) < best!.distance { best = (abs(point - seconds), point) }
