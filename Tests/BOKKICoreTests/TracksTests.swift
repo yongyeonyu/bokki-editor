@@ -328,3 +328,25 @@ extension OverlayTests {
         XCTAssertTrue(try JSONDecoder().decode(EditPlan.self, from: old).overlays.isEmpty)
     }
 }
+
+extension OverlayTests {
+    func testTrimmingAnOverlayKeepsTheRemainingPictureInPlace() throws {
+        var p = EditProject(name: "trim")
+        p.addClip(clip("base", 20))
+        let top = clip("top", 8)
+        let id = p.addOverlay(top, atTimeline: t(5))                      // shows top 0..8 at 5..13
+        try p.trimOverlayEdge(overlayID: id, edge: .start, bySeconds: 2, clipDuration: top.duration.cmTime)
+        XCTAssertEqual(p.overlayList[0].start.seconds, 2, accuracy: 1e-9)
+        XCTAssertEqual(p.overlayList[0].timelineStart.seconds, 7, accuracy: 1e-9, "the picture at top 2 s still shows at 7 s")
+        XCTAssertEqual(p.overlayList[0].timelineEnd.seconds, 13, accuracy: 1e-9)
+        try p.trimOverlayEdge(overlayID: id, edge: .end, bySeconds: -1.5, clipDuration: top.duration.cmTime)
+        XCTAssertEqual(p.overlayList[0].timelineEnd.seconds, 11.5, accuracy: 1e-9)
+        try p.trimOverlayEdge(overlayID: id, edge: .end, bySeconds: 100, clipDuration: top.duration.cmTime)
+        XCTAssertEqual(p.overlayList[0].end.seconds, 8, accuracy: 1e-9, "never past the end of the video")
+        try p.trimOverlayEdge(overlayID: id, edge: .start, bySeconds: 100, clipDuration: top.duration.cmTime)
+        XCTAssertGreaterThan(p.overlayList[0].duration.seconds, 0, "something always remains")
+        try p.trimOverlayEdge(overlayID: id, edge: .start, bySeconds: -100, clipDuration: top.duration.cmTime)
+        XCTAssertEqual(p.overlayList[0].start.seconds, 0, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(p.overlayList[0].timelineStart.seconds, 0)
+    }
+}

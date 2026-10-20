@@ -108,6 +108,12 @@ struct TimelineView: View {
                     let label = (project.clip(overlay.clipID)?.filename ?? "") + (overlay.isMuted ? "" : "  🔊")
                     context.draw(Text(label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: rect.midY))
                 }
+                if isSelected {   // trim handles
+                    for edge in [rect.minX, rect.maxX] {
+                        let handle = CGRect(x: edge - 4, y: rect.minY + 2, width: 8, height: rect.height - 4)
+                        context.fill(Path(roundedRect: handle, cornerRadius: 3), with: .color(.yellow))
+                    }
+                }
             }
         }
         .frame(width: width, height: Self.overlayLaneHeight)

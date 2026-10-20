@@ -83,7 +83,8 @@ final class EditorModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
     @ObservationIgnored private var touch = TimelineInteraction()
-    @ObservationIgnored private var overlayTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool)?
+    @ObservationIgnored private var overlayTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool, mode: OverlayTouchMode)?
+    private enum OverlayTouchMode { case move, trimStart, trimEnd }
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
@@ -1311,10 +1312,16 @@ extension EditorModel {
     func overlayTouchBegan(x: Double) {
         if isPlaying { pause() }
         overlayTouch = nil
+        // the handles of the selected overlay come first: a touch within a few points of an end trims it
+        if let selected = selectedOverlay {
+            let left = geometry.x(forSeconds: selected.timelineStart.seconds), right = geometry.x(forSeconds: selected.timelineEnd.seconds)
+            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { overlayTouch = (selected.id, x, selected.timelineStart.seconds, false, .trimStart); return }
+            if abs(x - right) <= 18 { overlayTouch = (selected.id, x, selected.timelineStart.seconds, false, .trimEnd); return }
+        }
         guard let hit = overlayLaneHit(x: x) else { selectedOverlayID = nil; return }
         selectedOverlayID = hit.id
         selectedCutID = nil; selectedGapCutID = nil
-        overlayTouch = (hit.id, x, hit.timelineStart.seconds, false)
+        overlayTouch = (hit.id, x, hit.timelineStart.seconds, false, .move)
     }
 
     func overlayTouchMoved(x: Double) {
@@ -1322,10 +1329,16 @@ extension EditorModel {
         if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
         touch.moved = true
         overlayTouch = touch
-        let proposed = max(touch.originStart + (x - touch.startX) / pointsPerSecond, 0)
-        let snapped = snappedOverlayStart(proposed, duration: overlay.duration.seconds)
         var copy = project
-        try? copy.moveOverlay(overlayID: overlay.id, toTimeline: CMTime(seconds: snapped, preferredTimescale: 600))
+        switch touch.mode {
+        case .move:
+            let proposed = max(touch.originStart + (x - touch.startX) / pointsPerSecond, 0)
+            let snapped = snappedOverlayStart(proposed, duration: overlay.duration.seconds)
+            try? copy.moveOverlay(overlayID: overlay.id, toTimeline: CMTime(seconds: snapped, preferredTimescale: 600))
+        case .trimStart, .trimEnd:
+            guard let clip = project.clip(overlay.clipID) else { return }
+            try? copy.trimOverlayEdge(overlayID: overlay.id, edge: touch.mode == .trimStart ? .start : .end, bySeconds: (x - touch.startX) / pointsPerSecond, clipDuration: clip.duration.cmTime)
+        }
         previewProject = copy
     }
 

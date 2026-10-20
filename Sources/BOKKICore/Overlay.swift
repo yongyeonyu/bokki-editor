@@ -111,6 +111,27 @@ extension EditProject {
         touchModified()
     }
 
+    /// Trims an overlay from either side so that the picture that stays does not move on the timeline: cutting the start by `d`
+    /// moves its start on the timeline by `d` too. `clipDuration` limits the end; at least one frame (1/30 s) remains.
+    public mutating func trimOverlayEdge(overlayID: UUID, edge: Edge, bySeconds delta: Double, clipDuration: CMTime) throws {
+        guard let i = overlayList.firstIndex(where: { $0.id == overlayID }) else { throw EditError.cutNotFound }
+        let minimum = 1.0 / 30
+        var overlay = overlays![i]
+        switch edge {
+        case .start:
+            let originalStart = overlay.start.seconds
+            let newStart = min(max(originalStart + delta, 0), overlay.end.seconds - minimum)
+            let moved = newStart - originalStart
+            overlay.start = RationalTime(CMTime(seconds: newStart, preferredTimescale: 600))
+            overlay.timelineStart = RationalTime(CMTimeMaximum(CMTime(seconds: overlay.timelineStart.seconds + moved, preferredTimescale: 600), .zero))
+        case .end:
+            let newEnd = min(max(overlay.end.seconds + delta, overlay.start.seconds + minimum), clipDuration.seconds)
+            overlay.end = RationalTime(CMTime(seconds: newEnd, preferredTimescale: 600))
+        }
+        overlays![i] = overlay
+        touchModified()
+    }
+
     public mutating func removeOverlay(overlayID: UUID) throws {
         guard overlayList.contains(where: { $0.id == overlayID }) else { throw EditError.cutNotFound }
         overlays = overlayList.filter { $0.id != overlayID }
