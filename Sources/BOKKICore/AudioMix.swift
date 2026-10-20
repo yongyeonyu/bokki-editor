@@ -72,7 +72,11 @@ public enum AudioMix {
 
         // the sound format: the file's own when it has sound (so the output keeps one format), else the first layer's
         let formatSource = baseAudio ?? layers[0].track
-        let (pcm, write) = try await Renderer.audioSettings(for: formatSource)
+        var (pcm, write) = try await Renderer.audioSettings(for: formatSource)
+        // always stereo: layers are usually stereo, and a mono file mixed down to mono would no longer be the sum the verification expects
+        pcm[AVNumberOfChannelsKey] = 2
+        write[AVNumberOfChannelsKey] = 2
+        if write[AVFormatIDKey] as? UInt32 == kAudioFormatMPEG4AAC { write[AVEncoderBitRateKey] = max(write[AVEncoderBitRateKey] as? Int ?? 0, 128_000) }
         let mixed = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-mix-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: mixed) }
         let reader = try AVAssetReader(asset: mixComposition)
