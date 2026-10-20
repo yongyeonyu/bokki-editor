@@ -240,6 +240,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard version <= currentVersion else { throw EditError.newerVersion(version) }
         var project = try makeDecoder().decode(EditProject.self, from: data)
         migrate(&project, from: version)
+        // a cut that ends before it starts (a damaged file) is dropped: nothing else can use it, and it used to crash the timeline
+        project.cuts.removeAll { $0.end.cmTime < $0.start.cmTime }
         return project
     }
 

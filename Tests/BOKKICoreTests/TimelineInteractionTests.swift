@@ -35,6 +35,18 @@ final class TimelineInteractionTests: XCTestCase {
         XCTAssertEqual(spans[2].upperBound, 200 + 1000, accuracy: 1e-6)
     }
 
+    /// A cut that ends before it starts used to make `cutSpans` build an invalid range and crash on the first touch.
+    func testDamagedCutDoesNotCrashTheTimelineAndIsDroppedOnLoad() throws {
+        var (p, g, _, _, _) = try fixture()
+        p.cuts[1].end = RationalTime(value: p.cuts[1].start.value - 600, timescale: p.cuts[1].start.timescale)
+        XCTAssertEqual(p.cutSpans(g).count, 3, "no trap: the damaged cut counts as empty")
+        _ = p.hitTest(x: 250, geometry: g, selected: nil)
+        let loaded = try EditProject.decode(try p.jsonData())
+        XCTAssertEqual(loaded.cuts.count, 2, "the damaged cut is dropped when the file is opened")
+        let nan = TimelineGeometry(pointsPerSecond: .nan, viewportWidth: 400, playhead: 0)
+        XCTAssertEqual(loaded.cutSpans(nan).count, 2, "a non-finite zoom does not trap either")
+    }
+
     func testHitTestPrefersHandlesOfTheSelectedCut() throws {
         let (p, g, first, second, _) = try fixture()
         XCTAssertEqual(p.hitTest(x: 300, geometry: g, selected: nil), .cut(0))

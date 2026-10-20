@@ -53,6 +53,15 @@ final class CloudFolder {
                         if ["log", "txt", "json", "md"].contains(file.pathExtension.lowercased()) { sources.append(file) }
                     }
                 }
+                // the edit projects too (cuts, speeds, positions; no video), to look at a project that behaves wrongly
+                var copied: [URL] = []
+                let projects = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Projects")
+                for file in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
+                    var copy = destination.appendingPathComponent("project-" + file.lastPathComponent)
+                    copy.deletePathExtension(); copy.appendPathExtension("json.txt")
+                    try? fm.removeItem(at: copy)
+                    if (try? fm.copyItem(at: file, to: copy)) != nil { copied.append(copy) }
+                }
                 try summary.write(to: destination.appendingPathComponent("device.txt"), atomically: true, encoding: .utf8)
                 var entries: [Entry] = []
                 for file in sources {
@@ -61,6 +70,7 @@ final class CloudFolder {
                     try fm.copyItem(at: file, to: target)
                     entries.append(try Entry(file: target))
                 }
+                for file in copied { entries.append(try Entry(file: file)) }
                 try Self.writeManifest(entries, summary: summary, to: destination)
                 return .success(entries.count)
             } catch { return .failure(error) }
