@@ -169,6 +169,10 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public var originalSources: [SourceRef] {
         var seen = Set<SourceRef>(), result: [SourceRef] = []
         for s in segments where !s.prerendered && !s.filler && seen.insert(s.source).inserted { result.append(s.source) }
+        if result.isEmpty {
+            // everything was rendered (an overlay covers the whole picture): the rendered clips are the footage
+            for s in segments where !s.filler && seen.insert(s.source).inserted { result.append(s.source) }
+        }
         return result
     }
 

@@ -502,3 +502,13 @@ final class LanesTests: XCTestCase {
         XCTAssertEqual(back.overlayList[0].style.stretchX, 1)
     }
 }
+
+final class AllRenderedTests: XCTestCase {
+    /// An overlay that covers the whole picture leaves only rendered clips: they must still count as the footage
+    /// (the export failed with "nothing to export").
+    func testRenderedOnlyPlanHasSources() {
+        let url = URL(fileURLWithPath: "/tmp/x.mov")
+        let seg = CutSegment(source: SourceRef(url: url), start: RationalTime(value: 0, timescale: 600), end: RationalTime(value: 600, timescale: 600), prerendered: true)
+        XCTAssertEqual(EditPlan(segments: [seg]).originalSources.count, 1)
+    }
+}
