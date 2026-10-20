@@ -10,6 +10,22 @@ public enum AudioMix {
         public var failures: [String]
     }
 
+    /// The segments that have sound that can be mixed, and a note for each one that has none (a silent video is left out, not an error).
+    public static func mixable(_ audio: [AudioSegment], provider: SourceAssetProvider = FileSourceProvider()) async -> (segments: [AudioSegment], notes: [String]) {
+        let assets = SourceAssets(provider: provider)
+        var kept: [AudioSegment] = [], notes: [String] = []
+        for segment in audio {
+            if let asset = try? await assets.asset(for: segment.source),
+               let tracks = try? await asset.loadTracks(withMediaType: .audio),
+               (try? await Renderer.decodableAudioTrack(in: tracks)) != nil {
+                kept.append(segment)
+            } else {
+                notes.append(tr("\(segment.source.displayName) has no sound that can be mixed, so it was left out.", "\(segment.source.displayName)에는 섞을 수 있는 소리가 없어 제외했습니다."))
+            }
+        }
+        return (kept, notes)
+    }
+
     /// `exported` is the verified export (picture and its sound). The result at `destination` has the same picture and the mixed sound.
     public static func apply(
         exported: URL, audio: [AudioSegment], to destination: URL, container: OutputContainer = .mov,

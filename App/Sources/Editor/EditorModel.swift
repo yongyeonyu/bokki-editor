@@ -1257,12 +1257,14 @@ final class EditorModel {
             // sound laid over the picture (music, a video's sound): mixed into a copy of the verified export and checked again
             var saved = temp
             var mixNotes: [String] = []
-            if !plan.audio.isEmpty {
+            let mixable = await AudioMix.mixable(plan.audio)
+            mixNotes = mixable.notes
+            if !mixable.segments.isEmpty {
                 exportStage = .verifying(0)
                 let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
                 mixedFiles.append(mixedURL)
-                mixNotes = try await AudioMix.apply(exported: temp, audio: plan.audio, to: mixedURL)
-                let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: plan.audio)
+                mixNotes += try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL)
+                let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
                 guard mixReport.ok else {
                     throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
                 }
