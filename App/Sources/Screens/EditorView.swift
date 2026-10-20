@@ -510,6 +510,16 @@ struct OutputSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                if let out = model.outputSummary {
+                    Section(tr("Output file", "내보낼 파일")) {
+                        LabeledContent(tr("Resolution", "해상도"), value: out.resolution)
+                        LabeledContent(tr("Frame rate", "프레임"), value: out.frameRate)
+                        LabeledContent(tr("Quality", "화질"), value: out.quality)
+                        LabeledContent(tr("Bit rate", "비트레이트"), value: out.bitRate)
+                        LabeledContent(tr("Audio", "오디오"), value: out.audio)
+                    }
+                    .font(.subheadline)
+                }
                 Section {
                     if let spec = model.outputSpec {
                         Label(tr("\(spec.width)×\(spec.height) · every cut is re-encoded and verified", "\(spec.width)×\(spec.height) · 모든 컷을 재인코딩하고 검증합니다"), systemImage: "arrow.triangle.2.circlepath")
@@ -528,7 +538,7 @@ struct OutputSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button(tr("Export", "내보내기"), action: start).fontWeight(.semibold).accessibilityIdentifier("startExport") }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 

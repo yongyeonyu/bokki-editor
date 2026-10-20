@@ -760,6 +760,27 @@ final class EditorModel {
         outputEstimateBytes = estimateExportBytes(spec: outputSpec)
     }
 
+    /// What the exported file will be like, shown in the output sheet: picture size, frame rate, quality, bit rate and sound.
+    /// With nothing changed it is the reference clip's own (copied exactly where possible); otherwise the chosen frame.
+    struct OutputSummary { var resolution: String; var frameRate: String; var quality: String; var bitRate: String; var audio: String }
+
+    var outputSummary: OutputSummary? {
+        let kept = project.cuts.filter { !$0.isDeleted }
+        guard let first = kept.first, let info = clipInfo[first.clipID] else { return nil }
+        let seconds = kept.reduce(0.0) { $0 + $1.timelineDuration.seconds }
+        let quality: String
+        switch outputPreset {
+        case .original: quality = outputSpec == nil ? tr("Original quality", "원본 화질") : tr("Original-based", "원본 기준")
+        case .hd1080: quality = "1080p"
+        case .hd720: quality = "720p"
+        case .small: quality = tr("Small file", "작은 용량")
+        }
+        let bits = seconds > 0 ? Double(outputEstimateBytes > 0 ? outputEstimateBytes : estimateExportBytes(spec: outputSpec)) * 8 / seconds : 0
+        let rate = bits >= 1_000_000 ? String(format: "%.1f Mbps", bits / 1_000_000) : bits > 0 ? String(format: "%.0f kbps", bits / 1000) : "—"
+        let size = outputSpec.map { "\($0.width)×\($0.height)" } ?? info.size
+        return OutputSummary(resolution: size, frameRate: info.frameRate, quality: quality, bitRate: bits > 0 ? "≈ " + rate : info.bitRate, audio: info.audio)
+    }
+
     /// The export options for `plan`: the settings' options plus the chosen canvas and preset.
     func options(for plan: EditPlan) async -> ExportOptions {
         var options = exportOptions()
