@@ -77,9 +77,14 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// re-encoded for it; the picture stays a copy.
     public var fadeIn: Double
     public var fadeOut: Double
+    /// The track the cut sits on (nil: the default video track) and where it starts on the timeline (nil: right after the
+    /// previous cut of its track, the layout of every project saved before tracks existed). Version 6.
+    public var trackID: UUID?
+    public var timelineStart: RationalTime?
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
-                speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0) {
+                speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0,
+                trackID: UUID? = nil, timelineStart: RationalTime? = nil) {
         self.id = id
         self.clipID = clipID
         self.start = start
@@ -91,9 +96,11 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.transitionOut = transitionOut
         self.fadeIn = fadeIn
         self.fadeOut = fadeOut
+        self.trackID = trackID
+        self.timelineStart = timelineStart
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut, trackID, timelineStart }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -109,6 +116,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        trackID = try c.decodeIfPresent(UUID.self, forKey: .trackID)
+        timelineStart = try c.decodeIfPresent(RationalTime.self, forKey: .timelineStart)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -177,7 +186,7 @@ public enum DissolveFrame {
 }
 
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     public var version: Int
     public var id: UUID
@@ -190,6 +199,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var lastExport: ExportRecord?
     /// Subtitles (added in version 5); nil and empty mean the same: none.
     public var subtitles: [SubtitleSegment]?
+    /// The tracks (version 6). nil means the two default ones, V1 and A1; see `effectiveTracks`.
+    public var tracks: [Track]?
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
@@ -248,7 +259,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), 2 -> 3 the optional
-    /// transitionOut, 4 -> 5 the optional subtitle list; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
+    /// transitionOut, 4 -> 5 the optional subtitle list, 5 -> 6 the optional tracks and cut placement; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
     static func migrate(_ project: inout EditProject, from version: Int) {
         if version < Self.currentVersion { project.version = Self.currentVersion }
     }
