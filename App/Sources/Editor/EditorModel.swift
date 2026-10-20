@@ -402,11 +402,14 @@ final class EditorModel {
             guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
             return size != refSize || t != refTransform
         }
-        guard differs || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
+        // a chosen canvas: the preview shows the frame the export will have (every picture placed in it, fit or fill)
+        var layoutSize = refSize, layoutTransform = refTransform, fill = false
+        if let spec = outputSpec { layoutSize = spec.size; layoutTransform = .identity; fill = spec.fit == .fill }
+        guard differs || outputSpec != nil || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
         func placement(_ clipID: UUID) -> CGAffineTransform? {
             guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
-            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: refSize, targetTransform: refTransform).concatenating(refTransform)
+            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill).concatenating(layoutTransform)
         }
         var cursor = CMTime.zero
         var instructions: [AVVideoCompositionInstructionProtocol] = []
@@ -456,8 +459,8 @@ final class EditorModel {
         // overlays: every base instruction is split at the overlay windows, and inside a window the overlay's layer goes on top
         for window in overlayWindows {
             guard let size = naturalSizes[window.overlay.clipID], let t = clipTransforms[window.overlay.clipID] else { continue }
-            let drawn = JoinLayout.overlayTransform(naturalSize: size, preferredTransform: t, canvasNaturalSize: refSize, canvasTransform: refTransform,
-                                                    style: window.overlay.style).concatenating(refTransform)
+            let drawn = JoinLayout.overlayTransform(naturalSize: size, preferredTransform: t, canvasNaturalSize: layoutSize, canvasTransform: layoutTransform,
+                                                    style: window.overlay.style).concatenating(layoutTransform)
             var layered: [AVVideoCompositionInstructionProtocol] = []
             for case let base as AVMutableVideoCompositionInstruction in instructions {
                 let overlap = base.timeRange.intersection(window.range)
@@ -486,7 +489,7 @@ final class EditorModel {
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size
-        let display = CGRect(origin: .zero, size: refSize).applying(refTransform)
+        let display = CGRect(origin: .zero, size: layoutSize).applying(layoutTransform)
         layout.renderSize = CGSize(width: abs(display.width), height: abs(display.height))
         layout.frameDuration = CMTime(value: 1, timescale: 60)
         layout.instructions = instructions
@@ -1002,7 +1005,9 @@ final class EditorModel {
         referenceSize = size
         outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate)
         outputEstimateBytes = estimateExportBytes(spec: outputSpec)
+        if outputSpec != previewSpec { previewSpec = outputSpec; rebuildItems() }       // the preview shows the chosen frame
     }
+    @ObservationIgnored private var previewSpec: OutputSpec?
 
     /// What the exported file will be like, shown in the output sheet: picture size, frame rate, quality, bit rate and sound.
     /// With nothing changed it is the reference clip's own (copied exactly where possible); otherwise the chosen frame.
@@ -1493,6 +1498,7 @@ extension EditorModel {
 
     /// The picture frame everything is drawn in: the first base video's display size (its natural size with its rotation).
     var canvasDisplaySize: CGSize? {
+        if let spec = outputSpec { return spec.size }
         guard let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID else { return nil }
         return displaySize(of: reference)
     }
