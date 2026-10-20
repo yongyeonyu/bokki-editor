@@ -98,4 +98,65 @@ final class FinalierExportTests: XCTestCase {
         try Data("{}".utf8).write(to: exported.packageURL.appendingPathComponent("Generations/\(generation)/timeline.json"))
         XCTAssertThrowsError(try FinalierImport.read(exported.packageURL))
     }
+
+    /// A dissolve between two kept cuts is written as a FINALiER clip transition between the two clip records.
+    func testDissolveBecomesAClipTransition() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-dissolve-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Dissolve")
+        let a = clip("A", 10), b = clip("B", 8)
+        p.addClip(a); p.addClip(b)
+        try p.setTransition(0.5, afterCutID: p.cuts[0].id)
+        let builder = try FinalierExport.Builder(parent: dir, name: "Dissolve")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 1, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let result = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+        XCTAssertFalse(result.notes.contains { $0.contains("Dissolves") })
+        let generation = try FileManager.default.contentsOfDirectory(atPath: result.packageURL.appendingPathComponent("Generations").path)[0]
+        let timeline = try JSONSerialization.jsonObject(with: Data(contentsOf: result.packageURL.appendingPathComponent("Generations/\(generation)/timeline.json"))) as! [String: Any]
+        let transitions = timeline["clip_transitions"] as! [[String: Any]]
+        XCTAssertEqual(transitions.count, 1)
+        XCTAssertEqual(transitions[0]["kind"] as? String, "dissolve")
+        XCTAssertEqual(transitions[0]["durationFrames"] as? Int, 15, "0.5 s at 30 fps")
+        let clips = timeline["clips"] as! [[String: Any]]
+        XCTAssertEqual(transitions[0]["leftClipID"] as? String, clips[0]["id"] as? String)
+        XCTAssertEqual(transitions[0]["rightClipID"] as? String, clips[1]["id"] as? String)
+
+        // and back: the dissolve returns as the first cut's transition
+        let package = try FinalierImport.read(result.packageURL)
+        var refs: [UUID: ClipRef] = [:]
+        for m in package.media { refs[m.mediaID] = m.mediaID == a.id ? a : b }
+        let imported = FinalierImport.project(from: package, refs: refs)
+        XCTAssertEqual(imported.cuts[0].transitionOut ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertNil(imported.cuts[1].transitionOut)
+    }
+
+    /// Media that FINALiER only links to is reported as unavailable, and relinking picks the same file by its fingerprint.
+    func testRelinkMatchesAFileByFingerprint() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-relink-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let original = dir.appendingPathComponent("trip.mov")
+        try Data((0..<5000).map { UInt8($0 % 251) }).write(to: original)
+        let other = dir.appendingPathComponent("other.mov")
+        try Data(repeating: 9, count: 5000).write(to: other)
+        let mediaID = UUID()
+        var media = FinalierImport.Media(mediaID: mediaID, fileName: "trip.mov", fileURL: nil, width: 1, height: 1, durationFrames: 30, fpsNumerator: 30, fpsDenominator: 1,
+                                         byteSize: 5000, headSHA256: "", tailSHA256: "")
+        let (size, head, tail) = try FinalierExport.Builder.fingerprint(of: original)
+        media.byteSize = size; media.headSHA256 = head; media.tailSHA256 = tail
+        let package = FinalierImport.Package(fpsNumerator: 30, fpsDenominator: 1, subtitles: [], transitions: [], name: "x", projectID: UUID(), media: [media], clips: [], notes: [], unavailable: ["trip.mov"])
+        let wrong = FinalierImport.relink(package, files: [other])
+        XCTAssertEqual(wrong.stillMissing, ["trip.mov"], "a different file of the same size is not accepted")
+        let right = FinalierImport.relink(package, files: [other, original])
+        XCTAssertTrue(right.stillMissing.isEmpty)
+        XCTAssertEqual(right.package.media[0].fileURL, original)
+    }
 }

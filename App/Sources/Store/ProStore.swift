@@ -13,13 +13,15 @@ final class ProStore {
 
     /// What a locked feature is called in the paywall.
     enum Feature: String, Identifiable {
-        case joins, speedVolume, reencode, trialEnded
+        case joins, speedVolume, reencode, finalier, multitrack, trialEnded
         var id: String { rawValue }
         var title: String {
             switch self {
             case .joins: tr("Join videos", "영상 이어붙이기")
             case .speedVolume: tr("Speed and volume", "속도와 볼륨")
             case .reencode: tr("Re-encoded export", "재인코딩 내보내기")
+            case .finalier: tr("FINALiER projects", "FINALiER 프로젝트")
+            case .multitrack: tr("Multi-track editing", "다중 트랙 편집")
             case .trialEnded: tr("Editing", "편집")
             }
         }

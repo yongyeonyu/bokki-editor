@@ -7,14 +7,15 @@ import Photos
 @MainActor
 enum FinalierImporter {
     enum ImportError: LocalizedError {
-        case unavailableMedia([String])
+        /// Videos the project only links to: the person picks the files (see `open(_:relinkFiles:…)`).
+        case needsFiles([String])
         case notDownloaded
         case photos(String)
         var errorDescription: String? {
             switch self {
-            case .unavailableMedia(let names):
-                tr("These videos are not inside the project, so it can't be opened here: \(names.joined(separator: ", ")). In FINALiER use Consolidate Media first.",
-                   "이 영상들이 프로젝트 안에 들어 있지 않아 열 수 없습니다: \(names.joined(separator: ", ")). FINALiER에서 '미디어 통합'을 먼저 해 주세요.")
+            case .needsFiles(let names):
+                tr("These videos are linked from outside the project: \(names.joined(separator: ", ")). Pick the video files.",
+                   "이 영상들은 프로젝트 밖에 연결되어 있습니다: \(names.joined(separator: ", ")). 영상 파일을 골라 주세요.")
             case .notDownloaded: tr("The project is still downloading from iCloud. Try again in a moment.", "프로젝트를 iCloud에서 아직 내려받는 중입니다. 잠시 후 다시 시도해 주세요.")
             case .photos(let reason): tr("Couldn't add the videos to your library: \(reason)", "영상을 앨범에 추가하지 못했습니다: \(reason)")
             }
@@ -22,13 +23,21 @@ enum FinalierImporter {
     }
 
     /// Imports the package at `url` (a folder chosen in Files) and returns the new project, already saved in `store`.
-    static func open(_ url: URL, library: PhotoLibrary, store: ProjectStore, progress: @escaping (String) -> Void) async throws -> (project: EditProject, notes: [String]) {
+    static func open(_ url: URL, relinkFiles: [URL] = [], library: PhotoLibrary, store: ProjectStore, progress: @escaping (String) -> Void) async throws -> (project: EditProject, notes: [String]) {
         let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let pickedScopes = relinkFiles.map { ($0, $0.startAccessingSecurityScopedResource()) }
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            for (file, started) in pickedScopes where started { file.stopAccessingSecurityScopedResource() }
+        }
         progress(tr("Reading the project…", "프로젝트를 읽는 중…"))
         try await ensureDownloaded(url)
-        let package = try FinalierImport.read(url)
-        if !package.unavailable.isEmpty { throw ImportError.unavailableMedia(package.unavailable) }
+        var package = try FinalierImport.read(url)
+        if !package.unavailable.isEmpty {
+            let relinked = FinalierImport.relink(package, files: relinkFiles)
+            if !relinked.stillMissing.isEmpty { throw ImportError.needsFiles(relinked.stillMissing) }
+            package = relinked.package
+        }
 
         var refs: [UUID: ClipRef] = [:]
         let files = package.media.filter { $0.fileURL != nil }

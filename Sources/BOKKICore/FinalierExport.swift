@@ -83,7 +83,6 @@ public enum FinalierExport {
             var notes: [String] = []
             if kept.contains(where: { $0.speed != 1 }) { notes.append("Speed changes are not included (the cuts are exported at their normal speed).") }
             if kept.contains(where: { $0.volume != 1 || $0.isMuted || $0.fadeIn > 0 || $0.fadeOut > 0 }) { notes.append("Volume, mute and fades are not included.") }
-            if kept.contains(where: { $0.transitionOut != nil }) { notes.append("Dissolves are not included.") }
             if Set(kept.compactMap { bySource[$0.clipID].map { "\($0.fpsNumerator)/\($0.fpsDenominator)" } }).count > 1 {
                 notes.append("The videos have different frame rates; the timeline uses the first video's (\(reference.fpsNumerator)/\(reference.fpsDenominator)).")
             }
@@ -117,6 +116,16 @@ public enum FinalierExport {
                 ])
             }
             let totalFrames = cursorFrame
+            // dissolves between neighbouring kept cuts become FINALiER clip transitions (centred on the cut, length in timeline frames)
+            var transitions: [[String: Any]] = []
+            for (i, cut) in kept.enumerated().dropLast() {
+                guard let original = project.cuts.firstIndex(where: { $0.id == cut.id }), project.canDissolve(afterCutAt: original) else { continue }
+                let frames = Int((project.dissolveLength(afterCutAt: original).seconds * fps).rounded())
+                if frames > 0 {
+                    transitions.append(["leftClipID": cut.id.uuidString, "rightClipID": kept[i + 1].id.uuidString, "kind": "dissolve",
+                                        "audioMode": "equalPower", "durationFrames": frames])
+                }
+            }
             // subtitles on the output timeline, as frames of the timeline rate (empty segments are dropped)
             var subtitleRecords: [[String: Any]] = []
             for segment in (project.subtitles ?? []).sorted(by: { $0.start < $1.start }) {
@@ -151,7 +160,8 @@ public enum FinalierExport {
             }
             let files: [(FinalierCanonical, Data)] = [
                 (.timeline, try Self.encode(["schema": "finalier.timeline.v1", "fps": rate, "total_frames": totalFrames, "clips": clips,
-                                             "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()])),
+                                             "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()]
+                    .merging(transitions.isEmpty ? [:] : ["clip_transitions": transitions]) { a, _ in a })),
                 (.subtitles, try Self.encode(["schema": "finalier.subtitles.v1", "fps": rate, "total_frames": totalFrames, "records": subtitleRecords])),
                 (.settings, try Self.encode(settings)),
                 (.translations, Data(FinalierTemplates.translations.utf8)),

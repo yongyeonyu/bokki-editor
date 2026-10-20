@@ -8,11 +8,32 @@ struct ProjectsTab: View {
     let onOpen: (EditProject) -> Void
     var onClose: (() -> Void)?
     @State private var cloud = CloudFolder()
+    @Environment(ProStore.self) private var pro
+    @State private var paywall: ProStore.Feature?
     @State private var exportingProject: EditProject?
     @State private var showImporter = false
     @State private var pendingImport: URL?
+    @State private var relinkFolder: URL?
+    @State private var showRelinkPicker = false
     @State private var importMessage: String?
     @State private var importing = false
+
+    /// Imports the FINALiER project; when it links to videos outside the package, asks for those files and tries again with them.
+    private func runImport(_ url: URL, files: [URL]) {
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let (project, notes) = try await FinalierImporter.open(url, relinkFiles: files, library: library, store: store) { importMessage = $0 }
+                importMessage = notes.joined(separator: " ")
+                relinkFolder = nil
+                onOpen(project)
+            } catch let error as FinalierImporter.ImportError {
+                importMessage = error.localizedDescription
+                if case .needsFiles = error { relinkFolder = url; showRelinkPicker = true }
+            } catch { importMessage = error.localizedDescription }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -26,10 +47,10 @@ struct ProjectsTab: View {
                             Button { onOpen(project) } label: { ProjectRow(library: library, project: project) }
                                 .tint(.primary)
                                 .contextMenu {
-                                    Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
+                                    Button { if pro.hasAccess { exportingProject = project } else { paywall = .finalier } } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
                                 }
                                 .swipeActions(edge: .leading) {
-                                    Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
+                                    Button { if pro.hasAccess { exportingProject = project } else { paywall = .finalier } } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
                                 }
                         }
                         .onDelete { offsets in offsets.map { store.projects[$0].id }.forEach(store.delete) }
@@ -58,20 +79,15 @@ struct ProjectsTab: View {
             .confirmationDialog(tr("Open this FINALiER project?", "이 FINALiER 프로젝트를 열까요?"),
                                 isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), titleVisibility: .visible) {
                 Button(tr("Open and add videos to Photos", "열고 영상을 앨범에 추가")) {
-                    guard let url = pendingImport else { return }
-                    importing = true
-                    Task {
-                        defer { importing = false }
-                        do {
-                            let (project, notes) = try await FinalierImporter.open(url, library: library, store: store) { importMessage = $0 }
-                            importMessage = notes.joined(separator: " ")
-                            onOpen(project)
-                        } catch { importMessage = error.localizedDescription }
-                    }
+                    if let url = pendingImport { runImport(url, files: []) }
                 }
                 Button(tr("Cancel", "취소"), role: .cancel) {}
             } message: {
                 Text(tr("The videos inside the project are added to your photo library as new items so they can be edited. The project file is not changed.", "프로젝트 안의 영상이 편집할 수 있도록 사진 앨범에 새 항목으로 추가됩니다. 프로젝트 파일은 바뀌지 않습니다."))
+            }
+            .fileImporter(isPresented: $showRelinkPicker, allowedContentTypes: [.movie, .video, .audiovisualContent], allowsMultipleSelection: true) { result in
+                guard case .success(let files) = result, let folder = relinkFolder else { return }
+                runImport(folder, files: files)
             }
             .overlay(alignment: .top) {
                 if let importMessage {
@@ -80,10 +96,11 @@ struct ProjectsTab: View {
                         .onTapGesture { if !importing { self.importMessage = nil } }
                 }
             }
+            .sheet(item: $paywall) { PaywallSheet(feature: $0) }
             .navigationTitle(tr("Projects", "프로젝트"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showImporter = true } label: { Label(tr("Open FINALiER project", "FINALiER 프로젝트 열기"), systemImage: "square.and.arrow.down") }
+                    Button { if pro.hasAccess { showImporter = true } else { paywall = .finalier } } label: { Label(tr("Open FINALiER project", "FINALiER 프로젝트 열기"), systemImage: "square.and.arrow.down") }
                         .disabled(importing)
                         .accessibilityIdentifier("openFinalier")
                 }

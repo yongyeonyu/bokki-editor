@@ -14,9 +14,21 @@ public enum FinalierImport {
         public var durationFrames: Int
         public var fpsNumerator: Int
         public var fpsDenominator: Int
+        /// FINALiER's fingerprint of the file (byte size, SHA-256 of the first and last megabyte), used to recognise a relinked video.
+        public var byteSize: Int64
+        public var headSHA256: String
+        public var tailSHA256: String
+    }
+
+    public struct Transition: Sendable {
+        public var leftClipID: String
+        public var rightClipID: String
+        public var frames: Int
     }
 
     public struct TimelineClip: Sendable {
+        /// FINALiER's id of this clip record (transitions refer to it).
+        public var id: String
         public var mediaID: UUID
         public var sourceStartFrame: Int
         public var sourceEndFrame: Int
@@ -38,6 +50,8 @@ public enum FinalierImport {
         public var fpsNumerator: Int
         public var fpsDenominator: Int
         public var subtitles: [Subtitle]
+        /// Dissolves between neighbouring clips (other transition kinds are skipped and noted).
+        public var transitions: [Transition]
         public var name: String
         public var projectID: UUID
         public var media: [Media]
@@ -121,7 +135,10 @@ public enum FinalierImport {
             }
             if file == nil { unavailable.append(fileName) }
             media[id] = Media(mediaID: id, fileName: fileName, fileURL: file, width: record["width"] as? Int ?? 0, height: record["height"] as? Int ?? 0,
-                              durationFrames: record["durationFrames"] as? Int ?? 0, fpsNumerator: record["fpsNumerator"] as? Int ?? 30, fpsDenominator: record["fpsDenominator"] as? Int ?? 1)
+                              durationFrames: record["durationFrames"] as? Int ?? 0, fpsNumerator: record["fpsNumerator"] as? Int ?? 30, fpsDenominator: record["fpsDenominator"] as? Int ?? 1,
+                              byteSize: (record["byteSize"] as? NSNumber)?.int64Value ?? 0,
+                              headSHA256: (record["fingerprint"] as? [String: Any])?["headSHA256"] as? String ?? "",
+                              tailSHA256: (record["fingerprint"] as? [String: Any])?["tailSHA256"] as? String ?? "")
         }
 
         struct Raw { var order: Int; var start: Int; var clip: TimelineClip }
@@ -134,7 +151,7 @@ public enum FinalierImport {
                   let rate = clip["source_fps"] as? [String: Any], let numerator = rate["numerator"] as? Int, let denominator = rate["denominator"] as? Int,
                   numerator > 0, denominator > 0 else { skipped += 1; continue }
             raw.append(Raw(order: clip["order"] as? Int ?? 0, start: clip["timeline_start_frame"] as? Int ?? 0,
-                           clip: TimelineClip(mediaID: ref, sourceStartFrame: sourceStart, sourceEndFrame: sourceEnd, fpsNumerator: numerator, fpsDenominator: denominator)))
+                           clip: TimelineClip(id: clip["id"] as? String ?? UUID().uuidString, mediaID: ref, sourceStartFrame: sourceStart, sourceEndFrame: sourceEnd, fpsNumerator: numerator, fpsDenominator: denominator)))
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
         guard !raw.isEmpty else { throw ImportError.noVideoClips }
@@ -149,15 +166,42 @@ public enum FinalierImport {
             subtitles.append(Subtitle(id: (record["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID(), startFrame: start, endFrame: end,
                                       text: text, speaker: record["speaker"] as? String, isGap: record["is_gap"] as? Bool ?? false))
         }
+        var transitions: [Transition] = []
+        var otherKinds = 0
+        for transition in timeline["clip_transitions"] as? [[String: Any]] ?? [] {
+            guard let left = transition["leftClipID"] as? String, let right = transition["rightClipID"] as? String,
+                  let frames = transition["durationFrames"] as? Int, frames > 0 else { continue }
+            if transition["kind"] as? String == "dissolve" { transitions.append(Transition(leftClipID: left, rightClipID: right, frames: frames)) } else { otherKinds += 1 }
+        }
+        if otherKinds > 0 { notes.append("\(otherKinds) transitions other than dissolve were skipped.") }
         notes.append("Analysis and settings are not imported.")
-        return Package(fpsNumerator: rate?["numerator"] as? Int ?? 30, fpsDenominator: rate?["denominator"] as? Int ?? 1, subtitles: subtitles,
+        return Package(fpsNumerator: rate?["numerator"] as? Int ?? 30, fpsDenominator: rate?["denominator"] as? Int ?? 1, subtitles: subtitles, transitions: transitions,
                        name: name, projectID: projectID, media: Array(media.values), clips: raw.map(\.clip), notes: notes, unavailable: unavailable)
+    }
+
+    /// Points the package's missing videos at files the person chose. A file matches by FINALiER's fingerprint (size and head/tail
+    /// hash); failing that by name and size. Returns the package with those videos available and the names still missing.
+    public static func relink(_ package: Package, files: [URL]) -> (package: Package, stillMissing: [String]) {
+        var result = package
+        var missing: [String] = []
+        for index in result.media.indices where result.media[index].fileURL == nil {
+            let media = result.media[index]
+            let match = files.first { file in
+                guard let (size, head, tail) = try? FinalierExport.Builder.fingerprint(of: file) else { return false }
+                if size == media.byteSize, head == media.headSHA256, tail == media.tailSHA256 { return true }
+                return file.lastPathComponent == media.fileName && size == media.byteSize
+            }
+            if let match { result.media[index].fileURL = match } else { missing.append(media.fileName) }
+        }
+        result.unavailable = missing
+        return (result, missing)
     }
 
     /// The BOKKI edit for a package. `refs` maps each `mediaID` to the clip BOKKI made for that video (its Photos item).
     /// One cut per FINALiER clip, in timeline order; a clip is added to the project once, however many cuts use it.
     public static func project(from package: Package, refs: [UUID: ClipRef], now: Date = Date()) -> EditProject {
         var project = EditProject(name: package.name, now: now)
+        var cutIDByRecord: [String: UUID] = [:]
         for clip in package.clips {
             guard let ref = refs[clip.mediaID] else { continue }
             if project.clip(ref.id) == nil { project.clips.append(ref) }
@@ -167,7 +211,15 @@ public enum FinalierImport {
             var end = RationalTime(value: Int64(clip.sourceEndFrame * clip.fpsDenominator), timescale: timescale)
             if end.seconds > limit { end = ref.duration }
             guard end > start else { continue }
-            project.cuts.append(Cut(clipID: ref.id, start: start, end: end))
+            let cut = Cut(clipID: ref.id, start: start, end: end)
+            cutIDByRecord[clip.id] = cut.id
+            project.cuts.append(cut)
+        }
+        // dissolves between neighbouring cuts (the same pair, left then right)
+        for transition in package.transitions {
+            guard let left = cutIDByRecord[transition.leftClipID], let right = cutIDByRecord[transition.rightClipID],
+                  let i = project.cuts.firstIndex(where: { $0.id == left }), i + 1 < project.cuts.count, project.cuts[i + 1].id == right else { continue }
+            _ = try? project.setTransition(Double(transition.frames * package.fpsDenominator) / Double(package.fpsNumerator), afterCutID: left)
         }
         // subtitles stay on the output timeline: frames of the package's rate become exact rational times
         let timescale = Int32(clamping: package.fpsNumerator)
