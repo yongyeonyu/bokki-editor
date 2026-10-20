@@ -81,8 +81,9 @@ final class EditorModel {
         return project.clips.first.flatMap { clipInfo[$0.id] }
     }
     @ObservationIgnored private var clipTransforms: [UUID: CGAffineTransform] = [:]
-    @ObservationIgnored private var undoStack: [EditProject] = []
-    @ObservationIgnored private var redoStack: [EditProject] = []
+    // Observed: the Undo and Redo buttons follow the stacks even when nothing else changes (a sheet's Done only adds an undo entry).
+    private var undoStack: [EditProject] = []
+    private var redoStack: [EditProject] = []
     @ObservationIgnored private var fullItem: AVPlayerItem?
     @ObservationIgnored private var keptItem: AVPlayerItem?
     @ObservationIgnored private var timeObserver: Any?
@@ -127,7 +128,9 @@ final class EditorModel {
         self.store = store
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
-        self.startCanvasPending = isNew
+        self.startCanvasPending = isNew && !CommandLine.arguments.contains("-ui-test")
+        // opened from the album with its videos already in: ask for the frame right away
+        if startCanvasPending, !project.clips.isEmpty { startCanvasPending = false; showStartCanvas = true }
         if let playhead = project.playhead { self.time = playhead.cmTime }
     }
 

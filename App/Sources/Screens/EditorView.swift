@@ -123,7 +123,7 @@ struct EditorView: View {
         .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let subtitle = model.selectedSubtitle {
                 SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle, apply: { text, style in model.applySubtitle(text: text, style: style) },
-                              cancel: { model.endSheetEdit(keep: false) })
+                              cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
                     .presentationDetents([.height(360)])
             }
@@ -147,7 +147,7 @@ struct EditorView: View {
         .sheet(isPresented: $showAudioSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let clip = model.selectedAudio {
                 AudioSheet(clip: clip, apply: { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) },
-                           cancel: { model.endSheetEdit(keep: false) })
+                           cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
                     .presentationDetents([.height(330)])
             }
@@ -155,7 +155,7 @@ struct EditorView: View {
         .sheet(isPresented: $showOverlaySheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let overlay = model.selectedOverlay {
                 OverlaySheet(overlay: overlay, apply: { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) },
-                             cancel: { model.endSheetEdit(keep: false) })
+                             cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
                     .presentationDetents([.height(460)])
             }
@@ -167,7 +167,7 @@ struct EditorView: View {
         .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let cut = model.targetCut {
                 AdjustSheet(cut: cut, apply: { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) },
-                            cancel: { model.endSheetEdit(keep: false) })
+                            cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
             }
         }
@@ -508,6 +508,7 @@ struct AdjustSheet: View {
     let cut: Cut
     let apply: (Double, Double, Bool, Double, Double) -> Void
     var cancel: () -> Void = {}
+    var done: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var fadeIn: Double
     @State private var fadeOut: Double
@@ -517,10 +518,11 @@ struct AdjustSheet: View {
 
     private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 
-    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void, cancel: @escaping () -> Void = {}) {
+    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.cut = cut
         self.apply = apply
         self.cancel = cancel
+        self.done = done
         _fadeIn = State(initialValue: cut.fadeIn)
         _fadeOut = State(initialValue: cut.fadeOut)
         _speed = State(initialValue: cut.speed)
@@ -568,7 +570,7 @@ struct AdjustSheet: View {
             .onChange(of: muted) { _, _ in push() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { cancel(); dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { push(); dismiss() }.fontWeight(.semibold) }
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { push(); done(); dismiss() }.fontWeight(.semibold) }
             }
         }
         .presentationDetents([.medium, .large])
@@ -925,15 +927,17 @@ struct OverlaySheet: View {
     let overlay: OverlayClip
     let apply: (OverlayStyle, Bool, Double) -> Void
     var cancel: () -> Void = {}
+    var done: () -> Void = {}
     @State private var style: OverlayStyle
     @State private var soundOn: Bool
     @State private var volume: Double
     @Environment(\.dismiss) private var dismiss
 
-    init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void, cancel: @escaping () -> Void = {}) {
+    init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.overlay = overlay
         self.apply = apply
         self.cancel = cancel
+        self.done = done
         _style = State(initialValue: overlay.style)
         _soundOn = State(initialValue: !overlay.isMuted)
         _volume = State(initialValue: overlay.volume)
@@ -958,7 +962,7 @@ struct OverlaySheet: View {
                 Button(tr("Reset", "초기화"), role: .destructive) { style = .default; soundOn = true; volume = 1; push() }.buttonStyle(.bordered)
                 Spacer()
                 Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
-                Button(tr("Done", "완료")) { push(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
+                Button(tr("Done", "완료")) { push(); done(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
             }
         }
         .padding(22)
@@ -1144,15 +1148,17 @@ struct AudioSheet: View {
     let clip: AudioClip
     let apply: (Double, Double, Double) -> Void
     var cancel: () -> Void = {}
+    var done: () -> Void = {}
     @State private var volume: Double
     @State private var fadeIn: Double
     @State private var fadeOut: Double
     @Environment(\.dismiss) private var dismiss
 
-    init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void, cancel: @escaping () -> Void = {}) {
+    init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.clip = clip
         self.apply = apply
         self.cancel = cancel
+        self.done = done
         _volume = State(initialValue: clip.volume)
         _fadeIn = State(initialValue: clip.fadeIn)
         _fadeOut = State(initialValue: clip.fadeOut)
@@ -1167,7 +1173,7 @@ struct AudioSheet: View {
             Text(tr("The sound is mixed into the video when you export; the picture stays untouched.", "내보낼 때 영상에 소리가 섞입니다. 영상은 그대로 유지됩니다.")).font(.footnote).foregroundStyle(.secondary)
             HStack {
                 Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
-                Button(tr("Done", "완료")) { apply(volume, fadeIn, fadeOut); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyAudio")
+                Button(tr("Done", "완료")) { apply(volume, fadeIn, fadeOut); done(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyAudio")
             }
         }
         .padding(22)
@@ -1220,12 +1226,14 @@ struct SubtitleSheet: View {
     @State private var atTop: Bool
     let apply: (String, SubtitleStyle) -> Void
     var cancel: () -> Void = {}
+    var done: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
-    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, cancel: @escaping () -> Void = {}) {
+    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         _text = State(initialValue: text); _size = State(initialValue: style.size); _atTop = State(initialValue: style.atTop)
         self.apply = apply
         self.cancel = cancel
+        self.done = done
     }
 
     var body: some View {
@@ -1238,7 +1246,7 @@ struct SubtitleSheet: View {
             }
             HStack {
                 Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
-                Button(tr("Done", "완료")) { push(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+                Button(tr("Done", "완료")) { push(); done(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
             }
         }
         .padding(22)

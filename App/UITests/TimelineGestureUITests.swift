@@ -124,7 +124,13 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["2×"].tap()
         app.buttons["Done"].tap()
         XCTAssertEqual(state().total, before / 2, accuracy: 0.05, "2x speed should halve the timeline length")
-        app.buttons["Undo"].tap()
+        // the sheet is still sliding away for a moment: tap Undo once it can be hit and is enabled
+        let undo = app.buttons["Undo"]
+        let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 5), .completed, "Undo is available right after Done")
+        undo.tap()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline && abs(state().total - before) > 0.001 { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
@@ -236,6 +242,7 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testDraggingUpOnTheSpeedLaneSpeedsTheCutUp() {
         waitForTimeline()
+        point(width * 0.3).tap()                         // the speed row is only shown for a selected cut
         let lane = app.descendants(matching: .any)["speedLane"].firstMatch
         XCTAssertTrue(lane.waitForExistence(timeout: 10))
         let before = state().total
