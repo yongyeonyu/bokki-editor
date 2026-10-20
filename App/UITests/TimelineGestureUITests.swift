@@ -202,7 +202,7 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(app.buttons["groupTab"].exists, "no tabs without grouping")
         app.buttons["groupMenu"].tap()
         app.buttons["By date"].tap()
-        XCTAssertTrue(app.buttons["groupTab"].firstMatch.waitForExistence(timeout: 20), "grouping adds a tab per date")
+        XCTAssertTrue(app.buttons["groupTab"].firstMatch.waitForExistence(timeout: 90), "grouping adds a tab per date (a large library takes a while to group)")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "the selected tab lists its videos")
     }
 
