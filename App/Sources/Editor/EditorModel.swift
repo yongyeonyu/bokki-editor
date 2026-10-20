@@ -34,6 +34,8 @@ final class EditorModel {
     var selectedGapCutID: UUID?
     /// The overlay (second video track) that is selected.
     var selectedOverlayID: UUID?
+    /// The piece of sound on the audio track that is selected.
+    var selectedAudioID: UUID?
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -83,6 +85,9 @@ final class EditorModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
     @ObservationIgnored private var touch = TimelineInteraction()
+    @ObservationIgnored private var musicAssets: [UUID: AVURLAsset] = [:]
+    @ObservationIgnored private var musicTracks: [UUID: AVAssetTrack] = [:]
+    @ObservationIgnored private var audioTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
     @ObservationIgnored private var overlayTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool, mode: OverlayTouchMode)?
     private enum OverlayTouchMode { case move, trimStart, trimEnd }
     @ObservationIgnored private var holdTask: Task<Void, Never>?
@@ -214,6 +219,7 @@ final class EditorModel {
                 transform = try await track.load(.preferredTransform)
             }
             await updateDissolveFrame()
+            await loadMusicTracks()
             AppLog.shared.crumb("load: before preview items")
             scheduleKinds()
             rebuildItems()
@@ -328,7 +334,24 @@ final class EditorModel {
                 overlayGains.append(parameters)
             }
         }
-        guard (explicit || !overlayWindows.isEmpty ? composition.duration : cursor) > .zero else { return nil }
+        // the audio track: music and videos' sound, each on its own track at its place
+        for clip in project.audioList {
+            let source: AVAssetTrack? = clip.clipID.flatMap { audioTracks[$0] } ?? musicTracks[clip.id]
+            guard let source, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            let at = kept ? project.keptTime(forTimeline: clip.timelineStart.cmTime) : clip.timelineStart.cmTime
+            guard (try? track.insertTimeRange(CMTimeRange(start: clip.start.cmTime, end: clip.end.cmTime), of: source, at: at)) != nil else { composition.removeTrack(track); continue }
+            let parameters = AVMutableAudioMixInputParameters(track: track)
+            let level = Float(clip.volume)
+            let length = clip.duration.seconds
+            let fadeIn = min(clip.fadeIn, length / 2), fadeOut = min(clip.fadeOut, length / 2)
+            if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolume(level, at: at) }
+            if fadeOut > 0 {
+                let from = CMTimeAdd(at, CMTime(seconds: length - fadeOut, preferredTimescale: 600))
+                parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
+            }
+            overlayGains.append(parameters)
+        }
+        guard (explicit || !overlayWindows.isEmpty || !project.audioList.isEmpty ? composition.duration : cursor) > .zero else { return nil }
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
@@ -723,6 +746,7 @@ final class EditorModel {
 
     func selectCut(atTimeline t: CMTime) {
         selectedOverlayID = nil
+        selectedAudioID = nil
         let at = t.clamped(.zero, duration)
         // a tap on an empty stretch selects it (to be deleted)
         if project.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
@@ -1067,7 +1091,8 @@ final class EditorModel {
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
-            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
+            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade,
+                                              audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
             var options = await options(for: wanted)
             estimatedExportBytes = estimateExportBytes(spec: options.output)
             let prepared = try await DissolvePlan.prepare(wanted, output: options.output)
@@ -1086,19 +1111,38 @@ final class EditorModel {
                 verifyProgress: { [weak self] p in
                     Task { @MainActor in if let self, self.exportStage != .idle, self.exportStage != .saving { self.exportStage = .verifying(p) } }
                 })
-            let notes = prepared.notes + exportNotes
+            var notes = prepared.notes + exportNotes
+            var mixedFiles: [URL] = []
             try Task.checkCancellation()
             guard report.ok else {
                 canFallBack = !fallback
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
             try Task.checkCancellation()
+            // sound laid over the picture (music, a video's sound): mixed into a copy of the verified export and checked again
+            var saved = temp
+            var mixNotes: [String] = []
+            if !plan.audio.isEmpty {
+                exportStage = .verifying(0)
+                let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
+                mixedFiles.append(mixedURL)
+                mixNotes = try await AudioMix.apply(exported: temp, audio: plan.audio, to: mixedURL)
+                let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: plan.audio)
+                guard mixReport.ok else {
+                    throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
+                }
+                mixNotes += mixReport.details
+                saved = mixedURL
+            }
+            defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
+            try Task.checkCancellation()
             exportStage = .saving
             let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
             let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
-            let id = try await library.saveVideo(at: temp, like: original)
+            let id = try await library.saveVideo(at: saved, like: original)
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
+            notes += mixNotes
             exportStage = .done(notes: notes + report.notes)
             AppLog.shared.log("export ok: \(project.clips.count) clips, verified \(report.ok), notes: \((notes + report.notes).joined(separator: " | "))")
             UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
@@ -1224,6 +1268,162 @@ extension EditorModel {
     }
 }
 
+// MARK: - Audio track (music and sound of videos)
+
+extension EditorModel {
+    static var audioFolder: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Audio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func musicURL(for clip: AudioClip) -> URL? { clip.fileName.map { Self.audioFolder.appendingPathComponent($0) } }
+
+    var selectedAudio: AudioClip? { selectedAudioID.flatMap { id in project.audioList.first { $0.id == id } } }
+
+    /// Reads the sound track of the music files the project uses (the preview needs them as tracks).
+    func loadMusicTracks() async {
+        for clip in project.audioList where clip.fileName != nil && musicTracks[clip.id] == nil {
+            guard let url = musicURL(for: clip) else { continue }
+            let asset = AVURLAsset(url: url)
+            musicAssets[clip.id] = asset
+            musicTracks[clip.id] = try? await asset.loadTracks(withMediaType: .audio).first
+        }
+    }
+
+    /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
+    func addMusic(from url: URL) async {
+        guard isPro() else { paywall = .multitrack; return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let stored = "\(UUID().uuidString)-\(url.lastPathComponent)"
+            let target = Self.audioFolder.appendingPathComponent(stored)
+            try FileManager.default.copyItem(at: url, to: target)
+            let asset = AVURLAsset(url: target)
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+                try? FileManager.default.removeItem(at: target)
+                throw PhotoError.unsupported(tr("That file has no sound.", "그 파일에는 소리가 없습니다."))
+            }
+            let length = try await asset.load(.duration)
+            let clip = AudioClip(fileName: stored, displayName: url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
+                                 timelineStart: RationalTime(time))
+            musicAssets[clip.id] = asset
+            musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
+            perform { $0.addAudio(clip) }
+            selectedAudioID = clip.id; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+            flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
+    func addVideoSounds(_ assets: [PHAsset]) async {
+        guard isPro() else { paywall = .multitrack; return }
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
+            }
+            var ids: [UUID] = []
+            var at = time
+            perform { p in
+                for (clip, _) in added {
+                    let id = p.addVideoSound(clip: clip, atTimeline: at)
+                    ids.append(id)
+                    if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
+                }
+            }
+            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            selectedAudioID = ids.last; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+            flash(tr("Added the sound of \(added.count) video\(added.count == 1 ? "" : "s")", "영상 \(added.count)개의 소리를 추가했습니다"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Takes the sound off the selected (or playhead's) cut and puts it on the audio track.
+    func detachTargetCutSound() {
+        guard isPro() else { paywall = .multitrack; return }
+        guard let id = targetCut?.id else { return }
+        var newID: UUID?
+        perform { newID = try $0.detachSound(cutID: id) }
+        if let newID { selectedAudioID = newID; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil; flash(tr("Sound moved to the audio track", "소리를 오디오 트랙으로 옮겼습니다")) }
+    }
+
+    func applyAudioLook(volume: Double, fadeIn: Double, fadeOut: Double) {
+        guard let id = selectedAudioID else { return }
+        perform { try $0.setAudioLook(audioID: id, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
+    }
+
+    func removeSelectedAudio() {
+        guard let id = selectedAudioID else { return }
+        perform { try $0.removeAudio(audioID: id) }
+        selectedAudioID = nil
+        flash(tr("Sound removed", "소리를 삭제했습니다"))
+    }
+
+    private func audioSourceDuration(_ clip: AudioClip) -> CMTime {
+        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
+        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
+    }
+
+    // MARK: Dragging on the sound lane
+
+    func audioLaneHit(x: Double) -> AudioClip? {
+        let seconds = geometry.seconds(forX: x)
+        return displayProject.audioList.last { seconds >= $0.timelineStart.seconds && seconds <= $0.timelineEnd.seconds }
+    }
+
+    func audioTouchBegan(x: Double) {
+        if isPlaying { pause() }
+        audioTouch = nil
+        if let selected = selectedAudio {
+            let left = geometry.x(forSeconds: selected.timelineStart.seconds), right = geometry.x(forSeconds: selected.timelineEnd.seconds)
+            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { audioTouch = (selected.id, x, selected.timelineStart.seconds, false, 1); return }
+            if abs(x - right) <= 18 { audioTouch = (selected.id, x, selected.timelineStart.seconds, false, 2); return }
+        }
+        guard let hit = audioLaneHit(x: x) else { selectedAudioID = nil; return }
+        selectedAudioID = hit.id
+        selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+        audioTouch = (hit.id, x, hit.timelineStart.seconds, false, 0)
+    }
+
+    func audioTouchMoved(x: Double) {
+        guard var touch = audioTouch, let clip = project.audioList.first(where: { $0.id == touch.id }) else { return }
+        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
+        touch.moved = true
+        audioTouch = touch
+        var copy = project
+        let delta = (x - touch.startX) / pointsPerSecond
+        switch touch.mode {
+        case 0:
+            let proposed = max(touch.originStart + delta, 0)
+            try? copy.moveAudio(audioID: clip.id, toTimeline: CMTime(seconds: snappedOverlayStart(proposed, duration: clip.duration.seconds), preferredTimescale: 600))
+        default:
+            try? copy.trimAudioEdge(audioID: clip.id, edge: touch.mode == 1 ? .start : .end, bySeconds: delta, sourceDuration: audioSourceDuration(clip))
+        }
+        previewProject = copy
+    }
+
+    func audioTouchEnded() {
+        defer { audioTouch = nil; previewProject = nil }
+        guard let touch = audioTouch else { return }
+        if touch.moved, let preview = previewProject, preview != project {
+            undoStack.append(project)
+            redoStack.removeAll()
+            commit(preview)
+        }
+    }
+}
+
 // MARK: - Overlays (the second video track)
 
 extension EditorModel {
@@ -1320,7 +1520,7 @@ extension EditorModel {
         }
         guard let hit = overlayLaneHit(x: x) else { selectedOverlayID = nil; return }
         selectedOverlayID = hit.id
-        selectedCutID = nil; selectedGapCutID = nil
+        selectedCutID = nil; selectedGapCutID = nil; selectedAudioID = nil
         overlayTouch = (hit.id, x, hit.timelineStart.seconds, false, .move)
     }
 
@@ -1353,7 +1553,7 @@ extension EditorModel {
     }
 
     /// The overlay's start (or end) sticks to the playhead, the start of the timeline and the cut boundaries when it comes within a few points.
-    private func snappedOverlayStart(_ proposed: Double, duration: Double) -> Double {
+    fileprivate func snappedOverlayStart(_ proposed: Double, duration: Double) -> Double {
         var targets: [Double] = [0, time.seconds]
         for place in project.placements() { targets.append(place.start.seconds); targets.append(place.end.seconds) }
         let reach = 8 / pointsPerSecond

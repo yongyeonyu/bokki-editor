@@ -350,3 +350,57 @@ extension OverlayTests {
         XCTAssertGreaterThanOrEqual(p.overlayList[0].timelineStart.seconds, 0)
     }
 }
+
+final class AudioTrackTests: XCTestCase {
+    func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
+    func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+        ClipRef(assetIdentifier: name, filename: name, creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: seconds * 600, timescale: 600))
+    }
+
+    func testMusicVideoSoundLookMoveTrimRemove() throws {
+        var p = EditProject(name: "a")
+        p.addClip(clip("base", 30))
+        let music = AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(20)), timelineStart: RationalTime(t(4)))
+        let id = p.addAudio(music)
+        XCTAssertEqual(p.cuts.count, 1, "sound is not a base cut")
+        try p.setAudioLook(audioID: id, volume: 5, fadeIn: 50, fadeOut: 1)
+        XCTAssertEqual(p.audioList[0].volume, 2, "clamped")
+        XCTAssertEqual(p.audioList[0].fadeIn, 3, "fades are limited")
+        try p.moveAudio(audioID: id, toTimeline: t(10))
+        try p.trimAudioEdge(audioID: id, edge: .start, bySeconds: 5, sourceDuration: t(20))
+        XCTAssertEqual(p.audioList[0].timelineStart.seconds, 15, accuracy: 1e-9, "what stays keeps its place")
+        try p.trimAudioEdge(audioID: id, edge: .end, bySeconds: -3, sourceDuration: t(20))
+        XCTAssertEqual(p.audioList[0].timelineEnd.seconds, 15 + 12, accuracy: 1e-9)
+        let back = try EditProject.decode(try p.jsonData())
+        XCTAssertEqual(back.audioList, p.audioList)
+        try p.removeAudio(audioID: id)
+        XCTAssertNil(p.audioClips)
+    }
+
+    func testDetachingTheSoundOfACutMutesItAndPlacesTheSound() throws {
+        var p = EditProject(name: "detach")
+        p.addClip(clip("a", 10)); p.addClip(clip("b", 6))
+        let id = try p.detachSound(cutID: p.cuts[1].id)
+        XCTAssertTrue(p.cuts[1].isMuted)
+        XCTAssertEqual(p.audioList.first?.id, id)
+        XCTAssertEqual(p.audioList[0].timelineStart.seconds, 10, accuracy: 1e-9, "at the cut's place on the timeline")
+        XCTAssertEqual(p.audioList[0].duration.seconds, 6, accuracy: 1e-9)
+        p.removeClip(p.audioList[0].clipID!)
+        XCTAssertNil(p.audioClips, "removing a video removes its sound")
+    }
+
+    func testPlanCarriesAudioAtOutputTimes() throws {
+        var p = EditProject(name: "plan")
+        p.addClip(clip("base", 20))
+        try p.split(atTimeline: t(2), snap: { _, x in x })
+        try p.setDeleted(true, cutID: p.cuts[0].id)                       // the first 2 s are closed up in the output
+        p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(t(1)), end: RationalTime(t(9)), timelineStart: RationalTime(t(6)), volume: 0.5, fadeOut: 1))
+        let plan = try p.editPlan(sourceURL: { URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov") })
+        XCTAssertTrue(plan.audio.isEmpty, "a music file needs its location from the app")
+        let withFile = try p.editPlan(source: { SourceRef(url: URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov")) }, audioFile: { _ in SourceRef(url: URL(fileURLWithPath: "/tmp/m.m4a")) })
+        XCTAssertEqual(withFile.audio.count, 1)
+        XCTAssertEqual(withFile.audio[0].outputStart.seconds, 4, accuracy: 1e-9, "6 s on the full timeline is 4 s in the output")
+        XCTAssertEqual(withFile.audio[0].volume, 0.5)
+        XCTAssertEqual(withFile.audio[0].fadeOut, 1)
+    }
+}

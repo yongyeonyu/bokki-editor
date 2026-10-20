@@ -1,6 +1,7 @@
 import BOKKICore
 import Photos
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct EditorView: View {
     @State var model: EditorModel
@@ -23,6 +24,9 @@ struct EditorView: View {
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
     @State private var showOverlaySheet = false
+    @State private var showAddVideoSound = false
+    @State private var showMusicPicker = false
+    @State private var showAudioSheet = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
@@ -89,6 +93,23 @@ struct EditorView: View {
                 picker([], add, { showAddOverlay = false })
             } else {
                 AddClipsSheet(library: library, exclude: [], onAdd: add)
+            }
+        }
+        .sheet(isPresented: $showAddVideoSound) {
+            let add: ([PHAsset]) -> Void = { assets in Task { await model.addVideoSounds(assets) } }
+            if let picker {
+                picker([], add, { showAddVideoSound = false })
+            } else {
+                AddClipsSheet(library: library, exclude: [], onAdd: add)
+            }
+        }
+        .fileImporter(isPresented: $showMusicPicker, allowedContentTypes: [.audio]) { result in
+            if case .success(let url) = result { Task { await model.addMusic(from: url) } }
+        }
+        .sheet(isPresented: $showAudioSheet) {
+            if let clip = model.selectedAudio {
+                AudioSheet(clip: clip) { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
+                    .presentationDetents([.height(330)])
             }
         }
         .sheet(isPresented: $showOverlaySheet) {
@@ -339,7 +360,9 @@ struct EditorView: View {
     private var toolbar: some View {
         HStack(spacing: 0) {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-            if model.selectedOverlayID != nil {
+            if model.selectedAudioID != nil {
+                tool("trash", tr("Delete sound", "소리 삭제"), disabled: false) { model.removeSelectedAudio() }
+            } else if model.selectedOverlayID != nil {
                 tool("trash", tr("Delete overlay", "오버레이 삭제"), disabled: false) { model.removeSelectedOverlay() }
             } else if model.selectedGapCutID != nil {
                 tool("trash", tr("Delete gap", "빈 구간 삭제"), disabled: false) { model.removeSelectedGap() }
@@ -352,6 +375,11 @@ struct EditorView: View {
                 Button { showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
                 Button { model.moveTargetCutToOverlay() } label: { Label(tr("Move selected cut to overlay", "선택한 컷을 오버레이로"), systemImage: "arrow.up.square") }
                     .disabled(model.targetCut == nil || model.project.cuts.filter { !$0.isDeleted }.count < 2)
+                Divider()
+                Button { showMusicPicker = true } label: { Label(tr("Add music from Files…", "파일 앱에서 음악 추가…"), systemImage: "music.note") }
+                Button { showAddVideoSound = true } label: { Label(tr("Add sound of an album video…", "앨범 영상의 소리 추가…"), systemImage: "waveform") }
+                Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound of selected cut", "선택한 컷의 소리 분리"), systemImage: "speaker.wave.2.circle") }
+                    .disabled(model.targetCut == nil || model.targetCut?.isMuted == true)
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 18))
@@ -364,7 +392,9 @@ struct EditorView: View {
             .opacity(model.project.cuts.isEmpty ? 0.35 : 1)
             .accessibilityIdentifier("insertMenu")
             // Speed, volume and mute live in their own sheet, opened only when needed.
-            if model.selectedOverlayID != nil {
+            if model.selectedAudioID != nil {
+                tool("slider.horizontal.3", tr("Sound", "소리"), disabled: false) { showAudioSheet = true }
+            } else if model.selectedOverlayID != nil {
                 tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
             } else {
                 tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
@@ -818,6 +848,45 @@ struct OverlayHandles: View {
                     )
                     .accessibilityIdentifier("overlayFrame")
             }
+        }
+    }
+}
+
+
+/// Volume and fades of the selected sound on the audio track.
+struct AudioSheet: View {
+    let clip: AudioClip
+    let apply: (Double, Double, Double) -> Void
+    @State private var volume: Double
+    @State private var fadeIn: Double
+    @State private var fadeOut: Double
+    @Environment(\.dismiss) private var dismiss
+
+    init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void) {
+        self.clip = clip
+        self.apply = apply
+        _volume = State(initialValue: clip.volume)
+        _fadeIn = State(initialValue: clip.fadeIn)
+        _fadeOut = State(initialValue: clip.fadeOut)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(clip.displayName).font(.headline).lineLimit(1)
+            row(tr("Volume", "볼륨"), value: $volume, range: 0...2, format: { "\(Int($0 * 100))%" })
+            row(tr("Fade in", "페이드 인"), value: $fadeIn, range: 0...3, format: { String(format: "%.1f s", $0) })
+            row(tr("Fade out", "페이드 아웃"), value: $fadeOut, range: 0...3, format: { String(format: "%.1f s", $0) })
+            Text(tr("The sound is mixed into the video when you export; the picture stays untouched.", "내보낼 때 영상에 소리가 섞입니다. 영상은 그대로 유지됩니다.")).font(.footnote).foregroundStyle(.secondary)
+            Button(tr("Apply", "적용")) { apply(volume, fadeIn, fadeOut); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyAudio")
+        }
+        .padding(22)
+    }
+
+    private func row(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {
+        HStack {
+            Text(title).frame(width: 78, alignment: .leading).font(.subheadline)
+            Slider(value: value, in: range)
+            Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 52, alignment: .trailing)
         }
     }
 }
