@@ -1167,8 +1167,12 @@ struct SubtitleSheet: View {
         VStack(spacing: 14) {
             Text(tr("Subtitle", "자막")).font(.headline)
             TextField(tr("Text", "내용"), text: $text, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).accessibilityIdentifier("subtitleText")
-            Text(tr("Subtitles use the default size, at the bottom.", "자막은 기본 크기로 아래에 표시됩니다.")).font(.footnote).foregroundStyle(.secondary)
-            Button(tr("Apply", "적용")) { apply(text, .default); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+            HStack {
+                Text(tr("Size", "크기")).frame(width: 60, alignment: .leading).font(.subheadline)
+                Slider(value: $size, in: SubtitleStyle.sizeRange)
+            }
+            Text(tr("The size applies to every subtitle; they sit at the bottom.", "크기는 모든 자막에 적용되며, 자막은 아래에 표시됩니다.")).font(.footnote).foregroundStyle(.secondary)
+            Button(tr("Apply", "적용")) { apply(text, SubtitleStyle(size: size, atTop: false)); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
         }
         .padding(22)
     }

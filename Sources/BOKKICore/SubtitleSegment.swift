@@ -39,8 +39,8 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
 }
 
 extension EditProject {
-    /// Every subtitle uses the default look (default size, at the bottom); only the text is edited.
-    public var effectiveSubtitleStyle: SubtitleStyle { .default }
+    /// Every subtitle shares one look: the chosen size, always at the bottom.
+    public var effectiveSubtitleStyle: SubtitleStyle { SubtitleStyle(size: subtitleStyle?.size ?? SubtitleStyle.default.size, atTop: false) }
 }
 
 extension ClipRef {
