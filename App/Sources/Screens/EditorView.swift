@@ -112,7 +112,7 @@ struct EditorView: View {
             HStack {
                 // every edit is saved by itself: the bar shows the project's name and that it is kept
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.project.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(RootView.displayName(of: model.project)).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if !empty { Label(tr("Saved automatically", "자동 저장됨"), systemImage: "checkmark.icloud").font(.caption2).foregroundStyle(.secondary) }
                 }
                 Spacer()

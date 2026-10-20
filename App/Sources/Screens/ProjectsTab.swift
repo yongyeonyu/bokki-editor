@@ -43,7 +43,7 @@ struct ProjectRow: View {
                 .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
-                Text(project.name).fontWeight(.medium).lineLimit(1)
+                Text(RootView.displayName(of: project)).fontWeight(.medium).lineLimit(1)
                 let deleted = project.cuts.filter(\.isDeleted).count
                 let n = project.clips.count, c = project.cuts.count
                 Text(tr("\(n) video\(n == 1 ? "" : "s") · \(c) cut\(c == 1 ? "" : "s")" + (deleted > 0 ? " (\(deleted) deleted)" : "") + " · \(formatDuration(project.keptDuration.seconds))",

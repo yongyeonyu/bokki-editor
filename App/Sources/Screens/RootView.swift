@@ -149,10 +149,24 @@ struct RootView: View {
 
     /// A new, empty project named after the time (the editor the app starts in).
     static func newProject() -> EditProject {
+        let now = Date()
+        return EditProject(name: autoName(for: now), now: now)
+    }
+
+    /// "10월 20일 오후 9:00 편집" / "Edit Oct 20, 9:00 PM", in the app's language.
+    static func autoName(for date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = AppLanguage.current.locale
-        formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 HH:mm 편집" : "'Edit' MMM d, h:mm a"
-        return EditProject(name: formatter.string(from: Date()))
+        formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 a h:mm 편집" : "'Edit' MMM d, h:mm a"
+        return formatter.string(from: date)
+    }
+
+    /// The name to show: a name the app made itself follows the current language (and the Korean date style), whatever
+    /// language it was made in; a name the person typed is shown as it is.
+    static func displayName(of project: EditProject) -> String {
+        let n = project.name
+        let isAuto = (n.hasPrefix("Edit ") && n.contains(",")) || (n.hasSuffix(" 편집") && n.contains("월"))
+        return isAuto ? autoName(for: project.createdAt) : n
     }
 
     /// Closing an edit returns to the empty editor.

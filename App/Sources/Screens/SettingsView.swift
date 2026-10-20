@@ -58,7 +58,7 @@ struct SettingsView: View {
                         .disabled(cloud.isWorking)
                     Menu(tr("Upload a project's videos…", "프로젝트 영상 올리기…")) {
                         ForEach(store.projects.prefix(10)) { project in
-                            Button("\(project.name) (\(project.clips.count))") { chosenProject = project }
+                            Button("\(RootView.displayName(of: project)) (\(project.clips.count))") { chosenProject = project }
                         }
                     }
                     .disabled(cloud.isWorking || store.projects.isEmpty)
