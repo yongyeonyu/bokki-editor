@@ -534,7 +534,7 @@ final class EditProjectTests: XCTestCase {
         try p.setTransition(0.7, afterCutID: p.cuts[0].id)
         let back = try EditProject.decode(try p.jsonData())
         XCTAssertEqual(back.cuts[0].transitionOut, 0.7)
-        XCTAssertEqual(back.version, 4)
+        XCTAssertEqual(back.version, EditProject.currentVersion)
         let v2 = try EditProject.decode(fixture("project-v2.json"))
         XCTAssertTrue(v2.cuts.allSatisfy { $0.transitionOut == nil })
     }

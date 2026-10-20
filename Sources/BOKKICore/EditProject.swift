@@ -177,7 +177,7 @@ public enum DissolveFrame {
 }
 
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 4
+    public static let currentVersion = 5
 
     public var version: Int
     public var id: UUID
@@ -188,6 +188,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var cuts: [Cut]
     public var playhead: RationalTime?
     public var lastExport: ExportRecord?
+    /// Subtitles (added in version 5); nil and empty mean the same: none.
+    public var subtitles: [SubtitleSegment]?
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
@@ -246,7 +248,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), 2 -> 3 the optional
-    /// transitionOut; both decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
+    /// transitionOut, 4 -> 5 the optional subtitle list; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
     static func migrate(_ project: inout EditProject, from version: Int) {
         if version < Self.currentVersion { project.version = Self.currentVersion }
     }

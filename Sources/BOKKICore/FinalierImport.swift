@@ -24,7 +24,20 @@ public enum FinalierImport {
         public var fpsDenominator: Int
     }
 
+    public struct Subtitle: Sendable {
+        public var id: UUID
+        public var startFrame: Int
+        public var endFrame: Int
+        public var text: String
+        public var speaker: String?
+        public var isGap: Bool
+    }
+
     public struct Package: Sendable {
+        /// Timeline frame rate (the rate of `subtitles`' frames).
+        public var fpsNumerator: Int
+        public var fpsDenominator: Int
+        public var subtitles: [Subtitle]
         public var name: String
         public var projectID: UUID
         public var media: [Media]
@@ -93,7 +106,7 @@ public enum FinalierImport {
     }
 
     private static func package(url: URL, projectID: UUID, documents: [String: Data]) throws -> Package {
-        var notes: [String] = ["Subtitles and analysis are not imported."]
+        var notes: [String] = []
         let timeline = (try JSONSerialization.jsonObject(with: documents["timeline.json"]!) as? [String: Any]) ?? [:]
         let mediaDocument = (try JSONSerialization.jsonObject(with: documents["media.json"]!) as? [String: Any]) ?? [:]
 
@@ -127,7 +140,18 @@ public enum FinalierImport {
         guard !raw.isEmpty else { throw ImportError.noVideoClips }
         raw.sort { ($0.order, $0.start) < ($1.order, $1.start) }
         let name = url.deletingPathExtension().lastPathComponent
-        return Package(name: name, projectID: projectID, media: Array(media.values), clips: raw.map(\.clip), notes: notes, unavailable: unavailable)
+        let rate = timeline["fps"] as? [String: Any]
+        var subtitles: [Subtitle] = []
+        let subtitleDocument = documents["subtitles.json"].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        for record in subtitleDocument?["records"] as? [[String: Any]] ?? [] {
+            guard let start = record["start_frame"] as? Int, let end = record["end_frame"] as? Int, end > start,
+                  let text = record["text"] as? String else { continue }
+            subtitles.append(Subtitle(id: (record["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID(), startFrame: start, endFrame: end,
+                                      text: text, speaker: record["speaker"] as? String, isGap: record["is_gap"] as? Bool ?? false))
+        }
+        notes.append("Analysis and settings are not imported.")
+        return Package(fpsNumerator: rate?["numerator"] as? Int ?? 30, fpsDenominator: rate?["denominator"] as? Int ?? 1, subtitles: subtitles,
+                       name: name, projectID: projectID, media: Array(media.values), clips: raw.map(\.clip), notes: notes, unavailable: unavailable)
     }
 
     /// The BOKKI edit for a package. `refs` maps each `mediaID` to the clip BOKKI made for that video (its Photos item).
@@ -144,6 +168,12 @@ public enum FinalierImport {
             if end.seconds > limit { end = ref.duration }
             guard end > start else { continue }
             project.cuts.append(Cut(clipID: ref.id, start: start, end: end))
+        }
+        // subtitles stay on the output timeline: frames of the package's rate become exact rational times
+        let timescale = Int32(clamping: package.fpsNumerator)
+        project.subtitles = package.subtitles.map {
+            SubtitleSegment(id: $0.id, start: RationalTime(value: Int64($0.startFrame * package.fpsDenominator), timescale: timescale),
+                            end: RationalTime(value: Int64($0.endFrame * package.fpsDenominator), timescale: timescale), text: $0.text, speaker: $0.speaker, isGap: $0.isGap)
         }
         return project
     }

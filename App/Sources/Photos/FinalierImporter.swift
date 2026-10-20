@@ -42,7 +42,10 @@ enum FinalierImporter {
         let project = FinalierImport.project(from: package, refs: refs)
         guard store.save(project) else { throw ImportError.photos(tr("the project couldn't be saved", "프로젝트를 저장하지 못했습니다")) }
         AppLog.shared.log("finalier import: \(project.clips.count) videos, \(project.cuts.count) cuts from \(package.name)")
-        return (project, package.notes.map { tr($0, $0 == "Subtitles and analysis are not imported." ? "자막과 분석 정보는 가져오지 않았습니다." : $0) })
+        var notes = package.notes.map { tr($0, $0 == "Analysis and settings are not imported." ? "분석 정보와 설정은 가져오지 않았습니다." : $0) }
+        let subtitleCount = project.subtitles?.count ?? 0
+        if subtitleCount > 0 { notes.insert(tr("\(subtitleCount) subtitles kept (no subtitle editing yet).", "자막 \(subtitleCount)개를 보존했습니다 (자막 편집은 아직 없습니다)."), at: 0) }
+        return (project, notes)
     }
 
     private static func addToLibrary(_ file: URL, name: String) async throws -> String {

@@ -71,9 +71,13 @@ final class FinalierExportTests: XCTestCase {
             try Data(repeating: 1, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
             sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
         }
+        p.subtitles = [SubtitleSegment(start: RationalTime(value: 30, timescale: 30), end: RationalTime(value: 90, timescale: 30), text: "Hello", speaker: "S1"),
+                       SubtitleSegment(start: RationalTime(value: 120, timescale: 30), end: RationalTime(value: 120, timescale: 30), text: "empty is dropped")]
         let exported = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
 
         let package = try FinalierImport.read(exported.packageURL)
+        XCTAssertEqual(package.subtitles.map(\.text), ["Hello"])
+        XCTAssertEqual(package.subtitles.first.map { ($0.startFrame, $0.endFrame) }.map { [$0.0, $0.1] }, [30, 90])
         XCTAssertEqual(package.name, "Round trip")
         XCTAssertEqual(package.clips.count, 2)
         XCTAssertTrue(package.unavailable.isEmpty)
@@ -85,6 +89,9 @@ final class FinalierExportTests: XCTestCase {
         XCTAssertEqual(imported.cuts.map { $0.start.seconds }, [0, 0])
         XCTAssertEqual(imported.cuts.map { $0.end.seconds }, [4, 6])
         XCTAssertEqual(imported.clips.count, 2)
+        XCTAssertEqual(imported.subtitles?.first?.text, "Hello")
+        XCTAssertEqual(imported.subtitles?.first?.start.seconds ?? 0, 1, accuracy: 1e-9)
+        XCTAssertEqual(imported.subtitles?.first?.speaker, "S1")
 
         // a package whose file was changed after saving no longer validates
         let generation = try FileManager.default.contentsOfDirectory(atPath: exported.packageURL.appendingPathComponent("Generations").path)[0]

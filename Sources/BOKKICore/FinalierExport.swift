@@ -117,6 +117,16 @@ public enum FinalierExport {
                 ])
             }
             let totalFrames = cursorFrame
+            // subtitles on the output timeline, as frames of the timeline rate (empty segments are dropped)
+            var subtitleRecords: [[String: Any]] = []
+            for segment in (project.subtitles ?? []).sorted(by: { $0.start < $1.start }) {
+                let startFrame = Int((segment.start.seconds * fps).rounded()), endFrame = Int((segment.end.seconds * fps).rounded())
+                guard endFrame > startFrame, startFrame >= 0 else { continue }
+                var record: [String: Any] = ["id": segment.id.uuidString, "index": subtitleRecords.count + 1, "start_frame": startFrame,
+                                             "end_frame": endFrame, "text": segment.text, "is_gap": segment.isGap]
+                if let speaker = segment.speaker { record["speaker"] = speaker }
+                subtitleRecords.append(record)
+            }
             let rate: [String: Any] = ["numerator": reference.fpsNumerator, "denominator": reference.fpsDenominator]
 
             // media.json: every source is managed media (the original copied into the package)
@@ -142,7 +152,7 @@ public enum FinalierExport {
             let files: [(FinalierCanonical, Data)] = [
                 (.timeline, try Self.encode(["schema": "finalier.timeline.v1", "fps": rate, "total_frames": totalFrames, "clips": clips,
                                              "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()])),
-                (.subtitles, try Self.encode(["schema": "finalier.subtitles.v1", "fps": rate, "total_frames": totalFrames, "records": [Any]()])),
+                (.subtitles, try Self.encode(["schema": "finalier.subtitles.v1", "fps": rate, "total_frames": totalFrames, "records": subtitleRecords])),
                 (.settings, try Self.encode(settings)),
                 (.translations, Data(FinalierTemplates.translations.utf8)),
                 (.media, try Self.encode(["records": records])),

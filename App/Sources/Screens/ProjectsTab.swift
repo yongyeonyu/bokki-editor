@@ -10,6 +10,7 @@ struct ProjectsTab: View {
     @State private var cloud = CloudFolder()
     @State private var exportingProject: EditProject?
     @State private var showImporter = false
+    @State private var pendingImport: URL?
     @State private var importMessage: String?
     @State private var importing = false
 
@@ -52,16 +53,25 @@ struct ProjectsTab: View {
                 Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.folder, .package, UTType(filenameExtension: "finalier") ?? .folder]) { result in
-                guard case .success(let url) = result else { return }
-                importing = true
-                Task {
-                    defer { importing = false }
-                    do {
-                        let (project, notes) = try await FinalierImporter.open(url, library: library, store: store) { importMessage = $0 }
-                        importMessage = notes.joined(separator: " ")
-                        onOpen(project)
-                    } catch { importMessage = error.localizedDescription }
+                if case .success(let url) = result { pendingImport = url }
+            }
+            .confirmationDialog(tr("Open this FINALiER project?", "이 FINALiER 프로젝트를 열까요?"),
+                                isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), titleVisibility: .visible) {
+                Button(tr("Open and add videos to Photos", "열고 영상을 앨범에 추가")) {
+                    guard let url = pendingImport else { return }
+                    importing = true
+                    Task {
+                        defer { importing = false }
+                        do {
+                            let (project, notes) = try await FinalierImporter.open(url, library: library, store: store) { importMessage = $0 }
+                            importMessage = notes.joined(separator: " ")
+                            onOpen(project)
+                        } catch { importMessage = error.localizedDescription }
+                    }
                 }
+                Button(tr("Cancel", "취소"), role: .cancel) {}
+            } message: {
+                Text(tr("The videos inside the project are added to your photo library as new items so they can be edited. The project file is not changed.", "프로젝트 안의 영상이 편집할 수 있도록 사진 앨범에 새 항목으로 추가됩니다. 프로젝트 파일은 바뀌지 않습니다."))
             }
             .overlay(alignment: .top) {
                 if let importMessage {
