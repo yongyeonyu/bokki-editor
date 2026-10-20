@@ -32,6 +32,7 @@ struct EditorView: View {
     @State private var pickedImage: PhotosPickerItem?
     @State private var showImageFiles = false
     @State private var showSubtitleSheet = false
+    @State private var showSRTImport = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
@@ -115,6 +116,9 @@ struct EditorView: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 if let data = try? Data(contentsOf: url) { await model.addImageOverlay(data: data, name: url.deletingPathExtension().lastPathComponent) }
             }
+        }
+        .fileImporter(isPresented: $showSRTImport, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { result in
+            if case .success(let url) = result { model.importSRT(from: url) }
         }
         .sheet(isPresented: $showSubtitleSheet) {
             if let subtitle = model.selectedSubtitle {
@@ -409,7 +413,8 @@ struct EditorView: View {
                 Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound of selected cut", "선택한 컷의 소리 분리"), systemImage: "speaker.wave.2.circle") }
                     .disabled(model.targetCut == nil || model.targetCut?.isMuted == true)
                 Divider()
-                Button { if model.addSubtitle() != nil { showSubtitleSheet = true } } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
+                Button { _ = model.addSubtitle() } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
+                Button { showSRTImport = true } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 18))
@@ -820,8 +825,15 @@ struct OverlaySheet: View {
             slider(tr("Size", "크기"), value: $style.scale, range: OverlayStyle.scaleRange, format: { "\(Int($0 * 100))%" })
             slider(tr("Horizontal", "가로 위치"), value: $style.centerX, range: 0...1, format: { "\(Int($0 * 100))%" })
             slider(tr("Vertical", "세로 위치"), value: $style.centerY, range: 0...1, format: { "\(Int($0 * 100))%" })
+            DisclosureGroup(tr("Crop", "크롭")) {
+                slider(tr("Left", "왼쪽"), value: $style.cropLeft, range: 0...0.8, format: { "\(Int($0 * 100))%" })
+                slider(tr("Right", "오른쪽"), value: $style.cropRight, range: 0...0.8, format: { "\(Int($0 * 100))%" })
+                slider(tr("Top", "위"), value: $style.cropTop, range: 0...0.8, format: { "\(Int($0 * 100))%" })
+                slider(tr("Bottom", "아래"), value: $style.cropBottom, range: 0...0.8, format: { "\(Int($0 * 100))%" })
+            }
             Toggle(tr("Overlay sound on", "오버레이 소리 켜기"), isOn: $soundOn)
             if soundOn { slider(tr("Volume", "볼륨"), value: $volume, range: 0...2, format: { "\(Int($0 * 100))%" }) }
+            Button(tr("Reset", "초기화"), role: .destructive) { style = .default; soundOn = true; volume = 1 }.buttonStyle(.bordered)
             Button(tr("Apply", "적용")) { apply(style, !soundOn, volume); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
         }
         .padding(22)
@@ -846,6 +858,8 @@ struct OverlayHandles: View {
     @State private var dragStart: OverlayStyle?
     @State private var pinchStart: OverlayStyle?
     @State private var handleStart: (style: OverlayStyle, frame: CGRect)?
+    @State private var guideX: CGFloat?
+    @State private var guideY: CGFloat?
 
     private let handles: [(dx: Int, dy: Int)] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)]
 
@@ -857,6 +871,8 @@ struct OverlayHandles: View {
                 let layout = Layout(canvas: canvas, picture: size, area: geo.size)
                 let frame = layout.frame(for: style)
                 ZStack {
+                    if let guideX { Rectangle().fill(Color.yellow).frame(width: 1, height: layout.canvasRect.height).position(x: guideX, y: layout.canvasRect.midY) }
+                    if let guideY { Rectangle().fill(Color.yellow).frame(width: layout.canvasRect.width, height: 1).position(x: layout.canvasRect.midX, y: guideY) }
                     Rectangle()
                         .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                         .background(Color.yellow.opacity(0.08))
@@ -871,11 +887,11 @@ struct OverlayHandles: View {
                                     var next = base
                                     next.centerX = base.centerX + Double(value.translation.width / layout.canvasRect.width)
                                     next.centerY = base.centerY + Double(value.translation.height / layout.canvasRect.height)
-                                    live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY, stretchX: next.stretchX, stretchY: next.stretchY)
+                                    live = layout.snappedMove(next, guideX: &guideX, guideY: &guideY)
                                 }
                                 .onEnded { _ in
                                     if let live { model.applyOverlayStyle(live) }
-                                    live = nil; dragStart = nil
+                                    live = nil; dragStart = nil; guideX = nil; guideY = nil
                                 }
                         )
                         .simultaneousGesture(
@@ -885,7 +901,7 @@ struct OverlayHandles: View {
                                     let base = pinchStart ?? overlay.style
                                     var next = live ?? base
                                     next.scale = base.scale * Double(value.magnification)
-                                    live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY, stretchX: next.stretchX, stretchY: next.stretchY)
+                                    live = next
                                 }
                                 .onEnded { _ in
                                     if let live { model.applyOverlayStyle(live) }
@@ -906,11 +922,11 @@ struct OverlayHandles: View {
                                         if handleStart == nil { handleStart = (overlay.style, layout.frame(for: overlay.style)); if model.isPlaying { model.pause() } }
                                         guard let start = handleStart else { return }
                                         let startPoint = CGPoint(x: start.frame.midX + CGFloat(h.dx) * start.frame.width / 2, y: start.frame.midY + CGFloat(h.dy) * start.frame.height / 2)
-                                        live = layout.resized(start.style, from: start.frame, handle: h, to: value.location, startPoint: startPoint)
+                                        live = layout.resized(start.style, from: start.frame, handle: h, to: layout.snappedPoint(value.location, guideX: &guideX, guideY: &guideY), startPoint: startPoint)
                                     }
                                     .onEnded { _ in
                                         if let live { model.applyOverlayStyle(live) }
-                                        live = nil; handleStart = nil
+                                        live = nil; handleStart = nil; guideX = nil; guideY = nil
                                     }
                             )
                     }
@@ -936,9 +952,34 @@ struct OverlayHandles: View {
             let c = canvasRect
             return CGRect(x: c.minX + c.width * CGFloat(style.centerX) - w / 2, y: c.minY + c.height * CGFloat(style.centerY) - h / 2, width: w, height: h)
         }
+        /// Sticks the frame's edges and middle to the canvas's edges and middle when they come within a few points.
+        func snappedMove(_ style: OverlayStyle, guideX: inout CGFloat?, guideY: inout CGFloat?) -> OverlayStyle {
+            let f = frame(for: style), c = canvasRect, reach: CGFloat = 8
+            var result = style
+            let xs = [(c.minX, f.minX), (c.midX, f.midX), (c.maxX, f.maxX)].filter { abs($0.0 - $0.1) <= reach }.min { abs($0.0 - $0.1) < abs($1.0 - $1.1) }
+            let ys = [(c.minY, f.minY), (c.midY, f.midY), (c.maxY, f.maxY)].filter { abs($0.0 - $0.1) <= reach }.min { abs($0.0 - $0.1) < abs($1.0 - $1.1) }
+            if let xs { result.centerX += Double((xs.0 - xs.1) / c.width) }
+            if let ys { result.centerY += Double((ys.0 - ys.1) / c.height) }
+            if (xs?.0 != guideX) || (ys?.0 != guideY), xs != nil || ys != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            guideX = xs?.0; guideY = ys?.0
+            return result
+        }
+        /// A dragged handle point sticks to the canvas's edges and middle lines.
+        func snappedPoint(_ p: CGPoint, guideX: inout CGFloat?, guideY: inout CGFloat?) -> CGPoint {
+            let c = canvasRect, reach: CGFloat = 8
+            var q = p
+            guideX = [c.minX, c.midX, c.maxX].first { abs($0 - p.x) <= reach }
+            guideY = [c.minY, c.midY, c.maxY].first { abs($0 - p.y) <= reach }
+            if let guideX { q.x = guideX }
+            if let guideY { q.y = guideY }
+            return q
+        }
         func style(from frame: CGRect, base: OverlayStyle, stretchX: Double, stretchY: Double, scale: Double) -> OverlayStyle {
             let c = canvasRect
-            return OverlayStyle(opacity: base.opacity, scale: scale, centerX: Double((frame.midX - c.minX) / c.width), centerY: Double((frame.midY - c.minY) / c.height), stretchX: stretchX, stretchY: stretchY)
+            var result = base
+            result.scale = scale; result.centerX = Double((frame.midX - c.minX) / c.width); result.centerY = Double((frame.midY - c.minY) / c.height)
+            result.stretchX = stretchX; result.stretchY = stretchY
+            return result
         }
         /// A handle dragged to `point`: the opposite corner / side stays where it is. A corner keeps the picture's shape.
         func resized(_ base: OverlayStyle, from frame: CGRect, handle h: (dx: Int, dy: Int), to point: CGPoint, startPoint: CGPoint) -> OverlayStyle {

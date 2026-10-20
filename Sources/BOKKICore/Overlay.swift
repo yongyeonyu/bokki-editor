@@ -15,8 +15,15 @@ public struct OverlayStyle: Codable, Hashable, Sendable {
     /// Extra width / height factors on top of `scale`: dragging a side handle stretches the picture one way; 1 keeps its shape.
     public var stretchX: Double
     public var stretchY: Double
+    /// Crop: the fraction of the picture cut away from each side (as the picture is seen). The rest stays where it was.
+    public var cropLeft: Double, cropRight: Double, cropTop: Double, cropBottom: Double
+    public static let maxCrop = 0.9
+    public var isCropped: Bool { cropLeft > 0 || cropRight > 0 || cropTop > 0 || cropBottom > 0 }
 
-    public init(opacity: Double = 1, scale: Double = 0.4, centerX: Double = 0.75, centerY: Double = 0.75, stretchX: Double = 1, stretchY: Double = 1) {
+    public init(opacity: Double = 1, scale: Double = 0.4, centerX: Double = 0.75, centerY: Double = 0.75, stretchX: Double = 1, stretchY: Double = 1,
+                cropLeft: Double = 0, cropRight: Double = 0, cropTop: Double = 0, cropBottom: Double = 0) {
+        self.cropLeft = min(max(cropLeft, 0), Self.maxCrop); self.cropRight = min(max(cropRight, 0), Self.maxCrop - self.cropLeft)
+        self.cropTop = min(max(cropTop, 0), Self.maxCrop); self.cropBottom = min(max(cropBottom, 0), Self.maxCrop - self.cropTop)
         self.opacity = min(max(opacity, 0), 1)
         self.scale = min(max(scale, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
         self.centerX = min(max(centerX, 0), 1)
@@ -25,12 +32,14 @@ public struct OverlayStyle: Codable, Hashable, Sendable {
         self.stretchY = min(max(stretchY, Self.stretchRange.lowerBound), Self.stretchRange.upperBound)
     }
 
-    private enum CodingKeys: String, CodingKey { case opacity, scale, centerX, centerY, stretchX, stretchY }
+    private enum CodingKeys: String, CodingKey { case opacity, scale, centerX, centerY, stretchX, stretchY, cropLeft, cropRight, cropTop, cropBottom }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(opacity: try c.decode(Double.self, forKey: .opacity), scale: try c.decode(Double.self, forKey: .scale),
                   centerX: try c.decode(Double.self, forKey: .centerX), centerY: try c.decode(Double.self, forKey: .centerY),
-                  stretchX: try c.decodeIfPresent(Double.self, forKey: .stretchX) ?? 1, stretchY: try c.decodeIfPresent(Double.self, forKey: .stretchY) ?? 1)
+                  stretchX: try c.decodeIfPresent(Double.self, forKey: .stretchX) ?? 1, stretchY: try c.decodeIfPresent(Double.self, forKey: .stretchY) ?? 1,
+                  cropLeft: try c.decodeIfPresent(Double.self, forKey: .cropLeft) ?? 0, cropRight: try c.decodeIfPresent(Double.self, forKey: .cropRight) ?? 0,
+                  cropTop: try c.decodeIfPresent(Double.self, forKey: .cropTop) ?? 0, cropBottom: try c.decodeIfPresent(Double.self, forKey: .cropBottom) ?? 0)
     }
 }
 

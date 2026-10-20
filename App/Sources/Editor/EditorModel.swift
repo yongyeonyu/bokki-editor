@@ -471,6 +471,7 @@ final class EditorModel {
                     if drawsOverlay {
                         let top = AVMutableVideoCompositionLayerInstruction(assetTrack: window.track)
                         top.setTransform(drawn, at: range.start)
+                        if let crop = JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, style: window.overlay.style) { top.setCropRectangle(crop, at: range.start) }
                         top.setOpacity(Float(window.overlay.style.opacity), at: range.start)
                         layers.insert(top, at: 0)
                     }
@@ -1976,9 +1977,19 @@ extension EditorModel {
         guard isPro() else { paywall = .multitrack; return nil }
         var newID: UUID?
         let at = time
-        perform { newID = try $0.addSubtitle(text: tr("Subtitle", "자막"), atTimeline: at, length: CMTime(seconds: 2, preferredTimescale: 600)) }
+        perform { newID = try $0.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at) }
         if let newID { selectLayer(.subtitle, newID) }
         return newID
+    }
+
+    func importSRT(from url: URL) {
+        guard isPro() else { paywall = .multitrack; return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }
+        var result = (added: 0, skipped: 0)
+        perform { result = $0.importSRT(text) }
+        flash(tr("Imported \(result.added) subtitles, skipped \(result.skipped)", "자막 \(result.added)개를 가져왔고 \(result.skipped)개는 겹쳐서 건너뛰었습니다"))
     }
 
     func applySubtitle(text: String, style: SubtitleStyle) {

@@ -131,6 +131,7 @@ struct TimelineView: View {
         let items = model.laneItems(kind).filter { $0.lane == lane }
         let selected = model.selectedLayer
         let peaks = model.peaks
+        let thumbnails = model.thumbnails
         return Canvas { context, size in
             let center = size.width / 2
             for item in items {
@@ -143,6 +144,30 @@ struct TimelineView: View {
                 let isImage = kind == .overlay && (project.overlayList.first { $0.id == item.id }.flatMap { project.clip($0.clipID) }?.isImage ?? false)
                 let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: .blue; case .subtitle: .orange }
                 context.fill(path, with: .color(base.opacity(kind == .audio ? 0.9 : (isSelected ? 0.6 : 0.42))))
+                if kind == .overlay, !isImage, let overlay = project.overlayList.first(where: { $0.id == item.id }), let clip = project.clip(overlay.clipID),
+                   let set = thumbnails[clip.id], !set.images.isEmpty {
+                    context.drawLayer { layer in
+                        layer.clip(to: path)
+                        let aspect = clip.pixelHeight > 0 ? CGFloat(clip.pixelWidth) / CGFloat(clip.pixelHeight) : 0.6
+                        let tileWidth = max(rect.height * min(max(aspect, 0.4), 2.0), 12)
+                        let first = max(0, Int(floor((0 - rect.minX) / tileWidth)))
+                        let last = min(Int(ceil(rect.width / tileWidth)), Int(ceil((size.width - rect.minX) / tileWidth)))
+                        if first < last {
+                            for k in first..<last {
+                                let tile = CGRect(x: rect.minX + CGFloat(k) * tileWidth, y: rect.minY, width: tileWidth, height: rect.height)
+                                let sourceSeconds = overlay.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps
+                                let index = min(max(Int(sourceSeconds / max(clip.duration.seconds, 0.01) * Double(set.images.count)), 0), set.images.count - 1)
+                                guard let image = Self.nearestImage(set.images, around: index) else { continue }
+                                layer.drawLayer { tl in
+                                    tl.clip(to: Path(tile))
+                                    let scale = max(tile.width / image.size.width, tile.height / image.size.height)
+                                    tl.draw(Image(uiImage: image), in: CGRect(x: tile.midX - image.size.width * scale / 2, y: tile.midY - image.size.height * scale / 2, width: image.size.width * scale, height: image.size.height * scale))
+                                }
+                            }
+                        }
+                        layer.fill(path, with: .color(.purple.opacity(0.18)))
+                    }
+                }
                 if kind == .audio, let clip = project.audioList.first(where: { $0.id == item.id }) {
                     Self.drawSoundWaveform(&context, clip: clip, rect: rect, pps: pps, canvasWidth: size.width, peaks: peaks[clip.clipID ?? clip.id])
                 }
@@ -416,7 +441,7 @@ struct TimelineView: View {
         }
     }
 
-    private static func nearestImage(_ images: [UIImage?], around index: Int) -> UIImage? {
+    fileprivate static func nearestImage(_ images: [UIImage?], around index: Int) -> UIImage? {
         if let image = images[index] { return image }
         for d in 1..<images.count {
             if index - d >= 0, let image = images[index - d] { return image }

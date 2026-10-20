@@ -4,6 +4,16 @@ extension JoinLayout {
     /// The layer transform that draws an overlay: its picture fitted into the canvas like any clip, then scaled about the canvas
     /// centre by `style.scale` and moved so its centre sits at (`centerX`, `centerY`) of the canvas. The canvas is the first clip's frame
     /// (`storedSize` with `transform`), the same frame the base is placed in. Used by the export and by the editor's preview.
+    /// The crop of an overlay as a rectangle in the track's own (stored) pixels, or nil without crop. The style's crop is as the picture is seen,
+    /// so it goes through the clip's rotation first.
+    public static func cropRectangle(naturalSize natural: CGSize, preferredTransform t: CGAffineTransform, style: OverlayStyle) -> CGRect? {
+        guard style.isCropped, style.cropLeft + style.cropRight < 0.95, style.cropTop + style.cropBottom < 0.95 else { return nil }
+        let seen = CGRect(origin: .zero, size: natural).applying(t)
+        let kept = CGRect(x: seen.minX + seen.width * style.cropLeft, y: seen.minY + seen.height * style.cropTop,
+                          width: seen.width * (1 - style.cropLeft - style.cropRight), height: seen.height * (1 - style.cropTop - style.cropBottom))
+        return kept.applying(t.inverted()).standardized
+    }
+
     public static func overlayTransform(naturalSize natural: CGSize, preferredTransform sourceTransform: CGAffineTransform,
                                         canvasNaturalSize storedSize: CGSize, canvasTransform transform: CGAffineTransform,
                                         style: OverlayStyle) -> CGAffineTransform {
@@ -183,6 +193,7 @@ extension Renderer {
                 if withOverlay {
                     let top = AVMutableVideoCompositionLayerInstruction(assetTrack: cvTop)
                     top.setTransform(overlayTransform, at: range.start)
+                    if let crop = JoinLayout.cropRectangle(naturalSize: overlayNatural, preferredTransform: overlayPreferred, style: style) { top.setCropRectangle(crop, at: range.start) }
                     top.setOpacity(Float(style.opacity), at: range.start)
                     layers = [top, baseLayer]                          // the first layer is the topmost
                 }

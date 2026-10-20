@@ -64,11 +64,55 @@ extension EditProject {
         resolvedSubtitles().contains { $0.id != id && CMTimeCompare($0.start, range.end) < 0 && CMTimeCompare(range.start, $0.end) < 0 }
     }
 
+    /// Subtitles keep their own place on the timeline: editing the footage before them does not push them (they are never anchored to footage).
     private func anchored(_ segment: SubtitleSegment, at t: CMTime) -> SubtitleSegment {
         var result = segment
-        if let found = footage(atTimeline: t) { result.anchorClipID = found.clipID; result.anchorSource = RationalTime(found.source) }
-        else { result.anchorClipID = nil; result.anchorSource = nil }
+        result.anchorClipID = nil; result.anchorSource = nil
         return result
+    }
+
+    /// Adds a subtitle at `t` that fills the free space after it, at most `maxLength` (3 s by default). Throws when `t` is inside another subtitle
+    /// or the free space is shorter than 0.2 s.
+    @discardableResult
+    public mutating func addSubtitleFitting(text: String, atTimeline t: CMTime, maxLength: Double = 3) throws -> UUID {
+        let start = CMTimeMaximum(t, .zero)
+        let next = resolvedSubtitles().filter { CMTimeCompare($0.end, start) > 0 }
+        if let first = next.first, CMTimeCompare(first.start, start) <= 0 { throw EditError.laneFull }
+        var length = maxLength
+        if let first = next.first { length = min(length, first.start.seconds - start.seconds) }
+        guard length >= 0.2 else { throw EditError.laneFull }
+        return try addSubtitle(text: text, atTimeline: start, length: CMTime(seconds: length, preferredTimescale: 600))
+    }
+
+    /// Reads SubRip text: (start, end, text) in seconds.
+    public static func parseSRT(_ text: String) -> [(start: Double, end: Double, text: String)] {
+        func seconds(_ s: Substring) -> Double? {
+            let parts = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".").split(separator: ":")
+            guard parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let sec = Double(parts[2]) else { return nil }
+            return h * 3600 + m * 60 + sec
+        }
+        var result: [(Double, Double, String)] = []
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{FEFF}", with: "")
+        for block in normalized.components(separatedBy: "\n\n") {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            guard let at = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let times = lines[at].components(separatedBy: "-->")
+            guard times.count == 2, let a = seconds(Substring(times[0])), let b = seconds(Substring(times[1].split(separator: " ").first ?? "")), b > a else { continue }
+            let body = lines[(at + 1)...].joined(separator: "\n")
+            if !body.isEmpty { result.append((a, b, body)) }
+        }
+        return result
+    }
+
+    /// Puts the subtitles of an SRT file on the timeline at the times in the file. Ones that overlap another subtitle are skipped.
+    /// Returns (added, skipped).
+    public mutating func importSRT(_ text: String) -> (added: Int, skipped: Int) {
+        var added = 0, skipped = 0
+        for cue in Self.parseSRT(text) {
+            let start = CMTime(seconds: cue.start, preferredTimescale: 600), length = CMTime(seconds: cue.end - cue.start, preferredTimescale: 600)
+            if (try? addSubtitle(text: cue.text, atTimeline: start, length: length)) != nil { added += 1 } else { skipped += 1 }
+        }
+        return (added, skipped)
     }
 
     /// Adds a subtitle of `length` at full-timeline position `t`, attached to the footage there (if any).

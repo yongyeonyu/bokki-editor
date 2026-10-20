@@ -437,22 +437,16 @@ final class LanesTests: XCTestCase {
         XCTAssertNoThrow(try p.addSubtitle(text: "two", atTimeline: t(7), length: t(2)))
     }
 
-    func testSubtitleFollowsItsCutAndIsHiddenWhenTheFootageIsGone() throws {
-        var p = EditProject(name: "follow")
+    func testSubtitleStaysWhereItIs() throws {
+        var p = EditProject(name: "stay")
         p.addClip(clip("a", 10)); p.addClip(clip("b", 10))
-        let id = try p.addSubtitle(text: "hi", atTimeline: t(12), length: t(2))            // on b, 2 s in
+        _ = try p.addSubtitle(text: "hi", atTimeline: t(12), length: t(2))
         XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 12, accuracy: 1e-9)
-        // the first video gets a gap before the second: the subtitle goes with its footage
+        // a gap before it, a reorder, even deleting the footage under it: subtitles are never pushed
         _ = try p.insertGap(atTimeline: t(10), length: t(3), snap: { _, x in x })
-        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 15, accuracy: 1e-9, "moved 3 s later with b")
-        // the video is reordered: still follows
+        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 12, accuracy: 1e-9)
         try p.moveClipCuts(clipID: p.clips[1].id, before: p.clips[0].id)
-        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 5, accuracy: 1e-9, "b now first: its 3 s gap went with it, then 2 s into b")
-        // the footage is deleted: hidden, kept
-        try p.setDeleted(true, cutID: p.cuts.first { $0.clipID == p.clips[1].id }!.id)
-        XCTAssertTrue(p.resolvedSubtitles().isEmpty)
-        XCTAssertEqual(p.subtitleList.count, 1)
-        XCTAssertEqual(p.subtitleList[0].id, id)
+        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 12, accuracy: 1e-9)
     }
 
     func testSRTUsesTheOutputTimeline() throws {
@@ -510,5 +504,36 @@ final class AllRenderedTests: XCTestCase {
         let url = URL(fileURLWithPath: "/tmp/x.mov")
         let seg = CutSegment(source: SourceRef(url: url), start: RationalTime(value: 0, timescale: 600), end: RationalTime(value: 600, timescale: 600), prerendered: true)
         XCTAssertEqual(EditPlan(segments: [seg]).originalSources.count, 1)
+    }
+}
+
+final class SubtitleFittingTests: XCTestCase {
+    func project() -> EditProject {
+        let clip = ClipRef(assetIdentifier: "a", filename: "a", creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: 6000, timescale: 600))
+        var p = EditProject(name: "t"); p.clips = [clip]; return p
+    }
+    func testFitsFreeSpaceAndStaysPut() throws {
+        var p = project()
+        _ = try p.addSubtitleFitting(text: "b", atTimeline: CMTime(seconds: 5, preferredTimescale: 600))
+        let a = try p.addSubtitleFitting(text: "a", atTimeline: CMTime(seconds: 3, preferredTimescale: 600))
+        XCTAssertEqual(p.resolvedSubtitles().first { $0.id == a }!.end.seconds, 5, accuracy: 0.01)         // stops at the next subtitle
+        XCTAssertThrowsError(try p.addSubtitleFitting(text: "x", atTimeline: CMTime(seconds: 4, preferredTimescale: 600)))
+    }
+    func testSRTImport() {
+        var p = project()
+        let r = p.importSRT("1\n00:00:01,000 --> 00:00:02,500\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\noverlap\n\n3\n00:00:04,000 --> 00:00:05,000\nlast\nline\n")
+        XCTAssertEqual(r.added, 2); XCTAssertEqual(r.skipped, 1)
+    }
+}
+
+final class CropTests: XCTestCase {
+    func testCropRectangleThroughRotation() {
+        // a 1080x1920 stored picture shown rotated by 90 degrees: cropping 25% of the left side as seen cuts the stored picture's top
+        let rotate = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1920, ty: 0)
+        let rect = JoinLayout.cropRectangle(naturalSize: CGSize(width: 1920, height: 1080), preferredTransform: rotate, style: OverlayStyle(cropLeft: 0.25))
+        XCTAssertNotNil(rect)
+        XCTAssertNil(JoinLayout.cropRectangle(naturalSize: CGSize(width: 100, height: 100), preferredTransform: .identity, style: OverlayStyle()))
+        let plain = JoinLayout.cropRectangle(naturalSize: CGSize(width: 100, height: 100), preferredTransform: .identity, style: OverlayStyle(cropLeft: 0.2, cropTop: 0.1))!
+        XCTAssertEqual(plain.minX, 20, accuracy: 0.01); XCTAssertEqual(plain.minY, 10, accuracy: 0.01); XCTAssertEqual(plain.width, 80, accuracy: 0.01)
     }
 }
