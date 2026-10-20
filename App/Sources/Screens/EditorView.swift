@@ -252,7 +252,7 @@ struct EditorView: View {
     }
 
     /// The preview pages by swipe: between the videos of a project, or through the album for a single video.
-    private var pagesBySwipe: Bool { model.clipOrder.count > 1 || onAlbumStep != nil }
+    private var pagesBySwipe: Bool { (model.clipOrder.count > 1 || onAlbumStep != nil) && model.selectedLayer == nil }
 
     @State private var showFullScreen = false
 
@@ -279,8 +279,12 @@ struct EditorView: View {
             if let toast = model.toast {
                 VStack {
                     Spacer()
-                    Text(toast).font(.footnote).padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 10)
+                    Label { Text(toast) } icon: { if model.toastIsError { Image(systemName: "exclamationmark.triangle.fill") } }
+                        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 7)
+                        .foregroundStyle(model.toastIsError ? Color.white : Color.primary)
+                        .background(model.toastIsError ? AnyShapeStyle(Color.red.opacity(0.85)) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+                        .padding(.bottom, 10)
+                        .accessibilityIdentifier("toast")
                 }
                 .transition(.opacity)
             }

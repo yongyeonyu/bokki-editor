@@ -50,6 +50,8 @@ final class EditorModel {
     var canFallBack = false
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var toast: String?
+    /// The toast is a problem (a refused edit), not a confirmation: drawn as a warning and kept longer.
+    var toastIsError = false
     var errorMessage: String? { didSet { if let errorMessage { AppLog.shared.log("error shown: \(errorMessage)") } } }
     /// While a trim or reorder is being dragged, the project as it would look if released now.
     var previewProject: EditProject?
@@ -817,6 +819,9 @@ final class EditorModel {
         let id = project.cuts[loc.index].id
         selectedGapCutID = nil
         selectedCutID = (selectedCutID == id) ? nil : id
+        if selectedCutID != nil {
+            hint("reorder", tr("Hold the cut to move it. Drag the speed row up or down to change its speed.", "컷을 길게 누르면 옮길 수 있고, 속도 줄을 위아래로 끌면 속도가 바뀝니다."))
+        }
     }
 
     /// Adds an empty stretch (black, silent) of `seconds` at the playhead; what follows moves later. Pro (timeline editing).
@@ -858,7 +863,7 @@ final class EditorModel {
         if isPlaying { pause() }
         var copy = project
         do { try edit(&copy) } catch {
-            flash(error.localizedDescription)
+            flash(error.localizedDescription, error: true)
             return
         }
         undoStack.append(project)
@@ -894,7 +899,7 @@ final class EditorModel {
     private func liveEdit(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
         guard sheetSnapshot != nil else { perform(edit); return }
         var copy = project
-        do { try edit(&copy) } catch { flash(error.localizedDescription); return }
+        do { try edit(&copy) } catch { flash(error.localizedDescription, error: true); return }
         guard copy != project else { return }
         apply(copy, rebuild: rebuild, haptic: false)
     }
@@ -909,14 +914,26 @@ final class EditorModel {
     /// Set when a tap lands on the already selected lane piece: the view opens that piece's properties.
     var propertiesRequest: LaneKind?
 
-    func flash(_ text: String) {
+    func flash(_ text: String, error: Bool = false) {
         toast = text
+        toastIsError = error
         AppLog.shared.log("message: \(text)")
+        if error { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(nanoseconds: error ? 3_500_000_000 : 2_200_000_000)
             if !Task.isCancelled { self?.toast = nil }
         }
+    }
+
+    /// Hints shown once each, at the moment the gesture becomes useful (long press to reorder, swipe the preview, the Insert menu).
+    private static let hintsKey = "shownHints"
+    func hint(_ key: String, _ text: String) {
+        var shown = UserDefaults.standard.stringArray(forKey: Self.hintsKey) ?? []
+        guard !shown.contains(key), !CommandLine.arguments.contains("-ui-test") else { return }
+        shown.append(key)
+        UserDefaults.standard.set(shown, forKey: Self.hintsKey)
+        flash(text)
     }
 
     // MARK: - What the export will copy and what it will re-encode
@@ -1374,6 +1391,8 @@ extension EditorModel {
             let wasEmpty = project.clips.isEmpty
             perform { p in clips.forEach { p.addClip($0) } }
             noteFirstVideos(wasEmpty: wasEmpty)
+            if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
+            else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
             refitIfNotZoomed()
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
             lastAddedClipID = clips.last?.id
