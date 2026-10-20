@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BOKKIApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var settings = AppSettings()
     @State private var library = PhotoLibrary()
     @State private var store = ProjectStore()

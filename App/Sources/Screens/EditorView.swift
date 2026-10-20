@@ -159,6 +159,8 @@ struct EditorView: View {
     /// The preview pages by swipe: between the videos of a project, or through the album for a single video.
     private var pagesBySwipe: Bool { model.clipOrder.count > 1 || onAlbumStep != nil }
 
+    @State private var showFullScreen = false
+
     private var preview: some View {
         ZStack {
             if model.project.clips.isEmpty {
@@ -184,6 +186,18 @@ struct EditorView: View {
                         .background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 10)
                 }
                 .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !model.project.clips.isEmpty {
+                Button { showFullScreen = true } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32).background(.black.opacity(0.5), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .padding(4)
+                .accessibilityLabel(tr("Full screen", "전체 화면"))
+                .accessibilityIdentifier("fullScreenButton")
             }
         }
         .overlay(alignment: .trailing) {
@@ -228,6 +242,7 @@ struct EditorView: View {
         .accessibilityAction(named: tr("Next video", "다음 영상")) { model.stepClip(1) }
         .accessibilityAction(named: tr("Previous video", "이전 영상")) { model.stepClip(-1) }
         .accessibilityIdentifier("preview")
+        .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 
     private var readout: some View {
