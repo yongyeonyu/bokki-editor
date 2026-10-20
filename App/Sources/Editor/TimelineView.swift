@@ -93,7 +93,7 @@ struct TimelineView: View {
           .overlay(alignment: .topLeading) {
               // the line a dragged piece sticks to
               if let stick = model.snapIndicator {
-                  Rectangle().fill(Color.yellow).frame(width: 1.5)
+                  Rectangle().fill(Color.cyan).frame(width: 1.5)
                       .offset(x: geo.size.width / 2 + (stick - time.seconds) * pps - 0.75)
                       .allowsHitTesting(false)
               }
@@ -166,7 +166,7 @@ struct TimelineView: View {
     }
 
     /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.
-    /// Sound is blue with a white waveform, overlays purple (images pink), subtitles orange.
+    /// Sound is blue with a white waveform, overlays purple (images pink), subtitles teal. Yellow is only ever the selection; cyan the snap guide.
     private func laneRow(kind: LaneKind, lane: Int, width: CGFloat, time: CMTime, pps: Double, project: EditProject) -> some View {
         let items = model.laneItems(kind).filter { $0.lane == lane }
         let selected = model.selectedLayer
@@ -182,7 +182,7 @@ struct TimelineView: View {
                 let path = Path(roundedRect: rect, cornerRadius: 5)
                 let isSelected = selected?.kind == kind && selected?.id == item.id
                 let isImage = kind == .overlay && (project.overlayList.first { $0.id == item.id }.flatMap { project.clip($0.clipID) }?.isImage ?? false)
-                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: .blue; case .subtitle: .orange }
+                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: .blue; case .subtitle: .teal }
                 context.fill(path, with: .color(base.opacity(kind == .audio ? 0.9 : (isSelected ? 0.6 : 0.42))))
                 if kind == .overlay, !isImage, let overlay = project.overlayList.first(where: { $0.id == item.id }), let clip = project.clip(overlay.clipID),
                    let set = thumbnails[clip.id], !set.images.isEmpty {
@@ -424,8 +424,8 @@ struct TimelineView: View {
     }
 
     /// The line under a cut says what the export does with it: green = exact copy, green with an orange start = copied but
-    /// the start is re-encoded (a cut inside a group of pictures, or a dissolve), yellow = only the sound is re-encoded,
-    /// orange = picture and sound are re-encoded.
+    /// the start is re-encoded (a cut inside a group of pictures, or a dissolve), blue = only the sound is re-encoded (blue is
+    /// the colour of sound on the timeline), orange = picture and sound are re-encoded.
     private static func drawKindLine(_ context: inout GraphicsContext, kind: CutExporter.SegmentKind, rect: CGRect, pps: Double) {
         let line = CGRect(x: rect.minX + 2, y: rect.maxY - 3, width: max(rect.width - 4, 0), height: 3)
         guard line.width > 0 else { return }
@@ -438,7 +438,7 @@ struct TimelineView: View {
             let head = min(max(CGFloat(seconds * pps), 4), line.width)
             context.fill(Path(roundedRect: CGRect(x: line.minX, y: line.minY, width: head, height: line.height), cornerRadius: 1.5), with: .color(.orange))
         case .sound:
-            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.yellow))
+            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.blue))
         case .render:
             context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.orange))
         }

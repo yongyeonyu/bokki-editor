@@ -199,11 +199,11 @@ struct EditorView: View {
                 infoLine
                 Menu {
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
-                    Button { model.redo() } label: { Label(tr("Redo", "다시 실행"), systemImage: "arrow.uturn.forward") }.disabled(!model.canRedo)
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                     if !empty { Button { model.autosaveNow(); onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
                     if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                     if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
+                    Divider()
                     Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
                         .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
                 } label: {
@@ -435,9 +435,10 @@ struct EditorView: View {
             } else if model.selectedOverlayID != nil {
                 tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
             } else {
-                tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
+                tool("slider.horizontal.3", tr("Clip", "클립"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
+            tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
         }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 24, 100)) }
@@ -942,8 +943,8 @@ struct OverlayHandles: View {
                 let layout = Layout(canvas: canvas, picture: size, area: geo.size)
                 let frame = layout.frame(for: style)
                 ZStack {
-                    if let guideX { Rectangle().fill(Color.yellow).frame(width: 1, height: layout.canvasRect.height).position(x: guideX, y: layout.canvasRect.midY) }
-                    if let guideY { Rectangle().fill(Color.yellow).frame(width: layout.canvasRect.width, height: 1).position(x: layout.canvasRect.midX, y: guideY) }
+                    if let guideX { Rectangle().fill(Color.cyan).frame(width: 1, height: layout.canvasRect.height).position(x: guideX, y: layout.canvasRect.midY) }
+                    if let guideY { Rectangle().fill(Color.cyan).frame(width: layout.canvasRect.width, height: 1).position(x: layout.canvasRect.midX, y: guideY) }
                     Rectangle()
                         .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                         .background(Color.yellow.opacity(0.08))
