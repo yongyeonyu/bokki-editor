@@ -125,7 +125,7 @@ final class EditorModel {
         self.store = store
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
-        self.showStartCanvas = isNew
+        self.startCanvasPending = isNew
         if let playhead = project.playhead { self.time = playhead.cmTime }
     }
 
@@ -687,7 +687,7 @@ final class EditorModel {
         guard let id = targetCut?.id else { return }
         let fades = (fadeIn ?? targetCut?.fadeIn ?? 0) > 0 || (fadeOut ?? targetCut?.fadeOut ?? 0) > 0
         if (speed != 1 || volume != 1 || muted || fades) && !isPro() { paywall = .speedVolume; return }
-        perform { p in
+        liveEdit { p in
             try p.setSpeed(speed, cutID: id)
             try p.setVolume(volume, cutID: id)
             try p.setMuted(muted, cutID: id)
@@ -869,16 +869,45 @@ final class EditorModel {
     /// Applies a project change that already has its undo entry.
     fileprivate func commit(_ newProject: EditProject) { apply(newProject) }
 
-    private func apply(_ newProject: EditProject) {
+    private func apply(_ newProject: EditProject, rebuild: Bool = true, haptic: Bool = true) {
         project = newProject
         hasUnsavedChanges = true
         scheduleAutosave()
         scheduleKinds()
         if let id = selectedCutID, !project.cuts.contains(where: { $0.id == id }) { selectedCutID = nil }
         time = snapped(time)
-        rebuildItems()
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if rebuild { rebuildItems() }
+        if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     }
+
+    // MARK: - Properties sheets: changes show as they are made
+
+    /// The project as it was when a properties sheet opened: Cancel puts it back, Done turns the whole visit into one undo step.
+    @ObservationIgnored private var sheetSnapshot: EditProject?
+
+    func beginSheetEdit() {
+        if isPlaying { pause() }
+        if sheetSnapshot == nil { sheetSnapshot = project }
+    }
+
+    /// A change made in an open sheet: applied at once, with no undo entry of its own.
+    private func liveEdit(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
+        guard sheetSnapshot != nil else { perform(edit); return }
+        var copy = project
+        do { try edit(&copy) } catch { flash(error.localizedDescription); return }
+        guard copy != project else { return }
+        apply(copy, rebuild: rebuild, haptic: false)
+    }
+
+    func endSheetEdit(keep: Bool) {
+        guard let snapshot = sheetSnapshot else { return }
+        sheetSnapshot = nil
+        guard snapshot != project else { return }
+        if keep { undoStack.append(snapshot); redoStack.removeAll() } else { apply(snapshot) }
+    }
+
+    /// Set when a tap lands on the already selected lane piece: the view opens that piece's properties.
+    var propertiesRequest: LaneKind?
 
     func flash(_ text: String) {
         toast = text
@@ -981,6 +1010,13 @@ final class EditorModel {
     var showOutputOptions = false
     /// A new edit starts by asking for the frame (shape, size) or to match the first video.
     var showStartCanvas = false
+    /// A new edit asks for its frame once the first videos are in (there is no first video to match before that).
+    @ObservationIgnored private var startCanvasPending = false
+    private func noteFirstVideos(wasEmpty: Bool) {
+        guard wasEmpty, !project.clips.isEmpty, startCanvasPending else { return }
+        startCanvasPending = false
+        showStartCanvas = true
+    }
     /// Display size of the reference clip (the picture size the export has without a choice), filled in by `refreshOutput`.
     private(set) var referenceSize: CGSize?
     /// What the current choice gives: the frame and the estimated file size (nil spec = the export stays as it is).
@@ -1335,7 +1371,9 @@ extension EditorModel {
                 await recordInfo(of: clip)
             }
             let clips = added.map(\.0)
+            let wasEmpty = project.clips.isEmpty
             perform { p in clips.forEach { p.addClip($0) } }
+            noteFirstVideos(wasEmpty: wasEmpty)
             refitIfNotZoomed()
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
             lastAddedClipID = clips.last?.id
@@ -1439,7 +1477,7 @@ extension EditorModel {
 
     func applyAudioLook(volume: Double, fadeIn: Double, fadeOut: Double) {
         guard let id = selectedAudioID else { return }
-        perform { try $0.setAudioLook(audioID: id, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
+        liveEdit { try $0.setAudioLook(audioID: id, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
     }
 
     func removeSelectedAudio() {
@@ -1521,7 +1559,7 @@ extension EditorModel {
 
     func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
         guard let id = selectedOverlayID else { return }
-        perform { p in
+        liveEdit { p in
             try p.setOverlayStyle(style, overlayID: id)
             try p.setOverlayAudio(muted: muted, volume: volume, overlayID: id)
         }
@@ -1703,6 +1741,7 @@ extension EditorModel {
             let addedID = added.last?.0.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
             flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
+            noteFirstVideos(wasEmpty: project.clips.count == added.count)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1926,6 +1965,7 @@ extension EditorModel {
             return
         }
         defer { laneTouch = nil; previewProject = nil; snapIndicator = nil }
+        if let touch = laneTouch, !touch.moved, touch.mode == 0 { propertiesRequest = touch.kind; return }   // tap on the selected piece
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
         undoStack.append(project)
         redoStack.removeAll()
@@ -2047,7 +2087,8 @@ extension EditorModel {
 
     func applySubtitle(text: String, style: SubtitleStyle) {
         guard let id = selectedSubtitleID else { return }
-        perform { p in
+        // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
+        liveEdit(rebuild: false) { p in
             try p.setSubtitleText(id: id, text: text)
             p.subtitleStyle = style
         }

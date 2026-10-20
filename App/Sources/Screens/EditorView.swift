@@ -120,11 +120,18 @@ struct EditorView: View {
         .fileImporter(isPresented: $showSRTImport, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { result in
             if case .success(let url) = result { model.importSRT(from: url) }
         }
-        .sheet(isPresented: $showSubtitleSheet) {
+        .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let subtitle = model.selectedSubtitle {
-                SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle) { text, style in model.applySubtitle(text: text, style: style) }
+                SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle, apply: { text, style in model.applySubtitle(text: text, style: style) },
+                              cancel: { model.endSheetEdit(keep: false) })
+                    .onAppear { model.beginSheetEdit() }
                     .presentationDetents([.height(360)])
             }
+        }
+        .onChange(of: model.propertiesRequest) { _, kind in
+            guard let kind else { return }
+            switch kind { case .subtitle: showSubtitleSheet = true; case .audio: showAudioSheet = true; case .overlay: showOverlaySheet = true }
+            model.propertiesRequest = nil
         }
         .sheet(isPresented: $showAddVideoSound) {
             let add: ([PHAsset]) -> Void = { assets in Task { await model.addVideoSounds(assets) } }
@@ -137,24 +144,32 @@ struct EditorView: View {
         .fileImporter(isPresented: $showMusicPicker, allowedContentTypes: [.audio]) { result in
             if case .success(let url) = result { Task { await model.addMusic(from: url) } }
         }
-        .sheet(isPresented: $showAudioSheet) {
+        .sheet(isPresented: $showAudioSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let clip = model.selectedAudio {
-                AudioSheet(clip: clip) { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
+                AudioSheet(clip: clip, apply: { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) },
+                           cancel: { model.endSheetEdit(keep: false) })
+                    .onAppear { model.beginSheetEdit() }
                     .presentationDetents([.height(330)])
             }
         }
-        .sheet(isPresented: $showOverlaySheet) {
+        .sheet(isPresented: $showOverlaySheet, onDismiss: { model.endSheetEdit(keep: true) }) {
             if let overlay = model.selectedOverlay {
-                OverlaySheet(overlay: overlay) { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) }
-                    .presentationDetents([.height(430)])
+                OverlaySheet(overlay: overlay, apply: { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) },
+                             cancel: { model.endSheetEdit(keep: false) })
+                    .onAppear { model.beginSheetEdit() }
+                    .presentationDetents([.height(460)])
             }
         }
         .sheet(isPresented: $showGapSheet) {
             GapSheet { seconds in model.addGap(seconds: seconds) }
                 .presentationDetents([.height(250)])
         }
-        .sheet(isPresented: $showAdjust) {
-            if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) } }
+        .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true) }) {
+            if let cut = model.targetCut {
+                AdjustSheet(cut: cut, apply: { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) },
+                            cancel: { model.endSheetEdit(keep: false) })
+                    .onAppear { model.beginSheetEdit() }
+            }
         }
         .sheet(isPresented: $model.showStartCanvas) { CanvasStartSheet(model: model) }
         .sheet(isPresented: $model.showOutputOptions) {
@@ -200,6 +215,7 @@ struct EditorView: View {
                 Menu {
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
+                    if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
                     if !empty { Button { model.autosaveNow(); onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
                     if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                     if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
@@ -406,13 +422,15 @@ struct EditorView: View {
                 Button { showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
                 Button { showImagePicker = true } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
                 Button { showImageFiles = true } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
-                Button { model.moveTargetCutToOverlay() } label: { Label(tr("Move selected cut to overlay", "선택한 컷을 오버레이로"), systemImage: "arrow.up.square") }
-                    .disabled(model.targetCut == nil || model.project.cuts.filter { !$0.isDeleted }.count < 2)
+                if model.selectedCutID != nil, model.project.cuts.filter({ !$0.isDeleted }).count >= 2 {
+                    Button { model.moveTargetCutToOverlay() } label: { Label(tr("Move selected cut to overlay", "선택한 컷을 오버레이로"), systemImage: "arrow.up.square") }
+                }
                 Divider()
                 Button { showMusicPicker = true } label: { Label(tr("Add music from Files…", "파일 앱에서 음악 추가…"), systemImage: "music.note") }
                 Button { showAddVideoSound = true } label: { Label(tr("Add sound of an album video…", "앨범 영상의 소리 추가…"), systemImage: "waveform") }
-                Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound of selected cut", "선택한 컷의 소리 분리"), systemImage: "speaker.wave.2.circle") }
-                    .disabled(model.targetCut == nil || model.targetCut?.isMuted == true)
+                if model.selectedCutID != nil, model.targetCut?.isMuted != true {
+                    Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound of selected cut", "선택한 컷의 소리 분리"), systemImage: "speaker.wave.2.circle") }
+                }
                 Divider()
                 Button { _ = model.addSubtitle() } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
                 Button { showSRTImport = true } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
@@ -481,6 +499,7 @@ private extension View {
 struct AdjustSheet: View {
     let cut: Cut
     let apply: (Double, Double, Bool, Double, Double) -> Void
+    var cancel: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var fadeIn: Double
     @State private var fadeOut: Double
@@ -490,9 +509,10 @@ struct AdjustSheet: View {
 
     private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 
-    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void) {
+    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void, cancel: @escaping () -> Void = {}) {
         self.cut = cut
         self.apply = apply
+        self.cancel = cancel
         _fadeIn = State(initialValue: cut.fadeIn)
         _fadeOut = State(initialValue: cut.fadeOut)
         _speed = State(initialValue: cut.speed)
@@ -512,15 +532,15 @@ struct AdjustSheet: View {
                 }
                 Section(tr("Volume", "볼륨")) {
                     Toggle(tr("Mute this cut", "이 컷 음소거"), isOn: $muted)
-                    Slider(value: $volume, in: Cut.volumeRange, step: 0.05)
+                    Slider(value: $volume, in: Cut.volumeRange, step: 0.05, onEditingChanged: { if !$0 { push() } })
                         .disabled(muted)
                     Text(muted ? tr("Muted", "음소거") : "\(Int((volume * 100).rounded()))%")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section(tr("Sound fade", "소리 페이드")) {
-                    Slider(value: $fadeIn, in: Cut.fadeRange, step: 0.1).disabled(muted)
+                    Slider(value: $fadeIn, in: Cut.fadeRange, step: 0.1, onEditingChanged: { if !$0 { push() } }).disabled(muted)
                     Text(tr("Fade in: ", "페이드 인: ") + String(format: "%.1f s", fadeIn)).font(.footnote).foregroundStyle(.secondary)
-                    Slider(value: $fadeOut, in: Cut.fadeRange, step: 0.1).disabled(muted)
+                    Slider(value: $fadeOut, in: Cut.fadeRange, step: 0.1, onEditingChanged: { if !$0 { push() } }).disabled(muted)
                     Text(tr("Fade out: ", "페이드 아웃: ") + String(format: "%.1f s", fadeOut)).font(.footnote).foregroundStyle(.secondary)
                 }
                 if speed != 1 || muted || volume != 1 || fadeIn > 0 || fadeOut > 0 {
@@ -533,17 +553,20 @@ struct AdjustSheet: View {
                     }
                 }
             }
-            .navigationTitle(tr("Clip properties", "클립 속성"))
+            .navigationTitle(tr("Clip", "클립"))
             .navigationBarTitleDisplayMode(.inline)
+            // speed and mute show at once; sliders when the finger lifts
+            .onChange(of: speed) { _, _ in push() }
+            .onChange(of: muted) { _, _ in push() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("Apply", "적용")) { apply(speed, volume, muted, fadeIn, fadeOut); dismiss() }.fontWeight(.semibold)
-                }
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { cancel(); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { push(); dismiss() }.fontWeight(.semibold) }
             }
         }
         .presentationDetents([.medium, .large])
     }
+
+    private func push() { apply(speed, volume, muted, fadeIn, fadeOut) }
 
     private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }
 }
@@ -678,7 +701,12 @@ struct OutputSheet: View {
 struct CanvasStartSheet: View {
     @Bindable var model: EditorModel
     @Environment(\.dismiss) private var dismiss
-    @State private var matchFirst = true
+    @State private var matchFirst: Bool
+
+    init(model: EditorModel) {
+        self.model = model
+        _matchFirst = State(initialValue: model.isOutputOriginal)
+    }
 
     var body: some View {
         NavigationStack {
@@ -877,14 +905,16 @@ struct GapSheet: View {
 struct OverlaySheet: View {
     let overlay: OverlayClip
     let apply: (OverlayStyle, Bool, Double) -> Void
+    var cancel: () -> Void = {}
     @State private var style: OverlayStyle
     @State private var soundOn: Bool
     @State private var volume: Double
     @Environment(\.dismiss) private var dismiss
 
-    init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void) {
+    init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void, cancel: @escaping () -> Void = {}) {
         self.overlay = overlay
         self.apply = apply
+        self.cancel = cancel
         _style = State(initialValue: overlay.style)
         _soundOn = State(initialValue: !overlay.isMuted)
         _volume = State(initialValue: overlay.volume)
@@ -905,16 +935,24 @@ struct OverlaySheet: View {
             }
             Toggle(tr("Overlay sound on", "오버레이 소리 켜기"), isOn: $soundOn)
             if soundOn { slider(tr("Volume", "볼륨"), value: $volume, range: 0...2, format: { "\(Int($0 * 100))%" }) }
-            Button(tr("Reset", "초기화"), role: .destructive) { style = .default; soundOn = true; volume = 1 }.buttonStyle(.bordered)
-            Button(tr("Apply", "적용")) { apply(style, !soundOn, volume); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
+            HStack {
+                Button(tr("Reset", "초기화"), role: .destructive) { style = .default; soundOn = true; volume = 1; push() }.buttonStyle(.bordered)
+                Spacer()
+                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
+                Button(tr("Done", "완료")) { push(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
+            }
         }
         .padding(22)
+        .onChange(of: soundOn) { _, _ in push() }
     }
+
+    /// Changes show on the preview as they are made (sliders when the finger lifts).
+    private func push() { apply(style, !soundOn, volume) }
 
     private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {
         HStack {
             Text(title).frame(width: 78, alignment: .leading).font(.subheadline)
-            Slider(value: value, in: range)
+            Slider(value: value, in: range, onEditingChanged: { if !$0 { push() } })
             Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 48, alignment: .trailing)
         }
     }
@@ -1086,14 +1124,16 @@ struct OverlayHandles: View {
 struct AudioSheet: View {
     let clip: AudioClip
     let apply: (Double, Double, Double) -> Void
+    var cancel: () -> Void = {}
     @State private var volume: Double
     @State private var fadeIn: Double
     @State private var fadeOut: Double
     @Environment(\.dismiss) private var dismiss
 
-    init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void) {
+    init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void, cancel: @escaping () -> Void = {}) {
         self.clip = clip
         self.apply = apply
+        self.cancel = cancel
         _volume = State(initialValue: clip.volume)
         _fadeIn = State(initialValue: clip.fadeIn)
         _fadeOut = State(initialValue: clip.fadeOut)
@@ -1106,7 +1146,10 @@ struct AudioSheet: View {
             row(tr("Fade in", "페이드 인"), value: $fadeIn, range: 0...3, format: { String(format: "%.1f s", $0) })
             row(tr("Fade out", "페이드 아웃"), value: $fadeOut, range: 0...3, format: { String(format: "%.1f s", $0) })
             Text(tr("The sound is mixed into the video when you export; the picture stays untouched.", "내보낼 때 영상에 소리가 섞입니다. 영상은 그대로 유지됩니다.")).font(.footnote).foregroundStyle(.secondary)
-            Button(tr("Apply", "적용")) { apply(volume, fadeIn, fadeOut); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyAudio")
+            HStack {
+                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
+                Button(tr("Done", "완료")) { apply(volume, fadeIn, fadeOut); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyAudio")
+            }
         }
         .padding(22)
     }
@@ -1114,7 +1157,7 @@ struct AudioSheet: View {
     private func row(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {
         HStack {
             Text(title).frame(width: 78, alignment: .leading).font(.subheadline)
-            Slider(value: value, in: range)
+            Slider(value: value, in: range, onEditingChanged: { if !$0 { apply(volume, fadeIn, fadeOut) } })
             Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 52, alignment: .trailing)
         }
     }
@@ -1157,11 +1200,13 @@ struct SubtitleSheet: View {
     @State private var size: Double
     @State private var atTop: Bool
     let apply: (String, SubtitleStyle) -> Void
+    var cancel: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
-    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void) {
+    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, cancel: @escaping () -> Void = {}) {
         _text = State(initialValue: text); _size = State(initialValue: style.size); _atTop = State(initialValue: style.atTop)
         self.apply = apply
+        self.cancel = cancel
     }
 
     var body: some View {
@@ -1169,12 +1214,19 @@ struct SubtitleSheet: View {
             Text(tr("Subtitle", "자막")).font(.headline)
             TextField(tr("Text", "내용"), text: $text, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).accessibilityIdentifier("subtitleText")
             HStack {
-                Text(tr("Size", "크기")).frame(width: 60, alignment: .leading).font(.subheadline)
+                Text(tr("Size of all subtitles", "모든 자막 크기")).font(.subheadline)
                 Slider(value: $size, in: SubtitleStyle.sizeRange)
             }
-            Text(tr("The size applies to every subtitle; they sit at the bottom.", "크기는 모든 자막에 적용되며, 자막은 아래에 표시됩니다.")).font(.footnote).foregroundStyle(.secondary)
-            Button(tr("Apply", "적용")) { apply(text, SubtitleStyle(size: size, atTop: false)); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+            HStack {
+                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
+                Button(tr("Done", "완료")) { push(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+            }
         }
         .padding(22)
+        // the preview shows the text and size as they are typed and dragged
+        .onChange(of: text) { _, _ in push() }
+        .onChange(of: size) { _, _ in push() }
     }
+
+    private func push() { apply(text, SubtitleStyle(size: size, atTop: false)) }
 }

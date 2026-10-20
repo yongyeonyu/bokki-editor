@@ -122,7 +122,7 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["speedPicker"].tap()
         XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
         app.buttons["2×"].tap()
-        app.buttons["Apply"].tap()
+        app.buttons["Done"].tap()
         XCTAssertEqual(state().total, before / 2, accuracy: 0.05, "2x speed should halve the timeline length")
         app.buttons["Undo"].tap()
         XCTAssertEqual(state().total, before, accuracy: 0.001)
