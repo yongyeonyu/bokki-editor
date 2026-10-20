@@ -16,7 +16,7 @@ for sub in ${KIND:-Logs Videos}; do
     name="${dir:t}"; target="$DEST/$sub/$name"
     [[ -f "$target/manifest.json" ]] && { echo "have   $sub/$name"; continue; }
     free=$(df -k "$DEST" | awk 'NR==2{print $4}'); need=$(du -sk "$dir" | awk '{print $1}')
-    (( free > need + 2000000 )) || { echo "SKIP $sub/$name: needs ${need}K, only ${free}K free"; continue; }
+    (( free > need + 200000 )) || { echo "SKIP $sub/$name: needs ${need}K, only ${free}K free"; continue; }
     mkdir -p "$target"; cp -R "$dir/." "$target/"
     python3 - "$target" <<'PY'
 import hashlib, json, os, sys
