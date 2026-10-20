@@ -126,14 +126,17 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public var segments: [CutSegment]
     /// Videos drawn over the base picture (the overlay track); empty when there are none.
     public var overlays: [OverlaySegment]
+    /// Sound laid over the output (music, a video's sound); mixed in after the export by `AudioMix`, picture untouched.
+    public var audio: [AudioSegment]
 
-    public init(segments: [CutSegment], overlays: [OverlaySegment] = []) { self.segments = segments; self.overlays = overlays }
+    public init(segments: [CutSegment], overlays: [OverlaySegment] = [], audio: [AudioSegment] = []) { self.segments = segments; self.overlays = overlays; self.audio = audio }
 
-    private enum CodingKeys: String, CodingKey { case segments, overlays }
+    private enum CodingKeys: String, CodingKey { case segments, overlays, audio }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         segments = try c.decode([CutSegment].self, forKey: .segments)
         overlays = try c.decodeIfPresent([OverlaySegment].self, forKey: .overlays) ?? []
+        audio = try c.decodeIfPresent([AudioSegment].self, forKey: .audio) ?? []
     }
 
     public var sources: [SourceRef] {

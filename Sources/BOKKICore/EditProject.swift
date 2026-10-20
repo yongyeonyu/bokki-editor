@@ -207,6 +207,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var tracks: [Track]?
     /// Videos drawn over the base timeline (the second video track), absent when there are none.
     public var overlays: [OverlayClip]?
+    /// Sound on the audio track (music, a video's sound), absent when there is none.
+    public var audioClips: [AudioClip]?
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
@@ -282,7 +284,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// Every clip back to one full-length cut: no splits, deletions, speed, volume or dissolves. The clips stay.
     public mutating func resetToOriginal() {
         // a video that is only used as an overlay does not become a base cut
-        let overlayOnly = Set(overlayList.map(\.clipID)).subtracting(cuts.map(\.clipID))
+        let overlayOnly = Set(overlayList.map(\.clipID) + audioList.compactMap(\.clipID)).subtracting(cuts.map(\.clipID))
         cuts = clips.filter { !overlayOnly.contains($0.id) }.map { Cut(clipID: $0.id, start: RationalTime(value: 0, timescale: $0.duration.timescale), end: $0.duration) }
         touch()
     }
@@ -292,6 +294,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         cuts.removeAll { $0.clipID == id }
         overlays = overlayList.filter { $0.clipID != id }
         if overlays?.isEmpty == true { overlays = nil }
+        audioClips = audioList.filter { $0.clipID != id }
+        if audioClips?.isEmpty == true { audioClips = nil }
         touch()
     }
 
@@ -635,13 +639,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// The kept cuts as an `EditPlan`; contiguous cuts of the same clip are merged so an unedited split
     /// exports exactly like the original (one segment, no extra edit-list entries).
-    public func editPlan(source: (ClipRef) -> SourceRef, joinFade: Double = 0) throws -> EditPlan {
-        try editPlanWithMap(source: source, joinFade: joinFade).plan
+    public func editPlan(source: (ClipRef) -> SourceRef, joinFade: Double = 0, audioFile: (AudioClip) -> SourceRef? = { _ in nil }) throws -> EditPlan {
+        try editPlanWithMap(source: source, joinFade: joinFade, audioFile: audioFile).plan
     }
 
     /// The plan, and for every cut the index of the plan segment it went into (nil for deleted cuts). Cuts that merge
     /// into one segment share its index.
-    public func editPlanWithMap(source: (ClipRef) -> SourceRef, joinFade: Double = 0) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
+    public func editPlanWithMap(source: (ClipRef) -> SourceRef, joinFade: Double = 0, audioFile: (AudioClip) -> SourceRef? = { _ in nil }) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
         var segments: [CutSegment] = []
         var segmentOfCut = [Int?](repeating: nil, count: cuts.count)
         // With explicit placement the kept cuts go in timeline order and an empty stretch before a cut becomes a gap segment
@@ -705,7 +709,17 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             segments[segments.count - 1].transitionOut = nil
             segments.append(.gap(seconds: CMTimeSubtract(last, baseEnd)))
         }
-        return (EditPlan(segments: segments, overlays: overlaySegments), segmentOfCut)
+        // sound layers (music, a video's sound), at their output times; one that lies past the end of the picture is cut at the end
+        var audioSegments: [AudioSegment] = []
+        for clip in audioList where CMTimeCompare(clip.duration, .zero) > 0 {
+            let reference: SourceRef?
+            if let id = clip.clipID, let video = self.clip(id) { reference = source(video) } else { reference = audioFile(clip) }
+            guard let reference else { continue }
+            audioSegments.append(AudioSegment(source: reference, start: clip.start, end: clip.end, outputStart: RationalTime(outputStart(of: clip)),
+                                              volume: clip.volume, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut))
+        }
+        audioSegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
+        return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments), segmentOfCut)
     }
 
     /// Convenience for plain local files.

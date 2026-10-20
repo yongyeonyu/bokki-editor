@@ -130,7 +130,7 @@ public enum DissolvePlan {
         if rendered > 0 {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
-        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
+        return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
     }
 }
 

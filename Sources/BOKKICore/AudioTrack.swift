@@ -1,0 +1,128 @@
+import CoreMedia
+import Foundation
+
+/// A piece of sound on the audio track: the sound of one of the project's videos (the same video can be used again, or its sound
+/// detached from a cut) or a music file that the app keeps in its own folder. It sits at an absolute time of the full timeline and
+/// is mixed over the video's own sound when the edit is exported.
+public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    /// A video of `EditProject.clips` whose sound is used, or nil for a music file.
+    public var clipID: UUID?
+    /// A music file, by the name it has in the app's audio folder (nil when `clipID` is set).
+    public var fileName: String?
+    public var displayName: String
+    /// The range of the source sound that plays.
+    public var start: RationalTime
+    public var end: RationalTime
+    public var timelineStart: RationalTime
+    public var volume: Double
+    public var fadeIn: Double
+    public var fadeOut: Double
+
+    public init(id: UUID = UUID(), clipID: UUID? = nil, fileName: String? = nil, displayName: String, start: RationalTime, end: RationalTime,
+                timelineStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0) {
+        self.id = id; self.clipID = clipID; self.fileName = fileName; self.displayName = displayName
+        self.start = start; self.end = end; self.timelineStart = timelineStart
+        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut
+    }
+
+    public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+    public var timelineEnd: CMTime { CMTimeAdd(timelineStart.cmTime, duration) }
+}
+
+/// A sound layer of the output as the plan carries it: where it plays, how loud, with which fades. Several can lie over one another.
+public struct AudioSegment: Codable, Hashable, Sendable {
+    public var source: SourceRef
+    public var start: RationalTime
+    public var end: RationalTime
+    public var outputStart: RationalTime
+    public var volume: Double
+    public var fadeIn: Double
+    public var fadeOut: Double
+
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, outputStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0) {
+        self.source = source; self.start = start; self.end = end; self.outputStart = outputStart
+        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut
+    }
+
+    public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }
+    public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+    public var outputEnd: CMTime { CMTimeAdd(outputStart.cmTime, duration) }
+}
+
+extension EditProject {
+    public var audioList: [AudioClip] { audioClips ?? [] }
+
+    @discardableResult
+    public mutating func addAudio(_ clip: AudioClip) -> UUID {
+        audioClips = audioList + [clip]
+        touchModified()
+        return clip.id
+    }
+
+    /// Puts the sound of a video of the project on the audio track from timeline position `t`.
+    @discardableResult
+    public mutating func addVideoSound(clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil) -> UUID {
+        let span = range ?? CMTimeRange(start: .zero, duration: clip.duration.cmTime)
+        if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
+        return addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: RationalTime(span.start), end: RationalTime(span.end),
+                                  timelineStart: RationalTime(CMTimeMaximum(t, .zero))))
+    }
+
+    /// Takes the sound off a cut: it becomes an audio clip at the cut's place on the timeline and the cut is muted.
+    @discardableResult
+    public mutating func detachSound(cutID: UUID) throws -> UUID {
+        guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        guard let clip = clip(cuts[index].clipID) else { throw EditError.cutNotFound }
+        let cut = cuts[index]
+        let id = addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: cut.start, end: cut.end,
+                                    timelineStart: RationalTime(timelineStart(ofCutAt: index)), volume: cut.volume))
+        cuts[index].isMuted = true
+        touchModified()
+        return id
+    }
+
+    public mutating func setAudioLook(audioID: UUID, volume: Double, fadeIn: Double, fadeOut: Double) throws {
+        guard let i = audioList.firstIndex(where: { $0.id == audioID }) else { throw EditError.cutNotFound }
+        audioClips![i].volume = min(max(volume, Cut.volumeRange.lowerBound), Cut.volumeRange.upperBound)
+        let limit = audioClips![i].duration.seconds / 2
+        audioClips![i].fadeIn = min(max(fadeIn, 0), min(Cut.fadeRange.upperBound, limit))
+        audioClips![i].fadeOut = min(max(fadeOut, 0), min(Cut.fadeRange.upperBound, limit))
+        touchModified()
+    }
+
+    public mutating func moveAudio(audioID: UUID, toTimeline t: CMTime) throws {
+        guard let i = audioList.firstIndex(where: { $0.id == audioID }) else { throw EditError.cutNotFound }
+        audioClips![i].timelineStart = RationalTime(CMTimeMaximum(t, .zero))
+        touchModified()
+    }
+
+    /// Trims the sound from either side; what stays keeps its place on the timeline.
+    public mutating func trimAudioEdge(audioID: UUID, edge: Edge, bySeconds delta: Double, sourceDuration: CMTime) throws {
+        guard let i = audioList.firstIndex(where: { $0.id == audioID }) else { throw EditError.cutNotFound }
+        let minimum = 0.1
+        var clip = audioClips![i]
+        switch edge {
+        case .start:
+            let newStart = min(max(clip.start.seconds + delta, 0), clip.end.seconds - minimum)
+            let moved = newStart - clip.start.seconds
+            clip.start = RationalTime(CMTime(seconds: newStart, preferredTimescale: 600))
+            clip.timelineStart = RationalTime(CMTimeMaximum(CMTime(seconds: clip.timelineStart.seconds + moved, preferredTimescale: 600), .zero))
+        case .end:
+            let newEnd = min(max(clip.end.seconds + delta, clip.start.seconds + minimum), sourceDuration.seconds)
+            clip.end = RationalTime(CMTime(seconds: newEnd, preferredTimescale: 600))
+        }
+        audioClips![i] = clip
+        touchModified()
+    }
+
+    public mutating func removeAudio(audioID: UUID) throws {
+        guard audioList.contains(where: { $0.id == audioID }) else { throw EditError.cutNotFound }
+        audioClips = audioList.filter { $0.id != audioID }
+        if audioClips?.isEmpty == true { audioClips = nil }
+        touchModified()
+    }
+
+    /// Where an audio clip plays in the OUTPUT (the base closes up over deleted cuts).
+    public func outputStart(of audio: AudioClip) -> CMTime { keptTime(forTimeline: audio.timelineStart.cmTime) }
+}

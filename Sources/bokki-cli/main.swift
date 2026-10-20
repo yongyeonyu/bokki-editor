@@ -12,7 +12,7 @@ var args = Array(CommandLine.arguments.dropFirst())
 // bokki-cli frames <file>
 switch args.first {
 case "plan":
-    guard args.count == 3 || args.count == 4 else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...> [outStart:from-to[:opacity:scale:cx:cy[:volume]];...]") }
+    guard (3...5).contains(args.count) else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...> [overlays outStart:from-to[:opacity:scale:cx:cy[:volume]];...] [sounds file|outStart|from-to|volume[|fadeIn|fadeOut];...]") }
     let source = URL(fileURLWithPath: args[1])
     let segments = args[2].split(separator: ",").map { part -> CutSegment in
         // "g1.5" is an empty stretch (a gap) of 1.5 s: black picture and silence
@@ -32,7 +32,7 @@ case "plan":
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     // overlays of the same video: "2:5-8:0.8:0.4:0.75:0.75" = shown from 5 s to 8 s of the source, starting 2 s into the output
     var overlays: [OverlaySegment] = []
-    if args.count == 4 {
+    if args.count >= 4, args[3] != "-" {
         for item in args[3].split(separator: ";") {
             let f = item.split(separator: ":").map(String.init)
             guard f.count >= 2, let at = Double(f[0]) else { fatalError("bad overlay \(item)") }
@@ -44,7 +44,19 @@ case "plan":
                                            style: OverlayStyle(opacity: v(2, 1), scale: v(3, 0.4), centerX: v(4, 0.75), centerY: v(5, 0.75)), volume: v(6, 0)))
         }
     }
-    print(String(decoding: try encoder.encode(EditPlan(segments: segments, overlays: overlays)), as: UTF8.self))
+    var sounds: [AudioSegment] = []
+    if args.count == 5 {
+        for item in args[4].split(separator: ";") {
+            let f = item.split(separator: "|").map(String.init)
+            guard f.count >= 3, let at = Double(f[1]) else { fatalError("bad sound \(item)") }
+            let range = f[2].split(separator: "-").compactMap { Double($0) }
+            guard range.count == 2 else { fatalError("bad sound range \(item)") }
+            func v(_ i: Int, _ d: Double) -> Double { f.count > i ? (Double(f[i]) ?? d) : d }
+            sounds.append(AudioSegment(source: SourceRef(url: URL(fileURLWithPath: f[0])), start: RationalTime(value: Int64((range[0] * 60000).rounded()), timescale: 60000), end: RationalTime(value: Int64((range[1] * 60000).rounded()), timescale: 60000),
+                                       outputStart: RationalTime(value: Int64((at * 60000).rounded()), timescale: 60000), volume: v(3, 1), fadeIn: v(4, 0), fadeOut: v(5, 0)))
+        }
+    }
+    print(String(decoding: try encoder.encode(EditPlan(segments: segments, overlays: overlays, audio: sounds)), as: UTF8.self))
     exit(0)
 case "flatten":
     guard args.count == 3 else { fatalError("usage: bokki-cli flatten <in> <out.mov>") }
@@ -109,12 +121,26 @@ case "cut":
         let (notes, used) = try await CutExporter.exportAdaptive(plan: plan, destination: dest, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov, options: options) { _ in }
         (prepared.notes + notes).forEach { print("note: \($0)") }
         print("wrote \(dest.path)  (\(plan.segments.count) segment(s), \(String(format: "%.4f", plan.totalDuration.seconds))s)")
+        var verified = true
         if doVerify {
             let report = try await CutVerifier.verify(plan: plan, output: dest, options: used) { _ in }
             report.details.forEach { print("  \($0)") }
             print(report.ok ? "CUT VERIFIED" : "CUT MISMATCH")
-            exit(report.ok ? 0 : 1)
+            verified = report.ok
         }
+        if !plan.audio.isEmpty {
+            // sound laid over the export: mixed into a copy, then checked against the export
+            let mixedURL = dest.deletingLastPathComponent().appendingPathComponent("mixed-" + dest.lastPathComponent)
+            try? FileManager.default.removeItem(at: mixedURL)
+            let mixNotes = try await AudioMix.apply(exported: dest, audio: plan.audio, to: mixedURL, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov)
+            mixNotes.forEach { print("note: \($0)") }
+            let report = try await AudioMix.verify(original: dest, mixed: mixedURL, audio: plan.audio)
+            report.details.forEach { print("  mix: \($0)") }
+            report.failures.forEach { print("  mix FAILED: \($0)") }
+            print(report.ok ? "MIX VERIFIED -> \(mixedURL.path)" : "MIX MISMATCH")
+            exit(verified && report.ok ? 0 : 1)
+        }
+        if doVerify { exit(verified ? 0 : 1) }
     } catch {
         print("error: \(error.localizedDescription)")
         if ProcessInfo.processInfo.environment["BOKKI_DEBUG"] != nil { print("debug: \(error)") }

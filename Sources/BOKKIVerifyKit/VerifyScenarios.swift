@@ -92,6 +92,14 @@ public enum VerifyScenarios {
             let problems = await checkOverlay(urls: urls, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with an A2 overlay (3 s long, bottom right, from 3 s)") } else { fail += 1; log("FAIL A1 with an A2 overlay (3 s long, bottom right, from 3 s)\n    " + problems.joined(separator: "\n    ")) }
         }
+        // Sound laid over the export (the audio track): picture untouched, sound = the file's own + the layer at its place and volume.
+        if only == nil || only!.localizedCaseInsensitiveContains("mix") || only!.localizedCaseInsensitiveContains("audio") {
+            let output = workDir.appendingPathComponent("out-A1_mix.mov")
+            let mixed = workDir.appendingPathComponent("out-A1_mix_final.mov")
+            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output); try? FileManager.default.removeItem(at: mixed) } }
+            let problems = await checkAudioMix(urls: urls, output: output, mixed: mixed, log: log)
+            if problems.isEmpty { pass += 1; log("PASS A1 with A2's sound mixed in (4 s, half volume, from 3 s)") } else { fail += 1; log("FAIL A1 with A2's sound mixed in (4 s, half volume, from 3 s)\n    " + problems.joined(separator: "\n    ")) }
+        }
         // Negative controls: files that are wrong on purpose. The checks above must reject every one of them.
         if only == nil || only == "controls" {
             log("--- negative controls (each must be caught)")
@@ -105,6 +113,34 @@ public enum VerifyScenarios {
     }
 
     // MARK: -
+
+    /// A1 whole exported, then A2's sound (frames 60..<180 = 2..6 s) mixed in at 3 s at half volume with a short fade. The mixed file must
+    /// keep every picture frame exactly (data and time), the same length, and carry the expected sum of the two sounds; its tone bursts
+    /// must include the base's (every one of them still starts when its frame is shown).
+    static func checkAudioMix(urls: [String: URL], output: URL, mixed: URL, log: (String) -> Void) async -> [String] {
+        var problems: [String] = []
+        let base = urls["A1"]!, other = urls["A2"]!
+        func t(_ frames: Int) -> RationalTime { RationalTime(value: Int64(frames) * 20, timescale: 600) }
+        let plan = EditPlan(segments: [CutSegment(source: base, start: t(0), end: t(360))],
+                            audio: [AudioSegment(source: SourceRef(url: other), start: t(60), end: t(180), outputStart: t(90), volume: 0.5, fadeIn: 0.2, fadeOut: 0.2)])
+        do { _ = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in } } catch { return ["export failed: \(error.localizedDescription)"] }
+        do { _ = try await AudioMix.apply(exported: output, audio: plan.audio, to: mixed) } catch { return ["mixing failed: \(error.localizedDescription)"] }
+        do {
+            let report = try await AudioMix.verify(original: output, mixed: mixed, audio: plan.audio)
+            report.details.forEach { log("    A1 mix: \($0)") }
+            problems.append(contentsOf: report.failures.map { "mix verifier: \($0)" })
+        } catch { problems.append("mix verifier threw: \(error.localizedDescription)") }
+        // independent content check of the final file: every frame readable at its own time
+        do {
+            let result = try await ContentAnalyzer.analyze(mixed)
+            if result.frames.count != 360 { problems.append("\(result.frames.count) readable frames, expected 360") }
+            for f in result.frames where f.clip != 1 || abs(Double(f.index) / 30 - f.time) > 0.002 { problems.append("frame #\(f.index) of clip \(f.clip) shown at \(f.time) s"); break }
+            let sourceBursts = try await ContentAnalyzer.analyze(base).bursts.count
+            if result.bursts.count < sourceBursts { problems.append("\(result.bursts.count) tone bursts, fewer than the base's \(sourceBursts)") }
+            log("    A1 mix: \(result.frames.count) frames, \(result.bursts.count) bursts (base \(sourceBursts))")
+        } catch { problems.append("analyzer failed: \(error.localizedDescription)") }
+        return problems
+    }
 
     /// A1 whole (12 s, 30 fps) with A2's frames 30..<120 drawn over it from 3 s, half the frame's size, centred at the bottom right.
     /// Checked: the engine's verification, every base frame still readable at its own time, the picture of the overlay area differs
