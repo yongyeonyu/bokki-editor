@@ -199,6 +199,7 @@ struct EditorView: View {
                 .accessibilityIdentifier("addFirstVideos")
             } else {
                 PlayerView(player: model.player)
+                OverlayHandles(model: model)
             }
             if let toast = model.toast {
                 VStack {
@@ -759,6 +760,64 @@ struct OverlaySheet: View {
             Text(title).frame(width: 78, alignment: .leading).font(.subheadline)
             Slider(value: value, in: range)
             Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 48, alignment: .trailing)
+        }
+    }
+}
+
+
+/// The selected overlay's frame on the preview: drag it to move, pinch it to resize. The picture follows when the finger lifts
+/// (one undo step); while the finger is down the frame shows where it will be.
+struct OverlayHandles: View {
+    let model: EditorModel
+    @State private var live: OverlayStyle?
+    @State private var dragStart: OverlayStyle?
+    @State private var pinchStart: OverlayStyle?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let overlay = model.selectedOverlay, let canvas = model.canvasDisplaySize, let size = model.displaySize(of: overlay.clipID),
+               model.time.seconds >= overlay.timelineStart.seconds - 0.001, model.time.seconds <= overlay.timelineEnd.seconds {
+                let style = live ?? overlay.style
+                // the canvas as it sits in the preview (fitted, centred), and the overlay's frame in it
+                let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
+                let cw = canvas.width * fit, ch = canvas.height * fit
+                let origin = CGPoint(x: (geo.size.width - cw) / 2, y: (geo.size.height - ch) / 2)
+                let perPixel = min(canvas.width / size.width, canvas.height / size.height) * style.scale * fit
+                let w = size.width * perPixel, h = size.height * perPixel
+                Rectangle()
+                    .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .background(Color.yellow.opacity(0.08))
+                    .frame(width: w, height: h)
+                    .contentShape(Rectangle())
+                    .position(x: origin.x + style.centerX * cw, y: origin.y + style.centerY * ch)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                if dragStart == nil { dragStart = overlay.style; if model.isPlaying { model.pause() } }
+                                var next = dragStart ?? overlay.style
+                                next.centerX = dragStart!.centerX + Double(value.translation.width / cw)
+                                next.centerY = dragStart!.centerY + Double(value.translation.height / ch)
+                                live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY)
+                            }
+                            .onEnded { _ in
+                                if let live { model.applyOverlayStyle(live) }
+                                live = nil; dragStart = nil
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                if pinchStart == nil { pinchStart = overlay.style; if model.isPlaying { model.pause() } }
+                                let base = pinchStart ?? overlay.style
+                                live = OverlayStyle(opacity: base.opacity, scale: base.scale * Double(value.magnification), centerX: (live ?? base).centerX, centerY: (live ?? base).centerY)
+                            }
+                            .onEnded { _ in
+                                if let live { model.applyOverlayStyle(live) }
+                                live = nil; pinchStart = nil
+                            }
+                    )
+                    .accessibilityIdentifier("overlayFrame")
+            }
         }
     }
 }

@@ -1268,6 +1268,24 @@ extension EditorModel {
         if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
     }
 
+    /// The picture frame everything is drawn in: the first base video's display size (its natural size with its rotation).
+    var canvasDisplaySize: CGSize? {
+        guard let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID else { return nil }
+        return displaySize(of: reference)
+    }
+
+    func displaySize(of clipID: UUID) -> CGSize? {
+        guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
+        let rect = CGRect(origin: .zero, size: size).applying(t)
+        return CGSize(width: abs(rect.width), height: abs(rect.height))
+    }
+
+    /// Sets only the look of the selected overlay (the preview's drag and pinch end here: one undo step).
+    func applyOverlayStyle(_ style: OverlayStyle) {
+        guard let id = selectedOverlayID else { return }
+        perform { try $0.setOverlayStyle(style, overlayID: id) }
+    }
+
     func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
         guard let id = selectedOverlayID else { return }
         perform { p in
