@@ -216,6 +216,7 @@ final class EditorModel {
             player.isMuted = isMuted
             installObservers()
             loadState = .ready
+            refitIfNotZoomed()
             seekFull(time)
             AppLog.shared.crumb("load: ready, starting thumbnails and waveform")
             for clip in project.clips { startThumbnails(for: clip); startWaveform(for: clip) }
@@ -435,12 +436,25 @@ final class EditorModel {
         seekFull(time)
     }
 
+    /// The width the whole timeline is fitted to, and whether the person has zoomed by hand since (then fitting stays out of the way).
+    @ObservationIgnored private var fitWidth: CGFloat?
+    @ObservationIgnored private var userZoomed = false
+
     func fit(width: CGFloat) {
+        fitWidth = width
+        userZoomed = false
         let seconds = max(duration.seconds, 0.1)
         pointsPerSecond = min(max(Double(width) / seconds, 8), 900)
     }
 
-    func zoom(to pps: Double) { pointsPerSecond = min(max(pps, 8), 900) }
+    /// Fits again once the length is known (the first fit can run before the videos have loaded, when the timeline is still empty
+    /// and would be fitted to a fraction of a second, which is extremely zoomed in). Does nothing after a manual zoom.
+    private func refitIfNotZoomed() {
+        guard !userZoomed, let width = fitWidth, duration.seconds > 0 else { return }
+        pointsPerSecond = min(max(Double(width) / duration.seconds, 8), 900)
+    }
+
+    func zoom(to pps: Double) { userZoomed = true; pointsPerSecond = min(max(pps, 8), 900) }
 
     // MARK: - Playback
 
@@ -1071,6 +1085,7 @@ extension EditorModel {
             }
             let clips = added.map(\.0)
             perform { p in clips.forEach { p.addClip($0) } }
+            refitIfNotZoomed()
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
             lastAddedClipID = clips.last?.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
