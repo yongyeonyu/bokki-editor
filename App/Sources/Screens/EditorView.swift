@@ -62,7 +62,7 @@ struct EditorView: View {
             let args = CommandLine.arguments
             if args.contains("-demo") { await model.runDemo() }
             if args.contains("-speed2") { model.applyDemoAdjustments() }
-            if args.contains("-layers") { await model.addDemoLayers(library: library) }
+            if args.contains(where: { $0 == "-layers" || $0.hasPrefix("-layers=") }) { await model.addDemoLayers(library: library) }
             if args.contains("-playtest") { await model.runPlayTest() }
             if args.contains("-touchtest") { await model.runTouchTest() }
             if args.contains("-export") { await model.export() }
