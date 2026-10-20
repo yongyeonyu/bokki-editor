@@ -36,6 +36,10 @@ final class EditorModel {
     var selectedOverlayID: UUID?
     /// The piece of sound on the audio track that is selected.
     var selectedAudioID: UUID?
+    /// The subtitle that is selected.
+    var selectedSubtitleID: UUID?
+    /// A line on the timeline (seconds) while something being dragged sticks to a point.
+    var snapIndicator: Double?
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -87,9 +91,7 @@ final class EditorModel {
     @ObservationIgnored private var touch = TimelineInteraction()
     @ObservationIgnored private var musicAssets: [UUID: AVURLAsset] = [:]
     @ObservationIgnored private var musicTracks: [UUID: AVAssetTrack] = [:]
-    @ObservationIgnored private var audioTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
-    @ObservationIgnored private var overlayTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool, mode: OverlayTouchMode)?
-    private enum OverlayTouchMode { case move, trimStart, trimEnd }
+    @ObservationIgnored fileprivate var laneTouch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
@@ -128,7 +130,8 @@ final class EditorModel {
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var duration: CMTime { project.timelineDuration }
+    /// How far the editor can be explored: the end of the base and of every overlay, sound and subtitle (they may run past the picture).
+    var duration: CMTime { project.extendedDuration }
 
     var cutAtPlayhead: Cut? {
         guard let loc = project.location(atTimeline: time) else { return nil }
@@ -202,8 +205,14 @@ final class EditorModel {
         do {
             for (n, clip) in project.clips.enumerated() {
                 if videos[clip.id] == nil {
-                    guard let asset = library.asset(id: clip.assetIdentifier) else { throw PhotoError.notFound }
-                    videos[clip.id] = try await library.localVideo(for: asset)
+                    if let image = clip.imageFileName {                      // a picture used as an overlay: its own little movie
+                        let url = StillMovie.folder.appendingPathComponent(image)
+                        guard FileManager.default.fileExists(atPath: url.path) else { throw PhotoError.notFound }
+                        videos[clip.id] = AVURLAsset(url: url)
+                    } else {
+                        guard let asset = library.asset(id: clip.assetIdentifier) else { throw PhotoError.notFound }
+                        videos[clip.id] = try await library.localVideo(for: asset)
+                    }
                 }
                 let video = videos[clip.id]!
                 AppLog.shared.crumb("load: clip \(n + 1) file ready (\(clip.pixelWidth)×\(clip.pixelHeight), \(Int(clip.duration.seconds)) s)")
@@ -617,12 +626,42 @@ final class EditorModel {
 
     // MARK: - Editing
 
+    /// Cuts at the playhead: the selected layer only, or (nothing selected) the base cut and every overlay, sound and subtitle under it.
     func split() {
         let at = time
+        let snap: (ClipRef, CMTime) -> CMTime = { clip, t in self.grids[clip.id]?.nearest(t) ?? t }
+        if let layer = selectedLayer {
+            perform { p in
+                switch layer.kind {
+                case .overlay: try p.splitOverlay(overlayID: layer.id, atTimeline: at)
+                case .audio: try p.splitAudio(audioID: layer.id, atTimeline: at)
+                case .subtitle: try p.splitSubtitle(id: layer.id, atTimeline: at)
+                }
+            }
+            return
+        }
         perform { p in
-            try p.split(atTimeline: at, snap: { clip, t in self.grids[clip.id]?.nearest(t) ?? t })
+            let under = p.layersUnder(timeline: at)
+            var did = false
+            if (try? p.split(atTimeline: at, snap: snap)) != nil { did = true }
+            for id in under.overlays { if (try? p.splitOverlay(overlayID: id, atTimeline: at)) != nil { did = true } }
+            for id in under.audio { if (try? p.splitAudio(audioID: id, atTimeline: at)) != nil { did = true } }
+            for id in under.subtitles { if (try? p.splitSubtitle(id: id, atTimeline: at)) != nil { did = true } }
+            if !did { throw EditError.onBoundary }
         }
         if let loc = project.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
+    }
+
+    /// Moves the playhead to the start of the previous / next cut (the « and » buttons).
+    func jumpCut(_ direction: Int) {
+        if isPlaying { pause() }
+        let starts = project.cuts.indices.filter { !project.cuts[$0].isDeleted }.map { project.timelineStart(ofCutAt: $0).seconds }.sorted()
+        let now = time.seconds
+        let target: Double? = direction < 0 ? starts.last(where: { $0 < now - 0.05 }) ?? (now > 0.05 ? 0 : nil) : starts.first(where: { $0 > now + 0.05 }) ?? (now < duration.seconds - 0.05 ? duration.seconds : nil)
+        guard let target else { return }
+        time = snapped(CMTime(seconds: target, preferredTimescale: 600).clamped(.zero, duration))
+        seekFull(time)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
@@ -747,6 +786,7 @@ final class EditorModel {
     func selectCut(atTimeline t: CMTime) {
         selectedOverlayID = nil
         selectedAudioID = nil
+        selectedSubtitleID = nil
         let at = t.clamped(.zero, duration)
         // a tap on an empty stretch selects it (to be deleted)
         if project.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
@@ -908,6 +948,15 @@ final class EditorModel {
 
     // MARK: - Output (canvas and size presets)
 
+    /// Draw the subtitles into the picture on export (otherwise they are only offered as an .srt file).
+    var burnSubtitles = false
+    var hasSubtitles: Bool { !(project.subtitles ?? []).isEmpty }
+    /// The subtitles as an .srt file in the temporary folder (nil without subtitles).
+    func srtFileURL() -> URL? {
+        guard hasSubtitles else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(project.name.isEmpty ? "BOKKI" : project.name).srt")
+        do { try project.srt().write(to: url, atomically: true, encoding: .utf8); return url } catch { return nil }
+    }
     var outputCanvas: OutputSpec.Canvas = .original { didSet { outputChanged() } }
     var outputPreset: OutputSpec.Preset = .original { didSet { outputChanged() } }
     var outputFit: OutputSpec.Fit = .fit { didSet { outputChanged() } }
@@ -1095,7 +1144,7 @@ final class EditorModel {
                                               audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
             var options = await options(for: wanted)
             estimatedExportBytes = estimateExportBytes(spec: options.output)
-            let prepared = try await DissolvePlan.prepare(wanted, output: options.output)
+            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
             defer { prepared.cleanup() }
             let plan = prepared.plan
             if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
@@ -1374,54 +1423,6 @@ extension EditorModel {
         if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
         return musicAssets[clip.id]?.duration ?? clip.end.cmTime
     }
-
-    // MARK: Dragging on the sound lane
-
-    func audioLaneHit(x: Double) -> AudioClip? {
-        let seconds = geometry.seconds(forX: x)
-        return displayProject.audioList.last { seconds >= $0.timelineStart.seconds && seconds <= $0.timelineEnd.seconds }
-    }
-
-    func audioTouchBegan(x: Double) {
-        if isPlaying { pause() }
-        audioTouch = nil
-        if let selected = selectedAudio {
-            let left = geometry.x(forSeconds: selected.timelineStart.seconds), right = geometry.x(forSeconds: selected.timelineEnd.seconds)
-            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { audioTouch = (selected.id, x, selected.timelineStart.seconds, false, 1); return }
-            if abs(x - right) <= 18 { audioTouch = (selected.id, x, selected.timelineStart.seconds, false, 2); return }
-        }
-        guard let hit = audioLaneHit(x: x) else { selectedAudioID = nil; return }
-        selectedAudioID = hit.id
-        selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
-        audioTouch = (hit.id, x, hit.timelineStart.seconds, false, 0)
-    }
-
-    func audioTouchMoved(x: Double) {
-        guard var touch = audioTouch, let clip = project.audioList.first(where: { $0.id == touch.id }) else { return }
-        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
-        touch.moved = true
-        audioTouch = touch
-        var copy = project
-        let delta = (x - touch.startX) / pointsPerSecond
-        switch touch.mode {
-        case 0:
-            let proposed = max(touch.originStart + delta, 0)
-            try? copy.moveAudio(audioID: clip.id, toTimeline: CMTime(seconds: snappedOverlayStart(proposed, duration: clip.duration.seconds), preferredTimescale: 600))
-        default:
-            try? copy.trimAudioEdge(audioID: clip.id, edge: touch.mode == 1 ? .start : .end, bySeconds: delta, sourceDuration: audioSourceDuration(clip))
-        }
-        previewProject = copy
-    }
-
-    func audioTouchEnded() {
-        defer { audioTouch = nil; previewProject = nil }
-        guard let touch = audioTouch else { return }
-        if touch.moved, let preview = previewProject, preview != project {
-            undoStack.append(project)
-            redoStack.removeAll()
-            commit(preview)
-        }
-    }
 }
 
 // MARK: - Overlays (the second video track)
@@ -1500,74 +1501,6 @@ extension EditorModel {
         perform { try $0.removeOverlay(overlayID: id) }
         selectedOverlayID = nil
         flash(tr("Overlay removed", "오버레이를 삭제했습니다"))
-    }
-
-    // MARK: Dragging an overlay on its lane
-
-    func overlayLaneHit(x: Double) -> OverlayClip? {
-        let seconds = geometry.seconds(forX: x)
-        return displayProject.overlayList.last { seconds >= $0.timelineStart.seconds && seconds <= $0.timelineEnd.seconds }
-    }
-
-    func overlayTouchBegan(x: Double) {
-        if isPlaying { pause() }
-        overlayTouch = nil
-        // the handles of the selected overlay come first: a touch within a few points of an end trims it
-        if let selected = selectedOverlay {
-            let left = geometry.x(forSeconds: selected.timelineStart.seconds), right = geometry.x(forSeconds: selected.timelineEnd.seconds)
-            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { overlayTouch = (selected.id, x, selected.timelineStart.seconds, false, .trimStart); return }
-            if abs(x - right) <= 18 { overlayTouch = (selected.id, x, selected.timelineStart.seconds, false, .trimEnd); return }
-        }
-        guard let hit = overlayLaneHit(x: x) else { selectedOverlayID = nil; return }
-        selectedOverlayID = hit.id
-        selectedCutID = nil; selectedGapCutID = nil; selectedAudioID = nil
-        overlayTouch = (hit.id, x, hit.timelineStart.seconds, false, .move)
-    }
-
-    func overlayTouchMoved(x: Double) {
-        guard var touch = overlayTouch, let overlay = project.overlayList.first(where: { $0.id == touch.id }) else { return }
-        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
-        touch.moved = true
-        overlayTouch = touch
-        var copy = project
-        switch touch.mode {
-        case .move:
-            let proposed = max(touch.originStart + (x - touch.startX) / pointsPerSecond, 0)
-            let snapped = snappedOverlayStart(proposed, duration: overlay.duration.seconds)
-            try? copy.moveOverlay(overlayID: overlay.id, toTimeline: CMTime(seconds: snapped, preferredTimescale: 600))
-        case .trimStart, .trimEnd:
-            guard let clip = project.clip(overlay.clipID) else { return }
-            try? copy.trimOverlayEdge(overlayID: overlay.id, edge: touch.mode == .trimStart ? .start : .end, bySeconds: (x - touch.startX) / pointsPerSecond, clipDuration: clip.duration.cmTime)
-        }
-        previewProject = copy
-    }
-
-    func overlayTouchEnded() {
-        defer { overlayTouch = nil; previewProject = nil }
-        guard let touch = overlayTouch else { return }
-        if touch.moved, let preview = previewProject, preview != project {
-            undoStack.append(project)
-            redoStack.removeAll()
-            commit(preview)
-        }
-    }
-
-    /// The overlay's start (or end) sticks to the playhead, the start of the timeline and the cut boundaries when it comes within a few points.
-    fileprivate func snappedOverlayStart(_ proposed: Double, duration: Double) -> Double {
-        var targets: [Double] = [0, time.seconds]
-        for place in project.placements() { targets.append(place.start.seconds); targets.append(place.end.seconds) }
-        let reach = 8 / pointsPerSecond
-        var best: (distance: Double, value: Double)?
-        for target in targets {
-            for candidate in [target, target - duration] where abs(candidate - proposed) <= reach {      // start at the target, or end at it
-                if best == nil || abs(candidate - proposed) < best!.distance { best = (abs(candidate - proposed), candidate) }
-            }
-        }
-        if let best, best.value >= 0 {
-            if abs(best.value - proposed) > 0.0005 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            return best.value
-        }
-        return proposed
     }
 }
 
@@ -1836,5 +1769,229 @@ extension EditorModel {
         let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
         let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
         return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), touchLog.joined(separator: " "), dissolves, cuts)
+    }
+}
+
+// MARK: - Layer lanes (overlays and images above the clip, sound and subtitles below it)
+
+enum LaneKind { case overlay, audio, subtitle }
+
+extension EditorModel {
+    struct LaneItem: Identifiable {
+        var id: UUID
+        var start: Double
+        var end: Double
+        var lane: Int
+        var label: String
+    }
+
+    /// The pieces of a kind as the timeline draws them (the drag preview included).
+    func laneItems(_ kind: LaneKind) -> [LaneItem] {
+        let p = displayProject
+        switch kind {
+        case .overlay:
+            return p.overlayList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane,
+                                                label: (p.clip($0.clipID).map { ($0.isImage ? "🖼 " : "") + $0.filename } ?? "") + ($0.isMuted ? "" : "  🔊")) }
+        case .audio:
+            return p.audioList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane, label: $0.displayName) }
+        case .subtitle:
+            return p.resolvedSubtitles().map { LaneItem(id: $0.id, start: $0.start.seconds, end: $0.end.seconds, lane: 0, label: $0.segment.text) }
+        }
+    }
+
+    func laneCount(_ kind: LaneKind) -> Int {
+        (laneItems(kind).map(\.lane).max() ?? -1) + 1
+    }
+
+    var selectedLayer: (kind: LaneKind, id: UUID)? {
+        if let id = selectedOverlayID { return (.overlay, id) }
+        if let id = selectedAudioID { return (.audio, id) }
+        if let id = selectedSubtitleID { return (.subtitle, id) }
+        return nil
+    }
+
+    func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
+        selectedOverlayID = kind == .overlay ? id : nil
+        selectedAudioID = kind == .audio ? id : nil
+        selectedSubtitleID = kind == .subtitle ? id : nil
+        if kind != nil { selectedCutID = nil; selectedGapCutID = nil }
+    }
+
+    func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
+        if isPlaying { pause() }
+        laneTouch = nil
+        let items = laneItems(kind)
+        // the handles of the selected piece come first: a touch within a few points of an end trims it
+        if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
+            let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
+            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { laneTouch = (kind, item.id, x, item.start, false, 1); return }
+            if abs(x - right) <= 18 { laneTouch = (kind, item.id, x, item.start, false, 2); return }
+        }
+        let seconds = geometry.seconds(forX: x)
+        guard let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end }) else {
+            if selectedLayer?.kind == kind { selectLayer(nil) }
+            return
+        }
+        selectLayer(kind, hit.id)
+        laneTouch = (kind, hit.id, x, hit.start, false, 0)
+    }
+
+    func laneTouchMoved(x: Double) {
+        guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
+        // the preview shows the item where it would land; the real item is read from `project`, not the preview
+        let original = project
+        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
+        touch.moved = true
+        laneTouch = touch
+        let length = item.end - item.start
+        let originalEnd = touch.originStart + length
+        let delta = (x - touch.startX) / pointsPerSecond
+        var copy = original
+        snapIndicator = nil
+        switch touch.mode {
+        case 0:
+            let proposed = max(touch.originStart + delta, 0)
+            let target = snapped(start: proposed, length: length, excluding: touch.id)
+            apply(&copy, move: touch, to: target)
+        case 1:
+            let edge = snapped(edge: touch.originStart + delta, excluding: touch.id)
+            apply(&copy, trim: touch, edge: .start, by: edge - touch.originStart)
+        default:
+            let edge = snapped(edge: originalEnd + delta, excluding: touch.id)
+            apply(&copy, trim: touch, edge: .end, by: edge - originalEnd)
+        }
+        previewProject = copy
+    }
+
+    func laneTouchEnded() {
+        defer { laneTouch = nil; previewProject = nil; snapIndicator = nil }
+        guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
+        undoStack.append(project)
+        redoStack.removeAll()
+        commit(preview)
+    }
+
+    private func apply(_ p: inout EditProject, move touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), to start: Double) {
+        let at = CMTime(seconds: start, preferredTimescale: 600)
+        switch touch.kind {
+        case .overlay: try? p.moveOverlay(overlayID: touch.id, toTimeline: at)
+        case .audio: try? p.moveAudio(audioID: touch.id, toTimeline: at)
+        case .subtitle: try? p.moveSubtitle(id: touch.id, toTimeline: at)
+        }
+    }
+
+    private func apply(_ p: inout EditProject, trim touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), edge: EditProject.Edge, by delta: Double) {
+        switch touch.kind {
+        case .overlay:
+            if let overlay = p.overlayList.first(where: { $0.id == touch.id }), let clip = p.clip(overlay.clipID) {
+                try? p.trimOverlayEdge(overlayID: touch.id, edge: edge, bySeconds: delta, clipDuration: clip.duration.cmTime)
+            }
+        case .audio:
+            if let clip = p.audioList.first(where: { $0.id == touch.id }) { try? p.trimAudioEdge(audioID: touch.id, edge: edge, bySeconds: delta, sourceDuration: audioSourceLength(clip)) }
+        case .subtitle:
+            try? p.trimSubtitleEdge(id: touch.id, edge: edge, bySeconds: delta)
+        }
+    }
+
+    /// The nearest sticking point (playhead, start, cut/layer edges, end) within a few points of a time; `nil` when none is near.
+    private func nearestStick(to seconds: Double, excluding id: UUID?) -> Double? {
+        let reach = 10 / pointsPerSecond
+        var best: (distance: Double, value: Double)?
+        for point in project.snapPoints(excluding: id) + [time.seconds] where abs(point - seconds) <= reach {
+            if best == nil || abs(point - seconds) < best!.distance { best = (abs(point - seconds), point) }
+        }
+        return best?.value
+    }
+
+    /// A moved piece sticks by its start or its end, whichever is closer to a point.
+    private func snapped(start proposed: Double, length: Double, excluding id: UUID?) -> Double {
+        let a = nearestStick(to: proposed, excluding: id), b = nearestStick(to: proposed + length, excluding: id)
+        var chosen: (value: Double, point: Double)?
+        if let a { chosen = (a, a) }
+        if let b, chosen == nil || abs(b - (proposed + length)) < abs(a! - proposed) { chosen = (b - length, b) }
+        if let chosen, chosen.value >= 0 {
+            if snapIndicator != chosen.point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = chosen.point
+            return chosen.value
+        }
+        return proposed
+    }
+
+    private func snapped(edge proposed: Double, excluding id: UUID?) -> Double {
+        if let point = nearestStick(to: proposed, excluding: id) {
+            if snapIndicator != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = point
+            return point
+        }
+        return proposed
+    }
+
+    fileprivate func audioSourceLength(_ clip: AudioClip) -> CMTime {
+        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
+        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
+    }
+}
+
+// MARK: - Images and subtitles
+
+extension EditorModel {
+    /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
+    func addImageOverlay(data: Data, name: String) async {
+        guard isPro() else { paywall = .multitrack; return }
+        do {
+            guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
+            let file = try await StillMovie.make(from: image)
+            let video = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
+            let ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: name, creationDate: nil, pixelWidth: image.width, pixelHeight: image.height,
+                              duration: RationalTime(value: 60, timescale: 1))
+            videos[ref.id] = video
+            grids[ref.id] = try await FrameGrid.load(video.url)
+            videoTracks[ref.id] = try await video.loadTracks(withMediaType: .video).first
+            audioTracks[ref.id] = nil
+            try await recordGeometry(of: ref)
+            var newID: UUID?
+            let at = time
+            perform { p in
+                newID = try p.addOverlay(ref, atTimeline: at, range: CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600)),
+                                         style: OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.5, centerY: 0.5))
+            }
+            startThumbnails(for: ref)
+            if let newID { selectLayer(.overlay, newID); flash(tr("Picture added. Drag its ends to change how long it shows.", "사진을 추가했습니다. 양끝을 끌어 표시 시간을 바꿀 수 있습니다.")) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
+
+    /// A new subtitle at the playhead (2 s); the text sheet opens for it.
+    func addSubtitle() -> UUID? {
+        guard isPro() else { paywall = .multitrack; return nil }
+        var newID: UUID?
+        let at = time
+        perform { newID = try $0.addSubtitle(text: tr("Subtitle", "자막"), atTimeline: at, length: CMTime(seconds: 2, preferredTimescale: 600)) }
+        if let newID { selectLayer(.subtitle, newID) }
+        return newID
+    }
+
+    func applySubtitle(text: String, style: SubtitleStyle) {
+        guard let id = selectedSubtitleID else { return }
+        perform { p in
+            try p.setSubtitleText(id: id, text: text)
+            p.subtitleStyle = style
+        }
+    }
+
+    func removeSelectedSubtitle() {
+        guard let id = selectedSubtitleID else { return }
+        perform { try $0.removeSubtitle(id: id) }
+        selectedSubtitleID = nil
+        flash(tr("Subtitle removed", "자막을 삭제했습니다"))
+    }
+
+    /// The subtitle shown at the playhead, if any (the preview draws it).
+    var subtitleAtPlayhead: SubtitleSegment? {
+        let t = time
+        return project.resolvedSubtitles().first { CMTimeCompare(t, $0.start) >= 0 && CMTimeCompare(t, $0.end) < 0 }?.segment
     }
 }

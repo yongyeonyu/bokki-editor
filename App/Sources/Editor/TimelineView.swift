@@ -13,8 +13,7 @@ struct TimelineView: View {
     @State private var touching = false
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
-    @State private var overlayTouching = false
-    @State private var audioTouching = false
+    @State private var laneTouching = false
 
     var body: some View {
         // Read everything the drawing needs here so any change re-renders the Canvas.
@@ -27,13 +26,18 @@ struct TimelineView: View {
         let thumbnails = model.thumbnails
         let peaks = model.peaks
         let kinds = model.cutKinds
+        let helpers = model.selectedCutID != nil
 
         GeometryReader { geo in
           VStack(spacing: 0) {
-            bowTieRow(width: geo.size.width)
-            if !project.overlayList.isEmpty { overlayLane(width: geo.size.width, time: time, pps: pps, project: project) }
-            if !project.audioList.isEmpty { audioLane(width: geo.size.width, time: time, pps: pps, project: project) }
-            speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
+            // the dissolve and speed rows are only for a selected cut: the timeline stays plain until you need them
+            if helpers {
+                bowTieRow(width: geo.size.width)
+                speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
+            }
+            ForEach((0..<model.laneCount(.overlay)).reversed(), id: \.self) { lane in
+                laneRow(kind: .overlay, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+            }
             ZStack {
                 Canvas { context, size in
                     Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
@@ -85,30 +89,66 @@ struct TimelineView: View {
             .accessibilityAdjustableAction { direction in model.stepFrame(direction == .increment ? 1 : -1) }
             .accessibilityAction(named: tr("Split", "분할")) { model.split() }
             .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
+            ForEach(0..<model.laneCount(.audio), id: \.self) { lane in
+                laneRow(kind: .audio, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+            }
+            if model.laneCount(.subtitle) > 0 { laneRow(kind: .subtitle, lane: 0, width: geo.size.width, time: time, pps: pps, project: project) }
+          }
+          .overlay(alignment: .topLeading) {
+              // the line a dragged piece sticks to
+              if let stick = model.snapIndicator {
+                  Rectangle().fill(Color.yellow).frame(width: 1.5)
+                      .offset(x: geo.size.width / 2 + (stick - time.seconds) * pps - 0.75)
+                      .allowsHitTesting(false)
+              }
           }
         }
-        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight + Self.speedLaneHeight + (project.overlayList.isEmpty ? 0 : Self.overlayLaneHeight) + (project.audioList.isEmpty ? 0 : Self.audioLaneHeight))
+        .frame(height: totalHeight(project: project, helpers: helpers))
     }
 
     static let overlayLaneHeight: CGFloat = 34
-    static let audioLaneHeight: CGFloat = 28
+    static let audioLaneHeight: CGFloat = 30
+    static let subtitleLaneHeight: CGFloat = 26
 
-    /// The audio track: a green block per piece of sound (music or a video's sound). Tap to select, drag to move, drag an end to trim.
-    private func audioLane(width: CGFloat, time: CMTime, pps: Double, project: EditProject) -> some View {
-        let selected = model.selectedAudioID
+    static func laneHeight(_ kind: LaneKind) -> CGFloat {
+        switch kind { case .overlay: overlayLaneHeight; case .audio: audioLaneHeight; case .subtitle: subtitleLaneHeight }
+    }
+
+    /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
+    /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
+    func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
+        var h = Self.stripHeight + 12
+        if helpers { h += Self.bowTieRowHeight + Self.speedLaneHeight }
+        h += CGFloat(model.laneCount(.overlay)) * Self.overlayLaneHeight
+        h += CGFloat(model.laneCount(.audio)) * Self.audioLaneHeight
+        h += CGFloat(model.laneCount(.subtitle)) * Self.subtitleLaneHeight
+        return h
+    }
+
+    /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.
+    /// Sound is blue with a white waveform, overlays purple (images pink), subtitles orange.
+    private func laneRow(kind: LaneKind, lane: Int, width: CGFloat, time: CMTime, pps: Double, project: EditProject) -> some View {
+        let items = model.laneItems(kind).filter { $0.lane == lane }
+        let selected = model.selectedLayer
+        let peaks = model.peaks
         return Canvas { context, size in
             let center = size.width / 2
-            for clip in project.audioList {
-                let x0 = center + (clip.timelineStart.seconds - time.seconds) * pps
-                let w = clip.duration.seconds * pps
+            for item in items {
+                let x0 = center + (item.start - time.seconds) * pps
+                let w = (item.end - item.start) * pps
                 guard x0 + w >= 0, x0 <= size.width, w > 0.5 else { continue }
                 let rect = CGRect(x: x0, y: 3, width: w, height: size.height - 6).insetBy(dx: 0.75, dy: 0)
                 let path = Path(roundedRect: rect, cornerRadius: 5)
-                let isSelected = clip.id == selected
-                context.fill(path, with: .color(Color.green.opacity(isSelected ? 0.55 : 0.35)))
-                context.stroke(path, with: .color(isSelected ? .yellow : Color.green.opacity(0.9)), lineWidth: isSelected ? 2.5 : 1.2)
-                if rect.width > 28 {
-                    context.draw(Text("♪ " + clip.displayName).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: rect.midY))
+                let isSelected = selected?.kind == kind && selected?.id == item.id
+                let isImage = kind == .overlay && (project.overlayList.first { $0.id == item.id }.flatMap { project.clip($0.clipID) }?.isImage ?? false)
+                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: .blue; case .subtitle: .orange }
+                context.fill(path, with: .color(base.opacity(kind == .audio ? 0.9 : (isSelected ? 0.6 : 0.42))))
+                if kind == .audio, let clip = project.audioList.first(where: { $0.id == item.id }) {
+                    Self.drawSoundWaveform(&context, clip: clip, rect: rect, pps: pps, canvasWidth: size.width, peaks: peaks[clip.clipID ?? clip.id])
+                }
+                context.stroke(path, with: .color(isSelected ? .yellow : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
+                if rect.width > 30 {
+                    context.draw(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: kind == .audio ? rect.minY + 8 : rect.midY))
                 }
                 if isSelected {
                     for edge in [rect.minX, rect.maxX] {
@@ -118,56 +158,38 @@ struct TimelineView: View {
                 }
             }
         }
-        .frame(width: width, height: Self.audioLaneHeight)
+        .frame(width: width, height: Self.laneHeight(kind))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    if !audioTouching { audioTouching = true; model.audioTouchBegan(x: Double(value.startLocation.x)) }
-                    model.audioTouchMoved(x: Double(value.location.x))
+                    if !laneTouching { laneTouching = true; model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
+                    model.laneTouchMoved(x: Double(value.location.x))
                 }
-                .onEnded { _ in audioTouching = false; model.audioTouchEnded() }
+                .onEnded { _ in laneTouching = false; model.laneTouchEnded() }
         )
-        .accessibilityIdentifier("audioLane")
+        .accessibilityIdentifier("lane-\(kind)-\(lane)")
     }
 
-    /// The overlay track: a block per overlay at its place on the timeline. Tap one to select it; drag to move it.
-    private func overlayLane(width: CGFloat, time: CMTime, pps: Double, project: EditProject) -> some View {
-        let selected = model.selectedOverlayID
-        return Canvas { context, size in
-            let center = size.width / 2
-            for overlay in project.overlayList {
-                let x0 = center + (overlay.timelineStart.seconds - time.seconds) * pps
-                let w = overlay.duration.seconds * pps
-                guard x0 + w >= 0, x0 <= size.width, w > 0.5 else { continue }
-                let rect = CGRect(x: x0, y: 3, width: w, height: size.height - 6).insetBy(dx: 0.75, dy: 0)
-                let path = Path(roundedRect: rect, cornerRadius: 5)
-                let isSelected = overlay.id == selected
-                context.fill(path, with: .color(Color.purple.opacity(isSelected ? 0.55 : 0.38)))
-                context.stroke(path, with: .color(isSelected ? .yellow : Color.purple.opacity(0.9)), lineWidth: isSelected ? 2.5 : 1.2)
-                if rect.width > 28 {
-                    let label = (project.clip(overlay.clipID)?.filename ?? "") + (overlay.isMuted ? "" : "  🔊")
-                    context.draw(Text(label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: rect.midY))
-                }
-                if isSelected {   // trim handles
-                    for edge in [rect.minX, rect.maxX] {
-                        let handle = CGRect(x: edge - 4, y: rect.minY + 2, width: 8, height: rect.height - 4)
-                        context.fill(Path(roundedRect: handle, cornerRadius: 3), with: .color(.yellow))
-                    }
-                }
-            }
+    /// White bars of the sound's level over the blue block.
+    private static func drawSoundWaveform(_ context: inout GraphicsContext, clip: AudioClip, rect: CGRect, pps: Double, canvasWidth: CGFloat, peaks: [Float]?) {
+        guard let peaks, !peaks.isEmpty else { return }
+        let perSecond = Double(Waveform.bucketsPerSecond)
+        let mid = rect.midY + 3, maxBar = rect.height - 14
+        var path = Path()
+        var x = max(rect.minX, 0)
+        let end = min(rect.maxX, canvasWidth)
+        while x < end {
+            let t0 = clip.start.seconds + Double(x - rect.minX) / pps
+            let t1 = t0 + 2 / pps
+            let i0 = min(max(Int(t0 * perSecond), 0), peaks.count - 1), i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
+            var amp: Float = 0
+            for i in i0...i1 { amp = max(amp, peaks[i]) }
+            let h = min(max(CGFloat(amp) * 24 * CGFloat(clip.volume), 1.5), maxBar)
+            path.addRect(CGRect(x: x, y: mid - h / 2, width: 1.4, height: h))
+            x += 2
         }
-        .frame(width: width, height: Self.overlayLaneHeight)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !overlayTouching { overlayTouching = true; model.overlayTouchBegan(x: Double(value.startLocation.x)) }
-                    model.overlayTouchMoved(x: Double(value.location.x))
-                }
-                .onEnded { _ in overlayTouching = false; model.overlayTouchEnded() }
-        )
-        .accessibilityIdentifier("overlayLane")
+        context.fill(path, with: .color(.white.opacity(0.95)))
     }
 
     static let bowTieRowHeight: CGFloat = 22

@@ -86,6 +86,12 @@ public enum VerifyScenarios {
             if problems.isEmpty { pass += 1; log("PASS A1 with a 1 s gap between two cuts") } else { fail += 1; log("FAIL A1 with a 1 s gap between two cuts\n    " + problems.joined(separator: "\n    ")) }
         }
         // An overlay (the second video track): the base stays exactly where it is, the overlay shows only in its window and place.
+        // Burned-in subtitle: only the seconds the subtitle shows change, and only at the bottom of the picture.
+        if only == nil || only!.localizedCaseInsensitiveContains("subtitle") {
+            let output = workDir.appendingPathComponent("out-A1_subtitle.mov")
+            let problems = await checkSubtitleBurn(urls: urls, output: output, log: log)
+            if problems.isEmpty { pass += 1; log("PASS A1 with a burned-in subtitle (3 s to 5 s, bottom)") } else { fail += 1; log("FAIL A1 with a burned-in subtitle (3 s to 5 s, bottom)\n    " + problems.joined(separator: "\n    ")) }
+        }
         if only == nil || only!.localizedCaseInsensitiveContains("overlay") {
             let output = workDir.appendingPathComponent("out-A1_overlay.mov")
             defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
@@ -139,6 +145,60 @@ public enum VerifyScenarios {
             if result.bursts.count < sourceBursts { problems.append("\(result.bursts.count) tone bursts, fewer than the base's \(sourceBursts)") }
             log("    A1 mix: \(result.frames.count) frames, \(result.bursts.count) bursts (base \(sourceBursts))")
         } catch { problems.append("analyzer failed: \(error.localizedDescription)") }
+        return problems
+    }
+
+    /// A1 whole (12 s, 30 fps) with a subtitle burned in from 3 s to 5 s at the bottom: all 360 frames still readable at their own times,
+    /// the bottom band differs from the plain base only while the subtitle shows, and the rest of the picture never changes.
+    static func checkSubtitleBurn(urls: [String: URL], output: URL, log: (String) -> Void) async -> [String] {
+        var problems: [String] = []
+        let base = urls["A1"]!
+        func seconds(_ frames: Int) -> RationalTime { RationalTime(value: Int64(frames) * 20, timescale: 600) }
+        var plan = EditPlan(segments: [CutSegment(source: base, start: seconds(0), end: seconds(360))],
+                            subtitles: [SubtitleCue(start: seconds(90), end: seconds(150), text: "BOKKI burned-in subtitle test")], subtitleStyle: .default)
+        do { plan = try await plan.snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
+        let prepared: PreparedPlan
+        do { prepared = try await DissolvePlan.prepare(plan, burnSubtitles: true) } catch { return ["can't render the subtitle: \(error.localizedDescription)"] }
+        defer { prepared.cleanup() }
+        if !prepared.plan.segments.contains(where: { $0.prerendered }) { problems.append("the subtitle was not rendered") }
+        do {
+            let (_, report, _) = try await CutExporter.exportVerified(plan: prepared.plan, destination: output, container: .mov, options: ExportOptions(), progress: { _ in }, verifyProgress: { _ in })
+            if !report.ok { problems.append(contentsOf: report.failures.map { "engine verifier: \($0)" }) }
+        } catch { return problems + ["export failed: \(error.localizedDescription)"] }
+        do {
+            let result = try await ContentAnalyzer.analyze(output)
+            if result.frames.count != 360 { problems.append("\(result.frames.count) readable frames, expected 360 (\(result.undecodableFrames) unreadable)") }
+            for f in result.frames where f.clip != 1 || abs(Double(f.index) / 30 - f.time) > 0.002 { problems.append("frame #\(f.index) of clip \(f.clip) shown at \(f.time) s"); break }
+        } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
+        func pixels(_ url: URL, _ t: Double) async throws -> (w: Int, h: Int, px: [UInt8]) {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+            let image = try await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image
+            let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let d = ctx.data!.bindMemory(to: UInt8.self, capacity: image.width * image.height * 4)
+            return (image.width, image.height, Array(UnsafeBufferPointer(start: d, count: image.width * image.height * 4)))
+        }
+        func difference(_ a: (w: Int, h: Int, px: [UInt8]), _ b: (w: Int, h: Int, px: [UInt8]), _ r: (Double, Double, Double, Double)) -> Double {
+            guard a.w == b.w, a.h == b.h else { return .infinity }
+            var sum = 0, n = 0
+            for y in Int(Double(a.h) * r.1)..<Int(Double(a.h) * r.3) { for x in Int(Double(a.w) * r.0)..<Int(Double(a.w) * r.2) {
+                let i = (y * a.w + x) * 4
+                sum += abs(Int(a.px[i]) - Int(b.px[i])) + abs(Int(a.px[i + 1]) - Int(b.px[i + 1])) + abs(Int(a.px[i + 2]) - Int(b.px[i + 2])); n += 3
+            } }
+            return Double(sum) / Double(n)
+        }
+        let band = (0.3, 0.85, 0.7, 0.95), rest = (0.02, 0.3, 0.45, 0.5)       // the subtitle sits in the bottom band (y from the top); the rest never changes
+        for (t, inside) in [(1.5, false), (3.5, true), (4.5, true), (7.0, false)] {
+            do {
+                let out = try await pixels(output, t), plain = try await pixels(base, t)
+                let bandDiff = difference(out, plain, band), restDiff = difference(out, plain, rest)
+                log(String(format: "    A1 subtitle at %.1f s: bottom band differs %.1f, untouched area differs %.1f", t, bandDiff, restDiff))
+                if inside && bandDiff < 10 { problems.append(String(format: "at %.1f s the bottom band looks like the plain base (difference %.1f)", t, bandDiff)) }
+                if !inside && bandDiff > 6 { problems.append(String(format: "at %.1f s, outside the subtitle, the bottom band differs (%.1f)", t, bandDiff)) }
+                if restDiff > 6 { problems.append(String(format: "at %.1f s the untouched part of the picture changed (%.1f)", t, restDiff)) }
+            } catch { problems.append("can't read a picture at \(t) s: \(error.localizedDescription)") }
+        }
         return problems
     }
 

@@ -141,15 +141,22 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public var overlays: [OverlaySegment]
     /// Sound laid over the output (music, a video's sound); mixed in after the export by `AudioMix`, picture untouched.
     public var audio: [AudioSegment]
+    /// Subtitles at output times and how they look; drawn into the picture only when the export asks for it (`DissolvePlan.prepare(burnSubtitles:)`).
+    public var subtitles: [SubtitleCue]
+    public var subtitleStyle: SubtitleStyle
 
-    public init(segments: [CutSegment], overlays: [OverlaySegment] = [], audio: [AudioSegment] = []) { self.segments = segments; self.overlays = overlays; self.audio = audio }
+    public init(segments: [CutSegment], overlays: [OverlaySegment] = [], audio: [AudioSegment] = [], subtitles: [SubtitleCue] = [], subtitleStyle: SubtitleStyle = .default) {
+        self.segments = segments; self.overlays = overlays; self.audio = audio; self.subtitles = subtitles; self.subtitleStyle = subtitleStyle
+    }
 
-    private enum CodingKeys: String, CodingKey { case segments, overlays, audio }
+    private enum CodingKeys: String, CodingKey { case segments, overlays, audio, subtitles, subtitleStyle }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         segments = try c.decode([CutSegment].self, forKey: .segments)
         overlays = try c.decodeIfPresent([OverlaySegment].self, forKey: .overlays) ?? []
         audio = try c.decodeIfPresent([AudioSegment].self, forKey: .audio) ?? []
+        subtitles = try c.decodeIfPresent([SubtitleCue].self, forKey: .subtitles) ?? []
+        subtitleStyle = try c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle) ?? .default
     }
 
     public var sources: [SourceRef] {

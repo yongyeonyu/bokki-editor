@@ -723,7 +723,12 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                                               volume: clip.volume, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut))
         }
         audioSegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
-        return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments), segmentOfCut)
+        // subtitles at output times (what an SRT or a burn-in needs)
+        let cues = resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
+            let start = keptTime(forTimeline: item.start), end = keptTime(forTimeline: item.end)
+            return CMTimeCompare(end, start) > 0 ? SubtitleCue(start: RationalTime(start), end: RationalTime(end), text: item.segment.text) : nil
+        }
+        return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments, subtitles: cues, subtitleStyle: effectiveSubtitleStyle), segmentOfCut)
     }
 
     /// Convenience for plain local files.

@@ -25,8 +25,8 @@ public struct PreparedPlan: Sendable {
 ///     after:    [ A' ......... ][ D ][ B' ........... ]      D = A's last L + B's first L, blended; the output is L shorter
 public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
-    public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
-        guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty else {
+    public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, burnSubtitles: Bool = false, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
+        guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty || (burnSubtitles && !plan.subtitles.isEmpty) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
         let assets = SourceAssets(provider: provider)
@@ -115,13 +115,19 @@ public enum DissolvePlan {
         }
         // overlays: the base under each one is re-encoded together with it; the rest stays as it is
         var overlaySeconds = 0.0
-        if !plan.overlays.isEmpty {
-            let applied = try await OverlayPlan.apply(to: result, overlays: plan.overlays, target: target, assets: assets)
+        var layers = plan.overlays
+        if burnSubtitles, !plan.subtitles.isEmpty {
+            // the canvas as the viewer sees it (the first video's size with its rotation, or the chosen canvas)
+            let canvas = CGRect(origin: .zero, size: target.storedSize).applying(target.transform).size
+            layers += try await SubtitleBurn.overlays(for: plan.subtitles, style: plan.subtitleStyle, canvas: CGSize(width: abs(canvas.width), height: abs(canvas.height)), files: &files)
+        }
+        if !layers.isEmpty {
+            let applied = try await OverlayPlan.apply(to: result, overlays: layers, target: target, assets: assets)
             result = applied.segments
             files += applied.files
             overlaySeconds = applied.seconds
             if overlaySeconds > 0 {
-                notes.append(String(format: tr("Overlays: %.2f s re-encoded; the rest of the picture is still copied.", "오버레이: %.2f초만 재인코딩했고, 나머지 영상은 그대로 복사합니다."), overlaySeconds))
+                notes.append(String(format: tr("Overlays and subtitles: %.2f s re-encoded; the rest of the picture is still copied.", "오버레이·자막: %.2f초만 재인코딩했고, 나머지 영상은 그대로 복사합니다."), overlaySeconds))
             }
         }
         if skipped > 0 {
@@ -130,7 +136,7 @@ public enum DissolvePlan {
         if rendered > 0 {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
-        return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
+        return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio, subtitles: plan.subtitles, subtitleStyle: plan.subtitleStyle), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
     }
 }
 

@@ -1,5 +1,6 @@
 import BOKKICore
 import Photos
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -27,6 +28,10 @@ struct EditorView: View {
     @State private var showAddVideoSound = false
     @State private var showMusicPicker = false
     @State private var showAudioSheet = false
+    @State private var showImagePicker = false
+    @State private var pickedImage: PhotosPickerItem?
+    @State private var showImageFiles = false
+    @State private var showSubtitleSheet = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
@@ -95,6 +100,28 @@ struct EditorView: View {
                 AddClipsSheet(library: library, exclude: [], onAdd: add)
             }
         }
+        .photosPicker(isPresented: $showImagePicker, selection: $pickedImage, matching: .images)
+        .onChange(of: pickedImage) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) { await model.addImageOverlay(data: data, name: tr("Photo", "사진")) }
+                pickedImage = nil
+            }
+        }
+        .fileImporter(isPresented: $showImageFiles, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            Task {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) { await model.addImageOverlay(data: data, name: url.deletingPathExtension().lastPathComponent) }
+            }
+        }
+        .sheet(isPresented: $showSubtitleSheet) {
+            if let subtitle = model.selectedSubtitle {
+                SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle) { text, style in model.applySubtitle(text: text, style: style) }
+                    .presentationDetents([.height(360)])
+            }
+        }
         .sheet(isPresented: $showAddVideoSound) {
             let add: ([PHAsset]) -> Void = { assets in Task { await model.addVideoSounds(assets) } }
             if let picker {
@@ -138,8 +165,8 @@ struct EditorView: View {
             topBar
             preview
             ClipStrip(model: model, onAdd: { showAddClips = true })
-            readout
             timelineRow
+            transportRow
             toolbar
         }
         .padding(.bottom, 6)
@@ -167,6 +194,7 @@ struct EditorView: View {
                 infoLine
                 Menu {
                     Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
+                    Button { model.redo() } label: { Label(tr("Redo", "다시 실행"), systemImage: "arrow.uturn.forward") }.disabled(!model.canRedo)
                     Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                     if !empty { Button { model.autosaveNow(); onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
                     if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
@@ -220,6 +248,7 @@ struct EditorView: View {
                 .accessibilityIdentifier("addFirstVideos")
             } else {
                 PlayerView(player: model.player)
+                SubtitleOverlay(model: model)
                 OverlayHandles(model: model)
             }
             if let toast = model.toast {
@@ -230,6 +259,9 @@ struct EditorView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if !model.project.clips.isEmpty { timeBadge.padding(8) }
         }
         .overlay(alignment: .bottomTrailing) {
             if !model.project.clips.isEmpty {
@@ -288,52 +320,44 @@ struct EditorView: View {
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 
-    private var readout: some View {
-        VStack(spacing: 0) {
-        HStack(spacing: 14) {
-            // one frame back / forward, right next to the time they move
-            HStack(spacing: 2) {
-                Button { model.stepFrame(-1) } label: { Image(systemName: "chevron.left").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
-                    .accessibilityLabel(tr("Previous frame", "이전 프레임")).accessibilityIdentifier("frameBack")
-                Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.medium).lineLimit(1).fixedSize()
-                Button { model.stepFrame(1) } label: { Image(systemName: "chevron.right").font(.caption.weight(.bold)).frame(width: 28, height: 24) }
-                    .accessibilityLabel(tr("Next frame", "다음 프레임")).accessibilityIdentifier("frameForward")
+    /// The time of the playhead, in the corner of the preview. (The totals and the exact/re-encoded split are in the export sheet.)
+    private var timeBadge: some View {
+        HStack(spacing: 6) {
+            Text(formatTime(model.time)).font(.system(.callout, design: .monospaced)).fontWeight(.semibold)
+            if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.bold)).foregroundStyle(.red) }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(.black.opacity(0.5), in: Capsule())
+        .accessibilityIdentifier("timeBadge")
+    }
+
+    /// « ‹ ▶ › »: back / forward to the previous / next cut, one frame back / forward, and play.
+    private var transportRow: some View {
+        HStack(spacing: 22) {
+            Button { model.jumpCut(-1) } label: { Image(systemName: "backward.end.fill").font(.title3).frame(width: 44, height: 44) }
+                .accessibilityLabel(tr("Previous clip", "이전 클립")).accessibilityIdentifier("clipBack")
+            Button { model.stepFrame(-1) } label: { Image(systemName: "chevron.left").font(.title3.weight(.bold)).frame(width: 40, height: 44) }
+                .accessibilityLabel(tr("Previous frame", "이전 프레임")).accessibilityIdentifier("frameBack")
+            Button { model.togglePlay() } label: {
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.title2).frame(width: 64, height: 44)
+                    .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
             }
-            .tint(.primary)
-            Text(tr("Total \(formatTime(model.duration))", "전체 \(formatTime(model.duration))")).foregroundStyle(.secondary)
-            Text(tr("Kept \(formatTime(model.project.keptDuration))", "남김 \(formatTime(model.project.keptDuration))")).foregroundStyle(.secondary)
-            if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).foregroundStyle(.red) }
+            .accessibilityLabel(model.isPlaying ? tr("Pause", "일시정지") : tr("Play", "재생"))
+            .accessibilityIdentifier("playPause")
+            Button { model.stepFrame(1) } label: { Image(systemName: "chevron.right").font(.title3.weight(.bold)).frame(width: 40, height: 44) }
+                .accessibilityLabel(tr("Next frame", "다음 프레임")).accessibilityIdentifier("frameForward")
+            Button { model.jumpCut(1) } label: { Image(systemName: "forward.end.fill").font(.title3).frame(width: 44, height: 44) }
+                .accessibilityLabel(tr("Next clip", "다음 클립")).accessibilityIdentifier("clipForward")
         }
-        .font(.system(.caption, design: .monospaced))
-        .lineLimit(1).minimumScaleFactor(0.7)
-        .padding(.bottom, 2)
-        // what the export will do: green = exact copy, orange = re-encoded (the lines under the cuts show where)
-        if let summary = model.losslessSummary {
-            HStack(spacing: 10) {
-                Label(tr("Exact copy \(formatTime(CMTime(seconds: summary.copied, preferredTimescale: 600)))", "무손실 \(formatTime(CMTime(seconds: summary.copied, preferredTimescale: 600)))"), systemImage: "circle.fill")
-                    .foregroundStyle(Color(red: 0.0, green: 0.74, blue: 0.3))
-                if summary.reencoded > 0.05 {
-                    Label(tr("Re-encoded \(formatTime(CMTime(seconds: summary.reencoded, preferredTimescale: 600)))", "재인코딩 \(formatTime(CMTime(seconds: summary.reencoded, preferredTimescale: 600)))"), systemImage: "circle.fill")
-                        .foregroundStyle(.orange)
-                }
-            }
-            .labelStyle(SmallDotLabelStyle())
-            .font(.system(.caption2, design: .monospaced))
-            .padding(.bottom, 4)
-            .accessibilityIdentifier("losslessSummary")
-        }
-        }
+        .tint(.primary)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
     }
 
     private var timelineRow: some View {
         HStack(spacing: 6) {
-            Button { model.togglePlay() } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3).frame(width: 40, height: TimelineView.stripHeight)
-                    .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
-            }
-            .tint(.primary)
-            .accessibilityLabel(model.isPlaying ? tr("Pause", "일시정지") : tr("Play", "재생"))
             TimelineView(model: model, onDissolve: { dissolveSpot = $0 })
                 .overlay(alignment: .topLeading) { uiTestProbe }
         }
@@ -354,13 +378,15 @@ struct EditorView: View {
     private func fitOnce(_ width: CGFloat) {
         guard viewportWidth == 0 else { return }
         viewportWidth = width
-        model.fit(width: width - 40 - 6 - 24)
+        model.fit(width: width - 24)
     }
 
     private var toolbar: some View {
         HStack(spacing: 0) {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-            if model.selectedAudioID != nil {
+            if model.selectedSubtitleID != nil {
+                tool("trash", tr("Delete subtitle", "자막 삭제"), disabled: false) { model.removeSelectedSubtitle() }
+            } else if model.selectedAudioID != nil {
                 tool("trash", tr("Delete sound", "소리 삭제"), disabled: false) { model.removeSelectedAudio() }
             } else if model.selectedOverlayID != nil {
                 tool("trash", tr("Delete overlay", "오버레이 삭제"), disabled: false) { model.removeSelectedOverlay() }
@@ -373,6 +399,8 @@ struct EditorView: View {
             Menu {
                 Button { showGapSheet = true } label: { Label(tr("Add empty space…", "빈 구간 추가…"), systemImage: "rectangle.dashed") }
                 Button { showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
+                Button { showImagePicker = true } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
+                Button { showImageFiles = true } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
                 Button { model.moveTargetCutToOverlay() } label: { Label(tr("Move selected cut to overlay", "선택한 컷을 오버레이로"), systemImage: "arrow.up.square") }
                     .disabled(model.targetCut == nil || model.project.cuts.filter { !$0.isDeleted }.count < 2)
                 Divider()
@@ -380,6 +408,8 @@ struct EditorView: View {
                 Button { showAddVideoSound = true } label: { Label(tr("Add sound of an album video…", "앨범 영상의 소리 추가…"), systemImage: "waveform") }
                 Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound of selected cut", "선택한 컷의 소리 분리"), systemImage: "speaker.wave.2.circle") }
                     .disabled(model.targetCut == nil || model.targetCut?.isMuted == true)
+                Divider()
+                Button { if model.addSubtitle() != nil { showSubtitleSheet = true } } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 18))
@@ -392,7 +422,9 @@ struct EditorView: View {
             .opacity(model.project.cuts.isEmpty ? 0.35 : 1)
             .accessibilityIdentifier("insertMenu")
             // Speed, volume and mute live in their own sheet, opened only when needed.
-            if model.selectedAudioID != nil {
+            if model.selectedSubtitleID != nil {
+                tool("captions.bubble", tr("Subtitle", "자막"), disabled: false) { showSubtitleSheet = true }
+            } else if model.selectedAudioID != nil {
                 tool("slider.horizontal.3", tr("Sound", "소리"), disabled: false) { showAudioSheet = true }
             } else if model.selectedOverlayID != nil {
                 tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
@@ -400,10 +432,9 @@ struct EditorView: View {
                 tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
-            tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
         }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
-        .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 70, 100)) }
+        .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 24, 100)) }
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())
         .padding(.horizontal, 12)
@@ -587,6 +618,17 @@ struct OutputSheet: View {
                         Text(tr("Small file", "작은 용량")).tag(OutputSpec.Preset.small)
                     }
                     .pickerStyle(.segmented)
+                }
+                Section(tr("Length", "길이")) {
+                    LabeledContent(tr("Total", "전체"), value: formatDuration(model.duration.seconds))
+                    LabeledContent(tr("Kept", "남김"), value: formatDuration(model.project.keptDuration.seconds))
+                }
+                .font(.subheadline)
+                if model.hasSubtitles {
+                    Section(tr("Subtitles", "자막")) {
+                        Toggle(tr("Burn into the video", "영상에 입히기"), isOn: $model.burnSubtitles)
+                        if let srt = model.srtFileURL() { ShareLink(item: srt) { Label(tr("Share .srt file", "SRT 파일 공유"), systemImage: "square.and.arrow.up") } }
+                    }
                 }
                 if let out = model.outputSummary {
                     Section(tr("Output file", "내보낼 파일")) {
@@ -795,59 +837,133 @@ struct OverlaySheet: View {
 }
 
 
-/// The selected overlay's frame on the preview: drag it to move, pinch it to resize. The picture follows when the finger lifts
-/// (one undo step); while the finger is down the frame shows where it will be.
+/// The selected overlay's frame on the preview: drag the body to move it, pinch to resize, drag a corner handle to resize in proportion,
+/// drag a side handle to stretch one way. The picture follows when the finger lifts (one undo step); while the finger is down the frame
+/// shows where it will be.
 struct OverlayHandles: View {
     let model: EditorModel
     @State private var live: OverlayStyle?
     @State private var dragStart: OverlayStyle?
     @State private var pinchStart: OverlayStyle?
+    @State private var handleStart: (style: OverlayStyle, frame: CGRect)?
+
+    private let handles: [(dx: Int, dy: Int)] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)]
 
     var body: some View {
         GeometryReader { geo in
             if let overlay = model.selectedOverlay, let canvas = model.canvasDisplaySize, let size = model.displaySize(of: overlay.clipID),
                model.time.seconds >= overlay.timelineStart.seconds - 0.001, model.time.seconds <= overlay.timelineEnd.seconds {
                 let style = live ?? overlay.style
-                // the canvas as it sits in the preview (fitted, centred), and the overlay's frame in it
-                let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
-                let cw = canvas.width * fit, ch = canvas.height * fit
-                let origin = CGPoint(x: (geo.size.width - cw) / 2, y: (geo.size.height - ch) / 2)
-                let perPixel = min(canvas.width / size.width, canvas.height / size.height) * style.scale * fit
-                let w = size.width * perPixel, h = size.height * perPixel
-                Rectangle()
-                    .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(Color.yellow.opacity(0.08))
-                    .frame(width: w, height: h)
-                    .contentShape(Rectangle())
-                    .position(x: origin.x + style.centerX * cw, y: origin.y + style.centerY * ch)
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 2)
-                            .onChanged { value in
-                                if dragStart == nil { dragStart = overlay.style; if model.isPlaying { model.pause() } }
-                                var next = dragStart ?? overlay.style
-                                next.centerX = dragStart!.centerX + Double(value.translation.width / cw)
-                                next.centerY = dragStart!.centerY + Double(value.translation.height / ch)
-                                live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY)
-                            }
-                            .onEnded { _ in
-                                if let live { model.applyOverlayStyle(live) }
-                                live = nil; dragStart = nil
-                            }
-                    )
-                    .simultaneousGesture(
-                        MagnifyGesture()
-                            .onChanged { value in
-                                if pinchStart == nil { pinchStart = overlay.style; if model.isPlaying { model.pause() } }
-                                let base = pinchStart ?? overlay.style
-                                live = OverlayStyle(opacity: base.opacity, scale: base.scale * Double(value.magnification), centerX: (live ?? base).centerX, centerY: (live ?? base).centerY)
-                            }
-                            .onEnded { _ in
-                                if let live { model.applyOverlayStyle(live) }
-                                live = nil; pinchStart = nil
-                            }
-                    )
-                    .accessibilityIdentifier("overlayFrame")
+                let layout = Layout(canvas: canvas, picture: size, area: geo.size)
+                let frame = layout.frame(for: style)
+                ZStack {
+                    Rectangle()
+                        .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .background(Color.yellow.opacity(0.08))
+                        .frame(width: frame.width, height: frame.height)
+                        .contentShape(Rectangle())
+                        .position(x: frame.midX, y: frame.midY)
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 2, coordinateSpace: .named("overlayArea"))
+                                .onChanged { value in
+                                    if dragStart == nil { dragStart = overlay.style; if model.isPlaying { model.pause() } }
+                                    let base = dragStart ?? overlay.style
+                                    var next = base
+                                    next.centerX = base.centerX + Double(value.translation.width / layout.canvasRect.width)
+                                    next.centerY = base.centerY + Double(value.translation.height / layout.canvasRect.height)
+                                    live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY, stretchX: next.stretchX, stretchY: next.stretchY)
+                                }
+                                .onEnded { _ in
+                                    if let live { model.applyOverlayStyle(live) }
+                                    live = nil; dragStart = nil
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    if pinchStart == nil { pinchStart = overlay.style; if model.isPlaying { model.pause() } }
+                                    let base = pinchStart ?? overlay.style
+                                    var next = live ?? base
+                                    next.scale = base.scale * Double(value.magnification)
+                                    live = OverlayStyle(opacity: next.opacity, scale: next.scale, centerX: next.centerX, centerY: next.centerY, stretchX: next.stretchX, stretchY: next.stretchY)
+                                }
+                                .onEnded { _ in
+                                    if let live { model.applyOverlayStyle(live) }
+                                    live = nil; pinchStart = nil
+                                }
+                        )
+                    // eight handles: corners keep the shape, sides stretch one way
+                    ForEach(0..<handles.count, id: \.self) { index in
+                        let h = handles[index]
+                        let point = CGPoint(x: frame.midX + CGFloat(h.dx) * frame.width / 2, y: frame.midY + CGFloat(h.dy) * frame.height / 2)
+                        Circle().fill(Color.white).overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                            .frame(width: 14, height: 14)
+                            .frame(width: 34, height: 34).contentShape(Rectangle())
+                            .position(point)
+                            .highPriorityGesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .named("overlayArea"))
+                                    .onChanged { value in
+                                        if handleStart == nil { handleStart = (overlay.style, layout.frame(for: overlay.style)); if model.isPlaying { model.pause() } }
+                                        guard let start = handleStart else { return }
+                                        let startPoint = CGPoint(x: start.frame.midX + CGFloat(h.dx) * start.frame.width / 2, y: start.frame.midY + CGFloat(h.dy) * start.frame.height / 2)
+                                        live = layout.resized(start.style, from: start.frame, handle: h, to: value.location, startPoint: startPoint)
+                                    }
+                                    .onEnded { _ in
+                                        if let live { model.applyOverlayStyle(live) }
+                                        live = nil; handleStart = nil
+                                    }
+                            )
+                    }
+                }
+                .coordinateSpace(name: "overlayArea")
+                .accessibilityIdentifier("overlayFrame")
             }
+        }
+    }
+
+    /// Where the canvas (the video's frame) sits in the preview and how the overlay's frame follows from its style.
+    struct Layout {
+        let canvas: CGSize, picture: CGSize, area: CGSize
+        var fit: CGFloat { min(area.width / canvas.width, area.height / canvas.height) }
+        var canvasRect: CGRect {
+            let w = canvas.width * fit, h = canvas.height * fit
+            return CGRect(x: (area.width - w) / 2, y: (area.height - h) / 2, width: w, height: h)
+        }
+        /// Preview points per pixel of the overlay's own picture at scale 1 (the picture fitted into the canvas).
+        var perPixel: CGFloat { min(canvas.width / picture.width, canvas.height / picture.height) * fit }
+        func frame(for style: OverlayStyle) -> CGRect {
+            let w = picture.width * perPixel * CGFloat(style.scale * style.stretchX), h = picture.height * perPixel * CGFloat(style.scale * style.stretchY)
+            let c = canvasRect
+            return CGRect(x: c.minX + c.width * CGFloat(style.centerX) - w / 2, y: c.minY + c.height * CGFloat(style.centerY) - h / 2, width: w, height: h)
+        }
+        func style(from frame: CGRect, base: OverlayStyle, stretchX: Double, stretchY: Double, scale: Double) -> OverlayStyle {
+            let c = canvasRect
+            return OverlayStyle(opacity: base.opacity, scale: scale, centerX: Double((frame.midX - c.minX) / c.width), centerY: Double((frame.midY - c.minY) / c.height), stretchX: stretchX, stretchY: stretchY)
+        }
+        /// A handle dragged to `point`: the opposite corner / side stays where it is. A corner keeps the picture's shape.
+        func resized(_ base: OverlayStyle, from frame: CGRect, handle h: (dx: Int, dy: Int), to point: CGPoint, startPoint: CGPoint) -> OverlayStyle {
+            let anchor = CGPoint(x: frame.midX - CGFloat(h.dx) * frame.width / 2, y: frame.midY - CGFloat(h.dy) * frame.height / 2)
+            if h.dx != 0 && h.dy != 0 {
+                let d0 = CGPoint(x: startPoint.x - anchor.x, y: startPoint.y - anchor.y), d = CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
+                let f = max((d.x * d0.x + d.y * d0.y) / (d0.x * d0.x + d0.y * d0.y), 0.05)
+                let scale = min(max(base.scale * Double(f), OverlayStyle.scaleRange.lowerBound), OverlayStyle.scaleRange.upperBound)
+                let real = CGFloat(scale / base.scale)
+                let w = frame.width * real, hgt = frame.height * real
+                let box = CGRect(x: h.dx > 0 ? anchor.x : anchor.x - w, y: h.dy > 0 ? anchor.y : anchor.y - hgt, width: w, height: hgt)
+                return style(from: box, base: base, stretchX: base.stretchX, stretchY: base.stretchY, scale: scale)
+            }
+            if h.dx != 0 {
+                let width = max(abs(point.x - anchor.x), 12)
+                let stretch = min(max(base.stretchX * Double(width / frame.width), OverlayStyle.stretchRange.lowerBound), OverlayStyle.stretchRange.upperBound)
+                let w = frame.width * CGFloat(stretch / base.stretchX)
+                let box = CGRect(x: h.dx > 0 ? anchor.x : anchor.x - w, y: frame.minY, width: w, height: frame.height)
+                return style(from: box, base: base, stretchX: stretch, stretchY: base.stretchY, scale: base.scale)
+            }
+            let height = max(abs(point.y - anchor.y), 12)
+            let stretch = min(max(base.stretchY * Double(height / frame.height), OverlayStyle.stretchRange.lowerBound), OverlayStyle.stretchRange.upperBound)
+            let hh = frame.height * CGFloat(stretch / base.stretchY)
+            let box = CGRect(x: frame.minX, y: h.dy > 0 ? anchor.y : anchor.y - hh, width: frame.width, height: hh)
+            return style(from: box, base: base, stretchX: base.stretchX, stretchY: stretch, scale: base.scale)
         }
     }
 }
@@ -888,5 +1004,69 @@ struct AudioSheet: View {
             Slider(value: value, in: range)
             Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 52, alignment: .trailing)
         }
+    }
+}
+
+
+/// The subtitle at the playhead, drawn on the preview where it will be burned into the video (top or bottom of the picture).
+struct SubtitleOverlay: View {
+    let model: EditorModel
+
+    var body: some View {
+        GeometryReader { geo in
+            if let subtitle = model.subtitleAtPlayhead, !subtitle.isGap, !subtitle.text.isEmpty, let canvas = model.canvasDisplaySize {
+                let style = model.project.effectiveSubtitleStyle
+                let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
+                let width = canvas.width * fit, height = canvas.height * fit
+                VStack {
+                    if !style.atTop { Spacer() }
+                    Text(subtitle.text)
+                        .font(.system(size: max(height * style.size, 8), weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                        .frame(maxWidth: width * 0.92)
+                        .padding(.vertical, height * 0.05)
+                    if style.atTop { Spacer() }
+                }
+                .frame(width: width, height: height)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Text, size and top/bottom of the subtitles (the look is the same for all of them).
+struct SubtitleSheet: View {
+    @State private var text: String
+    @State private var size: Double
+    @State private var atTop: Bool
+    let apply: (String, SubtitleStyle) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void) {
+        _text = State(initialValue: text); _size = State(initialValue: style.size); _atTop = State(initialValue: style.atTop)
+        self.apply = apply
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(tr("Subtitle", "자막")).font(.headline)
+            TextField(tr("Text", "내용"), text: $text, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).accessibilityIdentifier("subtitleText")
+            HStack {
+                Text(tr("Size", "크기")).frame(width: 60, alignment: .leading).font(.subheadline)
+                Slider(value: $size, in: SubtitleStyle.sizeRange)
+            }
+            Picker(tr("Position", "위치"), selection: $atTop) {
+                Text(tr("Bottom", "아래")).tag(false)
+                Text(tr("Top", "위")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            Text(tr("Size and position apply to every subtitle.", "크기와 위치는 모든 자막에 적용됩니다.")).font(.footnote).foregroundStyle(.secondary)
+            Button(tr("Apply", "적용")) { apply(text, SubtitleStyle(size: size, atTop: atTop)); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+        }
+        .padding(22)
     }
 }
