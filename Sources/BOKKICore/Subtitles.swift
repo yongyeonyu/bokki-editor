@@ -137,8 +137,12 @@ extension EditProject {
         guard let i = subtitleList.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
         let segment = subtitles![i]
         let length = CMTimeSubtract(segment.end.cmTime, segment.start.cmTime)
-        let start = CMTimeMaximum(t, .zero)
-        guard !subtitleOverlaps(CMTimeRange(start: start, duration: length), excluding: id) else { throw EditError.laneFull }
+        var start = CMTimeMaximum(t, .zero)
+        // a subtitle never overlaps another: it stops against the neighbour it is pushed into
+        let others = resolvedSubtitles().filter { $0.id != id }
+        if let prev = others.last(where: { CMTimeCompare($0.start, start) <= 0 }), CMTimeCompare(prev.end, start) > 0 { start = prev.end }
+        if let next = others.first(where: { CMTimeCompare($0.start, start) > 0 }), CMTimeCompare(CMTimeAdd(start, length), next.start) > 0 { start = CMTimeSubtract(next.start, length) }
+        guard CMTimeCompare(start, .zero) >= 0, !subtitleOverlaps(CMTimeRange(start: start, duration: length), excluding: id) else { throw EditError.laneFull }
         var moved = segment
         moved.start = RationalTime(start); moved.end = RationalTime(CMTimeAdd(start, length))
         subtitles![i] = anchored(moved, at: start)
@@ -153,14 +157,18 @@ extension EditProject {
         let length = segment.duration
         switch edge {
         case .start:
-            let moved = min(max(delta, -startTime.seconds), length - minimum)
+            var moved = min(max(delta, -startTime.seconds), length - minimum)
+            if let prev = resolvedSubtitles().last(where: { $0.id != id && CMTimeCompare($0.end, startTime) <= 0 }) { moved = max(moved, prev.end.seconds - startTime.seconds) }
             let newStart = CMTime(seconds: startTime.seconds + moved, preferredTimescale: 600)
             guard !subtitleOverlaps(CMTimeRange(start: newStart, duration: CMTime(seconds: length - moved, preferredTimescale: 600)), excluding: id) else { throw EditError.laneFull }
             segment.start = RationalTime(newStart)
             segment.end = RationalTime(CMTime(seconds: newStart.seconds + length - moved, preferredTimescale: 600))
             subtitles![i] = anchored(segment, at: newStart)
         case .end:
-            let newLength = max(length + delta, minimum)
+            var newLength = max(length + delta, minimum)
+            let endTime = startTime.seconds + length
+            if let next = resolvedSubtitles().first(where: { $0.id != id && CMTimeCompare($0.start, CMTime(seconds: endTime, preferredTimescale: 600)) >= 0 }) { newLength = min(newLength, next.start.seconds - startTime.seconds) }
+            newLength = max(newLength, minimum)
             guard !subtitleOverlaps(CMTimeRange(start: startTime, duration: CMTime(seconds: newLength, preferredTimescale: 600)), excluding: id) else { throw EditError.laneFull }
             segment.start = RationalTime(startTime)
             segment.end = RationalTime(CMTime(seconds: startTime.seconds + newLength, preferredTimescale: 600))

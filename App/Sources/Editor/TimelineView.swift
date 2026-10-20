@@ -106,9 +106,9 @@ struct TimelineView: View {
         .frame(height: totalHeight(project: project, helpers: helpers))
     }
 
-    static let overlayLaneHeight: CGFloat = 34
-    static let audioLaneHeight: CGFloat = 30
-    static let subtitleLaneHeight: CGFloat = 26
+    static let overlayLaneHeight: CGFloat = 38
+    static let audioLaneHeight: CGFloat = 34
+    static let subtitleLaneHeight: CGFloat = 30
 
     static func laneHeight(_ kind: LaneKind) -> CGFloat {
         switch kind { case .overlay: overlayLaneHeight; case .audio: audioLaneHeight; case .subtitle: subtitleLaneHeight }

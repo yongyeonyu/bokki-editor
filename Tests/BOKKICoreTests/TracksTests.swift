@@ -537,3 +537,18 @@ final class CropTests: XCTestCase {
         XCTAssertEqual(plain.minX, 20, accuracy: 0.01); XCTAssertEqual(plain.minY, 10, accuracy: 0.01); XCTAssertEqual(plain.width, 80, accuracy: 0.01)
     }
 }
+
+final class SubtitleClampTests: XCTestCase {
+    func testTrimAndMoveStopAtNeighbours() throws {
+        var p = EditProject(name: "c")
+        func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
+        let a = try p.addSubtitle(text: "a", atTimeline: t(1), length: t(2))
+        let b = try p.addSubtitle(text: "b", atTimeline: t(5), length: t(2))
+        try p.trimSubtitleEdge(id: b, edge: .start, bySeconds: -10)                        // pulled far left: stops at a's end (3 s)
+        XCTAssertEqual(p.resolvedSubtitles().first { $0.id == b }!.start.seconds, 3, accuracy: 0.01)
+        try p.trimSubtitleEdge(id: a, edge: .end, bySeconds: 10)                            // b already touches: a can't grow
+        XCTAssertEqual(p.resolvedSubtitles().first { $0.id == a }!.end.seconds, 3, accuracy: 0.01)
+        try p.moveSubtitle(id: b, toTimeline: t(2))                                          // pushed into a: stops at its end
+        XCTAssertEqual(p.resolvedSubtitles().first { $0.id == b }!.start.seconds, 3, accuracy: 0.01)
+    }
+}
