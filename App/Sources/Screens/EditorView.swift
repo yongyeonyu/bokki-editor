@@ -345,7 +345,8 @@ struct EditorView: View {
         )
         .accessibilityAction(named: tr("Next video", "다음 영상")) { model.stepClip(1) }
         .accessibilityAction(named: tr("Previous video", "이전 영상")) { model.stepClip(-1) }
-        .accessibilityIdentifier("preview")
+        // the empty preview collapses into its + button for accessibility: keep that button's name, not the preview's
+        .accessibilityIdentifier(model.project.clips.isEmpty ? "addFirstVideos" : "preview")
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 

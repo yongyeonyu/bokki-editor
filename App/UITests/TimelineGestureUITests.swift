@@ -60,6 +60,11 @@ final class TimelineGestureUITests: XCTestCase {
 
     func splitAtPlayhead() { app.buttons["Split"].tap() }
 
+    /// True once `button` is enabled (within 2 s): SwiftUI enables the add button a moment after a cell is tapped.
+    func waitEnabled(_ button: XCUIElement) -> Bool {
+        XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)], timeout: 2) == .completed
+    }
+
     // MARK: tests
 
     func testScrubSplitDeleteAndUndo() {
@@ -136,10 +141,10 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testExpiredTrialShowsThePaywallInsteadOfTheEditor() {
         app.terminate()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-trial-expired"]      // trial over, nothing bought
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-free", "-trial-expired"]      // trial over, nothing bought (a debug build is Pro unless -free)
         app.launch()
         XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 60), "after the trial the user is offered the purchase")
-        XCTAssertFalse(timeline.exists, "the editor did not open")
+        XCTAssertFalse(timeline.isHittable, "the editor is not usable behind the paywall")
         app.buttons["Not now"].tap()
     }
 
@@ -166,10 +171,10 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10))
         app.buttons["mergeVideos"].tap()
         waitForTimeline()
-        // cancelling the edit returns to the empty editor
-        app.buttons["Cancel"].firstMatch.tap()
-        app.buttons["Discard Changes"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 20), "cancelling the editor returns to the empty editor")
+        // starting a new edit (the edit is kept in Projects) returns to the empty editor
+        app.buttons["More"].tap()
+        app.buttons["Start a new edit"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 20), "a new edit starts in the empty editor")
     }
 
     func testThePickerKeepsSelectOnAndMergesTwoVideos() {
@@ -183,7 +188,7 @@ final class TimelineGestureUITests: XCTestCase {
         cells.firstMatch.tap()
         cells.element(boundBy: 1).tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add 2'")).firstMatch.waitForExistence(timeout: 10), "two taps pick two videos")
-        XCTAssertFalse(app.descendants(matching: .any)["timeline"].exists, "picking does not open the editor yet")
+        XCTAssertTrue(app.buttons["mergeVideos"].exists, "picking does not open the editor yet: the picker is still up")
     }
 
     func testGroupingShowsOneTabPerGroup() {
@@ -226,12 +231,16 @@ final class TimelineGestureUITests: XCTestCase {
         var picked = false
         for i in 0..<cells.count where !picked {
             cells.element(boundBy: i).tap()
-            if app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.isEnabled { picked = true }
+            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
         }
         XCTAssertTrue(picked)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.tap()
+        app.buttons["mergeVideos"].tap()
+        let deadline0 = Date().addingTimeInterval(40)
+        while Date() < deadline0 && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertEqual(state().cuts.count, 3, "the inserted video splits the cut under the playhead")
+        point(width * 0.5).tap()                                                                // the dissolve row shows for a selected cut
         let spot = app.buttons["dissolveSpot"].firstMatch
-        XCTAssertTrue(spot.waitForExistence(timeout: 40), "the boundary with the inserted video offers a dissolve")
+        XCTAssertTrue(spot.waitForExistence(timeout: 10), "the boundary with the inserted video offers a dissolve")
         spot.tap()
         XCTAssertTrue(app.buttons["applyDissolve"].waitForExistence(timeout: 10))
         app.buttons["applyDissolve"].tap()
@@ -260,7 +269,7 @@ final class TimelineGestureUITests: XCTestCase {
         plus.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the + tile opens the album")
-        app.buttons["Cancel"].firstMatch.tap()
+        app.buttons["closePicker"].tap()
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
     }
 
@@ -304,10 +313,10 @@ final class TimelineGestureUITests: XCTestCase {
         for i in 0..<cells.count where !picked {
             let cell = cells.element(boundBy: i)
             cell.tap()
-            if app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.isEnabled { picked = true }
+            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
         }
         XCTAssertTrue(picked, "no video could be selected")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ('")).firstMatch.tap()
+        app.buttons["mergeVideos"].tap()
 
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
