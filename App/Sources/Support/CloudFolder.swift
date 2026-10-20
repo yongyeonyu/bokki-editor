@@ -1,5 +1,6 @@
 import BOKKICore
 import CryptoKit
+import AVFoundation
 import Foundation
 import Photos
 import UIKit
@@ -101,7 +102,7 @@ final class CloudFolder {
                 state = .working(tr("Uploading \(index + 1) of \(wanted.count)…", "\(index + 1)/\(wanted.count) 올리는 중…"))
                 guard let asset = library.asset(id: item.id) else { continue }
                 let resources = PHAssetResource.assetResources(for: asset)
-                guard let resource = resources.first(where: { $0.type == .video }) else { continue }
+                guard let resource = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else { continue }
                 let name = "\(item.label)-\(resource.originalFilename)"
                 let target = destination.appendingPathComponent(name)
                 try? FileManager.default.removeItem(at: target)
@@ -117,6 +118,53 @@ final class CloudFolder {
             state = .failed(error.localizedDescription)
         }
         AppLog.shared.log("cloud: video upload \(state)")
+    }
+
+    /// The edit as a FINALiER project package (`.finalier`) in iCloud Drive › BOKKI Editor › Projects, with the videos it uses copied in,
+    /// so FINALiER can open it. Only the kept cuts are exported, as frames (see `FinalierExport`).
+    func exportFinalier(of project: EditProject, library: PhotoLibrary) async {
+        guard !isWorking else { return }
+        state = .working(tr("Preparing…", "준비하는 중…"))
+        guard let root = await documentsFolder() else { state = .failed(Self.unavailableMessage); return }
+        let parent = root.appendingPathComponent("Projects", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let builder = try FinalierExport.Builder(parent: parent, name: RootView.displayName(of: project))
+            var failed = true
+            defer { if failed { builder.cancel() } }
+            let usedIDs = Set(project.cuts.filter { !$0.isDeleted }.map(\.clipID))
+            let used = project.clips.filter { usedIDs.contains($0.id) }
+            guard !used.isEmpty else { state = .failed(tr("No kept cuts to export.", "남아 있는 컷이 없습니다.")); return }
+            var sources: [FinalierExport.Source] = []
+            for (index, clip) in used.enumerated() {
+                state = .working(tr("Copying video \(index + 1) of \(used.count)…", "영상 \(index + 1)/\(used.count) 복사하는 중…"))
+                guard let asset = library.asset(id: clip.assetIdentifier),
+                      let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .fullSizeVideo })
+                        ?? PHAssetResource.assetResources(for: asset).first(where: { $0.type == .video }) else {
+                    throw PhotoError.notFound
+                }
+                let name = resource.originalFilename
+                let target = try builder.mediaURL(clipID: clip.id, fileName: name)
+                let options = PHAssetResourceRequestOptions()
+                options.isNetworkAccessAllowed = true
+                try await PHAssetResourceManager.default().writeData(for: resource, toFile: target, options: options)
+                let video = AVURLAsset(url: target)
+                let fps = Double((try? await video.loadTracks(withMediaType: .video).first?.load(.nominalFrameRate)) ?? 0)
+                let rate = FinalierExport.rational(fromFPS: fps)
+                sources.append(.init(clipID: clip.id, fileName: name, fpsNumerator: rate.numerator, fpsDenominator: rate.denominator,
+                                     frameCount: max(Int((clip.duration.seconds * Double(rate.numerator) / Double(rate.denominator)).rounded()), 1),
+                                     width: clip.pixelWidth, height: clip.pixelHeight))
+            }
+            state = .working(tr("Writing the project…", "프로젝트를 쓰는 중…"))
+            let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+            let result = try builder.finish(project: project, sources: sources, appBuild: FinalierExport.appBuildPrefix + build)
+            failed = false
+            let notes = result.notes.isEmpty ? "" : " " + result.notes.joined(separator: " ")
+            state = .done(tr("Saved \(result.packageURL.lastPathComponent) (\(result.clipCount) clips) to iCloud Drive › BOKKI Editor › Projects.", "\(result.packageURL.lastPathComponent) (클립 \(result.clipCount)개)을 iCloud Drive › BOKKI Editor › Projects에 저장했습니다.") + notes)
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+        AppLog.shared.log("cloud: finalier export \(state)")
     }
 
     func clearMessage() { if !isWorking { state = .idle } }

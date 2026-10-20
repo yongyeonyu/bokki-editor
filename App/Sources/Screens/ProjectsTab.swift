@@ -6,6 +6,8 @@ struct ProjectsTab: View {
     let store: ProjectStore
     let onOpen: (EditProject) -> Void
     var onClose: (() -> Void)?
+    @State private var cloud = CloudFolder()
+    @State private var exportingProject: EditProject?
 
     var body: some View {
         NavigationStack {
@@ -18,11 +20,32 @@ struct ProjectsTab: View {
                         ForEach(store.projects) { project in
                             Button { onOpen(project) } label: { ProjectRow(library: library, project: project) }
                                 .tint(.primary)
+                                .contextMenu {
+                                    Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
+                                }
+                                .swipeActions(edge: .leading) {
+                                    Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
+                                }
                         }
                         .onDelete { offsets in offsets.map { store.projects[$0].id }.forEach(store.delete) }
                     }
                     .listStyle(.plain)
                 }
+            }
+            .safeAreaInset(edge: .bottom) {
+                switch cloud.state {
+                case .idle: EmptyView()
+                case .working(let text): HStack { ProgressView(); Text(text).font(.footnote) }.padding().frame(maxWidth: .infinity).background(.bar)
+                case .done(let text): Text(text).font(.footnote).foregroundStyle(.green).padding().frame(maxWidth: .infinity).background(.bar).onTapGesture { cloud.clearMessage() }
+                case .failed(let text): Text(text).font(.footnote).foregroundStyle(.red).padding().frame(maxWidth: .infinity).background(.bar).onTapGesture { cloud.clearMessage() }
+                }
+            }
+            .confirmationDialog(tr("Export this project for FINALiER?", "이 프로젝트를 FINALiER용으로 내보낼까요?"),
+                                isPresented: Binding(get: { exportingProject != nil }, set: { if !$0 { exportingProject = nil } }), titleVisibility: .visible) {
+                Button(tr("Export", "내보내기")) { if let project = exportingProject { Task { await cloud.exportFinalier(of: project, library: library) } } }
+                Button(tr("Cancel", "취소"), role: .cancel) {}
+            } message: {
+                Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
             }
             .navigationTitle(tr("Projects", "프로젝트"))
             .toolbar {
