@@ -20,6 +20,7 @@ struct EditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showAddClips = false
     @State private var showAdjust = false
+    @State private var showGapSheet = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
@@ -79,6 +80,10 @@ struct EditorView: View {
         .sheet(item: $dissolveSpot) { spot in
             DissolveSheet(current: spot.active) { seconds in model.setDissolve(seconds, afterCutID: spot.cutID) }
                 .presentationDetents([.height(260)])
+        }
+        .sheet(isPresented: $showGapSheet) {
+            GapSheet { seconds in model.addGap(seconds: seconds) }
+                .presentationDetents([.height(250)])
         }
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) } }
@@ -317,8 +322,13 @@ struct EditorView: View {
     private var toolbar: some View {
         HStack(spacing: 0) {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-            tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
-                 model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+            if model.selectedGapCutID != nil {
+                tool("trash", tr("Delete gap", "빈 구간 삭제"), disabled: false) { model.removeSelectedGap() }
+            } else {
+                tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
+                     model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+            }
+            tool("rectangle.dashed", tr("Gap", "빈 구간"), disabled: model.project.cuts.isEmpty) { showGapSheet = true }
             // Speed, volume and mute live in their own sheet, opened only when needed.
             tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
@@ -644,5 +654,33 @@ struct ExportSheet: View {
 private struct SmallDotLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) { configuration.icon.font(.system(size: 6)); configuration.title }
+    }
+}
+
+
+/// How long an empty stretch to add at the playhead.
+struct GapSheet: View {
+    let add: (Double) -> Void
+    @State private var seconds = 1.0
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text(tr("Add empty space", "빈 구간 추가")).font(.headline)
+            Text(tr("Black picture and silence, at the playhead. Everything after it moves later.", "재생헤드 위치에 검은 화면과 무음 구간을 넣습니다. 뒤의 컷은 그만큼 뒤로 밀립니다."))
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack {
+                Slider(value: $seconds, in: 0.1...10, step: 0.1)
+                Text(String(format: "%.1f s", seconds)).font(.body.monospacedDigit()).frame(width: 60, alignment: .trailing)
+            }
+            .padding(.horizontal)
+            HStack(spacing: 10) {
+                ForEach([0.5, 1.0, 2.0, 5.0], id: \.self) { preset in
+                    Button(String(format: "%g s", preset)) { seconds = preset }.buttonStyle(.bordered)
+                }
+            }
+            Button(tr("Add", "추가")) { add(seconds); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("addGap")
+        }
+        .padding(24)
     }
 }

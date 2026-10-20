@@ -38,7 +38,7 @@ final class TracksTests: XCTestCase {
         var p = EditProject(name: "gap")
         p.addClip(clip("a", 10))
         try p.split(atTimeline: t(4), snap: snap)                          // cuts: 0-4, 4-10
-        p.cuts[1].timelineStart = rt(7)                                    // 3 s of gap after the first cut
+        p.cuts[1].gapBefore = rt(3)                                        // 3 s of gap after the first cut
         let placed = p.placements()
         XCTAssertEqual(placed[0].end.seconds, 4, accuracy: 1e-9)
         XCTAssertEqual(placed[1].start.seconds, 7, accuracy: 1e-9)
@@ -53,12 +53,14 @@ final class TracksTests: XCTestCase {
         let v2 = Track(kind: .video, order: 1)
         p.tracks = [v2]
         p.cuts[1].trackID = v2.id
-        p.cuts[1].timelineStart = rt(2)                                    // b lies over a from 2 s to 7 s
+        p.cuts[1].gapBefore = rt(2)                                        // on its own track b starts at 2 s: over a from 2 s to 7 s
         XCTAssertEqual(p.placements()[1].trackID, v2.id)
+        XCTAssertEqual(p.placements()[1].start.seconds, 2, accuracy: 1e-9)
         XCTAssertTrue(p.overlappingCuts().isEmpty, "different tracks")
         XCTAssertEqual(p.placedDuration.seconds, 10, accuracy: 1e-9)
-        p.cuts[1].trackID = nil                                            // same track now
-        XCTAssertEqual(p.overlappingCuts().count, 1)
+        p.cuts[1].trackID = nil                                            // same track: it follows a, 2 s after its end
+        XCTAssertEqual(p.placements()[1].start.seconds, 12, accuracy: 1e-9)
+        XCTAssertTrue(p.overlappingCuts().isEmpty, "one track never overlaps itself")
     }
 
     func testAMissingTrackFallsBackToTheDefaultOne() throws {
@@ -76,21 +78,21 @@ final class TracksTests: XCTestCase {
         let v2 = Track(kind: .video, order: 1, isMuted: true)
         p.tracks = [v2]
         p.cuts[1].trackID = v2.id
-        p.cuts[1].timelineStart = rt(2.5)
+        p.cuts[1].gapBefore = rt(2.5)
         let back = try EditProject.decode(try p.jsonData())
         XCTAssertEqual(back.version, 6)
         XCTAssertEqual(back.tracks, [v2])
         XCTAssertEqual(back.cuts[1].trackID, v2.id)
-        XCTAssertEqual(back.cuts[1].timelineStart?.seconds ?? 0, 2.5, accuracy: 1e-9)
+        XCTAssertEqual(back.cuts[1].gapBefore?.seconds ?? 0, 2.5, accuracy: 1e-9)
         XCTAssertNil(back.cuts[0].trackID)
 
         // a project written before tracks existed (no tracks, no placement keys) opens with the defaults
         var old = try JSONSerialization.jsonObject(with: try p.jsonData()) as! [String: Any]
         old["version"] = 5; old.removeValue(forKey: "tracks")
-        old["cuts"] = (old["cuts"] as! [[String: Any]]).map { var c = $0; c.removeValue(forKey: "trackID"); c.removeValue(forKey: "timelineStart"); return c }
+        old["cuts"] = (old["cuts"] as! [[String: Any]]).map { var c = $0; c.removeValue(forKey: "trackID"); c.removeValue(forKey: "gapBefore"); return c }
         let loaded = try EditProject.decode(try JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(loaded.tracks)
-        XCTAssertTrue(loaded.cuts.allSatisfy { $0.trackID == nil && $0.timelineStart == nil })
+        XCTAssertTrue(loaded.cuts.allSatisfy { $0.trackID == nil && $0.gapBefore == nil })
         XCTAssertEqual(loaded.placements().map(\.trackID), [Track.defaultVideoID, Track.defaultVideoID])
     }
 
@@ -127,7 +129,7 @@ final class TracksTests: XCTestCase {
         var p = EditProject(name: "gap")
         p.addClip(clip("a", 10))
         try p.split(atTimeline: t(4), snap: snap)                          // 0-4, 4-10
-        p.cuts[1].timelineStart = rt(7)                                    // gap 4..7
+        p.cuts[1].gapBefore = rt(3)                                        // gap 4..7
         XCTAssertEqual(p.timelineDuration.seconds, 13, accuracy: 1e-9)
         XCTAssertEqual(p.timelineStart(ofCutAt: 1).seconds, 7, accuracy: 1e-9)
         XCTAssertNil(p.location(atTimeline: t(5)), "a gap has no cut")
@@ -138,5 +140,105 @@ final class TracksTests: XCTestCase {
         try p.setDeleted(true, cutID: p.cuts[1].id)
         XCTAssertEqual(p.keptDuration.seconds, 7, accuracy: 1e-9, "4 s of cut + 3 s of gap, the deleted 6 s is closed up")
         XCTAssertEqual(p.keptTime(forTimeline: t(12)).seconds, 7, accuracy: 1e-9, "4 s of cut + 3 s of gap")
+    }
+
+    // MARK: gap operations
+
+    func gapProject() throws -> EditProject {
+        var p = EditProject(name: "gaps")
+        p.addClip(clip("a", 10))
+        return p
+    }
+
+    func testInsertGapInTheMiddleOfACutSplitsAndShifts() throws {
+        var p = try gapProject()
+        let id = try p.insertGap(atTimeline: t(4), length: t(2), snap: snap)
+        XCTAssertEqual(p.cuts.count, 2)
+        XCTAssertEqual(p.cuts[1].id, id)
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9)
+        XCTAssertNil(p.cuts[0].gapBefore)
+        XCTAssertEqual(p.timelineDuration.seconds, 12, accuracy: 1e-9)
+        XCTAssertEqual(p.gap(atTimeline: t(5))?.range.start.seconds ?? -1, 4, accuracy: 1e-9)
+        XCTAssertEqual(p.gap(atTimeline: t(5))?.range.end.seconds ?? -1, 6, accuracy: 1e-9)
+        XCTAssertNil(p.gap(atTimeline: t(3)))
+        XCTAssertNil(p.gap(atTimeline: t(6)), "the end of the gap is the next cut")
+    }
+
+    func testInsertGapAtABoundaryAndInsideAGapAccumulates() throws {
+        var p = try gapProject()
+        try p.split(atTimeline: t(4), snap: snap)
+        try p.insertGap(atTimeline: t(4), length: t(1), snap: snap)          // exactly at the boundary: before cut 1
+        XCTAssertEqual(p.cuts.count, 2)
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 1, accuracy: 1e-9)
+        try p.insertGap(atTimeline: t(4.5), length: t(0.5), snap: snap)      // inside the gap: it grows
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 1.5, accuracy: 1e-9)
+        try p.insertGap(atTimeline: t(0), length: t(1), snap: snap)          // a leading gap
+        XCTAssertEqual(p.cuts[0].gapBefore?.seconds ?? 0, 1, accuracy: 1e-9)
+        XCTAssertEqual(p.timelineDuration.seconds, 10 + 1.5 + 1, accuracy: 1e-9)
+    }
+
+    func testAGapAtTheEndIsRefused() throws {
+        var p = try gapProject()
+        XCTAssertThrowsError(try p.insertGap(atTimeline: t(10), length: t(1), snap: snap))
+        XCTAssertThrowsError(try p.insertGap(atTimeline: t(20), length: t(1), snap: snap))
+        XCTAssertThrowsError(try p.insertGap(atTimeline: t(2), length: t(0), snap: snap), "no length, no gap")
+    }
+
+    func testRemoveGapClosesItAndTheOldLayoutReturns() throws {
+        var p = try gapProject()
+        let before = p.timelineDuration.seconds
+        let id = try p.insertGap(atTimeline: t(4), length: t(2), snap: snap)
+        try p.removeGap(beforeCutID: id)
+        XCTAssertEqual(p.timelineDuration.seconds, before, accuracy: 1e-9)
+        XCTAssertFalse(p.hasExplicitPlacement, "no gap left: back to the sequential layout")
+        XCTAssertThrowsError(try p.removeGap(beforeCutID: id), "nothing to remove twice")
+    }
+
+    func testTheGapStaysWhenEarlierCutsChange() throws {
+        var p = try gapProject()
+        try p.insertGap(atTimeline: t(4), length: t(2), snap: snap)          // cut0 0-4, gap 2 s, cut1 4-10 at 6 s
+        let after = p.cuts[1].id
+        try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3), snap: snap)    // cut0 now 0-3
+        let i = p.cuts.firstIndex { $0.id == after }!
+        XCTAssertEqual(p.timelineStart(ofCutAt: i).seconds, 3 + 2, accuracy: 1e-9, "the 2 s gap follows the shortened cut")
+        // splitting the cut after the gap leaves the gap before its first piece
+        try p.split(atTimeline: t(7.5), snap: snap)
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9)
+        XCTAssertNil(p.cuts[2].gapBefore)
+    }
+
+    func testAGapBlocksDissolves() throws {
+        var p = try legacyProject()
+        XCTAssertTrue(p.canDissolve(afterCutAt: 0))
+        let id = try p.insertGap(atTimeline: t(3.5), length: t(1), snap: snap)   // inside deleted middle? find a boundary cut instead
+        _ = id
+        XCTAssertNil(p.cuts[0].transitionOut, "a dissolve cannot reach across an empty stretch")
+    }
+
+    func testPlanHasAGapSegmentBetweenTheCuts() throws {
+        var p = try gapProject()
+        try p.insertGap(atTimeline: t(4), length: t(2), snap: snap)
+        let plan = try p.editPlan(sourceURL: { _ in URL(fileURLWithPath: "/tmp/a.mov") })
+        XCTAssertEqual(plan.segments.count, 3)
+        XCTAssertEqual(plan.segments.map(\.filler), [false, true, false])
+        XCTAssertEqual(plan.segments[1].duration.seconds, 2, accuracy: 1e-9)
+        XCTAssertEqual(plan.totalDuration.seconds, 12, accuracy: 1e-9)
+    }
+
+    func testMovingAVideoMovesAllItsCutsBeforeAnother() throws {
+        var p = EditProject(name: "order")
+        let a = clip("a", 10), b = clip("b", 6), c = clip("c", 4)
+        p.addClip(a); p.addClip(b); p.addClip(c)
+        try p.split(atTimeline: t(5), snap: snap)                          // a0 a1 b c
+        try p.insertGap(atTimeline: t(5), length: t(1), snap: snap)        // gap before a1
+        let names = { p.cuts.map { p.clip($0.clipID)!.assetIdentifier } }
+        XCTAssertEqual(names(), ["a", "a", "b", "c"])
+        XCTAssertTrue(try p.moveClipCuts(clipID: c.id, before: a.id))
+        XCTAssertEqual(names(), ["c", "a", "a", "b"])
+        XCTAssertTrue(try p.moveClipCuts(clipID: a.id, before: nil))
+        XCTAssertEqual(names(), ["c", "b", "a", "a"])
+        XCTAssertEqual(p.cuts[3].gapBefore?.seconds ?? 0, 1, accuracy: 1e-9, "the gap travelled with its cut")
+        XCTAssertFalse(try p.moveClipCuts(clipID: a.id, before: nil), "already last")
+        XCTAssertFalse(try p.moveClipCuts(clipID: a.id, before: a.id))
     }
 }

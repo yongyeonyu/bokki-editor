@@ -77,14 +77,16 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// re-encoded for it; the picture stays a copy.
     public var fadeIn: Double
     public var fadeOut: Double
-    /// The track the cut sits on (nil: the default video track) and where it starts on the timeline (nil: right after the
-    /// previous cut of its track, the layout of every project saved before tracks existed). Version 6.
+    /// The track the cut sits on (nil: the default video track). Version 6.
     public var trackID: UUID?
-    public var timelineStart: RationalTime?
+    /// An empty stretch (black picture, silence) between the previous cut of its track and this one, in timeline time. nil or zero:
+    /// the cut follows the previous one directly, as in every project saved before gaps existed. The gap belongs to the cut it
+    /// precedes, so trimming, speeding up or deleting the cuts before it never changes its length. Version 6.
+    public var gapBefore: RationalTime?
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
                 speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0,
-                trackID: UUID? = nil, timelineStart: RationalTime? = nil) {
+                trackID: UUID? = nil, gapBefore: RationalTime? = nil) {
         self.id = id
         self.clipID = clipID
         self.start = start
@@ -97,10 +99,10 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.fadeIn = fadeIn
         self.fadeOut = fadeOut
         self.trackID = trackID
-        self.timelineStart = timelineStart
+        self.gapBefore = gapBefore
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut, trackID, timelineStart }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut, trackID, gapBefore }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -117,7 +119,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         trackID = try c.decodeIfPresent(UUID.self, forKey: .trackID)
-        timelineStart = try c.decodeIfPresent(RationalTime.self, forKey: .timelineStart)
+        gapBefore = try c.decodeIfPresent(RationalTime.self, forKey: .gapBefore)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -166,6 +168,7 @@ public enum EditError: LocalizedError {
     case outsideTimeline
     case onBoundary
     case noKeptCuts
+    case noGap
     public var errorDescription: String? {
         switch self {
         case .cutNotFound: tr("Cut not found.", "컷을 찾을 수 없습니다.")
@@ -173,6 +176,7 @@ public enum EditError: LocalizedError {
         case .outsideTimeline: tr("That position is outside the timeline.", "타임라인 범위 밖입니다.")
         case .onBoundary: tr("Already at a cut boundary.", "이미 컷의 경계입니다.")
         case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
+        case .noGap: tr("There is no empty stretch there.", "그 위치에 빈 구간이 없습니다.")
         }
     }
 }
@@ -359,6 +363,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard CMTimeCompare(at, cut.start.cmTime) > 0, CMTimeCompare(at, cut.end.cmTime) < 0 else { throw EditError.onBoundary }
         var left = cut, right = cut
         left.id = UUID(); right.id = UUID()
+        right.gapBefore = nil                           // a gap before the cut stays before its first piece
         left.end = RationalTime(at)
         left.transitionOut = nil               // the dissolve leaves the cut at its end: the right half keeps it
         left.fadeOut = 0; right.fadeIn = 0     // a fade belongs to the end it was set at
@@ -443,7 +448,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// of the middle and blends over the gap, like a dissolve over a deleted stretch.
     public func canDissolve(afterCutAt index: Int) -> Bool {
         guard cuts.indices.contains(index), !cuts[index].isDeleted, let next = nextKeptIndex(after: index) else { return false }
-        return cuts[index].speed == 1 && cuts[next].speed == 1
+        // no dissolve across an empty stretch
+        return cuts[index].speed == 1 && cuts[next].speed == 1 && !(cuts[next].gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 } ?? false)
     }
 
     /// Sets (or with nil removes) the dissolve after a cut. The length is clamped to `Cut.transitionRange`.
@@ -546,6 +552,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 replaced = loc.index
                 var left = cut, right = cut
                 left.id = UUID(); right.id = UUID()
+                right.gapBefore = nil
                 left.end = RationalTime(at)
                 left.transitionOut = nil
                 right.start = RationalTime(at)
@@ -688,4 +695,5 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     private mutating func touch(_ now: Date = Date()) { modifiedAt = now.millisecondRounded }
+    mutating func touchModified() { touch() }
 }

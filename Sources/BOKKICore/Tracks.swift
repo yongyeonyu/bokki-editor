@@ -51,20 +51,20 @@ extension EditProject {
         return id
     }
 
-    /// Start and end of every cut on the timeline, in cut order. A cut with an explicit `timelineStart` is where it says;
-    /// any other follows the previous cut of its track (less the dissolve into it), exactly as `timelineStart(ofCutAt:)`
-    /// lays out a single-track project, so old projects come out the same. Gaps (an explicit start after the previous end) are allowed.
+    /// Start and end of every cut on the timeline, in cut order. A cut follows the previous cut of its track (less the dissolve
+    /// into it), exactly as `timelineStart(ofCutAt:)` lays out a single-track project, so old projects come out the same; a
+    /// cut with a `gapBefore` starts that much after the previous cut's end instead.
     public func placements() -> [Placement] {
         var ends: [UUID: CMTime] = [:]            // end of the last cut laid on each track
         var result: [Placement] = []
         for (index, cut) in cuts.enumerated() {
             let trackID = track(of: cut)
-            var start: CMTime
-            let explicit = cut.timelineStart != nil
-            if let placed = cut.timelineStart {
-                start = placed.cmTime
+            var start = ends[trackID] ?? .zero
+            let gap = cut.gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 ? $0.cmTime : CMTime.zero } ?? .zero
+            let explicit = CMTimeCompare(gap, .zero) > 0
+            if explicit {
+                start = CMTimeAdd(start, gap)
             } else {
-                start = ends[trackID] ?? .zero
                 // a dissolve out of an earlier kept cut of the same track pulls this cut earlier by its length
                 for earlier in cuts[..<index].indices where track(of: cuts[earlier]) == trackID && nextKeptIndex(after: earlier) == index {
                     start = CMTimeSubtract(start, dissolveLength(afterCutAt: earlier))
@@ -99,9 +99,9 @@ extension EditProject {
 
     // MARK: - Timeline functions that honour explicit placement
 
-    /// True when any cut has an explicit `timelineStart` (a project with gaps or free positions). Projects without one use the
+    /// True when any cut has a gap before it. Projects without one use the
     /// original sequential code, unchanged.
-    public var hasExplicitPlacement: Bool { cuts.contains { $0.timelineStart != nil } }
+    public var hasExplicitPlacement: Bool { cuts.contains { ($0.gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 }) ?? false } }
 
     /// Deleted cuts as ranges of the full timeline, sorted, merged where they touch or overlap: the space the export closes up.
     func deletedRanges() -> [CMTimeRange] {
@@ -156,5 +156,90 @@ extension EditProject {
         var t = k
         for range in deletedRanges() where CMTimeCompare(t, range.start) >= 0 { t = CMTimeAdd(t, range.duration) }
         return CMTimeMinimum(t, placedDuration)         // past the end of what is kept: the end of the timeline
+    }
+
+    // MARK: - Gaps (empty stretches)
+
+    /// The empty stretch that contains timeline position `t`: the cut it precedes and its range. nil when `t` is on a cut.
+    public func gap(atTimeline t: CMTime) -> (cutIndex: Int, range: CMTimeRange)? {
+        for place in placements() {
+            guard let gap = cuts[place.cutIndex].gapBefore, CMTimeCompare(gap.cmTime, .zero) > 0 else { continue }
+            let range = CMTimeRange(start: CMTimeSubtract(place.start, gap.cmTime), end: place.start)
+            if CMTimeCompare(t, range.start) >= 0 && CMTimeCompare(t, range.end) < 0 { return (place.cutIndex, range) }
+        }
+        return nil
+    }
+
+    /// Adds `length` of empty timeline at position `t`: before the cut that starts there, inside the empty stretch that already
+    /// holds `t` (it grows), or by splitting the cut under `t` (at the frame `snap` picks). Everything after moves later by `length`.
+    /// A gap at the very end is refused: it would be empty output. Returns the id of the cut the gap precedes.
+    @discardableResult
+    public mutating func insertGap(atTimeline t: CMTime, length: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> UUID {
+        guard CMTimeCompare(length, .zero) > 0, !cuts.isEmpty, CMTimeCompare(t, .zero) >= 0 else { throw EditError.outsideTimeline }
+        var index: Int
+        if let inGap = gap(atTimeline: t) {
+            index = inGap.cutIndex
+        } else if let loc = location(atTimeline: t) {
+            let cut = cuts[loc.index]
+            guard let owner = clip(cut.clipID) else { throw EditError.cutNotFound }
+            let at = snap(owner, loc.sourceTime)
+            if CMTimeCompare(at, cut.start.cmTime) <= 0 { index = loc.index }
+            else if CMTimeCompare(at, cut.end.cmTime) >= 0 { index = loc.index + 1 }
+            else {
+                var left = cut, right = cut
+                left.id = UUID(); right.id = UUID()
+                left.end = RationalTime(at)
+                left.transitionOut = nil
+                right.start = RationalTime(at)
+                right.gapBefore = nil
+                cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
+                index = loc.index + 1
+            }
+        } else { throw EditError.outsideTimeline }
+        guard index < cuts.count else { throw EditError.outsideTimeline }
+        let existing = cuts[index].gapBefore?.cmTime ?? .zero
+        cuts[index].gapBefore = RationalTime(CMTimeAdd(existing, length))
+        if let previous = cuts[..<index].lastIndex(where: { !$0.isDeleted }) { cuts[previous].transitionOut = nil }   // no dissolve across a gap
+        touchModified()
+        return cuts[index].id
+    }
+
+    /// Closes the empty stretch before a cut: the cut and everything after it move earlier.
+    public mutating func removeGap(beforeCutID id: UUID) throws {
+        guard let index = cuts.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        guard let gap = cuts[index].gapBefore, CMTimeCompare(gap.cmTime, .zero) > 0 else { throw EditError.noGap }
+        cuts[index].gapBefore = nil
+        touchModified()
+    }
+
+    /// Sets the length of the empty stretch before a cut (zero removes it).
+    public mutating func setGap(beforeCutID id: UUID, length: CMTime) throws {
+        guard let index = cuts.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        cuts[index].gapBefore = CMTimeCompare(length, .zero) > 0 ? RationalTime(length) : nil
+        touchModified()
+    }
+
+    // MARK: - Moving a whole video
+
+    /// Moves every cut of a video (in their own order, each with the gap before it) so the video stands right before the first cut
+    /// of `targetClipID`; nil puts it at the end. Returns false when nothing changed.
+    @discardableResult
+    public mutating func moveClipCuts(clipID: UUID, before targetClipID: UUID?) throws -> Bool {
+        guard clips.contains(where: { $0.id == clipID }) else { throw EditError.cutNotFound }
+        let moving = cuts.filter { $0.clipID == clipID }
+        guard !moving.isEmpty, targetClipID != clipID else { return false }
+        var rest = cuts.filter { $0.clipID != clipID }
+        let insertAt: Int
+        if let targetClipID, let first = rest.firstIndex(where: { $0.clipID == targetClipID }) { insertAt = first } else { insertAt = rest.count }
+        rest.insert(contentsOf: moving, at: insertAt)
+        guard rest.map(\.id) != cuts.map(\.id) else { return false }
+        let nextBefore = Dictionary(uniqueKeysWithValues: zip(cuts.dropLast().map(\.id), cuts.dropFirst().map(\.id)))
+        cuts = rest
+        // a dissolve belongs to a pair of neighbours: a cut that now has a different next cut loses it
+        for i in cuts.indices where cuts[i].transitionOut != nil {
+            if i + 1 >= cuts.count || nextBefore[cuts[i].id] != cuts[i + 1].id { cuts[i].transitionOut = nil }
+        }
+        touchModified()
+        return true
     }
 }

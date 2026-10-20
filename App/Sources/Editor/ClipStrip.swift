@@ -43,6 +43,11 @@ struct ClipStrip: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color.accentColor.opacity(0.7)))
         }
         .buttonStyle(.plain)
+        .dropDestination(for: String.self) { items, _ in
+            guard let text = items.first, let moved = UUID(uuidString: text) else { return false }
+            model.moveClip(moved, before: nil)
+            return true
+        }
         .accessibilityLabel(tr("Add videos", "영상 추가"))
         .accessibilityIdentifier("addVideosTile")
         .id("addTile")
@@ -73,6 +78,13 @@ struct ClipStrip: View {
             .animation(.spring(duration: 0.4), value: fresh)
         }
         .buttonStyle(.plain)
+        // press and hold, then drag onto another tile: the whole video (all its cuts) moves before it
+        .draggable(id.uuidString)
+        .dropDestination(for: String.self) { items, _ in
+            guard let text = items.first, let moved = UUID(uuidString: text), moved != id else { return false }
+            model.moveClip(moved, before: id)
+            return true
+        }
         .accessibilityLabel(tr("Video \(index + 1), \(formatDuration(clip?.duration.seconds ?? 0))", "영상 \(index + 1), \(formatDuration(clip?.duration.seconds ?? 0))"))
         .overlay(alignment: .topTrailing) {
             // the last video can't be removed (an edit needs at least one); undo brings a removed one back

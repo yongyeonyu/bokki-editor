@@ -20,6 +20,7 @@ struct TimelineView: View {
         let pps = model.pointsPerSecond
         let project = model.displayProject
         let selected = model.selectedCutID
+        let selectedGap = model.selectedGapCutID
         let dragMode = model.dragMode
         let thumbnails = model.thumbnails
         let peaks = model.peaks
@@ -31,7 +32,7 @@ struct TimelineView: View {
             speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
             ZStack {
                 Canvas { context, size in
-                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
+                    Self.draw(&context, size: size, time: time, pps: pps, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
                 }
                 .frame(width: geo.size.width, height: Self.stripHeight)
 
@@ -172,14 +173,36 @@ struct TimelineView: View {
 
     // MARK: - Drawing
 
+    /// Empty stretches: a dashed outline with a short label, filled when selected (tap one to delete it).
+    private static func drawGaps(_ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject,
+                                 selectedGap: UUID?, originY: CGFloat, height: CGFloat) {
+        guard project.hasExplicitPlacement else { return }
+        let center = size.width / 2
+        for place in project.placements() {
+            guard let gap = project.cuts[place.cutIndex].gapBefore, gap.seconds > 0 else { continue }
+            let x0 = center + (place.start.seconds - gap.seconds - time.seconds) * pps
+            let width = gap.seconds * pps
+            guard x0 + width >= 0, x0 <= size.width, width > 0.5 else { continue }
+            let rect = CGRect(x: x0, y: originY, width: width, height: height).insetBy(dx: 0.75, dy: 0)
+            let path = Path(roundedRect: rect, cornerRadius: 4)
+            let isSelected = project.cuts[place.cutIndex].id == selectedGap
+            context.fill(path, with: .color(isSelected ? Color.yellow.opacity(0.22) : Color.black.opacity(0.18)))
+            context.stroke(path, with: .color(isSelected ? .yellow : Color.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1.2, dash: [5, 4]))
+            if rect.width > 34 {
+                context.draw(Text(String(format: "%.1fs", gap.seconds)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary), at: CGPoint(x: rect.midX, y: rect.midY))
+            }
+        }
+    }
+
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject,
-        selected: UUID?, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
+        selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
         kinds: [UUID: CutExporter.SegmentKind] = [:]
     ) {
         let h = stripHeight
         let originY = (size.height - h) / 2
         let center = size.width / 2
+        drawGaps(&context, size: size, time: time, pps: pps, project: project, selectedGap: selectedGap, originY: originY, height: h)
         for (index, cut) in project.cuts.enumerated() {
             let startX = center + (project.timelineStart(ofCutAt: index).seconds - time.seconds) * pps
             let width = cut.timelineDuration.seconds * pps

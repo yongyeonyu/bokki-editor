@@ -30,6 +30,8 @@ final class EditorModel {
     var isPlaying = false
     var isMuted = false { didSet { player.isMuted = isMuted } }
     var selectedCutID: UUID?
+    /// The empty stretch that is selected: the cut it precedes.
+    var selectedGapCutID: UUID?
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -659,9 +661,41 @@ final class EditorModel {
     }
 
     func selectCut(atTimeline t: CMTime) {
-        guard let loc = project.location(atTimeline: t.clamped(.zero, duration)) else { return }
+        let at = t.clamped(.zero, duration)
+        // a tap on an empty stretch selects it (to be deleted)
+        if project.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
+            let id = project.cuts[gap.cutIndex].id
+            selectedGapCutID = (selectedGapCutID == id) ? nil : id
+            selectedCutID = nil
+            return
+        }
+        guard let loc = project.location(atTimeline: at) else { return }
         let id = project.cuts[loc.index].id
+        selectedGapCutID = nil
         selectedCutID = (selectedCutID == id) ? nil : id
+    }
+
+    /// Adds an empty stretch (black, silent) of `seconds` at the playhead; what follows moves later. Pro (timeline editing).
+    func addGap(seconds: Double) {
+        guard isPro() else { paywall = .multitrack; return }
+        let length = CMTime(seconds: seconds, preferredTimescale: 600)
+        var newID: UUID?
+        perform { p in newID = try p.insertGap(atTimeline: time, length: length, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t }) }
+        if let newID { selectedGapCutID = newID; selectedCutID = nil; flash(tr("Added \(String(format: "%.1f", seconds)) s of empty space", "빈 구간 \(String(format: "%.1f", seconds))초를 추가했습니다")) }
+    }
+
+    /// Closes the selected empty stretch.
+    func removeSelectedGap() {
+        guard let id = selectedGapCutID else { return }
+        perform { try $0.removeGap(beforeCutID: id) }
+        selectedGapCutID = nil
+        flash(tr("Empty space removed", "빈 구간을 삭제했습니다"))
+    }
+
+    /// Moves a whole video (all its cuts) before another video, or to the end.
+    func moveClip(_ clipID: UUID, before target: UUID?) {
+        guard isPro() else { paywall = .multitrack; return }
+        perform { try $0.moveClipCuts(clipID: clipID, before: target) }
     }
 
     func undo() {

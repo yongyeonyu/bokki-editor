@@ -98,6 +98,7 @@ public enum DissolvePlan {
         if result.contains(where: { $0.filler }) {
             let reference = try await assets.asset(for: join.reference)
             for i in result.indices where result[i].filler {
+                // a whole number of output frames, the nearest to the length the timeline has (as for a dissolve)
                 let length = result[i].duration
                 let frames = max(Int((length.seconds / frame.seconds).rounded()), 1)
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-gap-\(UUID().uuidString).mov")
@@ -255,6 +256,21 @@ extension Renderer {
             kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
         ])
         writer.add(videoIn)
+        // silent sound in the reference's sound format, so the stretch is a real piece of sound like a dissolve's, not a hole
+        var audioIn: AVAssetWriterInput?
+        var silentFormat: CMAudioFormatDescription?
+        if target.hasAudio, let reference = target.audioTrack {
+            let write = try await audioSettings(for: reference).1
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
+            input.expectsMediaDataInRealTime = false
+            writer.add(input)
+            audioIn = input
+            let channels = UInt32(target.audioChannels)
+            var asbd = AudioStreamBasicDescription(mSampleRate: target.audioRate, mFormatID: kAudioFormatLinearPCM,
+                                                   mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4 * channels,
+                                                   mFramesPerPacket: 1, mBytesPerFrame: 4 * channels, mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+            CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &silentFormat)
+        }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start rendering.", "렌더링을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
 
@@ -283,10 +299,25 @@ extension Renderer {
                 }
             }
         }
+        if let audioIn, let silentFormat {
+            // one second of silence at a time, up to the length of the picture
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                final class Position: @unchecked Sendable { var at = CMTime.zero }
+                let position = Position()
+                audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler.audio")) {
+                    while audioIn.isReadyForMoreMediaData {
+                        if CMTimeCompare(position.at, length) >= 0 { audioIn.markAsFinished(); done.resume(); return }
+                        let end = CMTimeMinimum(CMTimeAdd(position.at, CMTime(value: 1, timescale: 1)), length)
+                        guard let chunk = silence(from: position.at, to: end, format: silentFormat), audioIn.append(chunk) else { audioIn.markAsFinished(); done.resume(); return }
+                        position.at = end
+                    }
+                }
+            }
+        }
         writer.endSession(atSourceTime: length)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
-        return Info(frames: counter.count, hasAudio: false, skippedAudioTracks: 0)
+        return Info(frames: counter.count, hasAudio: audioIn != nil, skippedAudioTracks: 0)
     }
 
     /// Video-range black: luma at its floor, chroma at the middle, in 8- or 10-bit (left-justified in 16 bits) bi-planar 4:2:0.
