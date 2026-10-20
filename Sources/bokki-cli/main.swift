@@ -12,7 +12,7 @@ var args = Array(CommandLine.arguments.dropFirst())
 // bokki-cli frames <file>
 switch args.first {
 case "plan":
-    guard args.count == 3 else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...>") }
+    guard args.count == 3 || args.count == 4 else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...> [outStart:from-to[:opacity:scale:cx:cy[:volume]];...]") }
     let source = URL(fileURLWithPath: args[1])
     let segments = args[2].split(separator: ",").map { part -> CutSegment in
         // "g1.5" is an empty stretch (a gap) of 1.5 s: black picture and silence
@@ -30,7 +30,21 @@ case "plan":
         )
     }
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    print(String(decoding: try encoder.encode(EditPlan(segments: segments)), as: UTF8.self))
+    // overlays of the same video: "2:5-8:0.8:0.4:0.75:0.75" = shown from 5 s to 8 s of the source, starting 2 s into the output
+    var overlays: [OverlaySegment] = []
+    if args.count == 4 {
+        for item in args[3].split(separator: ";") {
+            let f = item.split(separator: ":").map(String.init)
+            guard f.count >= 2, let at = Double(f[0]) else { fatalError("bad overlay \(item)") }
+            let range = f[1].split(separator: "-").compactMap { Double($0) }
+            guard range.count == 2 else { fatalError("bad overlay range \(item)") }
+            func v(_ i: Int, _ d: Double) -> Double { f.count > i ? (Double(f[i]) ?? d) : d }
+            overlays.append(OverlaySegment(source: SourceRef(url: source), start: RationalTime(value: Int64((range[0] * 60000).rounded()), timescale: 60000), end: RationalTime(value: Int64((range[1] * 60000).rounded()), timescale: 60000),
+                                           outputStart: RationalTime(value: Int64((at * 60000).rounded()), timescale: 60000),
+                                           style: OverlayStyle(opacity: v(2, 1), scale: v(3, 0.4), centerX: v(4, 0.75), centerY: v(5, 0.75)), volume: v(6, 0)))
+        }
+    }
+    print(String(decoding: try encoder.encode(EditPlan(segments: segments, overlays: overlays)), as: UTF8.self))
     exit(0)
 case "flatten":
     guard args.count == 3 else { fatalError("usage: bokki-cli flatten <in> <out.mov>") }

@@ -85,6 +85,13 @@ public enum VerifyScenarios {
             let problems = await checkGap(urls: urls, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with a 1 s gap between two cuts") } else { fail += 1; log("FAIL A1 with a 1 s gap between two cuts\n    " + problems.joined(separator: "\n    ")) }
         }
+        // An overlay (the second video track): the base stays exactly where it is, the overlay shows only in its window and place.
+        if only == nil || only!.localizedCaseInsensitiveContains("overlay") {
+            let output = workDir.appendingPathComponent("out-A1_overlay.mov")
+            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
+            let problems = await checkOverlay(urls: urls, output: output, log: log)
+            if problems.isEmpty { pass += 1; log("PASS A1 with an A2 overlay (3 s long, bottom right, from 3 s)") } else { fail += 1; log("FAIL A1 with an A2 overlay (3 s long, bottom right, from 3 s)\n    " + problems.joined(separator: "\n    ")) }
+        }
         // Negative controls: files that are wrong on purpose. The checks above must reject every one of them.
         if only == nil || only == "controls" {
             log("--- negative controls (each must be caught)")
@@ -98,6 +105,69 @@ public enum VerifyScenarios {
     }
 
     // MARK: -
+
+    /// A1 whole (12 s, 30 fps) with A2's frames 30..<120 drawn over it from 3 s, half the frame's size, centred at the bottom right.
+    /// Checked: the engine's verification, every base frame still readable at its own time, the picture of the overlay area differs
+    /// from the plain base only while the overlay shows, the rest of the picture does not change, and the sound is the base's alone.
+    static func checkOverlay(urls: [String: URL], output: URL, log: (String) -> Void) async -> [String] {
+        var problems: [String] = []
+        let base = urls["A1"]!, top = urls["A2"]!
+        func seconds(_ frames: Int) -> RationalTime { RationalTime(value: Int64(frames) * 20, timescale: 600) }
+        let style = OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.75, centerY: 0.75)
+        var plan = EditPlan(segments: [CutSegment(source: base, start: seconds(0), end: seconds(360))],
+                            overlays: [OverlaySegment(source: SourceRef(url: top), start: seconds(30), end: seconds(120), outputStart: seconds(90), style: style, volume: 0)])
+        do { plan = try await plan.snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
+        let prepared: PreparedPlan
+        do { prepared = try await DissolvePlan.prepare(plan) } catch { return ["can't render the overlay: \(error.localizedDescription)"] }
+        defer { prepared.cleanup() }
+        let exportPlan = prepared.plan
+        if !exportPlan.segments.contains(where: { $0.prerendered }) { problems.append("the overlay was not rendered") }
+        do {
+            let (_, report, _) = try await CutExporter.exportVerified(plan: exportPlan, destination: output, container: .mov, options: ExportOptions(), progress: { _ in }, verifyProgress: { _ in })
+            if !report.ok { problems.append(contentsOf: report.failures.map { "engine verifier: \($0)" }) }
+        } catch { return problems + ["export failed: \(error.localizedDescription)"] }
+        let result: ContentAnalyzer.Result
+        do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
+        if result.frames.count != 360 { problems.append("\(result.frames.count) readable frames, expected 360 (\(result.undecodableFrames) unreadable)") }
+        for f in result.frames where f.clip != 1 || abs(Double(f.index) / 30 - f.time) > 0.002 {
+            problems.append("frame #\(f.index) of clip \(f.clip) shown at \(f.time) s"); break
+        }
+        // pictures: output against the plain base at the same time
+        func pixels(_ url: URL, _ t: Double) async throws -> (w: Int, h: Int, px: [UInt8]) {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+            let image = try await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image
+            let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let d = ctx.data!.bindMemory(to: UInt8.self, capacity: image.width * image.height * 4)
+            return (image.width, image.height, Array(UnsafeBufferPointer(start: d, count: image.width * image.height * 4)))
+        }
+        func difference(_ a: (w: Int, h: Int, px: [UInt8]), _ b: (w: Int, h: Int, px: [UInt8]), _ r: (Double, Double, Double, Double)) -> Double {
+            guard a.w == b.w, a.h == b.h else { return .infinity }
+            var sum = 0, n = 0
+            for y in Int(Double(a.h) * r.1)..<Int(Double(a.h) * r.3) { for x in Int(Double(a.w) * r.0)..<Int(Double(a.w) * r.2) {
+                let i = (y * a.w + x) * 4
+                sum += abs(Int(a.px[i]) - Int(b.px[i])) + abs(Int(a.px[i + 1]) - Int(b.px[i + 1])) + abs(Int(a.px[i + 2]) - Int(b.px[i + 2])); n += 3
+            } }
+            return Double(sum) / Double(n)
+        }
+        let overlayArea = (0.55, 0.55, 0.95, 0.95), rest = (0.02, 0.3, 0.45, 0.45)       // the overlay covers x, y 0.5...1.0; a band of the base the overlay never touches
+        for (t, inside) in [(1.5, false), (4.5, true), (5.5, true), (8.0, false)] {
+            do {
+                let out = try await pixels(output, t), plain = try await pixels(base, t)
+                let areaDiff = difference(out, plain, overlayArea), restDiff = difference(out, plain, rest)
+                log(String(format: "    A1 overlay at %.1f s: overlay area differs %.1f, untouched area differs %.1f", t, areaDiff, restDiff))
+                if inside && areaDiff < 20 { problems.append(String(format: "at %.1f s the overlay area looks like the plain base (difference %.1f)", t, areaDiff)) }
+                if !inside && areaDiff > 6 { problems.append(String(format: "at %.1f s, outside the overlay, the picture differs from the base (%.1f)", t, areaDiff)) }
+                if restDiff > 6 { problems.append(String(format: "at %.1f s the untouched part of the picture changed (%.1f)", t, restDiff)) }
+            } catch { problems.append("can't read a picture at \(t) s: \(error.localizedDescription)") }
+        }
+        // sound: the base's tone bursts only (the overlay is muted)
+        let sourceBursts = (try? await ContentAnalyzer.analyze(base).bursts.count) ?? 24
+        if result.bursts.count != sourceBursts { problems.append("\(result.bursts.count) tone bursts, the base has \(sourceBursts) (the overlay must be silent)") }
+        log("    A1 overlay: \(result.frames.count) frames, \(result.bursts.count) bursts, \(exportPlan.segments.count) segments")
+        return problems
+    }
 
     /// Frames 30..<90, a 1 s gap, frames 120..<180 of A1 (30 fps): the output has 150 frames, the 30 in the middle black (no readable
     /// barcode) and silent, and the frames on both sides are exactly those cuts at exactly those times.

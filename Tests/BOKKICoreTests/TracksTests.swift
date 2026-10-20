@@ -242,3 +242,89 @@ final class TracksTests: XCTestCase {
         XCTAssertFalse(try p.moveClipCuts(clipID: a.id, before: a.id))
     }
 }
+
+final class OverlayTests: XCTestCase {
+    func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
+    func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+        ClipRef(assetIdentifier: name, filename: name, creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: seconds * 600, timescale: 600))
+    }
+
+    func testAddMoveStyleTrimAndRemoveAnOverlay() throws {
+        var p = EditProject(name: "o")
+        let base = clip("base", 20), top = clip("top", 6)
+        p.addClip(base)
+        let id = p.addOverlay(top, atTimeline: t(5))
+        XCTAssertEqual(p.overlayList.count, 1)
+        XCTAssertEqual(p.cuts.count, 1, "the overlay is not a base cut")
+        XCTAssertEqual(p.overlayList[0].timelineStart.seconds, 5, accuracy: 1e-9)
+        XCTAssertEqual(p.overlayList[0].timelineEnd.seconds, 11, accuracy: 1e-9)
+        XCTAssertTrue(p.overlayList[0].isMuted, "overlay sound is off by default")
+        try p.setOverlayStyle(OverlayStyle(opacity: 0.5, scale: 5, centerX: -1, centerY: 2), overlayID: id)
+        XCTAssertEqual(p.overlayList[0].style, OverlayStyle(opacity: 0.5, scale: 1, centerX: 0, centerY: 1), "values are clamped")
+        try p.moveOverlay(overlayID: id, toTimeline: t(8))
+        try p.trimOverlay(overlayID: id, start: t(1), end: t(4), clipDuration: top.duration.cmTime)
+        XCTAssertEqual(p.overlayList[0].timelineEnd.seconds, 8 + 3, accuracy: 1e-9)
+        try p.setOverlayAudio(muted: false, volume: 0.5, overlayID: id)
+        XCTAssertEqual(p.overlayList[0].effectiveVolume, 0.5, accuracy: 1e-9)
+        // JSON round trip
+        let back = try EditProject.decode(try p.jsonData())
+        XCTAssertEqual(back.overlayList, p.overlayList)
+        try p.removeOverlay(overlayID: id)
+        XCTAssertNil(p.overlays)
+        XCTAssertThrowsError(try p.removeOverlay(overlayID: id))
+    }
+
+    func testMovingACutToTheOverlayTrackClosesTheBaseAndKeepsItsPlace() throws {
+        var p = EditProject(name: "move")
+        p.addClip(clip("a", 10)); p.addClip(clip("b", 4))
+        let b = p.cuts[1].id
+        let overlay = try p.moveCutToOverlay(cutID: b)
+        XCTAssertEqual(p.cuts.count, 1)
+        XCTAssertEqual(p.overlayList.first?.id, overlay)
+        XCTAssertEqual(p.overlayList[0].timelineStart.seconds, 10, accuracy: 1e-9, "it keeps the time it had")
+        XCTAssertEqual(p.timelineDuration.seconds, 10, accuracy: 1e-9)
+        XCTAssertThrowsError(try p.moveCutToOverlay(cutID: p.cuts[0].id), "the base keeps at least one cut")
+    }
+
+    func testOverlayOnlyVideosDoNotBecomeBaseCutsOnReset() throws {
+        var p = EditProject(name: "reset")
+        let base = clip("base", 10), top = clip("top", 5)
+        p.addClip(base)
+        p.addOverlay(top, atTimeline: t(2))
+        p.resetToOriginal()
+        XCTAssertEqual(p.cuts.count, 1)
+        XCTAssertEqual(p.cuts[0].clipID, base.id)
+        p.removeClip(top.id)
+        XCTAssertNil(p.overlays, "removing a video removes its overlays")
+    }
+
+    func testOutputStartFollowsTheRippleOfDeletedCuts() throws {
+        var p = EditProject(name: "ripple")
+        p.addClip(clip("a", 10))
+        try p.split(atTimeline: t(2), snap: { _, x in x })
+        try p.setDeleted(true, cutID: p.cuts[0].id)                        // first 2 s deleted
+        p.addOverlay(clip("top", 3), atTimeline: t(5))
+        XCTAssertEqual(p.outputStart(of: p.overlayList[0]).seconds, 3, accuracy: 1e-9, "5 s on the full timeline is 3 s in the output")
+    }
+}
+
+extension OverlayTests {
+    func testPlanCarriesOverlaysAndExtendsTheBaseWithBlackWhenTheyRunPastIt() throws {
+        var p = EditProject(name: "plan")
+        p.addClip(clip("base", 10))
+        let top = clip("top", 8)
+        p.addOverlay(top, atTimeline: t(6), style: OverlayStyle(opacity: 0.8, scale: 0.3, centerX: 0.8, centerY: 0.2))   // 6..14: 4 s past the base
+        let plan = try p.editPlan(sourceURL: { URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov") })
+        XCTAssertEqual(plan.overlays.count, 1)
+        XCTAssertEqual(plan.overlays[0].outputStart.seconds, 6, accuracy: 1e-9)
+        XCTAssertEqual(plan.overlays[0].volume, 0, "muted by default")
+        XCTAssertEqual(plan.segments.map(\.filler), [false, true], "black base under the part that runs past the end")
+        XCTAssertEqual(plan.segments[1].duration.seconds, 4, accuracy: 1e-9)
+        XCTAssertEqual(plan.totalDuration.seconds, 14, accuracy: 1e-9)
+        let data = try JSONEncoder().encode(plan)
+        XCTAssertEqual(try JSONDecoder().decode(EditPlan.self, from: data).overlays, plan.overlays)
+        // a plan written before overlays existed has none
+        let old = try JSONSerialization.data(withJSONObject: ["segments": [Any]()])
+        XCTAssertTrue(try JSONDecoder().decode(EditPlan.self, from: old).overlays.isEmpty)
+    }
+}

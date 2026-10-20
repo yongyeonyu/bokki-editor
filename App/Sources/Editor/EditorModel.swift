@@ -32,6 +32,8 @@ final class EditorModel {
     var selectedCutID: UUID?
     /// The empty stretch that is selected: the cut it precedes.
     var selectedGapCutID: UUID?
+    /// The overlay (second video track) that is selected.
+    var selectedOverlayID: UUID?
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -81,6 +83,7 @@ final class EditorModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
     @ObservationIgnored private var touch = TimelineInteraction()
+    @ObservationIgnored private var overlayTouch: (id: UUID, startX: Double, originStart: Double, moved: Bool)?
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
@@ -308,25 +311,52 @@ final class EditorModel {
                 }
             }
         }
-        guard (explicit ? composition.duration : cursor) > .zero else { return nil }
+        // videos drawn over the picture (the second track): each on its own composition track at its place on the timeline
+        var overlayWindows: [OverlayWindow] = []
+        var overlayGains: [AVMutableAudioMixInputParameters] = []
+        for ov in project.overlayList {
+            guard let source = videoTracks[ov.clipID], let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            let at = kept ? project.keptTime(forTimeline: ov.timelineStart.cmTime) : ov.timelineStart.cmTime
+            let range = CMTimeRange(start: ov.start.cmTime, end: ov.end.cmTime)
+            guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { composition.removeTrack(track); continue }
+            overlayWindows.append(OverlayWindow(range: CMTimeRange(start: at, duration: range.duration), track: track, overlay: ov))
+            if !ov.isMuted, let sound = audioTracks[ov.clipID], let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
+               (try? audioTrack.insertTimeRange(range, of: sound, at: at)) != nil {
+                let parameters = AVMutableAudioMixInputParameters(track: audioTrack)
+                parameters.setVolume(Float(ov.effectiveVolume), at: .zero)
+                overlayGains.append(parameters)
+            }
+        }
+        guard (explicit || !overlayWindows.isEmpty ? composition.duration : cursor) > .zero else { return nil }
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
-        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil) {
+        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows) {
             item.videoComposition = layout
         }
         item.audioTimePitchAlgorithm = .spectral
         if let gain {
             let mix = AVMutableAudioMix()
-            mix.inputParameters = [gain]
+            mix.inputParameters = [gain] + overlayGains
+            item.audioMix = mix
+        } else if !overlayGains.isEmpty {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = overlayGains
             item.audioMix = mix
         }
         return item
     }
 
+    /// One overlay as it sits in a preview composition.
+    private struct OverlayWindow {
+        var range: CMTimeRange
+        var track: AVMutableCompositionTrack
+        var overlay: OverlayClip
+    }
+
     /// When the clips differ in size or rotation, each cut is placed in the first clip's frame the way the export will place it.
     private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, overlay: AVMutableCompositionTrack?,
-                               dissolves: [CMTimeRange], kept: Bool, placed: [UUID: CMTimeRange]?) -> AVVideoComposition? {
+                               dissolves: [CMTimeRange], kept: Bool, placed: [UUID: CMTimeRange]?, overlayWindows: [OverlayWindow]) -> AVVideoComposition? {
         var shown = project.cuts.filter { !(kept && $0.isDeleted) }
         // explicit placement: in timeline order, with a plain (black) instruction over every empty stretch
         if let placed { shown.sort { CMTimeCompare(placed[$0.id]?.start ?? .zero, placed[$1.id]?.start ?? .zero) < 0 } }
@@ -336,7 +366,7 @@ final class EditorModel {
             guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
             return size != refSize || t != refTransform
         }
-        guard differs || !dissolves.isEmpty || placed != nil else { return nil }
+        guard differs || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
         func placement(_ clipID: UUID) -> CGAffineTransform? {
             guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
@@ -380,12 +410,42 @@ final class EditorModel {
                 instructions.append(instruction)
             }
         }
-        if placed != nil, CMTimeCompare(cursor, composition.duration) < 0 {      // an empty stretch at the end
+        if placed != nil || !overlayWindows.isEmpty, CMTimeCompare(cursor, composition.duration) < 0 {      // an empty stretch at the end (or overlay past the base)
             let tail = AVMutableVideoCompositionInstruction()
             tail.timeRange = CMTimeRange(start: cursor, end: composition.duration)
             tail.backgroundColor = CGColor(gray: 0, alpha: 1)
             tail.layerInstructions = []
             instructions.append(tail)
+        }
+        // overlays: every base instruction is split at the overlay windows, and inside a window the overlay's layer goes on top
+        for window in overlayWindows {
+            guard let size = naturalSizes[window.overlay.clipID], let t = clipTransforms[window.overlay.clipID] else { continue }
+            let drawn = JoinLayout.overlayTransform(naturalSize: size, preferredTransform: t, canvasNaturalSize: refSize, canvasTransform: refTransform,
+                                                    style: window.overlay.style).concatenating(refTransform)
+            var layered: [AVVideoCompositionInstructionProtocol] = []
+            for case let base as AVMutableVideoCompositionInstruction in instructions {
+                let overlap = base.timeRange.intersection(window.range)
+                if overlap.isEmpty { layered.append(base); continue }
+                var pieces: [(CMTimeRange, Bool)] = []
+                if CMTimeCompare(overlap.start, base.timeRange.start) > 0 { pieces.append((CMTimeRange(start: base.timeRange.start, end: overlap.start), false)) }
+                pieces.append((overlap, true))
+                if CMTimeCompare(overlap.end, base.timeRange.end) < 0 { pieces.append((CMTimeRange(start: overlap.end, end: base.timeRange.end), false)) }
+                for (range, drawsOverlay) in pieces {
+                    let part = AVMutableVideoCompositionInstruction()
+                    part.timeRange = range
+                    part.backgroundColor = CGColor(gray: 0, alpha: 1)
+                    var layers = (base.layerInstructions as? [AVVideoCompositionLayerInstruction])?.compactMap { ($0 as? AVMutableVideoCompositionLayerInstruction)?.mutableCopy() as? AVMutableVideoCompositionLayerInstruction } ?? []
+                    if drawsOverlay {
+                        let top = AVMutableVideoCompositionLayerInstruction(assetTrack: window.track)
+                        top.setTransform(drawn, at: range.start)
+                        top.setOpacity(Float(window.overlay.style.opacity), at: range.start)
+                        layers.insert(top, at: 0)
+                    }
+                    part.layerInstructions = layers
+                    layered.append(part)
+                }
+            }
+            instructions = layered
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size
@@ -661,6 +721,7 @@ final class EditorModel {
     }
 
     func selectCut(atTimeline t: CMTime) {
+        selectedOverlayID = nil
         let at = t.clamped(.zero, duration)
         // a tap on an empty stretch selects it (to be deleted)
         if project.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
@@ -1159,6 +1220,123 @@ extension EditorModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Overlays (the second video track)
+
+extension EditorModel {
+    var selectedOverlay: OverlayClip? { selectedOverlayID.flatMap { id in project.overlayList.first { $0.id == id } } }
+
+    /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
+    func addOverlays(_ assets: [PHAsset]) async {
+        guard isPro() else { paywall = .multitrack; return }
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
+            }
+            var ids: [UUID] = []
+            var at = time
+            perform { p in
+                for (clip, _) in added {
+                    let id = p.addOverlay(clip, atTimeline: at)
+                    ids.append(id)
+                    if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
+                }
+            }
+            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            selectedOverlayID = ids.last; selectedCutID = nil; selectedGapCutID = nil
+            flash(tr("Added \(added.count) overlay\(added.count == 1 ? "" : "s"). Drag it on the top lane to move it.", "오버레이 \(added.count)개를 추가했습니다. 위쪽 줄에서 끌어 옮길 수 있습니다."))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Moves the selected (or playhead's) base cut to the overlay track where it is on the timeline.
+    func moveTargetCutToOverlay() {
+        guard isPro() else { paywall = .multitrack; return }
+        guard let id = targetCut?.id else { return }
+        var newID: UUID?
+        perform { newID = try $0.moveCutToOverlay(cutID: id) }
+        if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
+    }
+
+    func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
+        guard let id = selectedOverlayID else { return }
+        perform { p in
+            try p.setOverlayStyle(style, overlayID: id)
+            try p.setOverlayAudio(muted: muted, volume: volume, overlayID: id)
+        }
+    }
+
+    func removeSelectedOverlay() {
+        guard let id = selectedOverlayID else { return }
+        perform { try $0.removeOverlay(overlayID: id) }
+        selectedOverlayID = nil
+        flash(tr("Overlay removed", "오버레이를 삭제했습니다"))
+    }
+
+    // MARK: Dragging an overlay on its lane
+
+    func overlayLaneHit(x: Double) -> OverlayClip? {
+        let seconds = geometry.seconds(forX: x)
+        return displayProject.overlayList.last { seconds >= $0.timelineStart.seconds && seconds <= $0.timelineEnd.seconds }
+    }
+
+    func overlayTouchBegan(x: Double) {
+        if isPlaying { pause() }
+        overlayTouch = nil
+        guard let hit = overlayLaneHit(x: x) else { selectedOverlayID = nil; return }
+        selectedOverlayID = hit.id
+        selectedCutID = nil; selectedGapCutID = nil
+        overlayTouch = (hit.id, x, hit.timelineStart.seconds, false)
+    }
+
+    func overlayTouchMoved(x: Double) {
+        guard var touch = overlayTouch, let overlay = project.overlayList.first(where: { $0.id == touch.id }) else { return }
+        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
+        touch.moved = true
+        overlayTouch = touch
+        let proposed = max(touch.originStart + (x - touch.startX) / pointsPerSecond, 0)
+        let snapped = snappedOverlayStart(proposed, duration: overlay.duration.seconds)
+        var copy = project
+        try? copy.moveOverlay(overlayID: overlay.id, toTimeline: CMTime(seconds: snapped, preferredTimescale: 600))
+        previewProject = copy
+    }
+
+    func overlayTouchEnded() {
+        defer { overlayTouch = nil; previewProject = nil }
+        guard let touch = overlayTouch else { return }
+        if touch.moved, let preview = previewProject, preview != project {
+            undoStack.append(project)
+            redoStack.removeAll()
+            commit(preview)
+        }
+    }
+
+    /// The overlay's start (or end) sticks to the playhead, the start of the timeline and the cut boundaries when it comes within a few points.
+    private func snappedOverlayStart(_ proposed: Double, duration: Double) -> Double {
+        var targets: [Double] = [0, time.seconds]
+        for place in project.placements() { targets.append(place.start.seconds); targets.append(place.end.seconds) }
+        let reach = 8 / pointsPerSecond
+        var best: (distance: Double, value: Double)?
+        for target in targets {
+            for candidate in [target, target - duration] where abs(candidate - proposed) <= reach {      // start at the target, or end at it
+                if best == nil || abs(candidate - proposed) < best!.distance { best = (abs(candidate - proposed), candidate) }
+            }
+        }
+        if let best, best.value >= 0 {
+            if abs(best.value - proposed) > 0.0005 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            return best.value
+        }
+        return proposed
     }
 }
 

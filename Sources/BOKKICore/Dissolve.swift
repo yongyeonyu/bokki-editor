@@ -26,7 +26,7 @@ public struct PreparedPlan: Sendable {
 public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
     public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
-        guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) else {
+        guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
         let assets = SourceAssets(provider: provider)
@@ -113,13 +113,24 @@ public enum DissolvePlan {
             }
             notes.append(String(format: tr("Empty stretches: %.2f s rendered as black and silence.", "빈 구간: %.2f초를 검은 화면과 무음으로 만들었습니다."), gapSeconds))
         }
+        // overlays: the base under each one is re-encoded together with it; the rest stays as it is
+        var overlaySeconds = 0.0
+        if !plan.overlays.isEmpty {
+            let applied = try await OverlayPlan.apply(to: result, overlays: plan.overlays, target: target, assets: assets)
+            result = applied.segments
+            files += applied.files
+            overlaySeconds = applied.seconds
+            if overlaySeconds > 0 {
+                notes.append(String(format: tr("Overlays: %.2f s re-encoded; the rest of the picture is still copied.", "오버레이: %.2f초만 재인코딩했고, 나머지 영상은 그대로 복사합니다."), overlaySeconds))
+            }
+        }
         if skipped > 0 {
             notes.append(tr("\(skipped) dissolve(s) were skipped because the neighbouring cuts are too short or have a changed speed.", "이웃한 컷이 너무 짧거나 속도가 달라 디졸브 \(skipped)개를 건너뛰었습니다."))
         }
         if rendered > 0 {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
-        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered + gapSeconds, files: files)
+        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
     }
 }
 

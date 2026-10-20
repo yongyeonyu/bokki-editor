@@ -205,6 +205,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var subtitles: [SubtitleSegment]?
     /// The tracks (version 6). nil means the two default ones, V1 and A1; see `effectiveTracks`.
     public var tracks: [Track]?
+    /// Videos drawn over the base timeline (the second video track), absent when there are none.
+    public var overlays: [OverlayClip]?
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
@@ -263,7 +265,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), 2 -> 3 the optional
-    /// transitionOut, 4 -> 5 the optional subtitle list, 5 -> 6 the optional tracks and cut placement; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
+    /// transitionOut, 4 -> 5 the optional subtitle list, 5 -> 6 the optional tracks, gaps and overlays; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
     static func migrate(_ project: inout EditProject, from version: Int) {
         if version < Self.currentVersion { project.version = Self.currentVersion }
     }
@@ -279,13 +281,17 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Every clip back to one full-length cut: no splits, deletions, speed, volume or dissolves. The clips stay.
     public mutating func resetToOriginal() {
-        cuts = clips.map { Cut(clipID: $0.id, start: RationalTime(value: 0, timescale: $0.duration.timescale), end: $0.duration) }
+        // a video that is only used as an overlay does not become a base cut
+        let overlayOnly = Set(overlayList.map(\.clipID)).subtracting(cuts.map(\.clipID))
+        cuts = clips.filter { !overlayOnly.contains($0.id) }.map { Cut(clipID: $0.id, start: RationalTime(value: 0, timescale: $0.duration.timescale), end: $0.duration) }
         touch()
     }
 
     public mutating func removeClip(_ id: UUID) {
         clips.removeAll { $0.id == id }
         cuts.removeAll { $0.clipID == id }
+        overlays = overlayList.filter { $0.clipID != id }
+        if overlays?.isEmpty == true { overlays = nil }
         touch()
     }
 
@@ -686,7 +692,20 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 segments[i + 1].fadeIn = max(segments[i + 1].fadeIn, joinFade)
             }
         }
-        return (EditPlan(segments: segments), segmentOfCut)
+        // overlays: where they show in the output, and black base under any part that runs past the end of the base
+        var overlaySegments: [OverlaySegment] = []
+        for overlay in overlayList {
+            guard let clip = clip(overlay.clipID), CMTimeCompare(overlay.duration, .zero) > 0 else { continue }
+            overlaySegments.append(OverlaySegment(source: source(clip), start: overlay.start, end: overlay.end, outputStart: RationalTime(outputStart(of: overlay)),
+                                                  style: overlay.style, volume: overlay.effectiveVolume))
+        }
+        overlaySegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
+        let baseEnd = segments.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
+        if let last = overlaySegments.map(\.outputEnd).max(by: { CMTimeCompare($0, $1) < 0 }), CMTimeCompare(last, baseEnd) > 0 {
+            segments[segments.count - 1].transitionOut = nil
+            segments.append(.gap(seconds: CMTimeSubtract(last, baseEnd)))
+        }
+        return (EditPlan(segments: segments, overlays: overlaySegments), segmentOfCut)
     }
 
     /// Convenience for plain local files.

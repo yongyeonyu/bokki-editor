@@ -21,6 +21,8 @@ struct EditorView: View {
     @State private var showAddClips = false
     @State private var showAdjust = false
     @State private var showGapSheet = false
+    @State private var showAddOverlay = false
+    @State private var showOverlaySheet = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
     @State private var viewportWidth: CGFloat = 0
@@ -80,6 +82,20 @@ struct EditorView: View {
         .sheet(item: $dissolveSpot) { spot in
             DissolveSheet(current: spot.active) { seconds in model.setDissolve(seconds, afterCutID: spot.cutID) }
                 .presentationDetents([.height(260)])
+        }
+        .sheet(isPresented: $showAddOverlay) {
+            let add: ([PHAsset]) -> Void = { assets in Task { await model.addOverlays(assets) } }
+            if let picker {
+                picker([], add, { showAddOverlay = false })
+            } else {
+                AddClipsSheet(library: library, exclude: [], onAdd: add)
+            }
+        }
+        .sheet(isPresented: $showOverlaySheet) {
+            if let overlay = model.selectedOverlay {
+                OverlaySheet(overlay: overlay) { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) }
+                    .presentationDetents([.height(430)])
+            }
         }
         .sheet(isPresented: $showGapSheet) {
             GapSheet { seconds in model.addGap(seconds: seconds) }
@@ -322,15 +338,36 @@ struct EditorView: View {
     private var toolbar: some View {
         HStack(spacing: 0) {
             tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-            if model.selectedGapCutID != nil {
+            if model.selectedOverlayID != nil {
+                tool("trash", tr("Delete overlay", "오버레이 삭제"), disabled: false) { model.removeSelectedOverlay() }
+            } else if model.selectedGapCutID != nil {
                 tool("trash", tr("Delete gap", "빈 구간 삭제"), disabled: false) { model.removeSelectedGap() }
             } else {
                 tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                      model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
             }
-            tool("rectangle.dashed", tr("Gap", "빈 구간"), disabled: model.project.cuts.isEmpty) { showGapSheet = true }
+            Menu {
+                Button { showGapSheet = true } label: { Label(tr("Add empty space…", "빈 구간 추가…"), systemImage: "rectangle.dashed") }
+                Button { showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
+                Button { model.moveTargetCutToOverlay() } label: { Label(tr("Move selected cut to overlay", "선택한 컷을 오버레이로"), systemImage: "arrow.up.square") }
+                    .disabled(model.targetCut == nil || model.project.cuts.filter { !$0.isDeleted }.count < 2)
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 18))
+                    Text(tr("Insert", "삽입")).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .tint(.primary)
+            .disabled(model.project.cuts.isEmpty)
+            .opacity(model.project.cuts.isEmpty ? 0.35 : 1)
+            .accessibilityIdentifier("insertMenu")
             // Speed, volume and mute live in their own sheet, opened only when needed.
-            tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
+            if model.selectedOverlayID != nil {
+                tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
+            } else {
+                tool("slider.horizontal.3", tr("Clip", "클립 속성"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showAdjust = true }
+            }
             tool("arrow.uturn.backward", tr("Undo", "되돌리기"), disabled: !model.canUndo) { model.undo() }
             tool("arrow.uturn.forward", tr("Redo", "다시 실행"), disabled: !model.canRedo) { model.redo() }
         }
@@ -682,5 +719,46 @@ struct GapSheet: View {
             Button(tr("Add", "추가")) { add(seconds); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("addGap")
         }
         .padding(24)
+    }
+}
+
+
+/// Opacity, size, position and sound of the selected overlay.
+struct OverlaySheet: View {
+    let overlay: OverlayClip
+    let apply: (OverlayStyle, Bool, Double) -> Void
+    @State private var style: OverlayStyle
+    @State private var soundOn: Bool
+    @State private var volume: Double
+    @Environment(\.dismiss) private var dismiss
+
+    init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void) {
+        self.overlay = overlay
+        self.apply = apply
+        _style = State(initialValue: overlay.style)
+        _soundOn = State(initialValue: !overlay.isMuted)
+        _volume = State(initialValue: overlay.volume)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(tr("Overlay", "오버레이")).font(.headline)
+            slider(tr("Opacity", "투명도"), value: $style.opacity, range: 0...1, format: { "\(Int($0 * 100))%" })
+            slider(tr("Size", "크기"), value: $style.scale, range: OverlayStyle.scaleRange, format: { "\(Int($0 * 100))%" })
+            slider(tr("Horizontal", "가로 위치"), value: $style.centerX, range: 0...1, format: { "\(Int($0 * 100))%" })
+            slider(tr("Vertical", "세로 위치"), value: $style.centerY, range: 0...1, format: { "\(Int($0 * 100))%" })
+            Toggle(tr("Overlay sound on", "오버레이 소리 켜기"), isOn: $soundOn)
+            if soundOn { slider(tr("Volume", "볼륨"), value: $volume, range: 0...2, format: { "\(Int($0 * 100))%" }) }
+            Button(tr("Apply", "적용")) { apply(style, !soundOn, volume); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
+        }
+        .padding(22)
+    }
+
+    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {
+        HStack {
+            Text(title).frame(width: 78, alignment: .leading).font(.subheadline)
+            Slider(value: value, in: range)
+            Text(format(value.wrappedValue)).font(.subheadline.monospacedDigit()).frame(width: 48, alignment: .trailing)
+        }
     }
 }

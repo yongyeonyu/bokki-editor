@@ -82,6 +82,7 @@ public enum FinalierExport {
             guard let first = kept.first, let reference = bySource[first.clipID] else { throw ExportError.nothingToExport }
             var notes: [String] = []
             if kept.contains(where: { $0.speed != 1 }) { notes.append("Speed changes are not included (the cuts are exported at their normal speed).") }
+            if !project.overlayList.isEmpty { notes.append("Overlay videos are not included (FINALiER has one video track).") }
             if kept.contains(where: { $0.volume != 1 || $0.isMuted || $0.fadeIn > 0 || $0.fadeOut > 0 }) { notes.append("Volume, mute and fades are not included.") }
             if Set(kept.compactMap { bySource[$0.clipID].map { "\($0.fpsNumerator)/\($0.fpsDenominator)" } }).count > 1 {
                 notes.append("The videos have different frame rates; the timeline uses the first video's (\(reference.fpsNumerator)/\(reference.fpsDenominator)).")

@@ -99,12 +99,42 @@ public struct CutSegment: Codable, Hashable, Sendable {
     public var needsRender: Bool { speed != 1 || volume != 1 }
 }
 
+/// A video drawn over the base picture for a stretch of the output (see `OverlayPlan`). Only the overlapped part of the output is
+/// re-encoded: the base segments around it stay copies.
+public struct OverlaySegment: Codable, Hashable, Sendable {
+    public var source: SourceRef
+    public var start: RationalTime
+    public var end: RationalTime
+    /// Where it starts in the output.
+    public var outputStart: RationalTime
+    public var style: OverlayStyle
+    /// 0 = silent (the default); anything else is mixed over the base sound.
+    public var volume: Double
+
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, outputStart: RationalTime, style: OverlayStyle = .default, volume: Double = 0) {
+        self.source = source; self.start = start; self.end = end; self.outputStart = outputStart; self.style = style; self.volume = volume
+    }
+
+    public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }
+    public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+    public var outputEnd: CMTime { CMTimeAdd(outputStart.cmTime, duration) }
+}
+
 /// The kept segments, in output order. Deleted ranges are simply not listed.
 /// Segments may come from one source (cuts) or several (concatenation).
 public struct EditPlan: Codable, Hashable, Sendable {
     public var segments: [CutSegment]
+    /// Videos drawn over the base picture (the overlay track); empty when there are none.
+    public var overlays: [OverlaySegment]
 
-    public init(segments: [CutSegment]) { self.segments = segments }
+    public init(segments: [CutSegment], overlays: [OverlaySegment] = []) { self.segments = segments; self.overlays = overlays }
+
+    private enum CodingKeys: String, CodingKey { case segments, overlays }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        segments = try c.decode([CutSegment].self, forKey: .segments)
+        overlays = try c.decodeIfPresent([OverlaySegment].self, forKey: .overlays) ?? []
+    }
 
     public var sources: [SourceRef] {
         var seen = Set<SourceRef>(), result: [SourceRef] = []

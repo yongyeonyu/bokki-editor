@@ -13,6 +13,7 @@ struct TimelineView: View {
     @State private var touching = false
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
+    @State private var overlayTouching = false
 
     var body: some View {
         // Read everything the drawing needs here so any change re-renders the Canvas.
@@ -29,6 +30,7 @@ struct TimelineView: View {
         GeometryReader { geo in
           VStack(spacing: 0) {
             bowTieRow(width: geo.size.width)
+            if !project.overlayList.isEmpty { overlayLane(width: geo.size.width, time: time, pps: pps, project: project) }
             speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
             ZStack {
                 Canvas { context, size in
@@ -83,7 +85,42 @@ struct TimelineView: View {
             .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
           }
         }
-        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight + Self.speedLaneHeight)
+        .frame(height: Self.stripHeight + 12 + Self.bowTieRowHeight + Self.speedLaneHeight + (project.overlayList.isEmpty ? 0 : Self.overlayLaneHeight))
+    }
+
+    static let overlayLaneHeight: CGFloat = 34
+
+    /// The overlay track: a block per overlay at its place on the timeline. Tap one to select it; drag to move it.
+    private func overlayLane(width: CGFloat, time: CMTime, pps: Double, project: EditProject) -> some View {
+        let selected = model.selectedOverlayID
+        return Canvas { context, size in
+            let center = size.width / 2
+            for overlay in project.overlayList {
+                let x0 = center + (overlay.timelineStart.seconds - time.seconds) * pps
+                let w = overlay.duration.seconds * pps
+                guard x0 + w >= 0, x0 <= size.width, w > 0.5 else { continue }
+                let rect = CGRect(x: x0, y: 3, width: w, height: size.height - 6).insetBy(dx: 0.75, dy: 0)
+                let path = Path(roundedRect: rect, cornerRadius: 5)
+                let isSelected = overlay.id == selected
+                context.fill(path, with: .color(Color.purple.opacity(isSelected ? 0.55 : 0.38)))
+                context.stroke(path, with: .color(isSelected ? .yellow : Color.purple.opacity(0.9)), lineWidth: isSelected ? 2.5 : 1.2)
+                if rect.width > 28 {
+                    let label = (project.clip(overlay.clipID)?.filename ?? "") + (overlay.isMuted ? "" : "  🔊")
+                    context.draw(Text(label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: rect.midY))
+                }
+            }
+        }
+        .frame(width: width, height: Self.overlayLaneHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !overlayTouching { overlayTouching = true; model.overlayTouchBegan(x: Double(value.startLocation.x)) }
+                    model.overlayTouchMoved(x: Double(value.location.x))
+                }
+                .onEnded { _ in overlayTouching = false; model.overlayTouchEnded() }
+        )
+        .accessibilityIdentifier("overlayLane")
     }
 
     static let bowTieRowHeight: CGFloat = 22
