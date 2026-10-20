@@ -24,7 +24,8 @@ struct ConformTarget {
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to match.", "기준 영상 트랙이 없습니다."))
         }
-        let fps = Double(try await video.load(.nominalFrameRate))
+        var fps = Double(try await video.load(.nominalFrameRate))
+        if let chosen = output?.frameRate { fps = chosen }
         var rate = 48_000.0, channels = 2, hasAudio = false
         var audioTrack: AVAssetTrack?
         if let audio = try await asset.loadTracks(withMediaType: .audio).first, let f = try await audio.load(.formatDescriptions).first,

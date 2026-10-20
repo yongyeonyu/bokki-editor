@@ -72,6 +72,7 @@ final class EditorModel {
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
     struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String; var bitsPerSecond: Double = 0 }
     private(set) var clipInfo: [UUID: ClipInfo] = [:]
+    private(set) var clipFPS: [UUID: Double] = [:]
     /// The info of the video under the playhead (the first video when the timeline is empty or the playhead is past the end).
     var currentInfo: ClipInfo? {
         if let cut = cutAtPlayhead, let info = clipInfo[cut.clipID] { return info }
@@ -172,6 +173,7 @@ final class EditorModel {
         let transform = (try? await video.load(.preferredTransform)) ?? .identity
         let shown = natural.applying(transform)
         let fps = Double((try? await video.load(.nominalFrameRate)) ?? 0)
+        clipFPS[clip.id] = fps
         let videoRate = Double((try? await video.load(.estimatedDataRate)) ?? 0)
         var audio = tr("no sound", "소리 없음"), audioRate = 0.0
         if let track = audioTracks[clip.id] {
@@ -977,7 +979,15 @@ final class EditorModel {
     /// What the current choice gives: the frame and the estimated file size (nil spec = the export stays as it is).
     private(set) var outputSpec: OutputSpec?
     private(set) var outputEstimateBytes: Int64 = 0
-    var isOutputOriginal: Bool { outputCanvas == .original && outputPreset == .original }
+    /// nil keeps the reference clip's frame rate; otherwise every cut is re-encoded at this rate.
+    var outputFrameRate: Double? = nil { didSet { outputChanged() } }
+    /// The rates offered: the usual ones up to the first video's own (a higher rate would only repeat frames).
+    var frameRateChoices: [Double] {
+        let reference = project.cuts.first(where: { !$0.isDeleted }).flatMap { clipFPS[$0.clipID] } ?? 30
+        return [24, 25, 29.97, 30, 50, 59.94, 60].filter { $0 <= reference + 0.1 }
+    }
+    static func frameRateLabel(_ fps: Double) -> String { fps == fps.rounded() ? "\(Int(fps)) fps" : String(format: "%.2f fps", fps) }
+    var isOutputOriginal: Bool { outputCanvas == .original && outputPreset == .original && outputFrameRate == nil }
 
     private func outputChanged() {
         Task { await refreshOutput() }
@@ -990,7 +1000,7 @@ final class EditorModel {
               let plan = try? project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }),
               let size = try? await CutExporter.referenceDisplaySize(plan: plan) else { outputSpec = nil; return }
         referenceSize = size
-        outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size)
+        outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate)
         outputEstimateBytes = estimateExportBytes(spec: outputSpec)
     }
 
@@ -1012,14 +1022,14 @@ final class EditorModel {
         let bits = seconds > 0 ? Double(outputEstimateBytes > 0 ? outputEstimateBytes : estimateExportBytes(spec: outputSpec)) * 8 / seconds : 0
         let rate = bits >= 1_000_000 ? String(format: "%.1f Mbps", bits / 1_000_000) : bits > 0 ? String(format: "%.0f kbps", bits / 1000) : "—"
         let size = outputSpec.map { "\($0.width)×\($0.height)" } ?? info.size
-        return OutputSummary(resolution: size, frameRate: info.frameRate, quality: quality, bitRate: bits > 0 ? "≈ " + rate : info.bitRate, audio: info.audio)
+        return OutputSummary(resolution: size, frameRate: outputFrameRate.map(Self.frameRateLabel) ?? info.frameRate, quality: quality, bitRate: bits > 0 ? "≈ " + rate : info.bitRate, audio: info.audio)
     }
 
     /// The export options for `plan`: the settings' options plus the chosen canvas and preset.
     func options(for plan: EditPlan) async -> ExportOptions {
         var options = exportOptions()
         if !isOutputOriginal, let size = try? await CutExporter.referenceDisplaySize(plan: plan) {
-            options.output = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size)
+            options.output = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate)
         }
         return options
     }

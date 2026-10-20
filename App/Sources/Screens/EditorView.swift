@@ -617,6 +617,11 @@ struct OutputSheet: View {
                     }
                 }
                 Section(tr("Size and quality", "크기·화질")) {
+                    Picker(tr("Frame rate", "프레임"), selection: $model.outputFrameRate) {
+                        Text(tr("Original", "원본")).tag(Double?.none)
+                        ForEach(model.frameRateChoices, id: \.self) { Text(EditorModel.frameRateLabel($0)).tag(Double?.some($0)) }
+                    }
+                    .pickerStyle(.menu)
                     Picker(tr("Size and quality", "크기·화질"), selection: $model.outputPreset) {
                         Text(tr("Original", "원본 그대로")).tag(OutputSpec.Preset.original)
                         Text("1080p").tag(OutputSpec.Preset.hd1080)
@@ -694,6 +699,13 @@ struct CanvasStartSheet: View {
                         }
                         .pickerStyle(.segmented)
                     }
+                    Section(tr("Frame rate", "프레임")) {
+                        Picker(tr("Frame rate", "프레임"), selection: $model.outputFrameRate) {
+                        Text(tr("Same as first video", "첫 영상과 같게")).tag(Double?.none)
+                        ForEach(model.frameRateChoices, id: \.self) { Text(EditorModel.frameRateLabel($0)).tag(Double?.some($0)) }
+                    }
+                    .pickerStyle(.menu)
+                    }
                     Section(tr("Resolution", "해상도")) {
                         Picker(tr("Resolution", "해상도"), selection: $model.outputPreset) {
                             Text("1080p").tag(OutputSpec.Preset.hd1080)
@@ -712,7 +724,7 @@ struct CanvasStartSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("Start", "시작")) {
-                        if matchFirst { model.outputCanvas = .original; model.outputPreset = .original }
+                        if matchFirst { model.outputCanvas = .original; model.outputPreset = .original; model.outputFrameRate = nil }
                         else {
                             if model.outputCanvas == .original { model.outputCanvas = .portrait }
                             if model.outputPreset == .original { model.outputPreset = .hd1080 }

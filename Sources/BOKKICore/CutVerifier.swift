@@ -74,7 +74,7 @@ public enum CutVerifier {
                 let videoLabel = "\(label) \(tr("video", "영상"))"
 
                 if item.conform {
-                    try await checkConformedVideo(output: outAsset, outputTrack: ov, segment: segment, firstVideo: srcFirstVideoTrack ?? sv, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
+                    try await checkConformedVideo(output: outAsset, outputTrack: ov, segment: segment, firstVideo: srcFirstVideoTrack ?? sv, frameRate: options.output?.frameRate, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: fail)
                 } else if item.renderAll {
                     // A cut the fallback re-encoded on purpose (its copy failed verification) is a plain re-encode: a frame count or
                     // display time that differs from the source's frame grid by an edge frame is reported, not a reason to refuse.

@@ -55,10 +55,11 @@ extension CutVerifier {
     /// A clip re-encoded to the first clip's size and frame rate: the number of frames and their times are fixed by
     /// that frame rate, nothing may be hidden. The picture itself cannot be compared pixel by pixel (the size changed).
     static func checkConformedVideo(
-        output: AVAsset, outputTrack: AVAssetTrack, segment: CutSegment, firstVideo: AVAssetTrack, outRange: CMTimeRange, label: String,
+        output: AVAsset, outputTrack: AVAssetTrack, segment: CutSegment, firstVideo: AVAssetTrack, frameRate chosenRate: Double? = nil, outRange: CMTimeRange, label: String,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
-        let fps = Double(try await firstVideo.load(.nominalFrameRate))
+        var fps = Double(try await firstVideo.load(.nominalFrameRate))
+        if let chosenRate { fps = chosenRate }
         let frameSeconds = ConformTarget.frameDuration(fps: fps).seconds
         let expected = segment.duration.seconds / frameSeconds
         let mapping = try await outputTrack.load(.segments)

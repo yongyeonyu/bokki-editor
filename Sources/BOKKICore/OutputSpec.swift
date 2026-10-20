@@ -50,23 +50,24 @@ public struct OutputSpec: Sendable, Equatable {
     public var height: Int
     public var fit: Fit
     public var bitsPerPixel: Double?
+    /// Output frame rate (24, 30, 60 ...); nil keeps the reference clip's.
+    public var frameRate: Double?
 
-    public init(width: Int, height: Int, fit: Fit, bitsPerPixel: Double?) {
-        self.width = width; self.height = height; self.fit = fit; self.bitsPerPixel = bitsPerPixel
+    public init(width: Int, height: Int, fit: Fit, bitsPerPixel: Double?, frameRate: Double? = nil) {
+        self.width = width; self.height = height; self.fit = fit; self.bitsPerPixel = bitsPerPixel; self.frameRate = frameRate
     }
 
     /// The spec for a choice, or nil when the choice leaves the export exactly as it would be (original canvas and preset).
     /// `reference` is the display size of the reference clip. The frame's shorter side is the preset's (never more than the reference's own).
-    public static func make(canvas: Canvas, preset: Preset, fit: Fit, reference: CGSize) -> OutputSpec? {
-        guard canvas != .original || preset != .original, reference.width > 0, reference.height > 0 else { return nil }
+    public static func make(canvas: Canvas, preset: Preset, fit: Fit, reference: CGSize, frameRate: Double? = nil) -> OutputSpec? {
+        guard canvas != .original || preset != .original || frameRate != nil, reference.width > 0, reference.height > 0 else { return nil }
         let ratio = canvas.ratio ?? Double(reference.width / reference.height)
         let referenceShort = Double(min(reference.width, reference.height))
         let short = min(preset.shortSide ?? referenceShort, referenceShort)
         var w = ratio >= 1 ? short * ratio : short
         var h = ratio >= 1 ? short : short / ratio
         w = (w / 2).rounded() * 2; h = (h / 2).rounded() * 2
-        if canvas == .original && preset == .original { return nil }
-        return OutputSpec(width: max(Int(w), 2), height: max(Int(h), 2), fit: fit, bitsPerPixel: preset.bitsPerPixel)
+        return OutputSpec(width: max(Int(w), 2), height: max(Int(h), 2), fit: fit, bitsPerPixel: preset.bitsPerPixel, frameRate: frameRate)
     }
 
     public var size: CGSize { CGSize(width: width, height: height) }

@@ -31,3 +31,13 @@ final class OutputSpecTests: XCTestCase {
         XCTAssertEqual(filled.midX, 540, accuracy: 0.01)               // centred, so the crop is even on both sides
     }
 }
+
+final class FrameRateSpecTests: XCTestCase {
+    func testFrameRateAloneMakesASpec() {
+        let reference = CGSize(width: 1080, height: 1920)
+        XCTAssertNil(OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: reference))
+        let spec = OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: reference, frameRate: 29.97)
+        XCTAssertEqual(spec?.frameRate, 29.97)
+        XCTAssertEqual(spec?.width, 1080); XCTAssertEqual(spec?.height, 1920)
+    }
+}
