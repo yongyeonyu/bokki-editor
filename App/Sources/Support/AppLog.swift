@@ -30,6 +30,8 @@ final class AppLog: @unchecked Sendable {
             log("PREVIOUS SESSION ENDED UNEXPECTEDLY (crash, forced quit or out of memory) — marker from \((try? String(contentsOf: marker, encoding: .utf8)) ?? "?")")
         }
         try? "\(ISO8601DateFormatter().string(from: Date()))".write(to: marker, atomically: true, encoding: .utf8)
+        CrashTrace.collectPrevious()
+        CrashTrace.install()
         NSSetUncaughtExceptionHandler { exception in
             AppLog.shared.log("UNCAUGHT EXCEPTION \(exception.name.rawValue): \(exception.reason ?? "?")\n\(exception.callStackSymbols.prefix(25).joined(separator: "\n"))")
         }
