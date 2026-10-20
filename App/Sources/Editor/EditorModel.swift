@@ -187,30 +187,37 @@ final class EditorModel {
 
     func load() async {
         loadState = .loading
+        AppLog.shared.crumb("load: start, \(project.clips.count) clips, \(project.cuts.count) cuts")
         do {
-            for clip in project.clips {
+            for (n, clip) in project.clips.enumerated() {
                 if videos[clip.id] == nil {
                     guard let asset = library.asset(id: clip.assetIdentifier) else { throw PhotoError.notFound }
                     videos[clip.id] = try await library.localVideo(for: asset)
                 }
                 let video = videos[clip.id]!
+                AppLog.shared.crumb("load: clip \(n + 1) file ready (\(clip.pixelWidth)×\(clip.pixelHeight), \(Int(clip.duration.seconds)) s)")
                 grids[clip.id] = try await FrameGrid.load(video.url)
+                AppLog.shared.crumb("load: clip \(n + 1) frame grid")
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
                 try await recordGeometry(of: clip)
                 await recordInfo(of: clip)
+                AppLog.shared.crumb("load: clip \(n + 1) tracks and info")
             }
             if let first = project.clips.first, let track = videoTracks[first.id] {
                 transform = try await track.load(.preferredTransform)
             }
             await updateDissolveFrame()
+            AppLog.shared.crumb("load: before preview items")
             scheduleKinds()
             rebuildItems()
+            AppLog.shared.crumb("load: preview items built")
             time = snapped(time.clamped(.zero, duration))
             player.isMuted = isMuted
             installObservers()
             loadState = .ready
             seekFull(time)
+            AppLog.shared.crumb("load: ready, starting thumbnails and waveform")
             for clip in project.clips { startThumbnails(for: clip); startWaveform(for: clip) }
         } catch {
             loadState = .failed(error.localizedDescription)
@@ -982,6 +989,7 @@ final class EditorModel {
         thumbnails[clip.id] = ThumbnailSet(times: times, images: Array(repeating: nil, count: count))
         let id = clip.id
         Task.detached(priority: .utility) { [weak self] in
+            AppLog.shared.crumb("thumbnails: start (\(count))")
             let generator = AVAssetImageGenerator(asset: video)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 200, height: 200)
@@ -999,6 +1007,7 @@ final class EditorModel {
                 }
             }
             let rest = batch
+            AppLog.shared.crumb("thumbnails: done")
             await MainActor.run { self?.applyThumbnails(rest, clipID: id) }
         }
     }
@@ -1013,7 +1022,9 @@ final class EditorModel {
         guard let video = videos[clip.id] else { return }
         let id = clip.id
         Task.detached(priority: .utility) { [weak self] in
+            AppLog.shared.crumb("waveform: start")
             let result = await Waveform.peaks(of: video)
+            AppLog.shared.crumb("waveform: done")
             await MainActor.run { self?.peaks[id] = result }
         }
     }

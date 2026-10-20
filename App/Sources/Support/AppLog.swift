@@ -19,9 +19,14 @@ final class AppLog: @unchecked Sendable {
     /// Called once at launch: notes a previous session that never closed cleanly (crash, kill, out of memory), installs
     /// handlers for uncaught exceptions, and records the device and build. `markClosed` is called when the app goes to the
     /// background or ends.
+    /// True when the last session ended without closing (crash, forced quit, out of memory). The editor then skips restoring the
+    /// edit that was open, so a project that makes the app crash can't trap it in a crash loop on every launch.
+    private(set) var previousSessionCrashed = false
+
     func startSession() {
         let marker = Self.folder.appendingPathComponent("session.running")
         if FileManager.default.fileExists(atPath: marker.path) {
+            previousSessionCrashed = true
             log("PREVIOUS SESSION ENDED UNEXPECTEDLY (crash, forced quit or out of memory) — marker from \((try? String(contentsOf: marker, encoding: .utf8)) ?? "?")")
         }
         try? "\(ISO8601DateFormatter().string(from: Date()))".write(to: marker, atomically: true, encoding: .utf8)
@@ -45,6 +50,11 @@ final class AppLog: @unchecked Sendable {
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in
             AppLog.shared.log("thermal state \(ProcessInfo.processInfo.thermalState.rawValue) (0 nominal … 3 critical)")
         }
+    }
+
+    /// A step marker with the free memory, written straight away: after a crash the last one shows where it happened.
+    func crumb(_ text: String) {
+        log("· \(text) [free \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB]")
     }
 
     func markClosed() { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent("session.running")) }

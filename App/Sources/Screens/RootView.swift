@@ -135,8 +135,15 @@ struct RootView: View {
                let text = UserDefaults.standard.string(forKey: EditorModel.restoreKey), let id = UUID(uuidString: text),
                let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty {
                 didRestore = true
-                await open(project: project)
-                return
+                if AppLog.shared.previousSessionCrashed {
+                    // the last run ended unexpectedly: don't reopen the edit automatically (it is still in Projects)
+                    AppLog.shared.log("restore skipped: previous session ended unexpectedly; project \(project.clips.count) clips stays in Projects")
+                    UserDefaults.standard.removeObject(forKey: EditorModel.restoreKey)
+                } else {
+                    AppLog.shared.crumb("restore: opening the last edit (\(project.clips.count) clips)")
+                    await open(project: project)
+                    return
+                }
             }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
                   library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }
