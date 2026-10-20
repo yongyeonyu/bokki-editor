@@ -1012,6 +1012,13 @@ extension EditorModel {
 
     /// Appends videos to the timeline. Everything is checked first: clips that cannot be joined without
     /// re-encoding are refused with the reasons, and nothing changes.
+    /// Takes a video (with all its cuts) out of the edit. Undoable; the last video stays.
+    func removeClip(_ id: UUID) {
+        guard project.clips.count > 1 else { return }
+        perform { $0.removeClip(id) }
+        flash(tr("Video removed. Undo brings it back.", "영상을 삭제했습니다. 실행 취소로 되돌릴 수 있습니다."))
+    }
+
     func addClips(_ assets: [PHAsset]) async {
         guard isPro() else { paywall = .joins; return }
         do {

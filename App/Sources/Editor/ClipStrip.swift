@@ -74,5 +74,19 @@ struct ClipStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tr("Video \(index + 1), \(formatDuration(clip?.duration.seconds ?? 0))", "영상 \(index + 1), \(formatDuration(clip?.duration.seconds ?? 0))"))
+        .overlay(alignment: .topTrailing) {
+            // the last video can't be removed (an edit needs at least one); undo brings a removed one back
+            if project.clips.count > 1 {
+                Button { model.removeClip(id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                        .frame(width: 18, height: 18).background(Color.black.opacity(0.65), in: Circle())
+                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -4).padding(.top, -4)
+                .accessibilityLabel(tr("Remove video \(index + 1)", "영상 \(index + 1) 삭제"))
+                .accessibilityIdentifier("removeClip\(index + 1)")
+            }
+        }
     }
 }

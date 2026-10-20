@@ -319,8 +319,14 @@ final class TimelineGestureUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)                // swipe left: next video again
         XCTAssertEqual(state().clip, 1, "swiping left shows the next video")
         XCTAssertEqual(state().playhead, inserted.playhead, accuracy: 0.05)
+        // the X on the inserted video's tile (2nd) removes it with its cuts; the original's two halves remain
+        app.buttons["removeClip2"].tap()
+        XCTAssertEqual(state().cuts.count, 2, "the X removes the inserted video")
+        XCTAssertFalse(app.buttons["removeClip2"].exists, "a single video left has no X")
         app.buttons["Undo"].tap()
-        XCTAssertEqual(state().cuts.count, 1, "one undo removes the insertion")
+        XCTAssertEqual(state().cuts.count, 3, "undo brings the removed video back")
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(state().cuts.count, 1, "one more undo removes the insertion")
     }
 
     func testSaveCurrentFrameShowsConfirmation() {
