@@ -120,6 +120,7 @@ final class EditorModel {
         self.store = store
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
+        self.showStartCanvas = isNew
         if let playhead = project.playhead { self.time = playhead.cmTime }
     }
 
@@ -969,6 +970,8 @@ final class EditorModel {
     var outputPreset: OutputSpec.Preset = .original { didSet { outputChanged() } }
     var outputFit: OutputSpec.Fit = .fit { didSet { outputChanged() } }
     var showOutputOptions = false
+    /// A new edit starts by asking for the frame (shape, size) or to match the first video.
+    var showStartCanvas = false
     /// Display size of the reference clip (the picture size the export has without a choice), filled in by `refreshOutput`.
     private(set) var referenceSize: CGSize?
     /// What the current choice gives: the frame and the estimated file size (nil spec = the export stays as it is).

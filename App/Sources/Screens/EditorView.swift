@@ -156,6 +156,7 @@ struct EditorView: View {
         .sheet(isPresented: $showAdjust) {
             if let cut = model.targetCut { AdjustSheet(cut: cut) { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) } }
         }
+        .sheet(isPresented: $model.showStartCanvas) { CanvasStartSheet(model: model) }
         .sheet(isPresented: $model.showOutputOptions) {
             OutputSheet(model: model) { model.showOutputOptions = false; Task { await model.requestExport() } }
         }
@@ -664,6 +665,64 @@ struct OutputSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// Shown when a new edit starts: match the first video (default) or choose the frame's shape and size. It sets the export defaults, which the Export sheet can still change.
+struct CanvasStartSheet: View {
+    @Bindable var model: EditorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var matchFirst = true
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(tr("Match the first video", "첫 영상에 맞춤"), isOn: $matchFirst)
+                }
+                if !matchFirst {
+                    Section(tr("Frame shape", "화면 비율")) {
+                        Picker(tr("Frame shape", "화면 비율"), selection: $model.outputCanvas) {
+                            Text(tr("Vertical 9:16", "세로 9:16")).tag(OutputSpec.Canvas.portrait)
+                            Text(tr("Square 1:1", "정사각 1:1")).tag(OutputSpec.Canvas.square)
+                            Text(tr("Horizontal 16:9", "가로 16:9")).tag(OutputSpec.Canvas.landscape)
+                        }
+                        .pickerStyle(.segmented)
+                        Picker(tr("Picture", "화면 채우기"), selection: $model.outputFit) {
+                            Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(OutputSpec.Fit.fit)
+                            Text(tr("Fill (crop)", "채우기 (잘라냄)")).tag(OutputSpec.Fit.fill)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Section(tr("Resolution", "해상도")) {
+                        Picker(tr("Resolution", "해상도"), selection: $model.outputPreset) {
+                            Text("1080p").tag(OutputSpec.Preset.hd1080)
+                            Text("720p").tag(OutputSpec.Preset.hd720)
+                            Text(tr("Small file", "작은 용량")).tag(OutputSpec.Preset.small)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Text(tr("Everything is re-encoded into this frame on export. You can still change it in the Export sheet.", "내보낼 때 이 프레임으로 재인코딩합니다. 내보내기 시트에서 다시 바꿀 수 있습니다.")).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text(tr("The video keeps the first video's shape and size, and unchanged footage is copied exactly.", "첫 영상의 비율과 크기를 그대로 쓰고, 바뀌지 않는 영상은 그대로 복사합니다.")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(tr("New edit", "새 편집"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Start", "시작")) {
+                        if matchFirst { model.outputCanvas = .original; model.outputPreset = .original }
+                        else {
+                            if model.outputCanvas == .original { model.outputCanvas = .portrait }
+                            if model.outputPreset == .original { model.outputPreset = .hd1080 }
+                        }
+                        dismiss()
+                    }.fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
