@@ -259,8 +259,18 @@ final class EditorModel {
         for index in project.cuts.indices where project.canDissolve(afterCutAt: index) {
             if let next = project.nextKeptIndex(after: index) { headSkip[project.cuts[next].id] = project.dissolveLength(afterCutAt: index) }
         }
-        for (index, cut) in project.cuts.enumerated() where !(kept && cut.isDeleted) {
+        // With explicit placement (gaps, free positions) every cut goes where the timeline puts it; empty stretches stay empty
+        // (picture black, sound silent). Otherwise the cuts follow one another, as they always did.
+        let explicit = project.hasExplicitPlacement
+        var placedRanges: [UUID: CMTimeRange] = [:]
+        let places = explicit ? project.placements() : []
+        let order = explicit
+            ? project.cuts.indices.filter { !(kept && project.cuts[$0].isDeleted) }.sorted { CMTimeCompare(places[$0].start, places[$1].start) < 0 }
+            : project.cuts.indices.filter { !(kept && project.cuts[$0].isDeleted) }
+        for index in order {
+            let cut = project.cuts[index]
             let skip = headSkip[cut.id] ?? .zero
+            if explicit { cursor = CMTimeAdd(kept ? project.keptTime(forTimeline: places[index].start) : places[index].start, skip) }
             let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, skip), end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
             if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
@@ -280,6 +290,7 @@ final class EditorModel {
                     gain.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
                 }
             }
+            placedRanges[cut.id] = CMTimeRange(start: cursor, duration: CMTimeSubtract(cut.timelineDuration, skip))
             cursor = cursor + CMTimeSubtract(cut.timelineDuration, skip)
             if project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
                let nextSource = videoTracks[project.cuts[next].clipID] {
@@ -295,11 +306,11 @@ final class EditorModel {
                 }
             }
         }
-        guard cursor > .zero else { return nil }
+        guard (explicit ? composition.duration : cursor) > .zero else { return nil }
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
-        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept) {
+        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil) {
             item.videoComposition = layout
         }
         item.audioTimePitchAlgorithm = .spectral
@@ -313,15 +324,17 @@ final class EditorModel {
 
     /// When the clips differ in size or rotation, each cut is placed in the first clip's frame the way the export will place it.
     private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, overlay: AVMutableCompositionTrack?,
-                               dissolves: [CMTimeRange], kept: Bool) -> AVVideoComposition? {
-        let shown = project.cuts.filter { !(kept && $0.isDeleted) }
+                               dissolves: [CMTimeRange], kept: Bool, placed: [UUID: CMTimeRange]?) -> AVVideoComposition? {
+        var shown = project.cuts.filter { !(kept && $0.isDeleted) }
+        // explicit placement: in timeline order, with a plain (black) instruction over every empty stretch
+        if let placed { shown.sort { CMTimeCompare(placed[$0.id]?.start ?? .zero, placed[$1.id]?.start ?? .zero) < 0 } }
         guard let reference = shown.first(where: { !$0.isDeleted })?.clipID ?? shown.first?.clipID,
               let refSize = naturalSizes[reference], let refTransform = clipTransforms[reference] else { return nil }
         let differs = shown.contains { cut in
             guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
             return size != refSize || t != refTransform
         }
-        guard differs || !dissolves.isEmpty else { return nil }
+        guard differs || !dissolves.isEmpty || placed != nil else { return nil }
         func placement(_ clipID: UUID) -> CGAffineTransform? {
             guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
@@ -330,8 +343,20 @@ final class EditorModel {
         var cursor = CMTime.zero
         var instructions: [AVVideoCompositionInstructionProtocol] = []
         for (index, cut) in shown.enumerated() {
-            let range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
-            cursor = cursor + cut.timelineDuration
+            var range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
+            if let placed, let own = placed[cut.id] {
+                if CMTimeCompare(own.start, cursor) > 0 {
+                    let gap = AVMutableVideoCompositionInstruction()
+                    gap.timeRange = CMTimeRange(start: cursor, end: own.start)
+                    gap.backgroundColor = CGColor(gray: 0, alpha: 1)
+                    gap.layerInstructions = []
+                    instructions.append(gap)
+                }
+                range = own
+                cursor = own.end
+            } else {
+                cursor = cursor + cut.timelineDuration
+            }
             // a dissolve at the end of this cut splits its instruction: plain part, then the blended part
             let dissolve = dissolves.first { CMTimeCompare($0.end, range.end) == 0 && CMTimeCompare($0.start, range.start) > 0 }
             let plain = dissolve.map { CMTimeRange(start: range.start, end: $0.start) } ?? range
@@ -352,6 +377,13 @@ final class EditorModel {
                 instruction.layerInstructions = layers
                 instructions.append(instruction)
             }
+        }
+        if placed != nil, CMTimeCompare(cursor, composition.duration) < 0 {      // an empty stretch at the end
+            let tail = AVMutableVideoCompositionInstruction()
+            tail.timeRange = CMTimeRange(start: cursor, end: composition.duration)
+            tail.backgroundColor = CGColor(gray: 0, alpha: 1)
+            tail.layerInstructions = []
+            instructions.append(tail)
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size

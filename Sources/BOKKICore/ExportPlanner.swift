@@ -55,7 +55,7 @@ enum ExportPlanner {
     static func resolve(plan: EditPlan, grids: [SourceRef: FrameGrid], options: ExportOptions, conform: Set<SourceRef> = []) -> [ResolvedSegment] {
         plan.segments.enumerated().map { index, segment in
             // A dissolve this engine rendered starts on a key frame and holds nothing deleted: a plain copy.
-            if segment.prerendered { return ResolvedSegment(segment: segment, head: nil, copy: segment.range) }
+            if segment.prerendered || segment.filler { return ResolvedSegment(segment: segment, head: nil, copy: segment.range) }
             if conform.contains(segment.source) {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, conform: true)
             }
@@ -108,7 +108,7 @@ enum ExportPlanner {
 
 /// What an export will do, before it runs: how much is copied exactly and how much is re-encoded, and why.
 public struct ExportPreview: Sendable {
-    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback, join, dissolve }
+    public enum Reason: String, Sendable { case privacyCut, speed, volume, fallback, join, dissolve, gap }
 
     public struct Item: Sendable {
         public var reason: Reason
@@ -157,7 +157,7 @@ extension CutExporter {
         if let knownGrids { grids = knownGrids } else { grids = try await loadGrids(plan, assets: assets) }
         let conform = try await conformedSources(plan: plan, options: options, provider: provider)
         return ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform).map { item in
-            if item.segment.prerendered || item.renderAll { return .render }
+            if item.segment.prerendered || item.segment.filler || item.renderAll { return .render }
             if item.renderAudio { return .sound }
             if let head = item.head { return .partial(seconds: head.duration.seconds) }
             return .exact
@@ -178,9 +178,9 @@ extension CutExporter {
         for item in resolved {
             let name = item.segment.source.displayName
             let out = item.segment.duration.seconds
-            if item.segment.prerendered {
+            if item.segment.prerendered || item.segment.filler {
                 video += out; audio += out
-                items.append(.init(reason: .dissolve, seconds: out, source: name))
+                items.append(.init(reason: item.segment.filler ? .gap : .dissolve, seconds: out, source: name))
                 continue
             }
             if item.renderAll {

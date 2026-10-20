@@ -24,8 +24,8 @@ segment's samples (stream copy) and re-encodes only partial GOPs / different for
 5. The verifier checks every region by the same rules as today (frames and bursts), per output region.
 
 ## Stages (each one shippable, each keeps all old projects working)
-1. Data: `Track`, `Cut.trackID/timelineStart`, migration (version 6), `timelineStart(of:)` honoring explicit starts and gaps, unit tests. No UI change.
-2. Engine: `EditPlan` with gaps (black filler segments) and the export + verifier + preview for it. A single-track timeline with gaps works end to end.
+1. (done, build 29) Data: `Track`, `Cut.trackID/timelineStart`, migration (version 6), `timelineStart(of:)` honoring explicit starts and gaps, unit tests. No UI change.
+2. (done, build 30) Engine: `EditPlan` with gaps (black filler segments) and the export + verifier + preview for it. A single-track timeline with gaps works end to end.
 3. UI, single track: drag a cut anywhere on the timeline (free position, not only reorder), drop on the gap area, snapping to cut edges and the playhead.
 4. Engine + UI, second video track (overlay): layered preview composition, rendered overlap export, track header (hide/mute), drag between tracks.
 5. Audio tracks (detach audio, music bed), mixing export, FINALiER `track_id/track_order` round trip (V1 = `video_track_0`).

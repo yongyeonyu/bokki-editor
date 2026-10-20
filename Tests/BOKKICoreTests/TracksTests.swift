@@ -93,4 +93,50 @@ final class TracksTests: XCTestCase {
         XCTAssertTrue(loaded.cuts.allSatisfy { $0.trackID == nil && $0.timelineStart == nil })
         XCTAssertEqual(loaded.placements().map(\.trackID), [Track.defaultVideoID, Track.defaultVideoID])
     }
+
+    // MARK: the placement-aware timeline functions agree with the sequential ones on every old project
+
+    func testGenericTimelineFunctionsEqualTheSequentialOnes() throws {
+        // (the sequential kept-time functions ignore dissolve overlaps, so the comparison uses projects without dissolves)
+        var noDissolve = try legacyProject()
+        try noDissolve.setTransition(nil, afterCutID: noDissolve.cuts[0].id)
+        var projects = [noDissolve]
+        var p = EditProject(name: "more")
+        p.addClip(clip("a", 12)); p.addClip(clip("b", 7))
+        try p.split(atTimeline: t(2), snap: snap); try p.split(atTimeline: t(9), snap: snap)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        try p.setDeleted(true, cutID: p.cuts[3].id)
+        projects.append(p)
+        for project in projects {
+            XCTAssertEqual(project.genericKeptTimelineRanges().map { [$0.start.seconds, $0.end.seconds] }, project.keptTimelineRanges().map { [$0.start.seconds, $0.end.seconds] })
+            XCTAssertEqual(project.genericKeptTime(forTimeline: project.placedDuration).seconds, project.keptDuration.seconds, accuracy: 1e-9)
+            var x = 0.0
+            while x <= project.timelineDuration.seconds {
+                let time = t(x)
+                XCTAssertEqual(project.genericKeptTime(forTimeline: time).seconds, project.keptTime(forTimeline: time).seconds, accuracy: 1e-9, "keptTime at \(x)")
+                XCTAssertEqual(project.genericTimelineTime(forKept: time).seconds, project.timelineTime(forKept: time).seconds, accuracy: 1e-9, "timelineTime at \(x)")
+                let a = project.genericLocation(atTimeline: time), b = project.location(atTimeline: time)
+                XCTAssertEqual(a?.index, b?.index, "cut at \(x)")
+                XCTAssertEqual(a?.sourceTime.seconds ?? -1, b?.sourceTime.seconds ?? -1, accuracy: 1e-9)
+                x += 0.1
+            }
+        }
+    }
+
+    func testAGapShowsInTheTimelineFunctions() throws {
+        var p = EditProject(name: "gap")
+        p.addClip(clip("a", 10))
+        try p.split(atTimeline: t(4), snap: snap)                          // 0-4, 4-10
+        p.cuts[1].timelineStart = rt(7)                                    // gap 4..7
+        XCTAssertEqual(p.timelineDuration.seconds, 13, accuracy: 1e-9)
+        XCTAssertEqual(p.timelineStart(ofCutAt: 1).seconds, 7, accuracy: 1e-9)
+        XCTAssertNil(p.location(atTimeline: t(5)), "a gap has no cut")
+        XCTAssertEqual(p.location(atTimeline: t(8))?.index, 1)
+        XCTAssertEqual(p.location(atTimeline: t(8))?.sourceTime.seconds ?? 0, 5, accuracy: 1e-9)
+        XCTAssertEqual(p.keptDuration.seconds, 13, accuracy: 1e-9, "the gap is part of the output")
+        // deleting the second cut closes its space up but keeps the gap before it
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        XCTAssertEqual(p.keptDuration.seconds, 7, accuracy: 1e-9, "4 s of cut + 3 s of gap, the deleted 6 s is closed up")
+        XCTAssertEqual(p.keptTime(forTimeline: t(12)).seconds, 7, accuracy: 1e-9, "4 s of cut + 3 s of gap")
+    }
 }

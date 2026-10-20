@@ -78,6 +78,13 @@ public enum VerifyScenarios {
             let problems = await check(scenario, urls: urls, baseline: baseline, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS \(scenario.name)") } else { fail += 1; log("FAIL \(scenario.name)\n    " + problems.joined(separator: "\n    ")) }
         }
+        // An empty stretch (gap) in the middle: black and silent, the cuts around it exact.
+        if only == nil || "A1 gap".localizedCaseInsensitiveContains(only!) || only!.localizedCaseInsensitiveContains("gap") {
+            let output = workDir.appendingPathComponent("out-A1_gap.mov")
+            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
+            let problems = await checkGap(urls: urls, output: output, log: log)
+            if problems.isEmpty { pass += 1; log("PASS A1 with a 1 s gap between two cuts") } else { fail += 1; log("FAIL A1 with a 1 s gap between two cuts\n    " + problems.joined(separator: "\n    ")) }
+        }
         // Negative controls: files that are wrong on purpose. The checks above must reject every one of them.
         if only == nil || only == "controls" {
             log("--- negative controls (each must be caught)")
@@ -91,6 +98,47 @@ public enum VerifyScenarios {
     }
 
     // MARK: -
+
+    /// Frames 30..<90, a 1 s gap, frames 120..<180 of A1 (30 fps): the output has 150 frames, the 30 in the middle black (no readable
+    /// barcode) and silent, and the frames on both sides are exactly those cuts at exactly those times.
+    static func checkGap(urls: [String: URL], output: URL, log: (String) -> Void) async -> [String] {
+        var problems: [String] = []
+        let source = urls["A1"]!
+        func seg(_ from: Int, _ to: Int) -> CutSegment {
+            CutSegment(source: source, start: RationalTime(value: Int64(from) * 20, timescale: 600), end: RationalTime(value: Int64(to) * 20, timescale: 600))
+        }
+        let gapLength = CMTime(value: 600, timescale: 600)
+        var plan: EditPlan
+        do { plan = try await EditPlan(segments: [seg(30, 90), .gap(seconds: gapLength), seg(120, 180)]).snappedToFrames() } catch { return ["can't snap the plan: \(error.localizedDescription)"] }
+        let prepared: PreparedPlan
+        do { prepared = try await DissolvePlan.prepare(plan) } catch { return ["can't render the gap: \(error.localizedDescription)"] }
+        defer { prepared.cleanup() }
+        plan = prepared.plan
+        guard plan.segments.count == 3, plan.segments[1].prerendered else { return ["the prepared plan has \(plan.segments.count) segments; the middle one should be the rendered gap"] }
+        let used: ExportOptions
+        do { used = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in }.options } catch { return ["export failed: \(error.localizedDescription)"] }
+        do {
+            let report = try await CutVerifier.verify(plan: plan, output: output, options: used) { _ in }
+            if !report.ok { problems.append(contentsOf: report.failures.map { "engine verifier: \($0)" }) }
+        } catch { problems.append("engine verifier threw: \(error.localizedDescription)") }
+        let result: ContentAnalyzer.Result
+        do { result = try await ContentAnalyzer.analyze(output) } catch { return problems + ["analyzer failed: \(error.localizedDescription)"] }
+        if abs(result.duration - 5.0) > 0.05 { problems.append(String(format: "the output is %.3f s long, expected 5.000 s", result.duration)) }
+        // a black picture reads as clip 0 (all-zero barcode); the clips are numbered from 1
+        let black = result.frames.filter { $0.clip == 0 }, picture = result.frames.filter { $0.clip != 0 }
+        if picture.count != 120 { problems.append("\(picture.count) readable frames, expected 120 (two cuts of 60)") }
+        if black.count != 30 { problems.append("\(black.count) black frames, expected 30 (the 1 s gap)") }
+        if let stray = black.first(where: { $0.time < 2.0 - 0.0005 || $0.time >= 3.0 - 0.0005 }) { problems.append("a black frame at \(stray.time) s lies outside the gap") }
+        for f in picture {
+            let inFirst = f.time < 2.0 - 0.0005
+            let expectedIndex = inFirst ? 30 + Int((f.time * 30).rounded()) : 120 + Int(((f.time - 3.0) * 30).rounded())
+            if f.index != expectedIndex { problems.append("frame #\(f.index) shown at \(f.time), expected #\(expectedIndex)"); break }
+            if f.time > 2.0 - 0.0005 && f.time < 3.0 - 0.0005 { problems.append("a picture frame at \(f.time) s lies in the gap"); break }
+        }
+        if let burst = result.bursts.first(where: { $0.time > 2.0 + 0.02 && $0.time < 3.0 - 0.02 }) { problems.append("a sound burst at \(burst.time) s lies in the gap (should be silent)") }
+        log("    A1 gap: \(picture.count) picture frames, \(black.count) black, \(result.bursts.count) bursts")
+        return problems
+    }
 
     /// For every burst: when it starts minus when the frame at that moment is shown (frame index = 15 x burst number).
     static func offsetsOfBursts(_ result: ContentAnalyzer.Result) -> [Double] {

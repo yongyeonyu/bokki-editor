@@ -291,10 +291,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Total length of the timeline (deleted cuts included). A dissolve takes its length out: the next kept cut starts
     /// that much earlier, so the two cuts overlap for the dissolve's length.
-    public var timelineDuration: CMTime { timelineStart(ofCutAt: cuts.count) }
+    public var timelineDuration: CMTime { hasExplicitPlacement ? placedDuration : timelineStart(ofCutAt: cuts.count) }
 
     /// Length that will be played/exported (deleted cuts excluded), with the dissolves taken out.
     public var keptDuration: CMTime {
+        if hasExplicitPlacement { return genericKeptTime(forTimeline: placedDuration) }
         let kept = cuts.indices.filter { !cuts[$0].isDeleted }.reduce(CMTime.zero) { CMTimeAdd($0, cuts[$1].timelineDuration) }
         return cuts.indices.reduce(kept) { CMTimeSubtract($0, dissolveLength(afterCutAt: $1)) }
     }
@@ -315,6 +316,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Where a cut starts on the timeline: the cuts before it, less the dissolves that overlap into it.
     public func timelineStart(ofCutAt index: Int) -> CMTime {
+        if hasExplicitPlacement { return index >= cuts.count ? placedDuration : placements()[index].start }
         var start = cuts.prefix(index).reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
         for i in cuts.indices where i < index {
             if let next = nextKeptIndex(after: i), next <= index {
@@ -331,6 +333,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// The cut under a timeline position and the source-clip time there. A position in a dissolve's overlap belongs to
     /// the cut that starts there (the last instant maps to the final cut).
     public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
+        if hasExplicitPlacement { return genericLocation(atTimeline: t) }
         guard CMTimeCompare(t, .zero) >= 0, CMTimeCompare(t, timelineDuration) <= 0, !cuts.isEmpty else { return nil }
         var index = 0
         for i in cuts.indices where CMTimeCompare(timelineStart(ofCutAt: i), t) <= 0 { index = i }
@@ -559,6 +562,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Timeline ranges that are played, in order, with touching neighbours merged.
     public func keptTimelineRanges() -> [CMTimeRange] {
+        if hasExplicitPlacement { return genericKeptTimelineRanges() }
         var result: [CMTimeRange] = []
         var cursor = CMTime.zero
         for cut in cuts {
@@ -586,6 +590,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// Position on the "kept only" timeline (deleted cuts removed) for a full-timeline position.
     /// Inside a deleted cut this is the start of what follows.
     public func keptTime(forTimeline t: CMTime) -> CMTime {
+        if hasExplicitPlacement { return genericKeptTime(forTimeline: t) }
         var cursor = CMTime.zero, kept = CMTime.zero
         for cut in cuts {
             let end = CMTimeAdd(cursor, cut.timelineDuration)
@@ -600,6 +605,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Full-timeline position for a position on the kept-only timeline (inverse of `keptTime`).
     public func timelineTime(forKept k: CMTime) -> CMTime {
+        if hasExplicitPlacement { return genericTimelineTime(forKept: k) }
         var cursor = CMTime.zero, kept = CMTime.zero
         for cut in cuts {
             if !cut.isDeleted {
@@ -625,8 +631,27 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func editPlanWithMap(source: (ClipRef) -> SourceRef, joinFade: Double = 0) throws -> (plan: EditPlan, segmentOfCut: [Int?]) {
         var segments: [CutSegment] = []
         var segmentOfCut = [Int?](repeating: nil, count: cuts.count)
-        for (index, cut) in cuts.enumerated() where !cut.isDeleted {
+        // With explicit placement the kept cuts go in timeline order and an empty stretch before a cut becomes a gap segment
+        // (black and silent). Without it this is exactly the sequential loop it always was.
+        let explicit = hasExplicitPlacement
+        let places = explicit ? placements() : []
+        let order: [Int] = explicit
+            ? cuts.indices.filter { !cuts[$0].isDeleted }.sorted { (CMTimeCompare(places[$0].start, places[$1].start), $0) < (0, $1) }
+            : cuts.indices.filter { !cuts[$0].isDeleted }
+        var previousOutputEnd = CMTime.zero
+        for index in order {
+            let cut = cuts[index]
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
+            var outputStart = CMTime.zero
+            if explicit {
+                outputStart = genericKeptTime(forTimeline: places[index].start)
+                let gap = CMTimeSubtract(outputStart, previousOutputEnd)
+                if gap.seconds > 0.0005 {
+                    if !segments.isEmpty { segments[segments.count - 1].transitionOut = nil }     // nothing to dissolve into
+                    segments.append(.gap(seconds: gap))
+                }
+                previousOutputEnd = CMTimeAdd(outputStart, cut.timelineDuration)
+            }
             let ref = source(clip)
             // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
@@ -649,7 +674,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         if joinFade > 0 {
             for i in segments.indices.dropLast() {
                 let a = segments[i], b = segments[i + 1]
-                guard !b.prerendered, !a.prerendered, a.source != b.source || a.end != b.start else { continue }
+                guard !b.prerendered, !a.prerendered, !a.filler, !b.filler, a.source != b.source || a.end != b.start else { continue }
                 segments[i].fadeOut = max(segments[i].fadeOut, joinFade)
                 segments[i + 1].fadeIn = max(segments[i + 1].fadeIn, joinFade)
             }

@@ -96,4 +96,65 @@ extension EditProject {
         }
         return pairs
     }
+
+    // MARK: - Timeline functions that honour explicit placement
+
+    /// True when any cut has an explicit `timelineStart` (a project with gaps or free positions). Projects without one use the
+    /// original sequential code, unchanged.
+    public var hasExplicitPlacement: Bool { cuts.contains { $0.timelineStart != nil } }
+
+    /// Deleted cuts as ranges of the full timeline, sorted, merged where they touch or overlap: the space the export closes up.
+    func deletedRanges() -> [CMTimeRange] {
+        var ranges = placements().filter { cuts[$0.cutIndex].isDeleted && CMTimeCompare($0.end, $0.start) > 0 }
+            .map { CMTimeRange(start: $0.start, end: $0.end) }
+            .sorted { CMTimeCompare($0.start, $1.start) < 0 }
+        var merged: [CMTimeRange] = []
+        for range in ranges {
+            if let last = merged.last, CMTimeCompare(range.start, last.end) <= 0 {
+                merged[merged.count - 1] = CMTimeRange(start: last.start, end: CMTimeMaximum(last.end, range.end))
+            } else { merged.append(range) }
+        }
+        ranges = merged
+        return ranges
+    }
+
+    func genericLocation(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
+        let all = placements()
+        guard CMTimeCompare(t, .zero) >= 0, !all.isEmpty else { return nil }
+        var best: Placement?
+        for place in all where CMTimeCompare(place.start, t) <= 0 && CMTimeCompare(t, place.end) < 0 {
+            if best == nil || CMTimeCompare(place.start, best!.start) >= 0 { best = place }
+        }
+        if best == nil, CMTimeCompare(t, placedDuration) == 0 { best = all.max { CMTimeCompare($0.end, $1.end) < 0 } }
+        guard let found = best else { return nil }                      // inside a gap
+        let cut = cuts[found.cutIndex]
+        return (found.cutIndex, CMTimeAdd(cut.start.cmTime, cut.sourceOffset(forTimelineOffset: CMTimeSubtract(t, found.start))))
+    }
+
+    func genericKeptTimelineRanges() -> [CMTimeRange] {
+        var result: [CMTimeRange] = []
+        for place in placements().filter({ !cuts[$0.cutIndex].isDeleted }).sorted(by: { CMTimeCompare($0.start, $1.start) < 0 }) {
+            let range = CMTimeRange(start: place.start, end: place.end)
+            if let last = result.last, CMTimeCompare(last.end, range.start) == 0 {
+                result[result.count - 1] = CMTimeRange(start: last.start, end: range.end)
+            } else { result.append(range) }
+        }
+        return result
+    }
+
+    /// Position on the output timeline (deleted cuts closed up, gaps kept) for a full-timeline position.
+    func genericKeptTime(forTimeline t: CMTime) -> CMTime {
+        var removed = CMTime.zero
+        for range in deletedRanges() {
+            if CMTimeCompare(t, range.start) <= 0 { break }
+            removed = CMTimeAdd(removed, CMTimeSubtract(CMTimeMinimum(t, range.end), range.start))
+        }
+        return CMTimeMaximum(CMTimeSubtract(t, removed), .zero)
+    }
+
+    func genericTimelineTime(forKept k: CMTime) -> CMTime {
+        var t = k
+        for range in deletedRanges() where CMTimeCompare(t, range.start) >= 0 { t = CMTimeAdd(t, range.duration) }
+        return CMTimeMinimum(t, placedDuration)         // past the end of what is kept: the end of the timeline
+    }
 }

@@ -31,6 +31,12 @@ public enum TimelineHit: Equatable, Sendable {
 extension EditProject {
     /// x range of each cut on screen, in cut order.
     public func cutSpans(_ g: TimelineGeometry) -> [ClosedRange<Double>] {
+        if hasExplicitPlacement {
+            return placements().map { place in
+                let lower = g.x(forSeconds: place.start.seconds), upper = g.x(forSeconds: max(place.end.seconds, place.start.seconds))
+                return lower <= upper ? lower...upper : 0...0
+            }
+        }
         var cursor = 0.0
         return cuts.map { cut in
             let start = cursor

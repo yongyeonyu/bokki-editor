@@ -15,6 +15,8 @@ case "plan":
     guard args.count == 3 else { fatalError("usage: bokki-cli plan <source> <start-end,start-end,...>") }
     let source = URL(fileURLWithPath: args[1])
     let segments = args[2].split(separator: ",").map { part -> CutSegment in
+        // "g1.5" is an empty stretch (a gap) of 1.5 s: black picture and silence
+        if part.hasPrefix("g"), let seconds = Double(part.dropFirst()) { return CutSegment.gap(seconds: CMTime(seconds: seconds, preferredTimescale: 60000)) }
         // "2-8", "2-8x2" (2x speed), "2-8v0.5" (half volume), "2-8x0.5v0" (half speed, muted)
         var text = String(part), speed = 1.0, volume = 1.0
         if let v = text.firstIndex(of: "v") { volume = Double(text[text.index(after: v)...])!; text = String(text[..<v]) }

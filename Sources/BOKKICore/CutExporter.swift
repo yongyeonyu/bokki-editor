@@ -573,10 +573,11 @@ extension EditPlan {
         var grids: [SourceRef: FrameGrid] = [:]
         for source in sources { grids[source] = try await FrameGrid.load(try await assets.asset(for: source), name: source.displayName) }
         return EditPlan(segments: segments.map { s in
+            guard !s.filler else { return s }                      // an empty stretch has no frames to snap to
             let g = grids[s.source]!
             let start = CMTimeCompare(s.start.cmTime, .zero) == 0 ? CMTime.zero : g.nearest(s.start.cmTime)
             let end = CMTimeCompare(s.end.cmTime, g.end) >= 0 ? g.end : g.nearest(s.end.cmTime)
-            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut, prerendered: s.prerendered, fadeIn: s.fadeIn, fadeOut: s.fadeOut)
+            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut, prerendered: s.prerendered, fadeIn: s.fadeIn, fadeOut: s.fadeOut, filler: s.filler)
         })
     }
 }

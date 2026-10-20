@@ -26,7 +26,7 @@ public struct PreparedPlan: Sendable {
 public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
     public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
-        guard plan.segments.contains(where: { $0.transitionOut != nil }) else {
+        guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
         let assets = SourceAssets(provider: provider)
@@ -93,13 +93,32 @@ public enum DissolvePlan {
             rest.start = RationalTime(headEnd)
             current = rest
         }
+        // gaps: black picture and silence, rendered once in the join's format like a dissolve
+        var gapSeconds = 0.0
+        if result.contains(where: { $0.filler }) {
+            let reference = try await assets.asset(for: join.reference)
+            for i in result.indices where result[i].filler {
+                let length = result[i].duration
+                let frames = max(Int((length.seconds / frame.seconds).rounded()), 1)
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-gap-\(UUID().uuidString).mov")
+                files.append(url)
+                let info = try await Renderer.renderFiller(reference: reference, frames: frames, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
+                guard info.frames == frames else {
+                    throw CoreError(tr("An empty stretch came out with \(info.frames) frames instead of \(frames).", "빈 구간이 \(frames)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))
+                }
+                let clipGrid = try await FrameGrid.load(AVURLAsset(url: url), name: url.lastPathComponent)
+                result[i] = CutSegment(source: SourceRef(url: url), start: RationalTime(.zero), end: RationalTime(clipGrid.end), prerendered: true)
+                gapSeconds += clipGrid.end.seconds
+            }
+            notes.append(String(format: tr("Empty stretches: %.2f s rendered as black and silence.", "빈 구간: %.2f초를 검은 화면과 무음으로 만들었습니다."), gapSeconds))
+        }
         if skipped > 0 {
             notes.append(tr("\(skipped) dissolve(s) were skipped because the neighbouring cuts are too short or have a changed speed.", "이웃한 컷이 너무 짧거나 속도가 달라 디졸브 \(skipped)개를 건너뛰었습니다."))
         }
         if rendered > 0 {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
-        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered, files: files)
+        return PreparedPlan(plan: EditPlan(segments: result), notes: notes, dissolveSeconds: rendered + gapSeconds, files: files)
     }
 }
 
@@ -217,5 +236,80 @@ extension Renderer {
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
         return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: 0)
+    }
+}
+
+extension Renderer {
+    /// `frames` black frames (at the target's frame rate) in the target's codec, colour and size, without sound (the export leaves
+    /// the sound of such a stretch silent). One movie starting at time zero. The pictures are written straight to the encoder
+    /// as a black pixel buffer in the encoder's own pixel format, so nothing is decoded.
+    static func renderFiller(reference: AVAsset, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double) async throws -> Info {
+        let length = CMTimeMultiply(target.frameDuration, multiplier: Int32(frames))
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output)
+        let width = Int(target.storedSize.width), height = Int(target.storedSize.height)
+
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let videoIn = config.makeInput()
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(videoIn)
+        guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start rendering.", "렌더링을 시작하지 못했습니다.")) }
+        writer.startSession(atSourceTime: .zero)
+
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, config.pixelFormat, nil, &buffer)
+        guard let black = buffer, fillBlack(black) else { writer.cancelWriting(); throw CoreError(tr("Couldn't make a black picture in this video format.", "이 영상 형식의 검은 화면을 만들지 못했습니다.")) }
+        // colour tags like the target's, so the writer sees the format it was configured for
+        func tag(_ key: CFString, _ extensionKey: CFString) {
+            if let value = CMFormatDescriptionGetExtension(target.format, extensionKey: extensionKey) { CVBufferSetAttachment(black, key, value, .shouldPropagate) }
+        }
+        tag(kCVImageBufferColorPrimariesKey, kCMFormatDescriptionExtension_ColorPrimaries)
+        tag(kCVImageBufferTransferFunctionKey, kCMFormatDescriptionExtension_TransferFunction)
+        tag(kCVImageBufferYCbCrMatrixKey, kCMFormatDescriptionExtension_YCbCrMatrix)
+
+        let counter = Reencoder.FrameCounter()
+        final class Cursor: @unchecked Sendable { var next = 0 }
+        let cursor = Cursor()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
+                while videoIn.isReadyForMoreMediaData {
+                    if cursor.next >= frames { videoIn.markAsFinished(); done.resume(); return }
+                    let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
+                    guard adaptor.append(black, withPresentationTime: time) else { videoIn.markAsFinished(); done.resume(); return }
+                    cursor.next += 1
+                    counter.increment()
+                }
+            }
+        }
+        writer.endSession(atSourceTime: length)
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
+        return Info(frames: counter.count, hasAudio: false, skippedAudioTracks: 0)
+    }
+
+    /// Video-range black: luma at its floor, chroma at the middle, in 8- or 10-bit (left-justified in 16 bits) bi-planar 4:2:0.
+    private static func fillBlack(_ buffer: CVPixelBuffer) -> Bool {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let eightBit: Set<OSType> = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+        let tenBit: Set<OSType> = [kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange]
+        guard eightBit.contains(format) || tenBit.contains(format), CVPixelBufferGetPlaneCount(buffer) == 2 else { return false }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        for plane in 0..<2 {
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { return false }
+            let rows = CVPixelBufferGetHeightOfPlane(buffer, plane), stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
+            if eightBit.contains(format) {
+                let value: UInt8 = plane == 0 ? (full ? 0 : 16) : 128
+                memset(base, Int32(value), rows * stride)
+            } else {
+                let value: UInt16 = (plane == 0 ? (full ? 0 : 64) : 512) << 6
+                let words = base.bindMemory(to: UInt16.self, capacity: rows * stride / 2)
+                for i in 0..<(rows * stride / 2) { words[i] = value }
+            }
+        }
+        return true
     }
 }

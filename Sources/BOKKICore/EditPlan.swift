@@ -42,9 +42,12 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// Sound fade in / out at the ends of the segment, in seconds (0 = none).
     public var fadeIn: Double
     public var fadeOut: Double
+    /// An empty stretch of the timeline (a gap between cuts): black picture and silence for `duration`. It has no source file;
+    /// `DissolvePlan.prepare` turns it into a short rendered clip, after which it is an ordinary `prerendered` segment.
+    public var filler: Bool
 
     public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil,
-                prerendered: Bool = false, fadeIn: Double = 0, fadeOut: Double = 0) {
+                prerendered: Bool = false, fadeIn: Double = 0, fadeOut: Double = 0, filler: Bool = false) {
         self.source = source
         self.start = start
         self.end = end
@@ -54,6 +57,12 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.prerendered = prerendered
         self.fadeIn = fadeIn
         self.fadeOut = fadeOut
+        self.filler = filler
+    }
+
+    /// A gap of `seconds` (black and silent).
+    public static func gap(seconds: CMTime) -> CutSegment {
+        CutSegment(source: SourceRef(id: "bokki-gap", url: URL(fileURLWithPath: "/dev/null/bokki-gap")), start: RationalTime(.zero), end: RationalTime(seconds), filler: true)
     }
 
     /// Convenience for a plain local file.
@@ -61,7 +70,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered, fadeIn, fadeOut }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered, fadeIn, fadeOut, filler }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -74,6 +83,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         prerendered = try c.decodeIfPresent(Bool.self, forKey: .prerendered) ?? false
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        filler = try c.decodeIfPresent(Bool.self, forKey: .filler) ?? false
     }
 
     /// The range in the SOURCE.
@@ -98,14 +108,14 @@ public struct EditPlan: Codable, Hashable, Sendable {
 
     public var sources: [SourceRef] {
         var seen = Set<SourceRef>(), result: [SourceRef] = []
-        for s in segments where seen.insert(s.source).inserted { result.append(s.source) }
+        for s in segments where !s.filler && seen.insert(s.source).inserted { result.append(s.source) }
         return result
     }
 
     /// The user's own clips: the sources that take part in the format comparison (prerendered dissolves do not).
     public var originalSources: [SourceRef] {
         var seen = Set<SourceRef>(), result: [SourceRef] = []
-        for s in segments where !s.prerendered && seen.insert(s.source).inserted { result.append(s.source) }
+        for s in segments where !s.prerendered && !s.filler && seen.insert(s.source).inserted { result.append(s.source) }
         return result
     }
 
@@ -115,7 +125,7 @@ public struct EditPlan: Codable, Hashable, Sendable {
 
     /// Kept source seconds per source: how much of each clip the export carries, which decides the reference format.
     public var sourceWeights: [SourceRef: Double] {
-        segments.reduce(into: [:]) { $0[$1.source, default: 0] += $1.sourceDuration.seconds }
+        segments.reduce(into: [:]) { if !$1.filler { $0[$1.source, default: 0] += $1.sourceDuration.seconds } }
     }
 
     /// Output-timeline start of each segment.
