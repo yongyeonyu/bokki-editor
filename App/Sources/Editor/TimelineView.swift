@@ -32,9 +32,12 @@ struct TimelineView: View {
           VStack(spacing: 0) {
             ruler(width: geo.size.width, time: time, pps: pps)
             // the dissolve and speed rows are only for a selected cut: the timeline stays plain until you need them
+            // the rows keep their space when hidden, so selecting a cut does not shift the timeline and shrink the preview
             if helpers {
                 bowTieRow(width: geo.size.width)
                 speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
+            } else {
+                Color.clear.frame(width: geo.size.width, height: Self.bowTieRowHeight + Self.speedLaneHeight)
             }
             ForEach((0..<model.laneCount(.overlay)).reversed(), id: \.self) { lane in
                 laneRow(kind: .overlay, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
@@ -68,14 +71,6 @@ struct TimelineView: View {
                     .onEnded { _ in model.noteLongPress(true) }
             )
             .onChange(of: pressing) { _, isDown in if isDown { model.noteLongPress(false) } }   // every new touch starts unarmed; the recognizer's own state ends when it fires
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .onChanged { value in
-                        if zoomStart == nil { zoomStart = model.pointsPerSecond }
-                        model.zoom(to: zoomStart! * Double(value.magnification))
-                    }
-                    .onEnded { _ in zoomStart = nil }
-            )
             .accessibilityElement()
             .accessibilityIdentifier("timeline")
             .accessibilityLabel(tr("Timeline", "타임라인"))
@@ -105,6 +100,15 @@ struct TimelineView: View {
           }
         }
         .frame(height: totalHeight(project: project, helpers: helpers))
+        // pinch anywhere on the timeline zooms it
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { value in
+                    if zoomStart == nil { zoomStart = model.pointsPerSecond }
+                    model.zoom(to: zoomStart! * Double(value.magnification))
+                }
+                .onEnded { _ in zoomStart = nil }
+        )
     }
 
     static let rulerHeight: CGFloat = 18
@@ -131,8 +135,17 @@ struct TimelineView: View {
             }
         }
         .frame(width: width, height: Self.rulerHeight)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !rulerTouching { rulerTouching = true; model.rulerTouchBegan(x: Double(value.startLocation.x)) }
+                    model.laneTouchMoved(x: Double(value.location.x))
+                }
+                .onEnded { _ in rulerTouching = false; model.laneTouchEnded() }
+        )
     }
+    @State private var rulerTouching = false
 
     static let overlayLaneHeight: CGFloat = 38
     static let audioLaneHeight: CGFloat = 34
@@ -145,8 +158,7 @@ struct TimelineView: View {
     /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
     /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
-        var h = Self.stripHeight + 12 + Self.rulerHeight
-        if helpers { h += Self.bowTieRowHeight + Self.speedLaneHeight }
+        var h = Self.stripHeight + 12 + Self.rulerHeight + Self.bowTieRowHeight + Self.speedLaneHeight
         h += CGFloat(model.laneCount(.overlay)) * Self.overlayLaneHeight
         h += CGFloat(model.laneCount(.audio)) * Self.audioLaneHeight
         h += CGFloat(model.laneCount(.subtitle)) * Self.subtitleLaneHeight

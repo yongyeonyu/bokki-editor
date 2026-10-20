@@ -93,6 +93,10 @@ final class EditorModel {
     @ObservationIgnored private var musicAssets: [UUID: AVURLAsset] = [:]
     @ObservationIgnored private var musicTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored fileprivate var laneTouch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
+    /// A touch on a lane (or the ruler) that is not on the selected piece scrubs the whole timeline, like the strip.
+    @ObservationIgnored fileprivate var laneScrub: (startX: Double, origin: Double, moved: Bool)?
+    /// The piece under a lane touch that was not selected yet: selected if the touch ends as a tap.
+    @ObservationIgnored fileprivate var pendingLaneTap: (kind: LaneKind, id: UUID)?
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
@@ -1848,6 +1852,7 @@ extension EditorModel {
     func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
         if isPlaying { pause() }
         laneTouch = nil
+        laneScrub = nil
         let items = laneItems(kind)
         // the handles of the selected piece come first: a touch within a few points of an end trims it
         if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
@@ -1856,15 +1861,33 @@ extension EditorModel {
             if abs(x - right) <= 18 { laneTouch = (kind, item.id, x, item.start, false, 2); return }
         }
         let seconds = geometry.seconds(forX: x)
-        guard let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end }) else {
-            if selectedLayer?.kind == kind { selectLayer(nil) }
+        let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
+        if let hit, selectedLayer?.kind == kind, selectedLayer?.id == hit.id {
+            // the selected piece: a drag moves it
+            laneTouch = (kind, hit.id, x, hit.start, false, 0)
             return
         }
-        selectLayer(kind, hit.id)
-        laneTouch = (kind, hit.id, x, hit.start, false, 0)
+        // anything else: a tap selects (or clears the selection on empty space), a drag scrubs
+        pendingLaneTap = hit.map { (kind, $0.id) }
+        laneScrub = (x, time.seconds, false)
+    }
+
+    /// Scrubbing from the ruler: the same as from an empty part of a lane.
+    func rulerTouchBegan(x: Double) {
+        if isPlaying { pause() }
+        laneTouch = nil
+        pendingLaneTap = nil
+        laneScrub = (x, time.seconds, false)
     }
 
     func laneTouchMoved(x: Double) {
+        if var drag = laneScrub {
+            if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
+            drag.moved = true
+            laneScrub = drag
+            scrub(to: CMTime(seconds: drag.origin - (x - drag.startX) / pointsPerSecond, preferredTimescale: 600))
+            return
+        }
         guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
         // the preview shows the item where it would land; the real item is read from `project`, not the preview
         let original = project
@@ -1892,6 +1915,16 @@ extension EditorModel {
     }
 
     func laneTouchEnded() {
+        if let scrub = laneScrub {
+            laneScrub = nil
+            if !scrub.moved {
+                // a tap: select the piece under the finger, or clear every selection on empty space
+                if let tap = pendingLaneTap { selectLayer(tap.kind, tap.id) }
+                else { selectLayer(nil); selectedCutID = nil; selectedGapCutID = nil }
+            }
+            pendingLaneTap = nil
+            return
+        }
         defer { laneTouch = nil; previewProject = nil; snapIndicator = nil }
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
         undoStack.append(project)
