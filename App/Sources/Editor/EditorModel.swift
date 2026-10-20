@@ -547,6 +547,12 @@ final class EditorModel {
     func scrub(to t: CMTime) {
         if isPlaying { pause() }
         time = snapped(t)
+        // the playhead sticks to the end of any segment (clip, overlay, sound, subtitle)
+        let reach = 10 / pointsPerSecond
+        if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }), abs(point - t.seconds) <= reach {
+            if abs(point - time.seconds) > 0.0001 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            time = CMTime(seconds: point, preferredTimescale: 600).clamped(.zero, duration)
+        }
         seekFull(time)
     }
 
@@ -655,11 +661,12 @@ final class EditorModel {
     /// Moves the playhead to the start of the previous / next cut (the « and » buttons).
     func jumpCut(_ direction: Int) {
         if isPlaying { pause() }
-        let starts = project.cuts.indices.filter { !project.cuts[$0].isDeleted }.map { project.timelineStart(ofCutAt: $0).seconds }.sorted()
+        // every segment boundary: clips, overlays, pictures, sound, subtitles
+        let starts = Array(Set(project.snapPoints().map { ($0 * 600).rounded() / 600 })).sorted()
         let now = time.seconds
         let target: Double? = direction < 0 ? starts.last(where: { $0 < now - 0.05 }) ?? (now > 0.05 ? 0 : nil) : starts.first(where: { $0 > now + 0.05 }) ?? (now < duration.seconds - 0.05 ? duration.seconds : nil)
         guard let target else { return }
-        time = snapped(CMTime(seconds: target, preferredTimescale: 600).clamped(.zero, duration))
+        time = CMTime(seconds: target, preferredTimescale: 600).clamped(.zero, duration)
         seekFull(time)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
