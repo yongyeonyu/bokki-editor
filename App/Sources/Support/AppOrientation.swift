@@ -23,6 +23,13 @@ final class AppOrientationController {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        AppLog.shared.startSession()
+        return true
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) { AppLog.shared.log("terminating"); AppLog.shared.markClosed() }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { AppOrientationController.shared.supported }
     }

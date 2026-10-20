@@ -24,7 +24,7 @@ final class EditorModel {
     }
 
     var project: EditProject
-    var loadState: LoadState = .loading
+    var loadState: LoadState = .loading { didSet { if case .failed(let m) = loadState { AppLog.shared.log("load failed: \(m)") } } }
     /// Playhead on the full timeline (deleted cuts included). Always sits on a frame boundary.
     var time: CMTime = .zero
     var isPlaying = false
@@ -33,14 +33,14 @@ final class EditorModel {
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
-    var exportStage: ExportStage = .idle
+    var exportStage: ExportStage = .idle { didSet { if case .failed(let m) = exportStage { AppLog.shared.log("export stage failed: \(m)") } } }
     /// What the pending (or just finished) export copies and re-encodes; shown before and after.
     var exportPreview: ExportPreview?
     /// The last export failed verification as a plain copy; a render fallback may still work.
     var canFallBack = false
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var toast: String?
-    var errorMessage: String?
+    var errorMessage: String? { didSet { if let errorMessage { AppLog.shared.log("error shown: \(errorMessage)") } } }
     /// While a trim or reorder is being dragged, the project as it would look if released now.
     var previewProject: EditProject?
     /// What the current touch is doing (for highlighting handles and the lifted cut).
@@ -651,6 +651,7 @@ final class EditorModel {
 
     func flash(_ text: String) {
         toast = text
+        AppLog.shared.log("message: \(text)")
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)

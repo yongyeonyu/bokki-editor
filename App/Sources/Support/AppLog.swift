@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import os
 
 /// A small always-on event log (Documents/Logs/app.log): preview failures, export results and verification failures.
 /// It holds no file names or photo identifiers; it stays on the device until the person uploads it from Settings.
@@ -14,6 +15,39 @@ final class AppLog: @unchecked Sendable {
         return dir
     }
     private var url: URL { Self.folder.appendingPathComponent("app.log") }
+
+    /// Called once at launch: notes a previous session that never closed cleanly (crash, kill, out of memory), installs
+    /// handlers for uncaught exceptions, and records the device and build. `markClosed` is called when the app goes to the
+    /// background or ends.
+    func startSession() {
+        let marker = Self.folder.appendingPathComponent("session.running")
+        if FileManager.default.fileExists(atPath: marker.path) {
+            log("PREVIOUS SESSION ENDED UNEXPECTEDLY (crash, forced quit or out of memory) — marker from \((try? String(contentsOf: marker, encoding: .utf8)) ?? "?")")
+        }
+        try? "\(ISO8601DateFormatter().string(from: Date()))".write(to: marker, atomically: true, encoding: .utf8)
+        NSSetUncaughtExceptionHandler { exception in
+            AppLog.shared.log("UNCAUGHT EXCEPTION \(exception.name.rawValue): \(exception.reason ?? "?")\n\(exception.callStackSymbols.prefix(25).joined(separator: "\n"))")
+        }
+        Task { @MainActor in
+            AppLog.shared.log("launch: \(AppLog.environmentSummary), free memory \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB, low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+            AppLog.shared.log("MEMORY WARNING, free \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB")
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
+            AppLog.shared.log("went to background")
+            AppLog.shared.markClosed()
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+            AppLog.shared.log("came to foreground")
+            try? "\(ISO8601DateFormatter().string(from: Date()))".write(to: Self.folder.appendingPathComponent("session.running"), atomically: true, encoding: .utf8)
+        }
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in
+            AppLog.shared.log("thermal state \(ProcessInfo.processInfo.thermalState.rawValue) (0 nominal … 3 critical)")
+        }
+    }
+
+    func markClosed() { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent("session.running")) }
 
     func log(_ text: String) {
         let line = "\(ISO8601DateFormatter().string(from: Date()))  \(text)\n"
