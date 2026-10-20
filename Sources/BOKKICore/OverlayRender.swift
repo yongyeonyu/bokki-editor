@@ -53,9 +53,11 @@ enum OverlayPlan {
             for s in segs { result.append(cursor); cursor = CMTimeAdd(cursor, s.duration) }
             return result
         }
-        /// The boundary between two segments nearest to output time `t`, splitting a copy at the frame of its own source when `t`
-        /// falls inside one. Returns the index of the first segment after the boundary and the boundary's time.
-        func boundary(at t: CMTime) async throws -> (index: Int, time: CMTime) {
+        /// The boundary between two segments at output time `t`, splitting a copy at the frame of its own source when `t` falls inside
+        /// one. A segment that cannot be split (already rendered, or retimed) is taken whole: the region grows to its start for an
+        /// overlay's start (`down`) and to its end for an overlay's end, so an overlay over such a segment is never lost or cut off;
+        /// the extra stretch is only re-rendered under it. Returns the index of the first segment after the boundary and its time.
+        func boundary(at t: CMTime, down: Bool = true) async throws -> (index: Int, time: CMTime) {
             let starts = outputStarts()
             let total = segs.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
             if CMTimeCompare(t, .zero) <= 0 { return (0, .zero) }
@@ -66,10 +68,8 @@ enum OverlayPlan {
             let tick = CMTime(value: 1, timescale: 1200)
             if CMTimeCompare(CMTimeSubtract(t, starts[i]), tick) <= 0 { return (i, starts[i]) }
             if CMTimeCompare(CMTimeSubtract(end, t), tick) <= 0 { return (i + 1, end) }
-            // a retimed segment can't be cut at an arbitrary output time: take the nearer of its two ends
-            guard seg.speed == 1 else {
-                return CMTimeCompare(CMTimeSubtract(t, starts[i]), CMTimeSubtract(end, t)) <= 0 ? (i, starts[i]) : (i + 1, end)
-            }
+            // a retimed or already rendered segment can't be cut here: take it whole, in the overlay's direction
+            guard seg.speed == 1, !seg.prerendered else { return down ? (i, starts[i]) : (i + 1, end) }
             let g = try await grid(for: seg.source)
             let at = g.nearest(CMTimeAdd(seg.start.cmTime, CMTimeSubtract(t, starts[i])))
             if CMTimeCompare(at, seg.start.cmTime) <= 0 { return (i, starts[i]) }
@@ -86,8 +86,8 @@ enum OverlayPlan {
             let a = overlay.outputStart.cmTime
             let b = CMTimeMinimum(overlay.outputEnd, total)
             guard CMTimeCompare(b, a) > 0 else { continue }
-            let first = try await boundary(at: a)
-            let last = try await boundary(at: b)
+            let first = try await boundary(at: a, down: true)
+            let last = try await boundary(at: b, down: false)
             guard last.index > first.index else { continue }
             let pieces = Array(segs[first.index..<last.index])
             let regionStart = first.time, regionEnd = last.time
@@ -108,8 +108,10 @@ enum OverlayPlan {
             guard info.frames > 0 else { throw CoreError(tr("An overlay came out empty.", "오버레이가 비어 있습니다.")) }
             let clipGrid = try await FrameGrid.load(AVURLAsset(url: url), name: url.lastPathComponent)
             segs.replaceSubrange(first.index..<last.index, with: [CutSegment(source: SourceRef(url: url), start: RationalTime(.zero), end: RationalTime(clipGrid.end), prerendered: true)])
-            rendered += clipGrid.end.seconds
         }
+        // the seconds of output that are rendered now (an overlapping overlay re-renders a stretch, which is not counted twice)
+        let ours = Set(files)
+        rendered = segs.filter { $0.prerendered && ($0.source.url.map(ours.contains) ?? false) }.reduce(0.0) { $0 + $1.duration.seconds }
         return (segs, files, rendered)
     }
 }

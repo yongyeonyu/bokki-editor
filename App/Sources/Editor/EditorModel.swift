@@ -1614,6 +1614,27 @@ extension EditorModel {
 }
 
 extension EditorModel {
+    /// `-layers`: a subtitle over the first fifth, the next library video as a PiP from 40 %, the sound of the one after from 10 %
+    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music` adds only one of them.
+    func addDemoLayers(library: PhotoLibrary) async {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let which = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
+        let d = duration.seconds
+        func at(_ f: Double) -> CMTime { CMTime(seconds: d * f, preferredTimescale: 600) }
+        let own = Set(project.clips.map(\.assetIdentifier))
+        var others: [PHAsset] = []
+        library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= 3 { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
+        if which == "all" || which == "pip", let pip = others.first { scrub(to: at(0.4)); await addOverlays([pip]) }
+        if which == "all" || which == "music", others.count > 1 { scrub(to: at(0.1)); await addVideoSounds([others[1]]) }
+        if which == "all" || which == "sub" {
+            scrub(to: at(0.2))
+            if let id = addSubtitle() { perform { try $0.setSubtitleText(id: id, text: "BOKKI 자막 burn-in test") } }
+            burnSubtitles = true
+        }
+        selectLayer(nil)
+        AppLog.shared.log("demo layers (\(which)): overlays \(project.overlayList.count), sounds \(project.audioList.count), subtitles \(project.subtitleList.count)")
+    }
+
     /// `-speed2`: first kept cut at 2x, the last kept cut at half volume (export test of the re-encode path).
     func applyDemoAdjustments() {
         let kept = project.cuts.filter { !$0.isDeleted }
