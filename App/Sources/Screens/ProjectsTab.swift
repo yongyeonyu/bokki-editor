@@ -1,5 +1,6 @@
 import BOKKICore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectsTab: View {
     let library: PhotoLibrary
@@ -8,6 +9,9 @@ struct ProjectsTab: View {
     var onClose: (() -> Void)?
     @State private var cloud = CloudFolder()
     @State private var exportingProject: EditProject?
+    @State private var showImporter = false
+    @State private var importMessage: String?
+    @State private var importing = false
 
     var body: some View {
         NavigationStack {
@@ -47,8 +51,32 @@ struct ProjectsTab: View {
             } message: {
                 Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
             }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.folder, .package, UTType(filenameExtension: "finalier") ?? .folder]) { result in
+                guard case .success(let url) = result else { return }
+                importing = true
+                Task {
+                    defer { importing = false }
+                    do {
+                        let (project, notes) = try await FinalierImporter.open(url, library: library, store: store) { importMessage = $0 }
+                        importMessage = notes.joined(separator: " ")
+                        onOpen(project)
+                    } catch { importMessage = error.localizedDescription }
+                }
+            }
+            .overlay(alignment: .top) {
+                if let importMessage {
+                    HStack(spacing: 8) { if importing { ProgressView() }; Text(importMessage).font(.footnote) }
+                        .padding(10).background(.ultraThinMaterial, in: Capsule()).padding(.top, 8)
+                        .onTapGesture { if !importing { self.importMessage = nil } }
+                }
+            }
             .navigationTitle(tr("Projects", "프로젝트"))
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showImporter = true } label: { Label(tr("Open FINALiER project", "FINALiER 프로젝트 열기"), systemImage: "square.and.arrow.down") }
+                        .disabled(importing)
+                        .accessibilityIdentifier("openFinalier")
+                }
                 if let onClose { ToolbarItem(placement: .topBarLeading) { Button(tr("Close", "닫기"), action: onClose).accessibilityIdentifier("closeProjects") } }
             }
         }

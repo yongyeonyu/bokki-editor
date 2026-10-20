@@ -201,13 +201,13 @@ public enum FinalierExport {
     static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     /// The ledger hash FINALiER computes in `TaptionFinalierGeneration.computeRootHash` (same lines, same order).
-    static func rootHash(projectID: UUID, sequence: Int, generationID: UUID, savedAt: Int64, appBuild: String, files: [[String: Any]]) -> String {
+    static func rootHash(projectID: UUID, sequence: Int, generationID: UUID, parents: [UUID] = [], savedAt: Int64, appBuild: String, files: [[String: Any]]) -> String {
         var lines = [
             "finalier.generation/1",
             "project:\(projectID.uuidString.lowercased())",
             "sequence:\(sequence)",
             "id:\(generationID.uuidString.lowercased())",
-            "parents:",
+            "parents:\(parents.sorted { $0.uuidString < $1.uuidString }.map { $0.uuidString.lowercased() }.joined(separator: ","))",
             "saved:\(savedAt)",
             "build:\(appBuild)",
         ]

@@ -51,4 +51,44 @@ final class FinalierExportTests: XCTestCase {
         for c in [a, b] { try Data(repeating: 7, count: 10).write(to: try again.mediaURL(clipID: c.id, fileName: c.filename)) }
         XCTAssertEqual(try again.finish(project: p, sources: sources, appBuild: "bokki-test").packageURL.lastPathComponent, "Trip 2.finalier")
     }
+
+    /// Export then import: the kept cuts come back as the same ranges, in order, and the package is checked against its ledger.
+    func testImportReadsWhatExportWrote() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-import-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Round trip")
+        let a = clip("A", 10), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        try p.split(atTimeline: CMTime(seconds: 4, preferredTimescale: 600), snap: { _, t in CMTime(value: Int64((t.seconds * 30).rounded()) * 20, timescale: 600) })
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        let builder = try FinalierExport.Builder(parent: dir, name: "Round trip")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 1, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let exported = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+
+        let package = try FinalierImport.read(exported.packageURL)
+        XCTAssertEqual(package.name, "Round trip")
+        XCTAssertEqual(package.clips.count, 2)
+        XCTAssertTrue(package.unavailable.isEmpty)
+        XCTAssertEqual(package.media.count, 2)
+        var refs: [UUID: ClipRef] = [:]
+        for m in package.media { refs[m.mediaID] = m.mediaID == a.id ? a : b }
+        let imported = FinalierImport.project(from: package, refs: refs)
+        XCTAssertEqual(imported.cuts.count, 2)
+        XCTAssertEqual(imported.cuts.map { $0.start.seconds }, [0, 0])
+        XCTAssertEqual(imported.cuts.map { $0.end.seconds }, [4, 6])
+        XCTAssertEqual(imported.clips.count, 2)
+
+        // a package whose file was changed after saving no longer validates
+        let generation = try FileManager.default.contentsOfDirectory(atPath: exported.packageURL.appendingPathComponent("Generations").path)[0]
+        try Data("{}".utf8).write(to: exported.packageURL.appendingPathComponent("Generations/\(generation)/timeline.json"))
+        XCTAssertThrowsError(try FinalierImport.read(exported.packageURL))
+    }
 }
