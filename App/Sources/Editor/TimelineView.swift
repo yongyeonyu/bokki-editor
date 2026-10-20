@@ -45,13 +45,6 @@ struct TimelineView: View {
                 }
                 .frame(width: geo.size.width, height: Self.stripHeight)
 
-                Capsule()
-                    .fill(Color.white)
-                    .frame(width: 3, height: Self.stripHeight + 12)
-                    .overlay(Capsule().stroke(Color.black.opacity(0.35), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.25), radius: 1.5)
-                    .allowsHitTesting(false)
-
             }
             .contentShape(Rectangle())
             .onAppear { model.viewportWidth = Double(geo.size.width) }
@@ -94,6 +87,13 @@ struct TimelineView: View {
                 laneRow(kind: .audio, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
             }
             if model.laneCount(.subtitle) > 0 { laneRow(kind: .subtitle, lane: 0, width: geo.size.width, time: time, pps: pps, project: project) }
+          }
+          .overlay(alignment: .top) {
+              // the playhead runs through every row, ruler to the last lane
+              Capsule().fill(Color.white).frame(width: 3)
+                  .overlay(Capsule().stroke(Color.black.opacity(0.35), lineWidth: 0.5))
+                  .shadow(color: .black.opacity(0.25), radius: 1.5)
+                  .allowsHitTesting(false)
           }
           .overlay(alignment: .topLeading) {
               // the line a dragged piece sticks to

@@ -1598,7 +1598,8 @@ extension EditorModel {
 
     private func touchHeld() {
         logTouch("H")
-        guard touch.longPress() else { logTouch("Hfail"); return }
+        // with nothing selected the strip only scrubs: a cut has to be selected (tap) before it can be picked up
+        guard selectedCutID != nil, touch.longPress() else { logTouch("Hfail"); return }
         dragMode = touch.mode
         if case .reorder(let i) = touch.mode { selectedCutID = project.cuts[i].id }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
