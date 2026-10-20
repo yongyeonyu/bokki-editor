@@ -49,6 +49,15 @@ struct VolumeBar: View {
     let volume: DeviceVolume
     @Binding var muted: Bool
     var height: CGFloat = 170
+    /// The bar is shown only while it is being used: a tap on the speaker opens it, it closes by itself a few seconds later.
+    @State private var expanded = false
+    @State private var hideTask: Task<Void, Never>?
+
+    private func keepOpen() {
+        expanded = true
+        hideTask?.cancel()
+        hideTask = Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { expanded = false } } }
+    }
 
     private var symbol: String {
         if muted || volume.value <= 0.01 { return "speaker.slash.fill" }
@@ -57,11 +66,15 @@ struct VolumeBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Button { muted.toggle() } label: {
+            Button {
+                // closed: open the bar; open: toggle mute
+                if expanded { muted.toggle() }
+                withAnimation(.easeOut(duration: 0.2)) { keepOpen() }
+            } label: {
                 Image(systemName: symbol).font(.footnote).frame(width: 30, height: 30)
             }
             .accessibilityLabel(muted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
-            GeometryReader { geo in
+            if expanded { GeometryReader { geo in
                 ZStack(alignment: .bottom) {
                     Capsule().fill(.white.opacity(0.28))
                     Capsule().fill(.white.opacity(muted ? 0.45 : 0.95)).frame(height: max(geo.size.height * CGFloat(volume.value), 6))
@@ -70,11 +83,15 @@ struct VolumeBar: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     volume.set(Float(1 - min(max(drag.location.y / geo.size.height, 0), 1)))
                     if muted { muted = false }
+                    keepOpen()
                 })
             }
             .frame(width: 7, height: height)
             .accessibilityIdentifier("volumeBar")
+            .transition(.opacity) }
         }
+        // the hardware buttons open it too, so the level is seen while it changes
+        .onChange(of: volume.value) { _, _ in withAnimation(.easeOut(duration: 0.2)) { keepOpen() } }
         .foregroundStyle(.white)
         .padding(.vertical, 8).padding(.horizontal, 7)
         .background(.black.opacity(0.35), in: Capsule())

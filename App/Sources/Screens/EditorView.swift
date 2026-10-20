@@ -202,7 +202,10 @@ struct EditorView: View {
                 // every edit is saved by itself: the bar shows the project's name and that it is kept
                 VStack(alignment: .leading, spacing: 1) {
                     Text(RootView.displayName(of: model.project)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if !empty { Label(tr("Saved automatically", "자동 저장됨"), systemImage: "checkmark.icloud").font(.caption2).foregroundStyle(.secondary) }
+                    if !empty {
+                        Image(systemName: "checkmark.icloud").font(.caption2).foregroundStyle(.secondary)
+                            .accessibilityLabel(tr("Saved automatically", "자동 저장됨"))
+                    }
                 }
                 Spacer()
                 // Export is on the bar, not in the menu: it is what the edit is for
@@ -238,7 +241,8 @@ struct EditorView: View {
         VStack(alignment: .leading, spacing: 2) {
             if let info = model.currentInfo {
                 Text(info.name).font(.caption.weight(.semibold)).lineLimit(1)
-                Text("\(info.size) · \(info.frameRate) · \(info.audio) · \(info.bitRate)").font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                // the bit rate is in the export sheet; here only what tells the videos apart
+                Text("\(info.size) · \(info.frameRate) · \(info.audio)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             } else {
                 Text(tr("Add a video to start", "영상을 추가해 시작하세요")).font(.caption).foregroundStyle(.secondary)
             }
@@ -683,6 +687,13 @@ struct OutputSheet: View {
                     } else {
                         Label(tr("Unchanged picture is copied exactly; only what must change is re-encoded.", "바뀌지 않는 영상은 그대로 복사하고, 바꿔야 하는 부분만 재인코딩합니다."), systemImage: "checkmark.seal")
                             .font(.footnote)
+                        // what the line under each cut on the timeline means
+                        HStack(spacing: 10) {
+                            legend(Color(red: 0.0, green: 0.74, blue: 0.3), tr("copied", "그대로 복사"))
+                            legend(.blue, tr("sound re-encoded", "소리만 재인코딩"))
+                            legend(.orange, tr("re-encoded", "재인코딩"))
+                        }
+                        .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -765,6 +776,10 @@ struct CanvasStartSheet: View {
         }
         .presentationDetents([.medium])
     }
+}
+
+private func legend(_ color: Color, _ text: String) -> some View {
+    HStack(spacing: 4) { Capsule().fill(color).frame(width: 14, height: 3); Text(text) }
 }
 
 struct ExportSheet: View {

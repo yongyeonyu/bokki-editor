@@ -129,7 +129,7 @@ struct TimelineView: View {
                 context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)), with: .color(.secondary.opacity(isMajor ? 0.8 : 0.45)))
                 if isMajor {
                     let whole = Int(t.rounded()), label = major < 1 ? String(format: "%d:%04.1f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60)) : String(format: "%d:%02d", whole / 60, whole % 60)
-                    context.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary), at: CGPoint(x: x + 3, y: 6), anchor: .leading)
+                    context.draw(Text(label).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary), at: CGPoint(x: x + 3, y: 6), anchor: .leading)
                 }
                 t += minor
             }
@@ -213,7 +213,7 @@ struct TimelineView: View {
                 }
                 context.stroke(path, with: .color(isSelected ? .yellow : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
                 if rect.width > 30 {
-                    context.draw(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: kind == .audio ? rect.minY + 8 : rect.midY))
+                    context.draw(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: kind == .audio ? rect.minY + 8 : rect.midY))
                 }
                 if isSelected {
                     for edge in [rect.minX, rect.maxX] {
@@ -257,8 +257,8 @@ struct TimelineView: View {
         context.fill(path, with: .color(.white.opacity(0.95)))
     }
 
-    static let bowTieRowHeight: CGFloat = 22
-    static let speedLaneHeight: CGFloat = 30
+    static let bowTieRowHeight: CGFloat = 18
+    static let speedLaneHeight: CGFloat = 26
 
     /// A step graph of each cut's speed (1× on the middle line, faster above, slower below, log scale). Dragging up or
     /// down on a cut changes its speed in the usual steps; the timeline below follows live.
@@ -360,7 +360,7 @@ struct TimelineView: View {
             context.fill(path, with: .color(isSelected ? Color.yellow.opacity(0.22) : Color.black.opacity(0.18)))
             context.stroke(path, with: .color(isSelected ? .yellow : Color.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1.2, dash: [5, 4]))
             if rect.width > 34 {
-                context.draw(Text(String(format: "%.1fs", gap.seconds)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary), at: CGPoint(x: rect.midX, y: rect.midY))
+                context.draw(Text(String(format: "%.1fs", gap.seconds)).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary), at: CGPoint(x: rect.midX, y: rect.midY))
             }
         }
     }
@@ -450,8 +450,8 @@ struct TimelineView: View {
         var parts: [String] = []
         if cut.speed != 1 { parts.append(String(format: cut.speed == cut.speed.rounded() ? "%.0f×" : "%.2g×", cut.speed)) }
         if cut.isMuted { parts.append("🔇") } else if cut.volume != 1 { parts.append(String(format: "%.0f%%", cut.volume * 100)) }
-        let text = Text(parts.joined(separator: " ")).font(.system(size: 10, weight: .bold)).foregroundColor(.white)
-        let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 6.2 + 10, height: 15)
+        let text = Text(parts.joined(separator: " ")).font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+        let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 6.8 + 10, height: 16)
         let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(size.width, rect.width - 8), height: size.height)
         context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
         context.draw(text, at: CGPoint(x: badge.midX, y: badge.midY))
