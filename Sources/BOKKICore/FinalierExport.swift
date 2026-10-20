@@ -130,8 +130,9 @@ public enum FinalierExport {
             }
             // subtitles on the output timeline, as frames of the timeline rate (empty segments are dropped)
             var subtitleRecords: [[String: Any]] = []
-            for segment in (project.subtitles ?? []).sorted(by: { $0.start < $1.start }) {
-                let startFrame = Int((segment.start.seconds * fps).rounded()), endFrame = Int((segment.end.seconds * fps).rounded())
+            for item in project.resolvedSubtitles() {
+                let segment = item.segment
+                let startFrame = Int((project.keptTime(forTimeline: item.start).seconds * fps).rounded()), endFrame = Int((project.keptTime(forTimeline: item.end).seconds * fps).rounded())
                 guard endFrame > startFrame, startFrame >= 0 else { continue }
                 var record: [String: Any] = ["id": segment.id.uuidString, "index": subtitleRecords.count + 1, "start_frame": startFrame,
                                              "end_frame": endFrame, "text": segment.text, "is_gap": segment.isGap]

@@ -18,13 +18,32 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
     public var volume: Double
     public var fadeIn: Double
     public var fadeOut: Double
+    /// Which sound lane it is on: 0 or 1 (`EditProject.audioLanes`).
+    public var lane: Int
 
     public init(id: UUID = UUID(), clipID: UUID? = nil, fileName: String? = nil, displayName: String, start: RationalTime, end: RationalTime,
-                timelineStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0) {
+                timelineStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, lane: Int = 0) {
         self.id = id; self.clipID = clipID; self.fileName = fileName; self.displayName = displayName
         self.start = start; self.end = end; self.timelineStart = timelineStart
-        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut
+        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.lane = lane
     }
+
+    private enum CodingKeys: String, CodingKey { case id, clipID, fileName, displayName, start, end, timelineStart, volume, fadeIn, fadeOut, lane }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        clipID = try c.decodeIfPresent(UUID.self, forKey: .clipID)
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        start = try c.decode(RationalTime.self, forKey: .start); end = try c.decode(RationalTime.self, forKey: .end)
+        timelineStart = try c.decode(RationalTime.self, forKey: .timelineStart)
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        lane = try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0
+    }
+
+    public var range: CMTimeRange { CMTimeRange(start: timelineStart.cmTime, duration: duration) }
 
     public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
     public var timelineEnd: CMTime { CMTimeAdd(timelineStart.cmTime, duration) }
@@ -54,18 +73,31 @@ extension EditProject {
     public var audioList: [AudioClip] { audioClips ?? [] }
 
     @discardableResult
-    public mutating func addAudio(_ clip: AudioClip) -> UUID {
+    public mutating func addAudio(_ clip: AudioClip) throws -> UUID {
+        var clip = clip
+        guard let lane = freeAudioLane(for: clip.range, excluding: nil, preferred: 0) else { throw EditError.laneFull }
+        clip.lane = lane
         audioClips = audioList + [clip]
         touchModified()
         return clip.id
     }
 
+    /// A sound lane (0 ..< `audioLanes`) where `range` does not overlap another sound, `preferred` first; nil when both are taken there.
+    public func freeAudioLane(for range: CMTimeRange, excluding id: UUID?, preferred: Int?) -> Int? {
+        let order = ([preferred].compactMap { $0 } + Array(0..<Self.audioLanes)).filter { $0 >= 0 && $0 < Self.audioLanes }
+        for lane in order {
+            let taken = audioList.contains { $0.id != id && $0.lane == lane && CMTimeCompare($0.timelineStart.cmTime, range.end) < 0 && CMTimeCompare(range.start, $0.timelineEnd) < 0 }
+            if !taken { return lane }
+        }
+        return nil
+    }
+
     /// Puts the sound of a video of the project on the audio track from timeline position `t`.
     @discardableResult
-    public mutating func addVideoSound(clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil) -> UUID {
+    public mutating func addVideoSound(clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil) throws -> UUID {
         let span = range ?? CMTimeRange(start: .zero, duration: clip.duration.cmTime)
         if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
-        return addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: RationalTime(span.start), end: RationalTime(span.end),
+        return try addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: RationalTime(span.start), end: RationalTime(span.end),
                                   timelineStart: RationalTime(CMTimeMaximum(t, .zero))))
     }
 
@@ -75,8 +107,8 @@ extension EditProject {
         guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
         guard let clip = clip(cuts[index].clipID) else { throw EditError.cutNotFound }
         let cut = cuts[index]
-        let id = addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: cut.start, end: cut.end,
-                                    timelineStart: RationalTime(timelineStart(ofCutAt: index)), volume: cut.volume))
+        let id = try addAudio(AudioClip(clipID: clip.id, displayName: clip.filename, start: cut.start, end: cut.end,
+                                        timelineStart: RationalTime(timelineStart(ofCutAt: index)), volume: cut.volume))
         cuts[index].isMuted = true
         touchModified()
         return id
@@ -93,7 +125,10 @@ extension EditProject {
 
     public mutating func moveAudio(audioID: UUID, toTimeline t: CMTime) throws {
         guard let i = audioList.firstIndex(where: { $0.id == audioID }) else { throw EditError.cutNotFound }
-        audioClips![i].timelineStart = RationalTime(CMTimeMaximum(t, .zero))
+        let at = CMTimeMaximum(t, .zero)
+        guard let lane = freeAudioLane(for: CMTimeRange(start: at, duration: audioClips![i].duration), excluding: audioID, preferred: audioClips![i].lane) else { throw EditError.laneFull }
+        audioClips![i].timelineStart = RationalTime(at)
+        audioClips![i].lane = lane
         touchModified()
     }
 
@@ -112,6 +147,8 @@ extension EditProject {
             let newEnd = min(max(clip.end.seconds + delta, clip.start.seconds + minimum), sourceDuration.seconds)
             clip.end = RationalTime(CMTime(seconds: newEnd, preferredTimescale: 600))
         }
+        guard let lane = freeAudioLane(for: clip.range, excluding: audioID, preferred: clip.lane) else { throw EditError.laneFull }
+        clip.lane = lane
         audioClips![i] = clip
         touchModified()
     }

@@ -1310,7 +1310,7 @@ extension EditorModel {
                                  timelineStart: RationalTime(time))
             musicAssets[clip.id] = asset
             musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
-            perform { $0.addAudio(clip) }
+            perform { try $0.addAudio(clip) }
             selectedAudioID = clip.id; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
             flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
         } catch {
@@ -1336,7 +1336,7 @@ extension EditorModel {
             var at = time
             perform { p in
                 for (clip, _) in added {
-                    let id = p.addVideoSound(clip: clip, atTimeline: at)
+                    let id = try p.addVideoSound(clip: clip, atTimeline: at)
                     ids.append(id)
                     if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
                 }
@@ -1447,7 +1447,7 @@ extension EditorModel {
             var at = time
             perform { p in
                 for (clip, _) in added {
-                    let id = p.addOverlay(clip, atTimeline: at)
+                    let id = try p.addOverlay(clip, atTimeline: at)
                     ids.append(id)
                     if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
                 }

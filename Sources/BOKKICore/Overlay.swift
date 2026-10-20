@@ -5,18 +5,32 @@ import Foundation
 /// (fractions of the frame, 0 = left / top, 1 = right / bottom).
 public struct OverlayStyle: Codable, Hashable, Sendable {
     public static let scaleRange = 0.1...1.0
+    public static let stretchRange = 0.2...5.0
     public static let `default` = OverlayStyle(opacity: 1, scale: 0.4, centerX: 0.75, centerY: 0.75)
 
     public var opacity: Double
     public var scale: Double
     public var centerX: Double
     public var centerY: Double
+    /// Extra width / height factors on top of `scale`: dragging a side handle stretches the picture one way; 1 keeps its shape.
+    public var stretchX: Double
+    public var stretchY: Double
 
-    public init(opacity: Double = 1, scale: Double = 0.4, centerX: Double = 0.75, centerY: Double = 0.75) {
+    public init(opacity: Double = 1, scale: Double = 0.4, centerX: Double = 0.75, centerY: Double = 0.75, stretchX: Double = 1, stretchY: Double = 1) {
         self.opacity = min(max(opacity, 0), 1)
         self.scale = min(max(scale, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
         self.centerX = min(max(centerX, 0), 1)
         self.centerY = min(max(centerY, 0), 1)
+        self.stretchX = min(max(stretchX, Self.stretchRange.lowerBound), Self.stretchRange.upperBound)
+        self.stretchY = min(max(stretchY, Self.stretchRange.lowerBound), Self.stretchRange.upperBound)
+    }
+
+    private enum CodingKeys: String, CodingKey { case opacity, scale, centerX, centerY, stretchX, stretchY }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(opacity: try c.decode(Double.self, forKey: .opacity), scale: try c.decode(Double.self, forKey: .scale),
+                  centerX: try c.decode(Double.self, forKey: .centerX), centerY: try c.decode(Double.self, forKey: .centerY),
+                  stretchX: try c.decodeIfPresent(Double.self, forKey: .stretchX) ?? 1, stretchY: try c.decodeIfPresent(Double.self, forKey: .stretchY) ?? 1)
     }
 }
 
@@ -34,11 +48,25 @@ public struct OverlayClip: Codable, Hashable, Identifiable, Sendable {
     public var style: OverlayStyle
     public var isMuted: Bool
     public var volume: Double
+    /// Which overlay lane it is on: 0 (just above the base) or 1 (above that, drawn on top). At most `EditProject.overlayLanes` lanes.
+    public var lane: Int
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, timelineStart: RationalTime,
-                style: OverlayStyle = .default, isMuted: Bool = true, volume: Double = 1) {
+                style: OverlayStyle = .default, isMuted: Bool = true, volume: Double = 1, lane: Int = 0) {
         self.id = id; self.clipID = clipID; self.start = start; self.end = end; self.timelineStart = timelineStart
-        self.style = style; self.isMuted = isMuted; self.volume = volume
+        self.style = style; self.isMuted = isMuted; self.volume = volume; self.lane = lane
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, timelineStart, style, isMuted, volume, lane }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id); clipID = try c.decode(UUID.self, forKey: .clipID)
+        start = try c.decode(RationalTime.self, forKey: .start); end = try c.decode(RationalTime.self, forKey: .end)
+        timelineStart = try c.decode(RationalTime.self, forKey: .timelineStart)
+        style = try c.decode(OverlayStyle.self, forKey: .style)
+        isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? true
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+        lane = try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0     // projects saved before two lanes existed
     }
 
     public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
@@ -51,10 +79,12 @@ extension EditProject {
 
     /// Puts a whole video (or the range given) on the overlay track starting at timeline position `t`.
     @discardableResult
-    public mutating func addOverlay(_ clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil, style: OverlayStyle = .default) -> UUID {
+    public mutating func addOverlay(_ clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil, style: OverlayStyle = .default) throws -> UUID {
         let span = range ?? CMTimeRange(start: .zero, duration: clip.duration.cmTime)
+        let at = CMTimeMaximum(t, .zero)
+        guard let lane = freeOverlayLane(for: CMTimeRange(start: at, duration: span.duration), excluding: nil, preferred: 0) else { throw EditError.laneFull }
         let overlay = OverlayClip(clipID: clip.id, start: RationalTime(span.start), end: RationalTime(span.end),
-                                  timelineStart: RationalTime(CMTimeMaximum(t, .zero)), style: style)
+                                  timelineStart: RationalTime(at), style: style, lane: lane)
         if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
         overlays = overlayList + [overlay]
         touchModified()
@@ -68,8 +98,9 @@ extension EditProject {
         guard cuts.filter({ !$0.isDeleted }).count > 1 || cuts[index].isDeleted else { throw EditError.noKeptCuts }   // the base keeps one cut
         let cut = cuts[index]
         let at = timelineStart(ofCutAt: index)
+        guard let lane = freeOverlayLane(for: CMTimeRange(start: at, duration: cut.duration), excluding: nil, preferred: 0) else { throw EditError.laneFull }
         let overlay = OverlayClip(clipID: cut.clipID, start: cut.start, end: cut.end, timelineStart: RationalTime(at), style: style,
-                                  isMuted: true, volume: cut.volume)
+                                  isMuted: true, volume: cut.volume, lane: lane)
         // the gap that was before the removed cut goes with the next cut so the rest of the base stays where it is
         if index + 1 < cuts.count, let gap = cut.gapBefore {
             let next = cuts[index + 1].gapBefore?.cmTime ?? .zero
@@ -96,8 +127,26 @@ extension EditProject {
 
     public mutating func moveOverlay(overlayID: UUID, toTimeline t: CMTime) throws {
         guard let i = overlayList.firstIndex(where: { $0.id == overlayID }) else { throw EditError.cutNotFound }
-        overlays![i].timelineStart = RationalTime(CMTimeMaximum(t, .zero))
+        let at = CMTimeMaximum(t, .zero)
+        // it stays in its lane if it fits there, else goes to the other lane; both full: the move is refused
+        guard let lane = freeOverlayLane(for: CMTimeRange(start: at, duration: overlays![i].duration), excluding: overlayID, preferred: overlays![i].lane) else { throw EditError.laneFull }
+        overlays![i].timelineStart = RationalTime(at)
+        overlays![i].lane = lane
         touchModified()
+    }
+
+    /// Up to 3 lanes above the clip (videos and images drawn over the picture) and 3 below it (2 sounds + 1 subtitle).
+    public static let overlayLanes = 3
+    public static let audioLanes = 2
+
+    /// A lane (0 ..< `overlayLanes`) where `range` does not overlap another overlay, `preferred` first; nil when every lane is taken there.
+    public func freeOverlayLane(for range: CMTimeRange, excluding id: UUID?, preferred: Int?) -> Int? {
+        let order = ([preferred].compactMap { $0 } + Array(0..<Self.overlayLanes)).filter { $0 >= 0 && $0 < Self.overlayLanes }
+        for lane in order {
+            let taken = overlayList.contains { $0.id != id && $0.lane == lane && CMTimeCompare($0.timelineStart.cmTime, range.end) < 0 && CMTimeCompare(range.start, $0.timelineEnd) < 0 }
+            if !taken { return lane }
+        }
+        return nil
     }
 
     /// Trims the shown range of an overlay (source times); the other end stays.
@@ -128,6 +177,9 @@ extension EditProject {
             let newEnd = min(max(overlay.end.seconds + delta, overlay.start.seconds + minimum), clipDuration.seconds)
             overlay.end = RationalTime(CMTime(seconds: newEnd, preferredTimescale: 600))
         }
+        // a longer overlay may now run into a neighbour of its lane: it moves to the other lane, or the trim is refused
+        guard let lane = freeOverlayLane(for: CMTimeRange(start: overlay.timelineStart.cmTime, duration: overlay.duration), excluding: overlayID, preferred: overlay.lane) else { throw EditError.laneFull }
+        overlay.lane = lane
         overlays![i] = overlay
         touchModified()
     }

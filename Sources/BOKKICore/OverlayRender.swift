@@ -14,7 +14,7 @@ extension JoinLayout {
         let target = CGPoint(x: canvas.minX + canvas.width * style.centerX, y: canvas.minY + canvas.height * style.centerY)
         return fit
             .concatenating(CGAffineTransform(translationX: -centre.x, y: -centre.y))
-            .concatenating(CGAffineTransform(scaleX: style.scale, y: style.scale))
+            .concatenating(CGAffineTransform(scaleX: style.scale * style.stretchX, y: style.scale * style.stretchY))
             .concatenating(CGAffineTransform(translationX: target.x, y: target.y))
             .concatenating(transform.inverted())
     }
@@ -71,7 +71,7 @@ enum OverlayPlan {
             return (i + 1, CMTimeAdd(starts[i], CMTimeSubtract(at, seg.start.cmTime)))
         }
 
-        for overlay in overlays.sorted(by: { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }) {
+        for overlay in overlays.sorted(by: { ($0.lane, $0.outputStart.seconds) < ($1.lane, $1.outputStart.seconds) }) {
             let total = segs.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
             let a = overlay.outputStart.cmTime
             let b = CMTimeMinimum(overlay.outputEnd, total)

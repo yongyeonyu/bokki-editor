@@ -253,7 +253,7 @@ final class OverlayTests: XCTestCase {
         var p = EditProject(name: "o")
         let base = clip("base", 20), top = clip("top", 6)
         p.addClip(base)
-        let id = p.addOverlay(top, atTimeline: t(5))
+        let id = try p.addOverlay(top, atTimeline: t(5))
         XCTAssertEqual(p.overlayList.count, 1)
         XCTAssertEqual(p.cuts.count, 1, "the overlay is not a base cut")
         XCTAssertEqual(p.overlayList[0].timelineStart.seconds, 5, accuracy: 1e-9)
@@ -290,7 +290,7 @@ final class OverlayTests: XCTestCase {
         var p = EditProject(name: "reset")
         let base = clip("base", 10), top = clip("top", 5)
         p.addClip(base)
-        p.addOverlay(top, atTimeline: t(2))
+        try p.addOverlay(top, atTimeline: t(2))
         p.resetToOriginal()
         XCTAssertEqual(p.cuts.count, 1)
         XCTAssertEqual(p.cuts[0].clipID, base.id)
@@ -303,7 +303,7 @@ final class OverlayTests: XCTestCase {
         p.addClip(clip("a", 10))
         try p.split(atTimeline: t(2), snap: { _, x in x })
         try p.setDeleted(true, cutID: p.cuts[0].id)                        // first 2 s deleted
-        p.addOverlay(clip("top", 3), atTimeline: t(5))
+        try p.addOverlay(clip("top", 3), atTimeline: t(5))
         XCTAssertEqual(p.outputStart(of: p.overlayList[0]).seconds, 3, accuracy: 1e-9, "5 s on the full timeline is 3 s in the output")
     }
 }
@@ -313,7 +313,7 @@ extension OverlayTests {
         var p = EditProject(name: "plan")
         p.addClip(clip("base", 10))
         let top = clip("top", 8)
-        p.addOverlay(top, atTimeline: t(6), style: OverlayStyle(opacity: 0.8, scale: 0.3, centerX: 0.8, centerY: 0.2))   // 6..14: 4 s past the base
+        try p.addOverlay(top, atTimeline: t(6), style: OverlayStyle(opacity: 0.8, scale: 0.3, centerX: 0.8, centerY: 0.2))   // 6..14: 4 s past the base
         let plan = try p.editPlan(sourceURL: { URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov") })
         XCTAssertEqual(plan.overlays.count, 1)
         XCTAssertEqual(plan.overlays[0].outputStart.seconds, 6, accuracy: 1e-9)
@@ -334,7 +334,7 @@ extension OverlayTests {
         var p = EditProject(name: "trim")
         p.addClip(clip("base", 20))
         let top = clip("top", 8)
-        let id = p.addOverlay(top, atTimeline: t(5))                      // shows top 0..8 at 5..13
+        let id = try p.addOverlay(top, atTimeline: t(5))                      // shows top 0..8 at 5..13
         try p.trimOverlayEdge(overlayID: id, edge: .start, bySeconds: 2, clipDuration: top.duration.cmTime)
         XCTAssertEqual(p.overlayList[0].start.seconds, 2, accuracy: 1e-9)
         XCTAssertEqual(p.overlayList[0].timelineStart.seconds, 7, accuracy: 1e-9, "the picture at top 2 s still shows at 7 s")
@@ -361,7 +361,7 @@ final class AudioTrackTests: XCTestCase {
         var p = EditProject(name: "a")
         p.addClip(clip("base", 30))
         let music = AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(20)), timelineStart: RationalTime(t(4)))
-        let id = p.addAudio(music)
+        let id = try p.addAudio(music)
         XCTAssertEqual(p.cuts.count, 1, "sound is not a base cut")
         try p.setAudioLook(audioID: id, volume: 5, fadeIn: 50, fadeOut: 1)
         XCTAssertEqual(p.audioList[0].volume, 2, "clamped")
@@ -394,7 +394,7 @@ final class AudioTrackTests: XCTestCase {
         p.addClip(clip("base", 20))
         try p.split(atTimeline: t(2), snap: { _, x in x })
         try p.setDeleted(true, cutID: p.cuts[0].id)                       // the first 2 s are closed up in the output
-        p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(t(1)), end: RationalTime(t(9)), timelineStart: RationalTime(t(6)), volume: 0.5, fadeOut: 1))
+        try p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(t(1)), end: RationalTime(t(9)), timelineStart: RationalTime(t(6)), volume: 0.5, fadeOut: 1))
         let plan = try p.editPlan(sourceURL: { URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov") })
         XCTAssertTrue(plan.audio.isEmpty, "a music file needs its location from the app")
         let withFile = try p.editPlan(source: { SourceRef(url: URL(fileURLWithPath: "/tmp/\($0.assetIdentifier).mov")) }, audioFile: { _ in SourceRef(url: URL(fileURLWithPath: "/tmp/m.m4a")) })
@@ -402,5 +402,103 @@ final class AudioTrackTests: XCTestCase {
         XCTAssertEqual(withFile.audio[0].outputStart.seconds, 4, accuracy: 1e-9, "6 s on the full timeline is 4 s in the output")
         XCTAssertEqual(withFile.audio[0].volume, 0.5)
         XCTAssertEqual(withFile.audio[0].fadeOut, 1)
+    }
+}
+
+final class LanesTests: XCTestCase {
+    func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
+    func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+        ClipRef(assetIdentifier: name, filename: name, creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: seconds * 600, timescale: 600))
+    }
+
+    func testThreeOverlayLanesThenFull() throws {
+        var p = EditProject(name: "lanes")
+        p.addClip(clip("base", 30))
+        var ids: [UUID] = []
+        for n in 0..<3 { ids.append(try p.addOverlay(clip("o\(n)", 10), atTimeline: t(5))) }
+        XCTAssertEqual(p.overlayList.map(\.lane), [0, 1, 2], "each overlapping overlay takes the next lane")
+        XCTAssertThrowsError(try p.addOverlay(clip("o3", 10), atTimeline: t(8)), "a fourth does not fit")
+        XCTAssertNoThrow(try p.addOverlay(clip("o4", 5), atTimeline: t(20)), "after the others it does")
+        // moving onto a taken lane goes to a free one
+        try p.removeOverlay(overlayID: ids[0])
+        XCTAssertNoThrow(try p.moveOverlay(overlayID: ids[1], toTimeline: t(6)))
+        XCTAssertEqual(p.overlayList.first { $0.id == ids[1] }?.lane, 1, "stays in its lane when it fits")
+    }
+
+    func testTwoSoundLanesAndOneSubtitleLane() throws {
+        var p = EditProject(name: "bottom")
+        p.addClip(clip("base", 30))
+        func sound(_ at: Double) -> AudioClip { AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(10)), timelineStart: RationalTime(t(at))) }
+        try p.addAudio(sound(0)); try p.addAudio(sound(2))
+        XCTAssertEqual(p.audioList.map(\.lane), [0, 1])
+        XCTAssertThrowsError(try p.addAudio(sound(4)), "only two sounds can overlap")
+        _ = try p.addSubtitle(text: "one", atTimeline: t(5), length: t(2))
+        XCTAssertThrowsError(try p.addSubtitle(text: "two", atTimeline: t(6), length: t(2)), "one subtitle lane: no overlap")
+        XCTAssertNoThrow(try p.addSubtitle(text: "two", atTimeline: t(7), length: t(2)))
+    }
+
+    func testSubtitleFollowsItsCutAndIsHiddenWhenTheFootageIsGone() throws {
+        var p = EditProject(name: "follow")
+        p.addClip(clip("a", 10)); p.addClip(clip("b", 10))
+        let id = try p.addSubtitle(text: "hi", atTimeline: t(12), length: t(2))            // on b, 2 s in
+        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 12, accuracy: 1e-9)
+        // the first video gets a gap before the second: the subtitle goes with its footage
+        _ = try p.insertGap(atTimeline: t(10), length: t(3), snap: { _, x in x })
+        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 15, accuracy: 1e-9, "moved 3 s later with b")
+        // the video is reordered: still follows
+        try p.moveClipCuts(clipID: p.clips[1].id, before: p.clips[0].id)
+        XCTAssertEqual(p.resolvedSubtitles().first?.start.seconds ?? -1, 5, accuracy: 1e-9, "b now first: its 3 s gap went with it, then 2 s into b")
+        // the footage is deleted: hidden, kept
+        try p.setDeleted(true, cutID: p.cuts.first { $0.clipID == p.clips[1].id }!.id)
+        XCTAssertTrue(p.resolvedSubtitles().isEmpty)
+        XCTAssertEqual(p.subtitleList.count, 1)
+        XCTAssertEqual(p.subtitleList[0].id, id)
+    }
+
+    func testSRTUsesTheOutputTimeline() throws {
+        var p = EditProject(name: "srt")
+        p.addClip(clip("a", 10))
+        try p.split(atTimeline: t(2), snap: { _, x in x })
+        try p.setDeleted(true, cutID: p.cuts[0].id)                                      // 2 s closed up
+        _ = try p.addSubtitle(text: "Hello", atTimeline: t(5), length: t(2))
+        XCTAssertEqual(p.srt(), "1\n00:00:03,000 --> 00:00:05,000\nHello\n")
+    }
+
+    func testSplitOverlayAudioSubtitleAtThePlayhead() throws {
+        var p = EditProject(name: "split")
+        p.addClip(clip("base", 30))
+        let o = try p.addOverlay(clip("top", 10), atTimeline: t(4))
+        let a = try p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(10)), timelineStart: RationalTime(t(4)), fadeIn: 1, fadeOut: 1))
+        let s = try p.addSubtitle(text: "x", atTimeline: t(4), length: t(4))
+        let under = p.layersUnder(timeline: t(6))
+        XCTAssertEqual(under.overlays, [o]); XCTAssertEqual(under.audio, [a]); XCTAssertEqual(under.subtitles, [s])
+        try p.splitOverlay(overlayID: o, atTimeline: t(6)); try p.splitAudio(audioID: a, atTimeline: t(6)); try p.splitSubtitle(id: s, atTimeline: t(6))
+        XCTAssertEqual(p.overlayList.count, 2); XCTAssertEqual(p.audioList.count, 2); XCTAssertEqual(p.subtitleList.count, 2)
+        XCTAssertEqual(p.overlayList[1].start.seconds, 2, accuracy: 1e-9, "the second half continues the picture")
+        XCTAssertEqual(p.overlayList[1].timelineStart.seconds, 6, accuracy: 1e-9)
+        XCTAssertEqual(p.audioList[0].fadeOut, 0); XCTAssertEqual(p.audioList[1].fadeIn, 0)
+        XCTAssertEqual(p.extendedDuration.seconds, 30, accuracy: 1e-9)
+    }
+
+    func testExtendedDurationReachesPastTheBase() throws {
+        var p = EditProject(name: "extend")
+        p.addClip(clip("base", 10))
+        try p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(20)), timelineStart: RationalTime(t(5))))
+        XCTAssertEqual(p.timelineDuration.seconds, 10, accuracy: 1e-9)
+        XCTAssertEqual(p.extendedDuration.seconds, 25, accuracy: 1e-9)
+        XCTAssertTrue(p.snapPoints().contains { abs($0 - 25) < 1e-9 })
+    }
+
+    func testOlderOverlayJSONWithoutLaneDecodes() throws {
+        var p = EditProject(name: "old")
+        p.addClip(clip("base", 10))
+        try p.addOverlay(clip("top", 4), atTimeline: t(1))
+        var object = try JSONSerialization.jsonObject(with: try p.jsonData()) as! [String: Any]
+        var overlays = object["overlays"] as! [[String: Any]]
+        overlays[0].removeValue(forKey: "lane"); var style = overlays[0]["style"] as! [String: Any]; style.removeValue(forKey: "stretchX"); overlays[0]["style"] = style
+        object["overlays"] = overlays
+        let back = try EditProject.decode(try JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(back.overlayList[0].lane, 0)
+        XCTAssertEqual(back.overlayList[0].style.stretchX, 1)
     }
 }

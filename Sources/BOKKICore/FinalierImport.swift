@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 /// Reads a FINALiER `.finalier` project package: the newest generation that validates (its files hashed against the ledger),
@@ -221,11 +222,14 @@ public enum FinalierImport {
                   let i = project.cuts.firstIndex(where: { $0.id == left }), i + 1 < project.cuts.count, project.cuts[i + 1].id == right else { continue }
             _ = try? project.setTransition(Double(transition.frames * package.fpsDenominator) / Double(package.fpsNumerator), afterCutID: left)
         }
-        // subtitles stay on the output timeline: frames of the package's rate become exact rational times
+        // subtitles: frames of the package's rate become times; each attaches to the footage under its start
         let timescale = Int32(clamping: package.fpsNumerator)
-        project.subtitles = package.subtitles.map {
-            SubtitleSegment(id: $0.id, start: RationalTime(value: Int64($0.startFrame * package.fpsDenominator), timescale: timescale),
-                            end: RationalTime(value: Int64($0.endFrame * package.fpsDenominator), timescale: timescale), text: $0.text, speaker: $0.speaker, isGap: $0.isGap)
+        for item in package.subtitles {
+            let start = CMTime(value: Int64(item.startFrame * package.fpsDenominator), timescale: timescale)
+            let end = CMTime(value: Int64(item.endFrame * package.fpsDenominator), timescale: timescale)
+            var segment = SubtitleSegment(id: item.id, start: RationalTime(start), end: RationalTime(end), text: item.text, speaker: item.speaker, isGap: item.isGap)
+            if let found = project.footage(atTimeline: start) { segment.anchorClipID = found.clipID; segment.anchorSource = RationalTime(found.source) }
+            project.subtitles = project.subtitleList + [segment]
         }
         return project
     }

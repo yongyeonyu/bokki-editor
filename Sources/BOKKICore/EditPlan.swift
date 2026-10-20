@@ -110,9 +110,22 @@ public struct OverlaySegment: Codable, Hashable, Sendable {
     public var style: OverlayStyle
     /// 0 = silent (the default); anything else is mixed over the base sound.
     public var volume: Double
+    /// Overlay lane: a higher lane is drawn over a lower one.
+    public var lane: Int
 
-    public init(source: SourceRef, start: RationalTime, end: RationalTime, outputStart: RationalTime, style: OverlayStyle = .default, volume: Double = 0) {
-        self.source = source; self.start = start; self.end = end; self.outputStart = outputStart; self.style = style; self.volume = volume
+    public init(source: SourceRef, start: RationalTime, end: RationalTime, outputStart: RationalTime, style: OverlayStyle = .default, volume: Double = 0, lane: Int = 0) {
+        self.source = source; self.start = start; self.end = end; self.outputStart = outputStart; self.style = style; self.volume = volume; self.lane = lane
+    }
+
+    private enum CodingKeys: String, CodingKey { case source, start, end, outputStart, style, volume, lane }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decode(SourceRef.self, forKey: .source)
+        start = try c.decode(RationalTime.self, forKey: .start); end = try c.decode(RationalTime.self, forKey: .end)
+        outputStart = try c.decode(RationalTime.self, forKey: .outputStart)
+        style = try c.decode(OverlayStyle.self, forKey: .style)
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0
+        lane = try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0
     }
 
     public var range: CMTimeRange { CMTimeRange(start: start.cmTime, end: end.cmTime) }

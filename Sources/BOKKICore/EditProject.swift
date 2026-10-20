@@ -169,6 +169,7 @@ public enum EditError: LocalizedError {
     case onBoundary
     case noKeptCuts
     case noGap
+    case laneFull
     public var errorDescription: String? {
         switch self {
         case .cutNotFound: tr("Cut not found.", "컷을 찾을 수 없습니다.")
@@ -177,6 +178,7 @@ public enum EditError: LocalizedError {
         case .onBoundary: tr("Already at a cut boundary.", "이미 컷의 경계입니다.")
         case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
         case .noGap: tr("There is no empty stretch there.", "그 위치에 빈 구간이 없습니다.")
+        case .laneFull: tr("There is no room there: the lanes are full (up to 3 overlays or images, 2 sounds and 1 subtitle at a time).", "그 위치에는 자리가 없습니다. 줄이 가득 찼습니다 (오버레이·이미지 3개, 소리 2개, 자막 1개까지 겹칠 수 있습니다).")
         }
     }
 }
@@ -209,6 +211,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var overlays: [OverlayClip]?
     /// Sound on the audio track (music, a video's sound), absent when there is none.
     public var audioClips: [AudioClip]?
+    /// How subtitles look (size and top/bottom), the same for all of them; nil means the default.
+    public var subtitleStyle: SubtitleStyle?
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
@@ -701,9 +705,9 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         for overlay in overlayList {
             guard let clip = clip(overlay.clipID), CMTimeCompare(overlay.duration, .zero) > 0 else { continue }
             overlaySegments.append(OverlaySegment(source: source(clip), start: overlay.start, end: overlay.end, outputStart: RationalTime(outputStart(of: overlay)),
-                                                  style: overlay.style, volume: overlay.effectiveVolume))
+                                                  style: overlay.style, volume: overlay.effectiveVolume, lane: overlay.lane))
         }
-        overlaySegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
+        overlaySegments.sort { ($0.lane, $0.outputStart.seconds) < ($1.lane, $1.outputStart.seconds) }
         let baseEnd = segments.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
         if let last = overlaySegments.map(\.outputEnd).max(by: { CMTimeCompare($0, $1) < 0 }), CMTimeCompare(last, baseEnd) > 0 {
             segments[segments.count - 1].transitionOut = nil
