@@ -828,7 +828,12 @@ struct ExportSheet: View {
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(tr("Re-encode instead", "재인코딩으로 다시 시도")) { model.startExport(fallback: true) }.buttonStyle(.borderedProminent)
                 }
-                Button(tr("Close", "닫기")) { model.exportStage = .idle }.buttonStyle(.bordered)
+                if model.canSaveUnverified {
+                    Text(tr("The video was made; only its check failed. It can be saved as it is, marked as not verified.", "영상은 만들어졌고 검증만 실패했습니다. 검증하지 않은 것으로 표시하고 그대로 저장할 수 있습니다."))
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button(tr("Save without verifying", "검증 없이 저장")) { model.saveUnverifiedExport() }.buttonStyle(.bordered)
+                }
+                Button(tr("Close", "닫기")) { model.dismissExport() }.buttonStyle(.bordered)
             }
         }
         .padding(28)

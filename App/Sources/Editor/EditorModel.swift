@@ -48,6 +48,10 @@ final class EditorModel {
     var exportPreview: ExportPreview?
     /// The last export failed verification as a plain copy; a render fallback may still work.
     var canFallBack = false
+    /// An export that failed verification, kept so the user can save it anyway (the file, what to mix into it, what was wrong).
+    struct UnverifiedExport { var url: URL; var notes: [String]; var failures: [String]; var audio: [AudioSegment] }
+    var unverifiedExport: UnverifiedExport? { didSet { if let old = oldValue, old.url != unverifiedExport?.url { try? FileManager.default.removeItem(at: old.url) } } }
+    var canSaveUnverified: Bool { unverifiedExport != nil }
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     var toast: String?
     /// The toast is a problem (a refused edit), not a confirmation: drawn as a warning and kept longer.
@@ -1192,6 +1196,7 @@ final class EditorModel {
     /// Runs the export in a task the user can cancel.
     func startExport(fallback: Bool = false) {
         exportTask?.cancel()
+        unverifiedExport = nil
         exportTask = Task { await export(fallback: fallback) }
     }
 
@@ -1199,7 +1204,52 @@ final class EditorModel {
     func cancelExport() {
         exportTask?.cancel()
         exportTask = nil
+        unverifiedExport = nil
         exportStage = .idle
+    }
+
+    /// Closes the export sheet after a failure; a kept unverified file is thrown away.
+    func dismissExport() {
+        unverifiedExport = nil
+        exportStage = .idle
+    }
+
+    /// Saves the export that failed verification as it is (the user's choice): the sound layers are mixed in without the
+    /// mix check, the library record says it was not verified, and the result lists what the verification found.
+    func saveUnverifiedExport() {
+        guard let kept = unverifiedExport else { return }
+        exportTask?.cancel()
+        exportTask = Task {
+            exportStage = .saving
+            var mixedFiles: [URL] = []
+            defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
+            do {
+                var saved = kept.url
+                var notes = kept.notes
+                if !kept.audio.isEmpty {
+                    let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
+                    mixedFiles.append(mixedURL)
+                    notes += try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL)
+                    saved = mixedURL
+                }
+                let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
+                let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
+                let id = try await library.saveVideo(at: saved, like: original)
+                project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: false)
+                save()
+                notes.append(tr("Saved without verification. What the check found:", "검증하지 않고 저장했습니다. 검증에서 발견한 것:") + "\n" + kept.failures.joined(separator: "\n"))
+                unverifiedExport = nil
+                exportStage = .done(notes: notes)
+                AppLog.shared.log("export saved UNVERIFIED: \(project.clips.count) clips, failures: \(kept.failures.joined(separator: " | "))")
+                UserDefaults.standard.removeObject(forKey: Self.restoreKey)
+                notifyIfAway(title: tr("Export saved", "내보내기 저장"), body: tr("Saved without verification.", "검증 없이 저장했습니다."))
+            } catch is CancellationError {
+                exportStage = .idle
+            } catch {
+                exportStage = .failed(error.localizedDescription)
+                AppLog.shared.log("unverified save failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// A Pro feature that is in the project but not unlocked (for example a project made with Pro on another device).
@@ -1264,6 +1314,12 @@ final class EditorModel {
             try Task.checkCancellation()
             guard report.ok else {
                 canFallBack = !fallback
+                // the file stays (the export's own temp file is removed on the way out) so the user can save it unverified
+                let keep = FileManager.default.temporaryDirectory.appendingPathComponent("export-unverified-\(UUID().uuidString).mov")
+                try? FileManager.default.removeItem(at: keep)
+                if (try? FileManager.default.copyItem(at: temp, to: keep)) != nil {
+                    unverifiedExport = UnverifiedExport(url: keep, notes: notes + report.notes, failures: report.failures, audio: await AudioMix.mixable(plan.audio).segments)
+                }
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
             try Task.checkCancellation()
