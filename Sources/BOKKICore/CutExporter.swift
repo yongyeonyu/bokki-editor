@@ -16,8 +16,7 @@ public enum CutExporter {
         container: OutputContainer = .mov,
         options: ExportOptions = ExportOptions(),
         provider: SourceAssetProvider = FileSourceProvider(),
-        progress: @escaping @Sendable (Double) -> Void,
-        onRenderedQuality: (@Sendable (Int, QualityVerifier.Stats) -> Void)? = nil
+        progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [String] {
         guard !plan.segments.isEmpty else { throw CoreError(tr("There is nothing to export.", "내보낼 구간이 없습니다.")) }
         for s in plan.segments {
@@ -74,6 +73,7 @@ public enum CutExporter {
         let meter = ProgressMeter(total: renderFrames, report: progress)
         let finalShare = renderFrames > 0 ? 0.1 : 1.0
         try await Reencoder.$frameTick.withValue({ meter.tick() }) {
+        try await Reencoder.$frameUntick.withValue({ meter.untick($0) }) {
         for (index, item) in resolved.enumerated() {
             let source = try await assets.asset(for: item.segment.source)
             if let head = item.head {
@@ -97,7 +97,6 @@ public enum CutExporter {
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
                 let (url, info, stats) = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source])
-                if !item.conform { onRenderedQuality?(index, stats) }
                 tempFiles.append(url)
                 fullAssets[index] = AVURLAsset(url: url)
                 renderedSeconds += item.segment.duration.seconds
@@ -114,6 +113,7 @@ public enum CutExporter {
                     notes.append(tr("Extra audio tracks (such as spatial audio) are silenced in a cut whose volume changed.", "볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
                 }
             }
+        }
         }
         }
         if renderedSeconds > 0 {
@@ -431,11 +431,12 @@ public enum CutExporter {
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed, sourceTimes: sourceTimes)
             last = stats
-            perf(String(format: "renderFull psnr %.1f dB (min %.1f) passes %@: %.1f s", stats.averagePSNR, stats.minimumPSNR, QualityVerifier.passes(stats) ? "yes" : "NO", Date().timeIntervalSince(t1)))
+            perf(String(format: "renderFull ssim %.4f (min %.4f) psnr %.1f dB (min %.1f) passes %@: %.1f s", stats.averageSSIM, stats.minimumSSIM, stats.averagePSNR, stats.minimumPSNR, QualityVerifier.passes(stats) ? "yes" : "NO", Date().timeIntervalSince(t1)))
             if QualityVerifier.passes(stats) { return (url, info, stats) }
+            Reencoder.frameUntick?(info.frames)   // the retry writes the same frames again: the progress bar must not run past them
         }
         try? FileManager.default.removeItem(at: url)
-        throw CoreError(String(format: tr("A re-encoded cut didn't reach the quality floor (PSNR %.1f dB, minimum %.1f dB), so nothing was exported.", "재인코딩한 컷의 화질이 기준에 못 미쳐(PSNR %.1f dB, 최저 %.1f dB) 내보내지 않았습니다."), last?.averagePSNR ?? 0, last?.minimumPSNR ?? 0))
+        throw CoreError(String(format: tr("A re-encoded cut didn't reach the quality floor (SSIM %.4f, minimum %.4f; PSNR %.1f dB), so nothing was exported.", "재인코딩한 컷의 화질이 기준에 못 미쳐(SSIM %.4f, 최저 %.4f, PSNR %.1f dB) 내보내지 않았습니다."), last?.averageSSIM ?? 0, last?.minimumSSIM ?? 0, last?.averagePSNR ?? 0))
     }
 
     /// Renders one head, checking its quality against the source; one retry at a higher bitrate, then fail.
@@ -460,12 +461,9 @@ public enum CutExporter {
     ) async throws -> (notes: [String], options: ExportOptions) {
         var used = options
         var extra: [String] = []
-        let measured = MeasuredQuality()
         for _ in 0...plan.segments.count {
             do {
-                let notes = try await export(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress,
-                                             onRenderedQuality: { measured.set($0, $1) })
-                used.renderedQuality = measured.values
+                let notes = try await export(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress)
                 return (notes + extra, used)
             } catch let error as PrivacyHeadError {
                 try? FileManager.default.removeItem(at: destination)
@@ -607,14 +605,6 @@ extension Array {
 }
 
 
-/// The quality the renders measured, collected across the export's queues.
-final class MeasuredQuality: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stats: [Int: QualityVerifier.Stats] = [:]
-    func set(_ index: Int, _ value: QualityVerifier.Stats) { lock.lock(); stats[index] = value; lock.unlock() }
-    var values: [Int: QualityVerifier.Stats] { lock.lock(); defer { lock.unlock() }; return stats }
-}
-
 /// Turns frame ticks from the renders into export progress (0 ... 0.9), at most a few updates a second.
 final class ProgressMeter: @unchecked Sendable {
     private let lock = NSLock()
@@ -622,6 +612,8 @@ final class ProgressMeter: @unchecked Sendable {
     private let report: @Sendable (Double) -> Void
     private var done = 0, last = Date.distantPast
     init(total: Int, report: @escaping @Sendable (Double) -> Void) { self.total = total; self.report = report }
+    /// Frames a failed render attempt wrote: they will be written again by the retry.
+    func untick(_ frames: Int) { lock.lock(); done = max(done - frames, 0); lock.unlock() }
     func tick() {
         lock.lock()
         done += 1

@@ -136,6 +136,8 @@ public enum Reencoder {
 
     /// Called once per written frame by every render started inside `$frameTick.withValue` (export progress).
     @TaskLocal static var frameTick: (@Sendable () -> Void)?
+    /// Called with the frames of a render attempt that is thrown away (a quality retry re-encodes them).
+    @TaskLocal static var frameUntick: (@Sendable (Int) -> Void)?
 
     final class FrameCounter: @unchecked Sendable {
         private let lock = NSLock()
@@ -205,8 +207,10 @@ struct VideoEncoderConfig {
             if let bpp = output.bitsPerPixel { bitrate = pixels * Double(fps > 0 ? fps : 30) * bpp }
             else { bitrate = max(Double(sourceRate) * pixels / max(Double(referenceSize.width * referenceSize.height), 1), 2_000_000) }
         }
+        // BOKKI_BITRATE_SCALE multiplies the bitrate (calibration of the quality floor only; unset in normal use)
+        let calibration = Double(ProcessInfo.processInfo.environment["BOKKI_BITRATE_SCALE"] ?? "") ?? 1
         var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: Int(bitrate * bitrateScale),
+            AVVideoAverageBitRateKey: Int(bitrate * bitrateScale * calibration),
             AVVideoAllowFrameReorderingKey: false,
             AVVideoMaxKeyFrameIntervalKey: 600,
         ]

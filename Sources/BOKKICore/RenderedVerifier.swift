@@ -14,7 +14,7 @@ extension CutVerifier {
 
     static func checkRenderedVideo(
         src: AVAsset, sourceTrack: AVAssetTrack, output: AVAsset, outputTrack: AVAssetTrack,
-        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String, measured: QualityVerifier.Stats? = nil,
+        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
         let range = segment.range
@@ -43,16 +43,13 @@ extension CutVerifier {
             fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
             return
         }
-        // the quality the export measured on this very render, when it has it: the source is not decoded a second time
-        let stats: QualityVerifier.Stats
-        if let measured { stats = measured } else {
-            stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange,
+        // measured on the finished file (a long sped-up cut on a spread of its kept frames, each decoded from its keyframe)
+        let stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange,
                                                    speed: segment.speed, sourceTimes: segment.speed > 1 ? inRange : nil)
-        }
         let text = "\(label): " + String(format: tr(
-            "re-encoded at %.2f×: %d frames, display times within %.2f ms, PSNR avg %.1f dB (min %.1f dB)%@",
-            "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, PSNR 평균 %.1f dB (최저 %.1f dB)%@"),
-            segment.speed, expected.count, worst * 1000, stats.averagePSNR, stats.minimumPSNR,
+            "re-encoded at %.2f×: %d frames, display times within %.2f ms, SSIM avg %.4f (min %.4f), PSNR avg %.1f dB (min %.1f dB)%@",
+            "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, SSIM 평균 %.4f (최저 %.4f), PSNR 평균 %.1f dB (최저 %.1f dB)%@"),
+            segment.speed, expected.count, worst * 1000, stats.averageSSIM, stats.minimumSSIM, stats.averagePSNR, stats.minimumPSNR,
             stats.sampled ? tr(" on a sample of \(stats.frames) frames", " (표본 \(stats.frames)프레임)") : "")
         if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
     }

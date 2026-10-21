@@ -19,9 +19,6 @@ public struct ExportOptions: Sendable, Equatable {
     public var joinFade: Double
     /// Canvas shape / size / quality chosen for the export. When set, every cut is re-encoded into that frame.
     public var output: OutputSpec?
-    /// Picture quality measured by the export for every cut it re-encoded whole (by index in the plan). The verifier
-    /// reports these instead of decoding the source a second time; `exportAdaptive` fills them in.
-    public var renderedQuality: [Int: QualityVerifier.Stats] = [:]
 
     public init(privacyCut: Bool = true, forceRender: Set<Int> = [], skipPrivacy: Set<Int> = [], conformJoins: Bool = false, joinFade: Double = 0, output: OutputSpec? = nil) {
         self.joinFade = joinFade
