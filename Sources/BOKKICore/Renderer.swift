@@ -112,7 +112,8 @@ public enum Renderer {
         segment: CutSegment,
         to url: URL,
         bitrateScale: Double,
-        conform: ConformTarget? = nil
+        conform: ConformTarget? = nil,
+        captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil
     ) async throws -> Info {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
@@ -259,8 +260,8 @@ public enum Renderer {
         }
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, holdLastVideoFrameUntil: segment.duration,
-                   padAudioUntil: soundEnd, trimAudioAt: soundEnd)
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo,
+                   holdLastVideoFrameUntil: segment.duration, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
@@ -436,13 +437,14 @@ public enum Renderer {
 
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
                              keepVideo: (@Sendable (Int, Int) -> Bool)?, retimeVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
+                             captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
                              holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
                              trimAudioAt: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
             for (input, output) in pairs {
                 group.enter()
-                var sourceIndex = 0, written = 0
+                var sourceIndex = 0, written = 0, outIndex = 0
                 var held: CMSampleBuffer?
                 var ended = false
                 var audioEnd = CMTime.invalid
@@ -479,6 +481,11 @@ public enum Renderer {
                             defer { sourceIndex += 1 }
                             guard keepVideo(sourceIndex, written) else { continue }
                             written += 1
+                        }
+                        if isVideo {
+                            // the decoded picture of output frame `outIndex`, for a quality check that never re-reads the source
+                            if let captureVideo, let pixels = CMSampleBufferGetImageBuffer(raw) { captureVideo(outIndex, pixels) }
+                            outIndex += 1
                         }
                         if isVideo, let retimeVideo {
                             guard let stamped = retimeVideo(sample) else { continue }

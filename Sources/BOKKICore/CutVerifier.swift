@@ -22,6 +22,7 @@ public enum CutVerifier {
         output: URL,
         options: ExportOptions = ExportOptions(),
         provider: SourceAssetProvider = FileSourceProvider(),
+        references: [Int: [QualityVerifier.Reference]] = [:],
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> VerifyReport {
         let outAsset = AVURLAsset(url: output)
@@ -80,7 +81,7 @@ public enum CutVerifier {
                     // display time that differs from the source's frame grid by an edge frame is reported, not a reason to refuse.
                     let softFail: (String) -> Void = item.forcedFallback ? { note($0 + " (" + tr("re-encoded instead of copied", "복사 대신 재인코딩") + ")") } : fail
                     try await checkRenderedVideo(src: src, sourceTrack: sv, output: outAsset, outputTrack: ov, segment: segment,
-                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, ok: ok, note: note, fail: softFail)
+                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, references: references[i], ok: ok, note: note, fail: softFail)
                 }
 
                 // The copied part must be byte-identical and appear at exactly the same times.

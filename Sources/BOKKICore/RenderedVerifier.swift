@@ -14,7 +14,7 @@ extension CutVerifier {
 
     static func checkRenderedVideo(
         src: AVAsset, sourceTrack: AVAssetTrack, output: AVAsset, outputTrack: AVAssetTrack,
-        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String,
+        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String, references: [QualityVerifier.Reference]? = nil,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
         let range = segment.range
@@ -43,9 +43,19 @@ extension CutVerifier {
             fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
             return
         }
-        // measured on the finished file (a long sped-up cut on a spread of its kept frames, each decoded from its keyframe)
-        let stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange,
-                                                   speed: segment.speed, sourceTimes: segment.speed > 1 ? inRange : nil)
+        // Measured on the finished file: against the reference frames the export captured while rendering (a long sped-up
+        // cut), or frame by frame against the source when that is affordable. A long sped-up cut verified on its own, without
+        // an export's references (the command line's --verify of an existing file), is checked for frames and times only.
+        let stats: QualityVerifier.Stats
+        if let references, !references.isEmpty {
+            stats = try await QualityVerifier.compare(references: references, output: output, outputRange: outRange)
+        } else if segment.speed <= 1 || inRange.count <= QualityVerifier.fullCompareLimit {
+            stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange, speed: segment.speed)
+        } else {
+            note("\(label): " + String(format: tr("re-encoded at %.2f×: %d frames, display times within %.2f ms; picture quality not compared (no reference frames)",
+                                                  "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내; 화질은 비교하지 않음 (기준 프레임 없음)"), segment.speed, expected.count, worst * 1000))
+            return
+        }
         let text = "\(label): " + String(format: tr(
             "re-encoded at %.2f×: %d frames, display times within %.2f ms, SSIM avg %.4f (min %.4f), PSNR avg %.1f dB (min %.1f dB)%@",
             "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, SSIM 평균 %.4f (최저 %.4f), PSNR 평균 %.1f dB (최저 %.1f dB)%@"),

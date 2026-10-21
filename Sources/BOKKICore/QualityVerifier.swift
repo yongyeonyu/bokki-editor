@@ -32,19 +32,42 @@ public enum QualityVerifier {
         return stats.averageSSIM >= averageSSIMFloor && stats.minimumSSIM >= minimumSSIMFloor
     }
 
+    /// The luma of one picture on a sampled grid (every `stride`-th pixel in both directions), as the comparison sees it.
+    public struct LumaGrid: Sendable {
+        public var width: Int, height: Int, tenBit: Bool
+        public var values: [UInt16]
+    }
+
+    /// A kept source frame of a sped-up render, taken while the render decoded it (so the quality check never has to find it in
+    /// the source again): the output frame with this index is compared against this grid.
+    public struct Reference: Sendable {
+        public var index: Int
+        public var grid: LumaGrid
+    }
+
+    /// Up to `maxSamples` output frames spread evenly over `count` (the first and the last always included).
+    public static func sampleIndices(count: Int, maxSamples: Int = 48) -> [Int] {
+        guard count > 0 else { return [] }
+        let n = min(max(maxSamples, 1), count)
+        if n == count { return Array(0..<count) }
+        return (0..<n).map { Int((Double($0) * Double(count - 1) / Double(n - 1)).rounded()) }
+    }
+
+    /// A grid coarse enough to keep a reference small: 4K frames every 4th pixel (about 1 MB each), smaller ones every 2nd.
+    public static func gridStride(width: Int) -> Int { width > 2000 ? 4 : 2 }
+
+    /// Comparisons that decode every source frame again are affordable up to this many source frames; past it a sped-up cut
+    /// is compared on references captured during its render.
+    public static let fullCompareLimit = 600
+
     /// Compares `sourceRange` of the source with `outputRange` of the output, frame by frame in display order.
     /// `speed` > 1 compares only the source frames a sped-up render keeps.
     /// `stride` samples every n-th pixel in both directions to keep 4K affordable.
-    /// `sourceTimes` (the display times of the source frames in `sourceRange`, in order) switches a sped-up comparison to
-    /// sampling: up to `maxSamples` kept frames spread over the cut, each decoded from its own keyframe. Without it every
-    /// source frame is decoded again — for a 16× cut that is sixteen decoded frames per compared frame.
     public static func psnr(
         source: AVAsset, sourceRange: CMTimeRange,
         output: AVAsset, outputRange: CMTimeRange,
         stride: Int = 2,
-        speed: Double = 1,
-        sourceTimes: [CMTime]? = nil,
-        maxSamples: Int = 48
+        speed: Double = 1
     ) async throws -> Stats {
         guard let sv = try await source.loadTracks(withMediaType: .video).first,
               let ov = try await output.loadTracks(withMediaType: .video).first,
@@ -57,55 +80,12 @@ public enum QualityVerifier {
 
         let nominalRate = Double(try await sv.load(.nominalFrameRate))
         return try await Task.detached(priority: .utility) {
-            let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
             var ssimSum = 0.0, ssimMinimum = Double.infinity
             func add(_ m: (psnr: Double, ssim: Double)) {
                 sum += m.psnr; minimum = min(minimum, m.psnr); ssimSum += m.ssim; ssimMinimum = min(ssimMinimum, m.ssim); count += 1
             }
-            func result() -> Stats {
-                Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum, averageSSIM: ssimSum / Double(count), minimumSSIM: ssimMinimum)
-            }
-            let half = 0.5 / max(nominalRate, 1)
-            // sampling only pays when the full comparison would decode a lot: more source frames than ten seconds of 60 fps
-            if speed > 1, let sourceTimes, sourceTimes.count > 600 {
-                // the output frames the render kept, in order; a spread of them is compared
-                var kept: [Int] = []
-                while case let i = Renderer.keptIndex(kept.count, speed: speed), i < sourceTimes.count { kept.append(i) }
-                guard !kept.isEmpty else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [kept 0 of \(sourceTimes.count)]") }
-                let n = min(max(maxSamples, 1), kept.count)
-                let chosen = (0..<n).map { kept.count == n ? $0 : Int((Double($0) * Double(kept.count - 1) / Double(max(n - 1, 1))).rounded()) }
-                let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
-                var j = 0, y = b.next()
-                for output in chosen {
-                    while j < output, y != nil { y = b.next(); j += 1 }
-                    guard let out = y else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [output has \(j) frames, wanted #\(output) of \(kept.count)]") }
-                    // The source frame from its own keyframe: a reader given a time range decodes from the sync sample before it and
-                    // hands the frames out on the MOVIE clock (the edit list already applied — the same clock the grid's times are
-                    // on; a reader of the whole file reports media times instead, which FrameGrid maps). The range opens two frames
-                    // early so a clipped first sample is never the one compared; the frame within half a frame of the grid time is
-                    // the match, found by walking forward.
-                    let t = sourceTimes[kept[output]]
-                    let early = CMTimeMaximum(CMTimeSubtract(t, CMTime(seconds: 4 * half, preferredTimescale: 600)), .zero)
-                    let a = try Frames(asset: source, track: sv, range: CMTimeRange(start: early, duration: CMTime(value: 1, timescale: 2)), tenBit: tenBit)
-                    var x: (time: CMTime, picture: CVPixelBuffer)?
-                    var tries = 0
-                    while let f = a.next(), tries < 12 {
-                        tries += 1
-                        let at = CMTimeSubtract(f.time, t).seconds
-                        if abs(at) <= half { x = f; break }
-                        if at > half { break }
-                    }
-                    guard let x else {
-                        throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + String(format: " [source frame #%d at %.4f s not found]", kept[output], t.seconds))
-                    }
-                    let m = Self.lumaMetrics(x.picture, out.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
-                    debugLog(String(format: "sample out #%d vs src #%d at %.4f (delivered %.4f): psnr %.1f ssim %.4f", output, kept[output], t.seconds, x.time.seconds, m.psnr, m.ssim))
-                    add(m)
-                }
-                var stats = result(); stats.sampled = count < kept.count
-                return stats
-            }
+            let stride = max(stride, 1)
             let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             if speed != 1 {
@@ -119,7 +99,7 @@ public enum QualityVerifier {
                         written += 1
                     }
                     guard let y = b.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
-                    add(Self.lumaMetrics(frame.picture, y.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1)))
+                    add(metrics(lumaGrid(frame.picture, stride: stride), lumaGrid(y.picture, stride: stride)))
                 }
                 if b.next() != nil || count == 0 {
                     throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
@@ -128,6 +108,7 @@ public enum QualityVerifier {
                 // Pair the pictures by their display time, not by their count: the two ranges can start or end a fraction of a
                 // frame apart, which adds or drops one picture at the edge without changing any picture. Each source picture
                 // takes the output picture shown at the same time (within half a frame); the display times are verified elsewhere.
+                let half = 0.5 / max(nominalRate, 1)
                 var pending = b.next()
                 var x = a.next()
                 while let frame = x {
@@ -135,43 +116,79 @@ public enum QualityVerifier {
                     let at = CMTimeSubtract(frame.time, sourceRange.start).seconds
                     while let p = pending, CMTimeSubtract(p.time, outputRange.start).seconds < at - half { pending = b.next() }
                     guard let p = pending, abs(CMTimeSubtract(p.time, outputRange.start).seconds - at) <= half else { continue }
-                    add(Self.lumaMetrics(frame.picture, p.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1)))
+                    add(metrics(lumaGrid(frame.picture, stride: stride), lumaGrid(p.picture, stride: stride)))
                     pending = b.next()
                 }
                 if count == 0 {
                     throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다."))
                 }
             }
-            return result()
+            return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum, averageSSIM: ssimSum / Double(count), minimumSSIM: ssimMinimum)
         }.value
     }
 
-    /// Luma PSNR and SSIM of one picture pair on the sampled grid (every `stride`-th pixel in both directions). SSIM is the
-    /// mean over 8×8 windows of that grid (the common block form, as ffmpeg's `ssim` filter computes it) with the usual
-    /// constants C1 = (0.01 L)², C2 = (0.03 L)².
-    private static func lumaMetrics(_ a: CVPixelBuffer, _ b: CVPixelBuffer, peak: Double, tenBit: Bool, stride: Int) -> (psnr: Double, ssim: Double) {
-        CVPixelBufferLockBaseAddress(a, .readOnly); CVPixelBufferLockBaseAddress(b, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly); CVPixelBufferUnlockBaseAddress(b, .readOnly) }
-        let w = min(CVPixelBufferGetWidthOfPlane(a, 0), CVPixelBufferGetWidthOfPlane(b, 0))
-        let h = min(CVPixelBufferGetHeightOfPlane(a, 0), CVPixelBufferGetHeightOfPlane(b, 0))
-        guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0), let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return (0, 0) }
-        let ra = CVPixelBufferGetBytesPerRowOfPlane(a, 0), rb = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
-        // the sampled grid as two rows of values at a time is enough for PSNR; SSIM needs 8-row windows, so the grid is
-        // gathered first (a 4K frame at stride 2 is 2 M values per side)
+    /// Compares the output frames named by `references` (read in order from `outputRange`) with the source grids captured
+    /// for them. Nothing of the source is decoded again, and no clock has to be matched: the output frame with index i is
+    /// the i-th frame the render wrote.
+    public static func compare(references: [Reference], output: AVAsset, outputRange: CMTimeRange) async throws -> Stats {
+        guard let ov = try await output.loadTracks(withMediaType: .video).first else {
+            throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다."))
+        }
+        guard let first = references.first else { throw CoreError(tr("No reference frames to compare.", "비교할 기준 프레임이 없습니다.")) }
+        let tenBit = first.grid.tenBit
+        let wanted = references.sorted { $0.index < $1.index }
+        return try await Task.detached(priority: .utility) {
+            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
+            var sum = 0.0, minimum = Double.infinity, ssimSum = 0.0, ssimMinimum = Double.infinity, count = 0
+            var j = 0, y = b.next()
+            for reference in wanted {
+                while j < reference.index, y != nil { y = b.next(); j += 1 }
+                guard let out = y else {
+                    throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [output has \(j) frames, wanted #\(reference.index)]")
+                }
+                let stride = reference.grid.width > 0 ? max(CVPixelBufferGetWidthOfPlane(out.picture, 0) / reference.grid.width, 1) : 2
+                let m = metrics(reference.grid, lumaGrid(out.picture, stride: stride))
+                sum += m.psnr; minimum = min(minimum, m.psnr); ssimSum += m.ssim; ssimMinimum = min(ssimMinimum, m.ssim); count += 1
+            }
+            var stats = Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum, averageSSIM: ssimSum / Double(count), minimumSSIM: ssimMinimum)
+            stats.sampled = true
+            return stats
+        }.value
+    }
+
+    /// The luma of a decoded picture on the sampled grid. The bit depth comes from the buffer itself (10-bit samples sit in
+    /// the high bits of 16-bit words).
+    public static func lumaGrid(_ a: CVPixelBuffer, stride: Int) -> LumaGrid {
+        CVPixelBufferLockBaseAddress(a, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
+        let format = CVPixelBufferGetPixelFormatType(a)
+        let tenBit = format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        let w = CVPixelBufferGetWidthOfPlane(a, 0), h = CVPixelBufferGetHeightOfPlane(a, 0)
         let gw = (w + stride - 1) / stride, gh = (h + stride - 1) / stride
-        var ga = [Float](repeating: 0, count: gw * gh), gb = ga
+        var values = [UInt16](repeating: 0, count: gw * gh)
+        guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0) else { return LumaGrid(width: gw, height: gh, tenBit: tenBit, values: values) }
+        let ra = CVPixelBufferGetBytesPerRowOfPlane(a, 0)
         for (gy, y) in Swift.stride(from: 0, to: h, by: stride).enumerated() {
             if tenBit {
-                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt16.self), lb = pb.advanced(by: y * rb).assumingMemoryBound(to: UInt16.self)
-                for (gx, x) in Swift.stride(from: 0, to: w, by: stride).enumerated() { ga[gy * gw + gx] = Float(la[x] >> 6); gb[gy * gw + gx] = Float(lb[x] >> 6) }   // 10-bit samples sit in the high bits
+                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt16.self)
+                for (gx, x) in Swift.stride(from: 0, to: w, by: stride).enumerated() { values[gy * gw + gx] = la[x] >> 6 }
             } else {
-                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt8.self), lb = pb.advanced(by: y * rb).assumingMemoryBound(to: UInt8.self)
-                for (gx, x) in Swift.stride(from: 0, to: w, by: stride).enumerated() { ga[gy * gw + gx] = Float(la[x]); gb[gy * gw + gx] = Float(lb[x]) }
+                let la = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt8.self)
+                for (gx, x) in Swift.stride(from: 0, to: w, by: stride).enumerated() { values[gy * gw + gx] = UInt16(la[x]) }
             }
         }
+        return LumaGrid(width: gw, height: gh, tenBit: tenBit, values: values)
+    }
+
+    /// Luma PSNR and SSIM of two grids. SSIM is the mean over 8×8 windows of the grid (the common block form, as ffmpeg's
+    /// `ssim` filter computes it) with the usual constants C1 = (0.01 L)², C2 = (0.03 L)².
+    static func metrics(_ a: LumaGrid, _ b: LumaGrid) -> (psnr: Double, ssim: Double) {
+        let peak = a.tenBit ? 1023.0 : 255.0
+        let gw = min(a.width, b.width), gh = min(a.height, b.height)
+        guard gw > 0, gh > 0 else { return (0, 0) }
         var se = 0.0
-        for i in 0..<(gw * gh) { let d = Double(ga[i] - gb[i]); se += d * d }
-        let mse = se / Double(max(gw * gh, 1))
+        for y in 0..<gh { for x in 0..<gw { let d = Double(a.values[y * a.width + x]) - Double(b.values[y * b.width + x]); se += d * d } }
+        let mse = se / Double(gw * gh)
         let psnr = mse == 0 ? 99.0 : min(99.0, 10 * log10(peak * peak / mse))
 
         let c1 = (0.01 * peak) * (0.01 * peak), c2 = (0.03 * peak) * (0.03 * peak)
@@ -183,9 +200,8 @@ public enum QualityVerifier {
             while bx + block <= gw {
                 var sa = 0.0, sb = 0.0, saa = 0.0, sbb = 0.0, sab = 0.0
                 for y in by..<(by + block) {
-                    let row = y * gw
                     for x in bx..<(bx + block) {
-                        let va = Double(ga[row + x]), vb = Double(gb[row + x])
+                        let va = Double(a.values[y * a.width + x]), vb = Double(b.values[y * b.width + x])
                         sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb
                     }
                 }
