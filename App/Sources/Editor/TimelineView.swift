@@ -172,6 +172,11 @@ struct TimelineView: View {
         let selected = model.selectedLayer
         let peaks = model.peaks
         let thumbnails = model.thumbnails
+        // deleted footage: the part of a layer over it is skipped in the output, so it is drawn hatched
+        let deleted: [(start: Double, end: Double)] = project.placements().compactMap { place in
+            let cut = project.cuts[place.cutIndex]
+            return cut.isDeleted ? (place.start.seconds, place.start.seconds + cut.timelineDuration.seconds) : nil
+        }
         return Canvas { context, size in
             let center = size.width / 2
             for item in items {
@@ -210,6 +215,20 @@ struct TimelineView: View {
                 }
                 if kind == .audio, let clip = project.audioList.first(where: { $0.id == item.id }) {
                     Self.drawSoundWaveform(&context, clip: clip, rect: rect, pps: pps, canvasWidth: size.width, peaks: peaks[clip.clipID ?? clip.id])
+                }
+                for gone in deleted {
+                    let gx0 = max(center + (max(gone.start, item.start) - time.seconds) * pps, rect.minX), gx1 = min(center + (min(gone.end, item.end) - time.seconds) * pps, rect.maxX)
+                    guard gx1 - gx0 > 1 else { continue }
+                    let hole = CGRect(x: gx0, y: rect.minY, width: gx1 - gx0, height: rect.height)
+                    context.drawLayer { layer in
+                        layer.clip(to: Path(hole))
+                        layer.fill(Path(hole), with: .color(.black.opacity(0.55)))
+                        let stripe = Path { p in
+                            var x = hole.minX - hole.height
+                            while x < hole.maxX { p.move(to: CGPoint(x: x, y: hole.maxY)); p.addLine(to: CGPoint(x: x + hole.height, y: hole.minY)); x += 8 }
+                        }
+                        layer.stroke(stripe, with: .color(.white.opacity(0.35)), lineWidth: 1)
+                    }
                 }
                 context.stroke(path, with: .color(isSelected ? .yellow : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
                 if rect.width > 30 {

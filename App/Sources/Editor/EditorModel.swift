@@ -40,6 +40,8 @@ final class EditorModel {
     var selectedSubtitleID: UUID?
     /// A line on the timeline (seconds) while something being dragged sticks to a point.
     var snapIndicator: Double?
+    /// The point the magnet last held during the current drag (nil when it is holding none): the buzz comes once per point.
+    @ObservationIgnored var lastSnap: Double?
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -2070,6 +2072,9 @@ extension EditorModel {
         let originalEnd = touch.originStart + length
         let delta = (x - touch.startX) / pointsPerSecond
         var copy = original
+        // the magnet buzzes once when it takes hold of a point, not on every move while it holds: the last point is kept
+        // to compare against, and only cleared when the finger leaves it
+        let held = snapIndicator
         snapIndicator = nil
         switch touch.mode {
         case 0:
@@ -2097,7 +2102,7 @@ extension EditorModel {
             pendingLaneTap = nil
             return
         }
-        defer { laneTouch = nil; previewProject = nil; snapIndicator = nil }
+        defer { laneTouch = nil; previewProject = nil; snapIndicator = nil; lastSnap = nil }
         if let touch = laneTouch, !touch.moved, touch.mode == 0 { propertiesRequest = touch.kind; return }   // tap on the selected piece
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
         undoStack.append(project)
@@ -2153,21 +2158,25 @@ extension EditorModel {
         if let a { chosen = (a, a) }
         if let b, chosen == nil || abs(b - (proposed + length)) < abs(a! - proposed) { chosen = (b - length, b) }
         if let chosen, chosen.value >= 0 {
-            if snapIndicator != chosen.point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            snapIndicator = chosen.point
+            if lastSnap != chosen.point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = chosen.point; lastSnap = chosen.point
             return chosen.value
         }
+        lastSnap = nil
         return proposed
     }
 
     private func snapped(edge proposed: Double, excluding id: UUID?) -> Double {
         if let point = nearestStick(to: proposed, excluding: id) {
-            if snapIndicator != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            snapIndicator = point
+            if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = point; lastSnap = point
             return point
         }
+        lastSnap = nil
         return proposed
     }
+
+
 
     fileprivate func audioSourceLength(_ clip: AudioClip) -> CMTime {
         if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
