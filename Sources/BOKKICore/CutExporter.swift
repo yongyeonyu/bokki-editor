@@ -428,6 +428,7 @@ public enum CutExporter {
             // times and length are checked by the verifier instead.
             if conform != nil { return (url, info, QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan)) }
             let t1 = Date()
+            if let sourceTimes { perf("quality check: grid frames \(sourceTimes.count), kept \(Renderer.keptCount(sourceTimes.count, speed: segment.speed)), written \(info.frames)") }
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed, sourceTimes: sourceTimes)
             last = stats
