@@ -1237,15 +1237,19 @@ final class EditorModel {
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
             // the cuts that verified stay exact copies.
-            if CommandLine.arguments.contains("-export") {
-                let started = Date()
-                let path = (try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appendingPathComponent("export-perf.log")
-                if let path { try? "".write(to: path, atomically: true, encoding: .utf8) }
-                CutExporter.perfTrace = { line in
-                    guard let path, let h = try? FileHandle(forWritingTo: path) else { return }
-                    h.seekToEndOfFile(); h.write(Data(String(format: "[%7.1f s] %@\n", Date().timeIntervalSince(started), line).utf8)); try? h.close()
-                }
+            // Timing of every export goes to the app log (a few lines per cut), so an uploaded log shows where a slow export
+            // spent its time; the -export harness also writes them to Documents/export-perf.log.
+            let started = Date()
+            let perfPath = CommandLine.arguments.contains("-export")
+                ? (try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appendingPathComponent("export-perf.log") : nil
+            if let perfPath { try? "".write(to: perfPath, atomically: true, encoding: .utf8) }
+            CutExporter.perfTrace = { line in
+                let stamped = String(format: "[%7.1f s] %@", Date().timeIntervalSince(started), line)
+                AppLog.shared.log("perf " + stamped)
+                guard let perfPath, let h = try? FileHandle(forWritingTo: perfPath) else { return }
+                h.seekToEndOfFile(); h.write(Data((stamped + "\n").utf8)); try? h.close()
             }
+            defer { CutExporter.perfTrace = nil }
             let (exportNotes, report, _) = try await CutExporter.exportVerified(
                 plan: plan, destination: temp, container: .mov, options: options,
                 onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },

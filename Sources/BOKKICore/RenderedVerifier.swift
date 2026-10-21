@@ -14,7 +14,7 @@ extension CutVerifier {
 
     static func checkRenderedVideo(
         src: AVAsset, sourceTrack: AVAssetTrack, output: AVAsset, outputTrack: AVAssetTrack,
-        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String,
+        segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String, measured: QualityVerifier.Stats? = nil,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
         let range = segment.range
@@ -43,8 +43,12 @@ extension CutVerifier {
             fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
             return
         }
-        let stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange,
-                                                   speed: segment.speed)
+        // the quality the export measured on this very render, when it has it: the source is not decoded a second time
+        let stats: QualityVerifier.Stats
+        if let measured { stats = measured } else {
+            stats = try await QualityVerifier.psnr(source: src, sourceRange: range, output: output, outputRange: outRange,
+                                                   speed: segment.speed, sourceTimes: segment.speed > 1 ? inRange : nil)
+        }
         let text = "\(label): " + String(format: tr(
             "re-encoded at %.2f×: %d frames, display times within %.2f ms, PSNR avg %.1f dB (min %.1f dB)",
             "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, PSNR 평균 %.1f dB (최저 %.1f dB)"),

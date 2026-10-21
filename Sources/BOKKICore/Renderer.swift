@@ -98,6 +98,14 @@ public enum Renderer {
         speed > 1 ? Int((Double(n) * speed).rounded()) : n
     }
 
+    /// How many of `count` source frames a segment at `speed` keeps (the frames it writes).
+    static func keptCount(_ count: Int, speed: Double) -> Int {
+        guard speed > 1 else { return count }
+        var n = 0
+        while keptIndex(n, speed: speed) < count { n += 1 }
+        return n
+    }
+
     /// Video + audio of `segment` (speed and volume applied) in one intermediate movie that starts at time zero.
     static func renderSegment(
         asset: AVAsset,

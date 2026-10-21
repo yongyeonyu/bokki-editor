@@ -16,7 +16,8 @@ public enum CutExporter {
         container: OutputContainer = .mov,
         options: ExportOptions = ExportOptions(),
         provider: SourceAssetProvider = FileSourceProvider(),
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        onRenderedQuality: (@Sendable (Int, QualityVerifier.Stats) -> Void)? = nil
     ) async throws -> [String] {
         guard !plan.segments.isEmpty else { throw CoreError(tr("There is nothing to export.", "내보낼 구간이 없습니다.")) }
         for s in plan.segments {
@@ -68,7 +69,7 @@ public enum CutExporter {
         let renderFrames = resolved.reduce(0) { sum, item in
             guard let grid = grids[item.segment.source] else { return sum }
             func frames(in range: CMTimeRange) -> Int { grid.times.filter { range.containsTime($0) }.count }
-            return sum + (item.head.map(frames) ?? 0) + (item.renderAll ? frames(in: item.segment.range) : 0)
+            return sum + (item.head.map(frames) ?? 0) + (item.renderAll ? Renderer.keptCount(frames(in: item.segment.range), speed: item.segment.speed) : 0)
         }
         let meter = ProgressMeter(total: renderFrames, report: progress)
         let finalShare = renderFrames > 0 ? 0.1 : 1.0
@@ -95,7 +96,8 @@ public enum CutExporter {
             }
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
-                let (url, info, stats) = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil)
+                let (url, info, stats) = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source])
+                if !item.conform { onRenderedQuality?(index, stats) }
                 tempFiles.append(url)
                 fullAssets[index] = AVURLAsset(url: url)
                 renderedSeconds += item.segment.duration.seconds
@@ -413,9 +415,11 @@ public enum CutExporter {
     static func perf(_ message: @autoclosure () -> String) { perfTrace?(message()) }
 
     /// Renders a whole retimed (or forced) segment with a quality check; one retry at a higher bitrate, then fail.
-    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
+    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil, grid: FrameGrid? = nil) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
+        // a sped-up cut's quality is checked on a spread of its kept frames, not by decoding the whole source again
+        let sourceTimes: [CMTime]? = segment.speed > 1 ? grid?.times.filter { segment.range.containsTime($0) } : nil
         for scale in Reencoder.bitrateLadder + [4.5] {   // sharp text on a screen recording can need more than a camera clip
             let t0 = Date()
             let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform)
@@ -425,7 +429,7 @@ public enum CutExporter {
             if conform != nil { return (url, info, QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan)) }
             let t1 = Date()
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
-                                                      output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed)
+                                                      output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed, sourceTimes: sourceTimes)
             last = stats
             perf(String(format: "renderFull psnr %.1f dB (min %.1f) passes %@: %.1f s", stats.averagePSNR, stats.minimumPSNR, QualityVerifier.passes(stats) ? "yes" : "NO", Date().timeIntervalSince(t1)))
             if QualityVerifier.passes(stats) { return (url, info, stats) }
@@ -456,9 +460,12 @@ public enum CutExporter {
     ) async throws -> (notes: [String], options: ExportOptions) {
         var used = options
         var extra: [String] = []
+        let measured = MeasuredQuality()
         for _ in 0...plan.segments.count {
             do {
-                let notes = try await export(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress)
+                let notes = try await export(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress,
+                                             onRenderedQuality: { measured.set($0, $1) })
+                used.renderedQuality = measured.values
                 return (notes + extra, used)
             } catch let error as PrivacyHeadError {
                 try? FileManager.default.removeItem(at: destination)
@@ -599,6 +606,14 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
+
+/// The quality the renders measured, collected across the export's queues.
+final class MeasuredQuality: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stats: [Int: QualityVerifier.Stats] = [:]
+    func set(_ index: Int, _ value: QualityVerifier.Stats) { lock.lock(); stats[index] = value; lock.unlock() }
+    var values: [Int: QualityVerifier.Stats] { lock.lock(); defer { lock.unlock() }; return stats }
+}
 
 /// Turns frame ticks from the renders into export progress (0 ... 0.9), at most a few updates a second.
 final class ProgressMeter: @unchecked Sendable {

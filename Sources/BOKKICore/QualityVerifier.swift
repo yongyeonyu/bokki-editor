@@ -4,7 +4,7 @@ import AVFoundation
 /// Re-encoded video can never be bit-identical, so this is the lossless check's counterpart: frame count and
 /// display times are still verified exactly elsewhere; this adds a numeric picture-quality floor.
 public enum QualityVerifier {
-    public struct Stats: Sendable {
+    public struct Stats: Sendable, Equatable {
         public var frames: Int
         public var averagePSNR: Double
         public var minimumPSNR: Double
@@ -23,11 +23,16 @@ public enum QualityVerifier {
     /// Compares `sourceRange` of the source with `outputRange` of the output, frame by frame in display order.
     /// `speed` > 1 compares only the source frames a sped-up render keeps.
     /// `stride` samples every n-th pixel in both directions to keep 4K affordable.
+    /// `sourceTimes` (the display times of the source frames in `sourceRange`, in order) switches a sped-up comparison to
+    /// sampling: up to `maxSamples` kept frames spread over the cut, each decoded from its own keyframe. Without it every
+    /// source frame is decoded again — for a 16× cut that is sixteen decoded frames per compared frame.
     public static func psnr(
         source: AVAsset, sourceRange: CMTimeRange,
         output: AVAsset, outputRange: CMTimeRange,
         stride: Int = 2,
-        speed: Double = 1
+        speed: Double = 1,
+        sourceTimes: [CMTime]? = nil,
+        maxSamples: Int = 24
     ) async throws -> Stats {
         guard let sv = try await source.loadTracks(withMediaType: .video).first,
               let ov = try await output.loadTracks(withMediaType: .video).first,
@@ -40,10 +45,31 @@ public enum QualityVerifier {
 
         let nominalRate = Double(try await sv.load(.nominalFrameRate))
         return try await Task.detached(priority: .utility) {
-            let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
-            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
+            if speed > 1, let sourceTimes, !sourceTimes.isEmpty {
+                // the output frames the render kept, in order; a spread of them is compared
+                var kept: [Int] = []
+                while case let i = Renderer.keptIndex(kept.count, speed: speed), i < sourceTimes.count { kept.append(i) }
+                guard !kept.isEmpty else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                let n = min(max(maxSamples, 1), kept.count)
+                let chosen = (0..<n).map { kept.count == n ? $0 : Int((Double($0) * Double(kept.count - 1) / Double(max(n - 1, 1))).rounded()) }
+                let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
+                var j = 0, y = b.next()
+                for output in chosen {
+                    while j < output, y != nil { y = b.next(); j += 1 }
+                    guard let out = y else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                    // the source frame from its own keyframe: the reader starts decoding at the sync sample before the time
+                    let t = sourceTimes[kept[output]]
+                    let a = try Frames(asset: source, track: sv, range: CMTimeRange(start: t, duration: CMTime(value: 1, timescale: 10)), tenBit: tenBit)
+                    guard let x = a.next() else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                    let value = Self.lumaPSNR(x.picture, out.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
+                    sum += value; minimum = min(minimum, value); count += 1
+                }
+                return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum)
+            }
+            let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
+            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
             if speed != 1 {
                 // a retimed render has its own frame times: compare in order (a sped-up one keeps only some frames)
                 var index = 0, written = 0
