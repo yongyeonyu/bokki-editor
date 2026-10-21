@@ -142,6 +142,8 @@ public enum Renderer {
         }
         try cv.insertTimeRange(segment.range, of: video, at: .zero)
         if conform == nil { cv.preferredTransform = config.transform }
+        let fine = config.fineTimescale(speed: segment.speed)
+        if segment.speed > 1 { cv.naturalTimeScale = fine }
         var ca: AVMutableCompositionTrack?
         if let sourceAudio, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
             // The reader hands out whole compressed packets: asked for exactly the cut, it can drop the last partial one (33 ms
@@ -212,7 +214,7 @@ public enum Renderer {
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let videoIn = config.makeInput()
+        let videoIn = config.makeInput(timescale: fine)
         writer.add(videoIn)
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }

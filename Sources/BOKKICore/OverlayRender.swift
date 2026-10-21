@@ -161,6 +161,9 @@ extension Renderer {
         let total = cursor
         let frameCount = Int((total.seconds / target.frameDuration.seconds).rounded())
         let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output, sourceFrameCount: frameCount)
+        // a sped-up piece needs a finer timescale than the source's (see `fineTimescale`)
+        let fine = config.fineTimescale(speed: pieces.map(\.segment.speed).max() ?? 1)
+        if fine != config.timescale { cvBase.naturalTimeScale = fine }
 
         // overlay on its own track
         let overlayWindow = CMTimeRange(start: overlayInsertAt, duration: overlayRange.duration)
@@ -250,7 +253,7 @@ extension Renderer {
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let videoIn = config.makeInput()
+        let videoIn = config.makeInput(timescale: fine)
         writer.add(videoIn)
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }

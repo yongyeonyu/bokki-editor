@@ -233,11 +233,23 @@ struct VideoEncoderConfig {
         )
     }
 
-    func makeInput() -> AVAssetWriterInput {
+    /// - Parameter timescale: the media timescale to write with (the source's by default; a sped-up render needs a finer one).
+    func makeInput(timescale: Int32? = nil) -> AVAssetWriterInput {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.transform = transform
         input.expectsMediaDataInRealTime = false
-        if timescale > 0 { input.mediaTimeScale = timescale }
+        let scale = timescale ?? self.timescale
+        if scale > 0 { input.mediaTimeScale = scale }
         return input
+    }
+
+    /// A timescale fine enough for frames `speed` times closer together than the source's: an iPhone file counts in 600 ticks
+    /// a second (10 per 60 fps frame), so a 16× cut's frames are 0.6 tick apart and the writer, rounding to whole ticks, drops
+    /// every frame whose time repeats the previous one (a 16× cut came back with a quarter of its frames). The composition
+    /// track and the writer input both get this scale.
+    func fineTimescale(speed: Double) -> Int32 {
+        guard speed > 1 else { return timescale }
+        let factor = Int32(min(max(speed.rounded(.up), 2), 64))
+        return min(max(timescale, 600) * factor, 1_000_000)
     }
 }
