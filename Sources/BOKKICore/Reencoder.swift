@@ -70,7 +70,10 @@ public enum Reencoder {
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to re-encode.", "재인코딩할 영상 트랙이 없습니다."))
         }
-        let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale)
+        let frameSeconds = 1.0 / frameRate
+        // the frame count is the grid's: given by the caller, or the whole frames in the range (a hundredth of a frame of slack)
+        let count = frameCount ?? Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))
+        let config = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: bitrateScale, sourceFrameCount: count)
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = range
         let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
@@ -86,13 +89,10 @@ public enum Reencoder {
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
 
-        let frameSeconds = 1.0 / frameRate
         // the picture times and lengths are whole ticks of the source's own media timescale: the piece then has exactly the
         // range's length in ticks (rounding each frame to a finer grid lost a tick per piece when the writer used the source's timescale)
         let ticks = Double(try await video.load(.naturalTimeScale))
         func tick(_ seconds: Double) -> Int64 { Int64((seconds * ticks).rounded()) }
-        // the frame count is the grid's: given by the caller, or the whole frames in the range (a hundredth of a frame of slack)
-        let count = frameCount ?? Int((range.duration.seconds / frameSeconds + 0.01).rounded(.down))
         // Frames are written when the encoder asks for them (the same callback style the other re-encoders use); a polling
         // loop can wait forever on the device. Only this queue touches the state below.
         var pending = output.copyNextSampleBuffer()
@@ -147,6 +147,27 @@ public enum Reencoder {
 }
 
 
+/// The hardware encoder's speed settings, taken as they are from BOKKI Studio's final-output encoder
+/// (`TaptionVideoOutputKit/HardwareVideoEncoder.swift`, "fast_hardware" mode; lineage yongyeonyu/taption-encoder
+/// `TaptionHEVCWriterPerformanceHints`). They only change how the re-encoded stretches are encoded; copied stretches
+/// never pass through an encoder. `BOKKI_ENCODE=quality` in the environment turns them off (A/B measurement).
+enum EncoderEngineHints {
+    static var fast: Bool { ProcessInfo.processInfo.environment["BOKKI_ENCODE"] != "quality" }
+
+    /// Adds the hints to an `AVVideoCompressionPropertiesKey` dictionary (the writer hands VideoToolbox keys through).
+    static func apply(to compression: inout [String: Any], sourceFrameCount: Int?) {
+        guard fast else { return }
+        compression[kVTCompressionPropertyKey_RealTime as String] = false                   // offline: the encoder may look ahead and batch
+        compression[kVTCompressionPropertyKey_MaximizePowerEfficiency as String] = false   // full speed over battery
+        if let sourceFrameCount, sourceFrameCount > 0 {
+            compression[kVTCompressionPropertyKey_SourceFrameCount as String] = sourceFrameCount
+        }
+        #if !targetEnvironment(simulator)
+        compression[kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String] = true
+        #endif
+    }
+}
+
 /// Encoder settings that mirror the source video: codec, size, frame rate, colour, bit depth, high bitrate.
 struct VideoEncoderConfig {
     var settings: [String: Any]
@@ -155,7 +176,8 @@ struct VideoEncoderConfig {
     var timescale: Int32
     var tenBit: Bool
 
-    static func make(for video: AVAssetTrack, format: CMFormatDescription, bitrateScale: Double, output: OutputSpec? = nil) async throws -> VideoEncoderConfig {
+    /// - Parameter sourceFrameCount: the frames this render will write, when known up front (an encoder hint).
+    static func make(for video: AVAssetTrack, format: CMFormatDescription, bitrateScale: Double, output: OutputSpec? = nil, sourceFrameCount: Int? = nil) async throws -> VideoEncoderConfig {
         let referenceSize = try await video.load(.naturalSize)
         let size = output?.size ?? referenceSize
         let sourceTransform = try await video.load(.preferredTransform)
@@ -189,6 +211,7 @@ struct VideoEncoderConfig {
             AVVideoMaxKeyFrameIntervalKey: 600,
         ]
         if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
+        EncoderEngineHints.apply(to: &compression, sourceFrameCount: sourceFrameCount)
         compression[AVVideoProfileLevelKey] = codec == .hevc
             ? (tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel) as String
             : kVTProfileLevel_H264_High_AutoLevel as String

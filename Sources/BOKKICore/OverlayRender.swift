@@ -127,7 +127,6 @@ extension Renderer {
         guard let overlayVideo = try await overlayAsset.loadTracks(withMediaType: .video).first else {
             throw CoreError(tr("The overlay has no video track.", "오버레이에 영상 트랙이 없습니다."))
         }
-        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output)
         let composition = AVMutableComposition()
         guard let cvBase = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
               let cvTop = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -160,6 +159,8 @@ extension Renderer {
             cursor = CMTimeAdd(cursor, segment.duration)
         }
         let total = cursor
+        let frameCount = Int((total.seconds / target.frameDuration.seconds).rounded())
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output, sourceFrameCount: frameCount)
 
         // overlay on its own track
         let overlayWindow = CMTimeRange(start: overlayInsertAt, duration: overlayRange.duration)

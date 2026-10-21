@@ -151,7 +151,7 @@ extension Renderer {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
         }
         let length = CMTimeMultiply(target.frameDuration, multiplier: Int32(frames))
-        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output)
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output, sourceFrameCount: frames)
 
         let composition = AVMutableComposition()
         guard let cvA = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -263,7 +263,7 @@ extension Renderer {
     /// as a black pixel buffer in the encoder's own pixel format, so nothing is decoded.
     static func renderFiller(reference: AVAsset, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double) async throws -> Info {
         let length = CMTimeMultiply(target.frameDuration, multiplier: Int32(frames))
-        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output)
+        let config = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: bitrateScale, output: target.output, sourceFrameCount: frames)
         let width = Int(target.storedSize.width), height = Int(target.storedSize.height)
 
         try? FileManager.default.removeItem(at: url)
