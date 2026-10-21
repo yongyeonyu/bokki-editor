@@ -122,7 +122,7 @@ struct EditorView: View {
         .fileImporter(isPresented: $showSRTImport, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { result in
             if case .success(let url) = result { model.importSRT(from: url) }
         }
-        .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
+        .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let subtitle = model.selectedSubtitle {
                 SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle, apply: { text, style in model.applySubtitle(text: text, style: style) },
                               cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
@@ -146,7 +146,7 @@ struct EditorView: View {
         .fileImporter(isPresented: $showMusicPicker, allowedContentTypes: [.audio]) { result in
             if case .success(let url) = result { Task { await model.addMusic(from: url) } }
         }
-        .sheet(isPresented: $showAudioSheet, onDismiss: { model.endSheetEdit(keep: true) }) {
+        .sheet(isPresented: $showAudioSheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let clip = model.selectedAudio {
                 AudioSheet(clip: clip, apply: { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) },
                            cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
@@ -154,7 +154,7 @@ struct EditorView: View {
                     .presentationDetents([.height(330)])
             }
         }
-        .sheet(isPresented: $showOverlaySheet, onDismiss: { model.endSheetEdit(keep: true) }) {
+        .sheet(isPresented: $showOverlaySheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let overlay = model.selectedOverlay {
                 OverlaySheet(overlay: overlay, apply: { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) },
                              cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
@@ -166,7 +166,7 @@ struct EditorView: View {
             GapSheet { seconds in model.addGap(seconds: seconds) }
                 .presentationDetents([.height(250)])
         }
-        .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true) }) {
+        .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let cut = model.targetCut {
                 AdjustSheet(cut: cut, apply: { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) },
                             cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
@@ -192,16 +192,13 @@ struct EditorView: View {
             toolbar
         }
         .background(Color.black.ignoresSafeArea())
-        // the tools under the timeline follow the selection: a selected piece opens its own tool row (back arrow leaves it)
-        .onChange(of: model.selectedCutID) { _, id in if id != nil { clipTools = true } else if model.selectedLayer == nil && model.selectedGapCutID == nil { clipTools = false } }
-        .onChange(of: model.selectedGapCutID) { _, id in if id != nil { clipTools = true } else if model.selectedLayer == nil && model.selectedCutID == nil { clipTools = false } }
-        .onChange(of: model.selectedOverlayID) { _, id in if id != nil { clipTools = true } }
-        .onChange(of: model.selectedAudioID) { _, id in if id != nil { clipTools = true } }
-        .onChange(of: model.selectedSubtitleID) { _, id in if id != nil { clipTools = true } }
     }
 
-    /// True while the second-level tool row (split, speed, delete…) is shown instead of the main one.
-    @State private var clipTools = false
+    /// True while the second-level tool row (split, speed, delete…) is shown instead of the main one: exactly while something
+    /// is selected. Finishing a sheet or tapping empty space clears the selection, and the main row is back.
+    private var clipTools: Bool {
+        model.selectedCutID != nil || model.selectedGapCutID != nil || model.selectedLayer != nil
+    }
 
     // MARK: - Pieces
 
@@ -545,7 +542,7 @@ struct EditorView: View {
                         }
                     }
                 } else {
-                    tool("scissors", tr("Edit", "편집"), disabled: empty) { model.selectCut(atTimeline: model.time); clipTools = true }
+                    tool("scissors", tr("Edit", "편집"), disabled: empty) { model.selectCut(atTimeline: model.time) }
                     tool("music.note", tr("Audio", "오디오"), disabled: empty) { showAudioMenu = true }
                     Menu {
                         Button { _ = model.addSubtitle() } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
@@ -575,7 +572,6 @@ struct EditorView: View {
         model.selectedCutID = nil
         model.selectedGapCutID = nil
         model.selectLayer(nil)
-        clipTools = false
     }
 
     private func toolLabel(_ symbol: String, _ title: String) -> some View {
