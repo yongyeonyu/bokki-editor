@@ -462,8 +462,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// of the middle and blends over the gap, like a dissolve over a deleted stretch.
     public func canDissolve(afterCutAt index: Int) -> Bool {
         guard cuts.indices.contains(index), !cuts[index].isDeleted, let next = nextKeptIndex(after: index) else { return false }
-        // no dissolve across an empty stretch
-        return cuts[index].speed == 1 && cuts[next].speed == 1 && !(cuts[next].gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 } ?? false)
+        // no dissolve across an empty stretch (a retimed cut can dissolve: its window is rendered at its speed)
+        return !(cuts[next].gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 } ?? false)
     }
 
     /// Sets (or with nil removes) the dissolve after a cut. The length is clamped to `Cut.transitionRange`.

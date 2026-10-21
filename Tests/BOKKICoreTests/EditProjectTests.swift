@@ -503,10 +503,12 @@ final class EditProjectTests: XCTestCase {
         XCTAssertTrue(try p.setTransition(nil, afterCutID: id)); XCTAssertNil(p.cuts[0].transitionOut)
     }
 
-    func testRetimedCutsDoNotDissolve() throws {
+    func testRetimedCutsCanDissolve() throws {
         var p = try twoClipProject()
         try p.setSpeed(2, cutID: p.cuts[2].id)
-        XCTAssertFalse(p.canDissolve(afterCutAt: 0))
+        XCTAssertTrue(p.canDissolve(afterCutAt: 0), "a sped-up cut dissolves: its window is rendered at its speed")
+        try p.setTransition(0.4, afterCutID: p.cuts[0].id)
+        XCTAssertEqual(p.cuts[0].transitionOut, 0.4)
     }
 
     func testSplitKeepsTheDissolveOnTheRightHalfOnly() throws {
@@ -523,10 +525,10 @@ final class EditProjectTests: XCTestCase {
         var plan = try p.editPlan(sourceURL: url)
         XCTAssertEqual(plan.segments[0].transitionOut, 0.4)
         XCTAssertNil(plan.segments.last?.transitionOut)
-        // a cut that was retimed after the dissolve was set: the dissolve is dropped from the plan
+        // a cut retimed after the dissolve was set keeps its dissolve in the plan
         try p.setSpeed(2, cutID: p.cuts[2].id)
         plan = try p.editPlan(sourceURL: url)
-        XCTAssertNil(plan.segments[0].transitionOut)
+        XCTAssertEqual(plan.segments[0].transitionOut, 0.4)
     }
 
     func testDissolveSurvivesJSONAndOldFilesDecodeWithoutIt() throws {

@@ -56,28 +56,51 @@ public enum DissolvePlan {
             let b = plan.segments[i + 1]
 
             func skip() { skipped += 1; result.append(a); current = b }
-            guard a.speed == 1, b.speed == 1, let ga = grids[a.source], let gb = grids[b.source] else { skip(); continue }
+            guard let ga = grids[a.source], let gb = grids[b.source] else { skip(); continue }
 
             // at most half of either side, a whole number of output frames, and at least two
-            let half = min(a.sourceDuration.seconds, b.sourceDuration.seconds) / 2
+            // output lengths: a sped-up side has its dissolve window as many output frames, which is more source footage
+            let half = min(a.duration.seconds, b.duration.seconds) / 2
             // rounded to the nearest frame: 0.5 s at 29.97 fps is 15 frames (not 14, which is 33 ms short of what the timeline shows)
             var n = Int((min(wanted, half) / frame.seconds).rounded())
             guard n >= 2 else { skip(); continue }
-            let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
-            let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiply(frame, multiplier: Int32(n))))
+            // n output frames of a sped-up side are n * speed frames of its source
+            let tailSpan = CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: a.speed)
+            let headSpan = CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: b.speed)
+            let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, tailSpan))
+            let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, headSpan))
             guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
             // both sides must really have n frames' worth of footage after snapping to their own frame grids
-            let tail = CMTimeSubtract(a.end.cmTime, tailStart), head = CMTimeSubtract(headEnd, b.start.cmTime)
-            debugLog("dissolve: wanted \(wanted) frame \(frame.seconds) n \(n) a.end \(a.end.seconds) tailStart \(tailStart.seconds) tail \(tail.seconds) b.start \(b.start.seconds) headEnd \(headEnd.seconds) head \(head.seconds)")
-            n = min(n, Int((tail.seconds / frame.seconds + 0.5).rounded(.down)), Int((head.seconds / frame.seconds + 0.5).rounded(.down)))
+            let tail = CMTimeSubtract(a.end.cmTime, tailStart).seconds / a.speed, head = CMTimeSubtract(headEnd, b.start.cmTime).seconds / b.speed
+            debugLog("dissolve: wanted \(wanted) frame \(frame.seconds) n \(n) a.end \(a.end.seconds) tailStart \(tailStart.seconds) tail \(tail) b.start \(b.start.seconds) headEnd \(headEnd.seconds) head \(head)")
+            n = min(n, Int((tail / frame.seconds + 0.5).rounded(.down)), Int((head / frame.seconds + 0.5).rounded(.down)))
             debugLog("dissolve: n after snapping \(n)")
             guard n >= 2 else { skip(); continue }
 
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-\(UUID().uuidString).mov")
             files.append(url)
+            // a sped-up side first becomes its own clip of exactly the window (retimed like the export), so the blend reads plain frames
+            var sideA: (asset: AVAsset, start: CMTime) = (try await assets.asset(for: a.source), tailStart)
+            var sideB: (asset: AVAsset, start: CMTime) = (try await assets.asset(for: b.source), b.start.cmTime)
+            if a.speed != 1 {
+                let window = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-tail-\(UUID().uuidString).mov")
+                files.append(window)
+                let segment = CutSegment(source: a.source, start: RationalTime(tailStart), end: a.end, speed: a.speed)
+                let made = try await Renderer.renderSegment(asset: sideA.asset, segment: segment, to: window, bitrateScale: Reencoder.bitrateLadder[0])
+                guard made.frames >= n else { throw CoreError(tr("A dissolve's tail came out with \(made.frames) frames instead of \(n).", "디졸브 앞부분이 \(n)프레임이 아니라 \(made.frames)프레임으로 만들어졌습니다.")) }
+                sideA = (AVURLAsset(url: window), .zero)
+            }
+            if b.speed != 1 {
+                let window = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-head-\(UUID().uuidString).mov")
+                files.append(window)
+                let segment = CutSegment(source: b.source, start: b.start, end: RationalTime(headEnd), speed: b.speed)
+                let made = try await Renderer.renderSegment(asset: sideB.asset, segment: segment, to: window, bitrateScale: Reencoder.bitrateLadder[0])
+                guard made.frames >= n else { throw CoreError(tr("A dissolve's head came out with \(made.frames) frames instead of \(n).", "디졸브 뒷부분이 \(n)프레임이 아니라 \(made.frames)프레임으로 만들어졌습니다.")) }
+                sideB = (AVURLAsset(url: window), .zero)
+            }
             let info = try await Renderer.renderDissolve(
-                a: try await assets.asset(for: a.source), aStart: tailStart,
-                b: try await assets.asset(for: b.source), bStart: b.start.cmTime,
+                a: sideA.asset, aStart: sideA.start,
+                b: sideB.asset, bStart: sideB.start,
                 frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
             guard info.frames == n else {
                 throw CoreError(tr("A dissolve came out with \(info.frames) frames instead of \(n).", "디졸브가 \(n)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))

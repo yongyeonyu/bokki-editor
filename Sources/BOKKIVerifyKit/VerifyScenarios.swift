@@ -48,6 +48,9 @@ public enum VerifyScenarios {
         .init(name: "A1+A2 dissolve 0.5 s", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.5), .init(clip: "A2", from: 60, to: 200)]),
         .init(name: "A1 split in two, dissolve 0.4 s at the split", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.4), .init(clip: "A1", from: 150, to: 300)]),
         .init(name: "A1 delete middle, dissolve 0.3 s over the gap", parts: [.init(clip: "A1", from: 0, to: 100, dissolve: 0.3), .init(clip: "A1", from: 200, to: 360)]),
+        // a sped-up cut dissolves too: its window is rendered at its speed, on either side
+        .init(name: "A1 at 2x, dissolve 0.5 s into A2", parts: [.init(clip: "A1", from: 30, to: 150, speed: 2, dissolve: 0.5), .init(clip: "A2", from: 60, to: 200)]),
+        .init(name: "A1 into A2 at 2x, dissolve 0.5 s", parts: [.init(clip: "A1", from: 30, to: 150, dissolve: 0.5), .init(clip: "A2", from: 60, to: 200, speed: 2)]),
     ]
 
     public static func run(workDir: URL, only: String? = nil, keepOutputs: Bool = false, log: @escaping (String) -> Void) async -> (pass: Int, fail: Int) {
