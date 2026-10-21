@@ -26,6 +26,21 @@ final class TimelineInteractionTests: XCTestCase {
         XCTAssertEqual(TimelineGeometry.fit(width: 300, duration: 1000), 8, "never below the minimum zoom")
     }
 
+    /// A dissolve pulls the cut after it back over the end of the cut before: the last cut's touch span must start
+    /// where it is drawn, or its trim handles sit a dissolve-length to the right and cannot be grabbed.
+    func testCutSpansFollowADissolveOverlap() throws {
+        var p = EditProject(name: "t")
+        p.addClip(clip("a", seconds: 10))
+        p.addClip(clip("b", seconds: 10))
+        try p.setTransition(1, afterCutID: p.cuts[0].id)
+        let g = TimelineGeometry(pointsPerSecond: 100, viewportWidth: 400, playhead: 0)
+        let spans = p.cutSpans(g)
+        let drawnStart = g.x(forSeconds: p.timelineStart(ofCutAt: 1).seconds)
+        XCTAssertEqual(spans[1].lowerBound, drawnStart, accuracy: 1e-6, "the last cut starts where the dissolve puts it")
+        XCTAssertEqual(spans[1].upperBound, g.x(forSeconds: p.timelineDuration.seconds), accuracy: 1e-6, "and ends at the timeline's end")
+        XCTAssertEqual(p.hitTest(x: drawnStart + 2, geometry: g, selected: p.cuts[1].id), .handle(cutIndex: 1, edge: .start))
+    }
+
     func testCutSpansTileTheTimelineAroundThePlayhead() throws {
         let (p, g, _, _, _) = try fixture()
         let spans = p.cutSpans(g)

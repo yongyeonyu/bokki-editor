@@ -37,13 +37,13 @@ extension EditProject {
                 return lower <= upper ? lower...upper : 0...0
             }
         }
-        var cursor = 0.0
-        return cuts.map { cut in
-            let start = cursor
+        // where each cut is drawn: a dissolve pulls the next cut back over the end of this one, so the span starts there
+        return cuts.indices.map { i in
+            let start = timelineStart(ofCutAt: i).seconds
             // a cut whose length is negative or not a number (a damaged project) counts as empty instead of making the range invalid
-            let length = cut.timelineDuration.seconds
-            cursor += length.isFinite ? max(length, 0) : 0
-            let lower = g.x(forSeconds: start), upper = g.x(forSeconds: cursor)
+            let length = cuts[i].timelineDuration.seconds
+            let end = start + (length.isFinite ? max(length, 0) : 0)
+            let lower = g.x(forSeconds: start), upper = g.x(forSeconds: end)
             return lower <= upper ? lower...upper : 0...0
         }
     }
