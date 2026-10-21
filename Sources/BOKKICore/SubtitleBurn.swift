@@ -8,8 +8,16 @@ public struct SubtitleCue: Codable, Hashable, Sendable {
     public var start: RationalTime
     public var end: RationalTime
     public var text: String
-    public init(start: RationalTime, end: RationalTime, text: String) { self.start = start; self.end = end; self.text = text }
+    /// This cue's own look (nil: the plan's default style).
+    public var style: SubtitleStyle?
+    public init(start: RationalTime, end: RationalTime, text: String, style: SubtitleStyle? = nil) { self.start = start; self.end = end; self.text = text; self.style = style }
     public var duration: CMTime { CMTimeSubtract(end.cmTime, start.cmTime) }
+    private enum CodingKeys: String, CodingKey { case start, end, text, style }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decode(RationalTime.self, forKey: .start); end = try c.decode(RationalTime.self, forKey: .end)
+        text = try c.decode(String.self, forKey: .text); style = try c.decodeIfPresent(SubtitleStyle.self, forKey: .style)
+    }
 }
 
 /// Burning subtitles into the picture: each cue is drawn once as a transparent picture of the whole frame (white text on a dark box where
@@ -22,7 +30,7 @@ enum SubtitleBurn {
                                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         let fontSize = max(CGFloat(height) * CGFloat(style.size), 8)
-        let font = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, fontSize, nil)
+        let font = Self.font(style, size: fontSize)
         let paragraph = { () -> CTParagraphStyle in
             var alignment = CTTextAlignment.center
             return withUnsafeBytes(of: &alignment) { bytes in
@@ -30,7 +38,7 @@ enum SubtitleBurn {
                 return CTParagraphStyleCreate(&setting, 1)
             }
         }()
-        let attributes: [NSAttributedString.Key: Any] = [
+        var attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
             NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
@@ -39,25 +47,45 @@ enum SubtitleBurn {
         let maxWidth = CGFloat(width) * 0.92 - fontSize
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: 0), nil, CGSize(width: maxWidth, height: .greatestFiniteMagnitude), nil)
         let boxWidth = ceil(fit.width + fontSize), boxHeight = ceil(fit.height + fontSize * 0.5)
-        let margin = CGFloat(height) * 0.05
-        // CoreGraphics y grows upwards: the bottom of the picture is y = 0
-        let boxY = style.atTop ? CGFloat(height) - margin - boxHeight : margin
-        let box = CGRect(x: (CGFloat(width) - boxWidth) / 2, y: boxY, width: boxWidth, height: boxHeight)
-        context.setFillColor(CGColor(gray: 0, alpha: 0.6))
-        context.addPath(CGPath(roundedRect: box, cornerWidth: fontSize * 0.25, cornerHeight: fontSize * 0.25, transform: nil))
-        context.fillPath()
+        // the box is centred where the style puts it, kept inside the picture (CoreGraphics y grows upwards)
+        let cx = CGFloat(width) * CGFloat(style.centerX), cy = CGFloat(height) * CGFloat(1 - style.centerY)
+        let box = CGRect(x: min(max(cx - boxWidth / 2, 0), CGFloat(width) - boxWidth), y: min(max(cy - boxHeight / 2, 0), CGFloat(height) - boxHeight), width: boxWidth, height: boxHeight)
+        if style.background {
+            context.setFillColor(CGColor(gray: 0, alpha: 0.6))
+            context.addPath(CGPath(roundedRect: box, cornerWidth: fontSize * 0.25, cornerHeight: fontSize * 0.25, transform: nil))
+            context.fillPath()
+        }
         let textRect = box.insetBy(dx: fontSize / 2, dy: fontSize * 0.25)
         let path = CGPath(rect: textRect, transform: nil)
+        if style.outline > 0 {
+            // the outline first (stroked black, as wide as the style says), the white letters over it
+            var stroked = attributes
+            stroked[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 1)
+            stroked[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = CGFloat(style.outline) * 100 * 2   // percent of the font size, both sides
+            let outline = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: stroked))
+            CTFrameDraw(CTFramesetterCreateFrame(outline, CFRange(location: 0, length: 0), path, nil), context)
+        }
+        attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = CGColor(gray: 1, alpha: 1)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
         CTFrameDraw(frame, context)
         return context.makeImage()
+    }
+
+    /// The style's font at `size`: the named family (bold when asked) or the system's.
+    static func font(_ style: SubtitleStyle, size: CGFloat) -> CTFont {
+        if let name = style.font, !name.isEmpty {
+            let base = CTFontCreateWithName(name as CFString, size, nil)
+            if style.bold, let bold = CTFontCreateCopyWithSymbolicTraits(base, size, nil, .boldTrait, .boldTrait) { return bold }
+            return base
+        }
+        return CTFontCreateWithName((style.bold ? "HelveticaNeue-Bold" : "HelveticaNeue-Medium") as CFString, size, nil)
     }
 
     /// One overlay per cue (on lane 3, above the user's overlays), with its picture written to a temporary movie.
     static func overlays(for cues: [SubtitleCue], style: SubtitleStyle, canvas: CGSize, files: inout [URL]) async throws -> [OverlaySegment] {
         var result: [OverlaySegment] = []
         for cue in cues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && CMTimeCompare(cue.duration, .zero) > 0 {
-            guard let picture = image(text: cue.text, style: style, size: canvas) else { continue }
+            guard let picture = image(text: cue.text, style: cue.style ?? style, size: canvas) else { continue }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-subtitle-\(UUID().uuidString).mov")
             files.append(url)
             try await StillMovie.write(picture, seconds: Int(cue.duration.seconds.rounded(.up)) + 1, to: url)

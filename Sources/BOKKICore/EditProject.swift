@@ -763,7 +763,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         // subtitles at output times (what an SRT or a burn-in needs)
         let cues = resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
             let start = keptTime(forTimeline: item.start), end = keptTime(forTimeline: item.end)
-            return CMTimeCompare(end, start) > 0 ? SubtitleCue(start: RationalTime(start), end: RationalTime(end), text: item.segment.text) : nil
+            return CMTimeCompare(end, start) > 0 ? SubtitleCue(start: RationalTime(start), end: RationalTime(end), text: item.segment.text, style: subtitleStyle(for: item.segment)) : nil
         }
         return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments, subtitles: cues, subtitleStyle: effectiveSubtitleStyle), segmentOfCut)
     }

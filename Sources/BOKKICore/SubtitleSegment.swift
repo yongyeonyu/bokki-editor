@@ -15,32 +15,94 @@ public struct SubtitleSegment: Codable, Hashable, Identifiable, Sendable {
     public var isGap: Bool
     public var anchorClipID: UUID?
     public var anchorSource: RationalTime?
+    /// This subtitle's own look; nil means the project's default look (what a new subtitle gets).
+    public var style: SubtitleStyle?
 
     public init(id: UUID = UUID(), start: RationalTime, end: RationalTime, text: String, speaker: String? = nil, isGap: Bool = false,
-                anchorClipID: UUID? = nil, anchorSource: RationalTime? = nil) {
+                anchorClipID: UUID? = nil, anchorSource: RationalTime? = nil, style: SubtitleStyle? = nil) {
         self.id = id; self.start = start; self.end = end; self.text = text; self.speaker = speaker; self.isGap = isGap
-        self.anchorClipID = anchorClipID; self.anchorSource = anchorSource
+        self.anchorClipID = anchorClipID; self.anchorSource = anchorSource; self.style = style
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, start, end, text, speaker, isGap, anchorClipID, anchorSource, style }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        start = try c.decode(RationalTime.self, forKey: .start)
+        end = try c.decode(RationalTime.self, forKey: .end)
+        text = try c.decode(String.self, forKey: .text)
+        speaker = try c.decodeIfPresent(String.self, forKey: .speaker)
+        isGap = try c.decodeIfPresent(Bool.self, forKey: .isGap) ?? false
+        anchorClipID = try c.decodeIfPresent(UUID.self, forKey: .anchorClipID)
+        anchorSource = try c.decodeIfPresent(RationalTime.self, forKey: .anchorSource)
+        style = try c.decodeIfPresent(SubtitleStyle.self, forKey: .style)
     }
 
     public var duration: Double { max(end.seconds - start.seconds, 0) }
 }
 
-/// How subtitles are drawn (in the preview and when burned into the video): the letter height as a fraction of the picture's height,
-/// and whether they sit at the top or the bottom. White text on a dark box.
+/// How a subtitle is drawn (in the preview and when burned into the video). Sizes are fractions of the picture's height, the
+/// position is the centre of the text box as fractions of the picture (0.5, 0.9 = bottom middle). White text; a dark box behind
+/// it unless `background` is off; a black outline `outline` letter-heights wide when more than 0; bold; a font of the device.
 public struct SubtitleStyle: Codable, Hashable, Sendable {
     public static let sizeRange = 0.025...0.09
-    public static let `default` = SubtitleStyle(size: 0.045, atTop: false)
+    public static let outlineRange = 0.0...0.2
+    public static let `default` = SubtitleStyle()
     public var size: Double
+    /// Kept for old projects (top or bottom); the position is `centerY` now.
     public var atTop: Bool
-    public init(size: Double = 0.045, atTop: Bool = false) {
+    public var centerX: Double
+    public var centerY: Double
+    public var background: Bool
+    public var outline: Double
+    public var bold: Bool
+    /// A font family of the device (nil: the system's).
+    public var font: String?
+
+    public init(size: Double = 0.045, atTop: Bool = false, centerX: Double = 0.5, centerY: Double? = nil, background: Bool = true,
+                outline: Double = 0, bold: Bool = false, font: String? = nil) {
         self.size = min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
         self.atTop = atTop
+        self.centerX = min(max(centerX, 0), 1)
+        self.centerY = min(max(centerY ?? (atTop ? 0.1 : 0.9), 0), 1)
+        self.background = background
+        self.outline = min(max(outline, Self.outlineRange.lowerBound), Self.outlineRange.upperBound)
+        self.bold = bold
+        self.font = font
+    }
+
+    private enum CodingKeys: String, CodingKey { case size, atTop, centerX, centerY, background, outline, bold, font }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let atTop = try c.decodeIfPresent(Bool.self, forKey: .atTop) ?? false
+        self.init(size: try c.decodeIfPresent(Double.self, forKey: .size) ?? 0.045, atTop: atTop,
+                  centerX: try c.decodeIfPresent(Double.self, forKey: .centerX) ?? 0.5,
+                  centerY: try c.decodeIfPresent(Double.self, forKey: .centerY),
+                  background: try c.decodeIfPresent(Bool.self, forKey: .background) ?? true,
+                  outline: try c.decodeIfPresent(Double.self, forKey: .outline) ?? 0,
+                  bold: try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false,
+                  font: try c.decodeIfPresent(String.self, forKey: .font))
     }
 }
 
 extension EditProject {
-    /// Every subtitle shares one look: the chosen size, always at the bottom.
-    public var effectiveSubtitleStyle: SubtitleStyle { SubtitleStyle(size: subtitleStyle?.size ?? SubtitleStyle.default.size, atTop: false) }
+    /// The look a new subtitle gets (the project's default, set with "save as default"), and what a subtitle without its own look uses.
+    public var effectiveSubtitleStyle: SubtitleStyle { subtitleStyle ?? SubtitleStyle.default }
+
+    /// The look of one subtitle: its own, or the default.
+    public func subtitleStyle(for segment: SubtitleSegment) -> SubtitleStyle { segment.style ?? effectiveSubtitleStyle }
+
+    public mutating func setSubtitleStyle(id: UUID, style: SubtitleStyle?) throws {
+        guard let i = subtitleList.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        subtitles![i].style = style
+        touchModified()
+    }
+
+    /// Makes `style` the look of every subtitle that has none of its own, and of every subtitle added later.
+    public mutating func setDefaultSubtitleStyle(_ style: SubtitleStyle) {
+        subtitleStyle = style
+        touchModified()
+    }
 }
 
 extension ClipRef {

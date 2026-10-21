@@ -42,6 +42,10 @@ final class EditorModel {
     var snapIndicator: Double?
     /// The point the magnet last held during the current drag (nil when it is holding none): the buzz comes once per point.
     @ObservationIgnored var lastSnap: Double?
+    /// The grid over the preview, kept on the device.
+    var grid: GridKind = GridKind(rawValue: UserDefaults.standard.string(forKey: "previewGrid") ?? "") ?? .off {
+        didSet { UserDefaults.standard.set(grid.rawValue, forKey: "previewGrid") }
+    }
     var pointsPerSecond: Double = 80
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
@@ -885,7 +889,7 @@ final class EditorModel {
         apply(next)
     }
 
-    private func perform(_ edit: (inout EditProject) throws -> Void) {
+    private func perform(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
         if isPlaying { pause() }
         var copy = project
         do { try edit(&copy) } catch {
@@ -894,7 +898,7 @@ final class EditorModel {
         }
         undoStack.append(project)
         redoStack.removeAll()
-        apply(copy)
+        apply(copy, rebuild: rebuild)
     }
 
     /// Applies a project change that already has its undo entry.
@@ -2226,7 +2230,11 @@ extension EditorModel {
         guard isPro() else { paywall = .multitrack; return nil }
         var newID: UUID?
         let at = time
-        perform { newID = try $0.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at) }
+        let saved = Self.savedSubtitleDefault
+        perform { p in
+            if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
+            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at)
+        }
         if let newID { selectLayer(.subtitle, newID) }
         return newID
     }
@@ -2246,7 +2254,44 @@ extension EditorModel {
         // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
         liveEdit(rebuild: false) { p in
             try p.setSubtitleText(id: id, text: text)
-            p.subtitleStyle = style
+            try p.setSubtitleStyle(id: id, style: style)
+        }
+    }
+
+    /// The look of the selected subtitle after a drag or pinch on the preview (one undo step).
+    func applySubtitleStyle(_ style: SubtitleStyle) {
+        guard let id = selectedSubtitleID else { return }
+        perform(rebuild: false) { try $0.setSubtitleStyle(id: id, style: style) }
+    }
+
+    /// The look of one subtitle: its own, or the project's default.
+    func subtitleStyle(for segment: SubtitleSegment) -> SubtitleStyle { project.subtitleStyle(for: segment) }
+
+    /// Makes `style` the default: for this project's subtitles without a look of their own, for the subtitles added later, and
+    /// (kept on the device) for the next edits too.
+    func saveSubtitleDefault(_ style: SubtitleStyle) {
+        liveEdit(rebuild: false) { $0.setDefaultSubtitleStyle(style) }
+        if let data = try? JSONEncoder().encode(style) { UserDefaults.standard.set(data, forKey: Self.subtitleDefaultKey) }
+        flash(tr("Saved as the default subtitle look", "자막 기본값으로 저장했습니다"))
+    }
+
+    static let subtitleDefaultKey = "subtitleDefaultStyle"
+    /// The default look kept on the device (from "save as default"), for a project that has none yet.
+    static var savedSubtitleDefault: SubtitleStyle? {
+        UserDefaults.standard.data(forKey: subtitleDefaultKey).flatMap { try? JSONDecoder().decode(SubtitleStyle.self, from: $0) }
+    }
+
+    /// The grid drawn over the preview (off, thirds, quarters, sixths, centre cross); the subtitle drag sticks to its lines.
+    enum GridKind: String, CaseIterable { case off, thirds, quarters, sixths, cross }
+    func cycleGrid() { let all = GridKind.allCases; grid = all[(all.firstIndex(of: grid)! + 1) % all.count] }
+    /// The grid's lines as fractions of the canvas (x and y), for drawing and for sticking to.
+    var gridLines: [Double] {
+        switch grid {
+        case .off: []
+        case .thirds: [1.0 / 3, 2.0 / 3]
+        case .quarters: [0.25, 0.5, 0.75]
+        case .sixths: [1.0 / 6, 2.0 / 6, 0.5, 4.0 / 6, 5.0 / 6]
+        case .cross: [0.5]
         }
     }
 

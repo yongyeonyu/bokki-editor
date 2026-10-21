@@ -125,10 +125,11 @@ struct EditorView: View {
         }
         .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let subtitle = model.selectedSubtitle {
-                SubtitleSheet(text: subtitle.text, style: model.project.effectiveSubtitleStyle, apply: { text, style in model.applySubtitle(text: text, style: style) },
+                SubtitleSheet(text: subtitle.text, style: model.subtitleStyle(for: subtitle), apply: { text, style in model.applySubtitle(text: text, style: style) },
+                              saveDefault: { model.saveSubtitleDefault($0) },
                               cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
-                    .presentationDetents([.height(360)])
+                    .presentationDetents([.height(420), .large])
             }
         }
         .onChange(of: model.propertiesRequest) { _, kind in
@@ -214,6 +215,22 @@ struct EditorView: View {
             .tint(.white)
             .accessibilityLabel(tr("Close", "닫기"))
             Spacer()
+            if !empty {
+                // the grid over the preview: off, thirds, quarters, sixths, centre cross
+                Button { model.cycleGrid() } label: {
+                    Image(systemName: model.grid == .off ? "grid" : (model.grid == .cross ? "plus" : "grid"))
+                        .font(.system(size: 16, weight: .medium)).frame(width: 36, height: 36)
+                        .foregroundStyle(model.grid == .off ? Color.white.opacity(0.6) : Color.white)
+                        .overlay(alignment: .bottomTrailing) {
+                            if model.grid != .off {
+                                Text(gridLabel).font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
+                                    .padding(.horizontal, 3).background(Color.white, in: Capsule()).offset(x: 2, y: -4)
+                            }
+                        }
+                }
+                .accessibilityLabel(tr("Grid", "그리드"))
+                .accessibilityValue(gridLabel)
+            }
             Menu {
                 Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
@@ -251,6 +268,10 @@ struct EditorView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 48)
+    }
+
+    private var gridLabel: String {
+        switch model.grid { case .off: tr("Off", "끔"); case .thirds: "3×3"; case .quarters: "4×4"; case .sixths: "6×6"; case .cross: "+" }
     }
 
     /// What the frame chip says: the output preset or the video's own size, like "1080P" / "4K".
@@ -1296,57 +1317,162 @@ struct AudioSheet: View {
 
 
 /// The subtitle at the playhead, drawn on the preview where it will be burned into the video (top or bottom of the picture).
+/// The subtitle at the playhead, drawn as the style says (and, when it is the selected one, dragged to move it, pinched to size it,
+/// sticking to the grid and the canvas's middle and edges).
 struct SubtitleOverlay: View {
     let model: EditorModel
+    @State private var live: SubtitleStyle?
+    @State private var dragStart: SubtitleStyle?
+    @State private var pinchStart: SubtitleStyle?
+    @State private var guideX: CGFloat?
+    @State private var guideY: CGFloat?
 
     var body: some View {
         GeometryReader { geo in
             if let subtitle = model.subtitleAtPlayhead, !subtitle.isGap, !subtitle.text.isEmpty, let canvas = model.canvasDisplaySize {
-                let style = model.project.effectiveSubtitleStyle
+                let style = live ?? model.subtitleStyle(for: subtitle)
                 let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
                 let width = canvas.width * fit, height = canvas.height * fit
-                VStack {
-                    if !style.atTop { Spacer() }
-                    Text(subtitle.text)
-                        .font(.system(size: max(height * style.size, 8), weight: .semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                let rect = CGRect(x: (geo.size.width - width) / 2, y: (geo.size.height - height) / 2, width: width, height: height)
+                let selected = model.selectedSubtitleID == subtitle.id
+                let lines = model.gridLines
+                ZStack {
+                    if !lines.isEmpty {
+                        Canvas { context, _ in
+                            for f in lines {
+                                let x = rect.minX + rect.width * CGFloat(f), y = rect.minY + rect.height * CGFloat(f)
+                                context.stroke(Path { $0.move(to: CGPoint(x: x, y: rect.minY)); $0.addLine(to: CGPoint(x: x, y: rect.maxY)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                                context.stroke(Path { $0.move(to: CGPoint(x: rect.minX, y: y)); $0.addLine(to: CGPoint(x: rect.maxX, y: y)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    if let guideX { Rectangle().fill(Color.cyan).frame(width: 1, height: rect.height).position(x: guideX, y: rect.midY) }
+                    if let guideY { Rectangle().fill(Color.cyan).frame(width: rect.width, height: 1).position(x: rect.midX, y: guideY) }
+                    SubtitleText(text: subtitle.text, style: style, height: height)
                         .frame(maxWidth: width * 0.92)
-                        .padding(.vertical, height * 0.05)
-                    if style.atTop { Spacer() }
+                        .fixedSize()
+                        .overlay {
+                            if selected { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])).padding(-3) }
+                        }
+                        .position(x: rect.minX + rect.width * CGFloat(style.centerX), y: rect.minY + rect.height * CGFloat(style.centerY))
+                        .allowsHitTesting(selected)
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 2)
+                                .onChanged { value in
+                                    guard selected else { return }
+                                    if dragStart == nil { dragStart = model.subtitleStyle(for: subtitle); if model.isPlaying { model.pause() } }
+                                    let base = dragStart ?? style
+                                    var next = base
+                                    next.centerX = min(max(base.centerX + Double(value.translation.width / rect.width), 0), 1)
+                                    next.centerY = min(max(base.centerY + Double(value.translation.height / rect.height), 0), 1)
+                                    live = snapped(next, rect: rect, lines: lines)
+                                }
+                                .onEnded { _ in
+                                    if let live { model.applySubtitleStyle(live) }
+                                    live = nil; dragStart = nil; guideX = nil; guideY = nil
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    guard selected else { return }
+                                    if pinchStart == nil { pinchStart = model.subtitleStyle(for: subtitle); if model.isPlaying { model.pause() } }
+                                    let base = pinchStart ?? style
+                                    var next = live ?? base
+                                    next.size = min(max(base.size * Double(value.magnification), SubtitleStyle.sizeRange.lowerBound), SubtitleStyle.sizeRange.upperBound)
+                                    live = next
+                                }
+                                .onEnded { _ in
+                                    if let live { model.applySubtitleStyle(live) }
+                                    live = nil; pinchStart = nil
+                                }
+                        )
                 }
-                .frame(width: width, height: height)
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .accessibilityIdentifier("subtitlePreview")
+            } else if let canvas = model.canvasDisplaySize, !model.gridLines.isEmpty {
+                // the grid shows even without a subtitle under the playhead
+                let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
+                let width = canvas.width * fit, height = canvas.height * fit
+                let rect = CGRect(x: (geo.size.width - width) / 2, y: (geo.size.height - height) / 2, width: width, height: height)
+                Canvas { context, _ in
+                    for f in model.gridLines {
+                        let x = rect.minX + rect.width * CGFloat(f), y = rect.minY + rect.height * CGFloat(f)
+                        context.stroke(Path { $0.move(to: CGPoint(x: x, y: rect.minY)); $0.addLine(to: CGPoint(x: x, y: rect.maxY)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                        context.stroke(Path { $0.move(to: CGPoint(x: rect.minX, y: y)); $0.addLine(to: CGPoint(x: rect.maxX, y: y)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                    }
+                }
                 .allowsHitTesting(false)
             }
         }
     }
+
+    /// The centre sticks to the grid lines, the canvas's middle and its edges when it comes within a few points.
+    private func snapped(_ style: SubtitleStyle, rect: CGRect, lines: [Double]) -> SubtitleStyle {
+        let reach: CGFloat = 8
+        let targets = Set(lines + [0, 0.5, 1]).sorted()
+        var result = style
+        let px = rect.minX + rect.width * CGFloat(style.centerX), py = rect.minY + rect.height * CGFloat(style.centerY)
+        let sx = targets.map { (f: $0, x: rect.minX + rect.width * CGFloat($0)) }.filter { abs($0.x - px) <= reach }.min { abs($0.x - px) < abs($1.x - px) }
+        let sy = targets.map { (f: $0, y: rect.minY + rect.height * CGFloat($0)) }.filter { abs($0.y - py) <= reach }.min { abs($0.y - py) < abs($1.y - py) }
+        if let sx { result.centerX = sx.f }
+        if let sy { result.centerY = sy.f }
+        if (sx?.x != guideX) || (sy?.y != guideY), sx != nil || sy != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        guideX = sx?.x; guideY = sy?.y
+        return result
+    }
 }
 
-/// Text, size and top/bottom of the subtitles (the look is the same for all of them).
+/// The subtitle's text as its style draws it: the font (bold, a device family), the dark box, the black outline.
+struct SubtitleText: View {
+    let text: String
+    let style: SubtitleStyle
+    /// Height of the canvas in preview points (the letter size is a fraction of it).
+    let height: CGFloat
+
+    var body: some View {
+        let size = max(height * style.size, 8)
+        let font: Font = style.font.map { Font.custom($0, size: size) } ?? .system(size: size)
+        let weight: Font.Weight = style.bold ? .bold : .semibold
+        let outline = CGFloat(style.outline) * size
+        ZStack {
+            if outline > 0 {
+                // the outline: the same text in black, offset around the letters
+                ForEach(0..<8, id: \.self) { k in
+                    let angle = Double(k) * .pi / 4
+                    Text(text).font(font).fontWeight(weight).multilineTextAlignment(.center).foregroundStyle(.black)
+                        .offset(x: outline * CGFloat(cos(angle)), y: outline * CGFloat(sin(angle)))
+                }
+            }
+            Text(text).font(font).fontWeight(weight).multilineTextAlignment(.center).foregroundStyle(.white)
+        }
+        .padding(.horizontal, size * 0.5).padding(.vertical, size * 0.25)
+        .background(style.background ? Color.black.opacity(0.6) : Color.clear, in: RoundedRectangle(cornerRadius: size * 0.25))
+    }
+}
+
+/// The text and look of one subtitle: text (with a line-break button), size, background, outline and its width, bold, font,
+/// position; "save as default" makes this look the default for new subtitles.
 struct SubtitleSheet: View {
     @State private var text: String
-    @State private var size: Double
-    @State private var atTop: Bool
+    @State private var style: SubtitleStyle
     let apply: (String, SubtitleStyle) -> Void
+    var saveDefault: ((SubtitleStyle) -> Void)? = nil
     var cancel: () -> Void = {}
     var done: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var editing: Bool
 
-    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
-        _text = State(initialValue: text); _size = State(initialValue: style.size); _atTop = State(initialValue: style.atTop)
-        self.apply = apply
-        self.cancel = cancel
-        self.done = done
+    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, saveDefault: ((SubtitleStyle) -> Void)? = nil,
+         cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
+        _text = State(initialValue: text); _style = State(initialValue: style)
+        self.apply = apply; self.saveDefault = saveDefault; self.cancel = cancel; self.done = done
     }
 
-    @FocusState private var editing: Bool
+    private static let fonts: [String] = UIFont.familyNames.sorted()
 
     var body: some View {
         VStack(spacing: 0) {
-            // Cancel · Subtitle · Done, like a phone editor's text panel
             HStack {
                 Button(tr("Cancel", "취소")) { cancel(); dismiss() }.foregroundStyle(.white.opacity(0.7))
                 Spacer()
@@ -1359,39 +1485,99 @@ struct SubtitleSheet: View {
                 .accessibilityIdentifier("applySubtitle")
             }
             .padding(.horizontal, 16).frame(height: 52)
-            // the text, big and multi-line, with the keyboard up at once
-            TextField(tr("Enter subtitle", "자막 입력"), text: $text, axis: .vertical)
-                .font(.system(size: 20, weight: .medium))
-                .lineLimit(2...6)
-                .focused($editing)
-                .padding(14)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 16)
-                .accessibilityIdentifier("subtitleText")
-            // line break, size
-            HStack(spacing: 14) {
-                Button { text += "\n"; editing = true } label: {
-                    Label(tr("Line break", "줄바꿈"), systemImage: "return").font(.system(size: 14, weight: .medium))
-                        .padding(.horizontal, 12).frame(height: 36).background(Color.white.opacity(0.12), in: Capsule())
+            ScrollView {
+                VStack(spacing: 14) {
+                    TextField(tr("Enter subtitle", "자막 입력"), text: $text, axis: .vertical)
+                        .font(.system(size: 20, weight: .medium))
+                        .lineLimit(2...6)
+                        .focused($editing)
+                        .padding(14)
+                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("subtitleText")
+                    HStack(spacing: 14) {
+                        Button { text += "\n"; editing = true } label: {
+                            Label(tr("Line break", "줄바꿈"), systemImage: "return").font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 12).frame(height: 36).background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        .tint(.white)
+                        .accessibilityIdentifier("subtitleLineBreak")
+                        Image(systemName: "textformat.size.smaller").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
+                        Slider(value: $style.size, in: SubtitleStyle.sizeRange).tint(.white).accessibilityLabel(tr("Size", "크기"))
+                        Image(systemName: "textformat.size.larger").font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
+                    }
+                    // look
+                    HStack(spacing: 10) {
+                        chip(tr("Background", "배경"), on: style.background) { style.background.toggle() }
+                        chip(tr("Outline", "테두리"), on: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
+                        chip(tr("Bold", "진하게"), on: style.bold) { style.bold.toggle() }
+                        Spacer()
+                    }
+                    if style.outline > 0 {
+                        HStack(spacing: 10) {
+                            Text(tr("Outline width", "테두리 굵기")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                            Slider(value: $style.outline, in: 0.02...SubtitleStyle.outlineRange.upperBound).tint(.white)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Text(tr("Font", "폰트")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                        Menu {
+                            Button(tr("System", "기본")) { style.font = nil }
+                            ForEach(Self.fonts, id: \.self) { name in Button(name) { style.font = name } }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(style.font ?? tr("System", "기본")).font(style.font.map { Font.custom($0, size: 14) } ?? .system(size: 14)).lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
+                            }
+                            .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        Spacer()
+                    }
+                    // position: offsets from the centre of the picture, in percent
+                    HStack(spacing: 10) {
+                        Text(tr("Position", "위치")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                        Stepper(value: Binding(get: { Int(((style.centerX - 0.5) * 100).rounded()) }, set: { style.centerX = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
+                            Text("X \(Int(((style.centerX - 0.5) * 100).rounded()))%").font(.system(size: 13, design: .monospaced))
+                        }
+                        Stepper(value: Binding(get: { Int(((style.centerY - 0.5) * 100).rounded()) }, set: { style.centerY = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
+                            Text("Y \(Int(((style.centerY - 0.5) * 100).rounded()))%").font(.system(size: 13, design: .monospaced))
+                        }
+                    }
+                    .font(.system(size: 13))
+                    Text(tr("Drag the subtitle on the preview to move it; pinch to size it.", "미리보기에서 자막을 끌어 옮기고, 두 손가락으로 크기를 바꿀 수 있습니다."))
+                        .font(.caption).foregroundStyle(.white.opacity(0.5)).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) {
+                        if let saveDefault {
+                            Button { saveDefault(style) } label: {
+                                Label(tr("Save as default", "기본값으로 저장"), systemImage: "pin").font(.system(size: 13, weight: .medium))
+                                    .padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                            }
+                            .tint(.white)
+                        }
+                        Button { style = SubtitleStyle.default } label: {
+                            Label(tr("Reset", "기본값으로"), systemImage: "arrow.counterclockwise").font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        .tint(.white)
+                        Spacer()
+                    }
                 }
-                .tint(.white)
-                .accessibilityIdentifier("subtitleLineBreak")
-                Image(systemName: "textformat.size.smaller").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
-                Slider(value: $size, in: SubtitleStyle.sizeRange).tint(.white)
-                    .accessibilityLabel(tr("Size of all subtitles", "모든 자막 크기"))
-                Image(systemName: "textformat.size.larger").font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
+                .padding(.horizontal, 16).padding(.bottom, 16)
             }
-            .padding(.horizontal, 16).padding(.top, 12)
-            Spacer(minLength: 0)
         }
-        .padding(.bottom, 12)
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear { editing = true }
-        // the preview shows the text and size as they are typed and dragged
+        // the preview shows the text and look as they change
         .onChange(of: text) { _, _ in push() }
-        .onChange(of: size) { _, _ in push() }
+        .onChange(of: style) { _, _ in push() }
     }
 
-    private func push() { apply(text, SubtitleStyle(size: size, atTop: false)) }
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? .black : .white)
+                .padding(.horizontal, 12).frame(height: 32).background(on ? Color.white : Color.white.opacity(0.12), in: Capsule())
+        }
+    }
+
+    private func push() { apply(text, style) }
 }
