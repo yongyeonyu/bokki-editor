@@ -58,7 +58,13 @@ final class TimelineGestureUITests: XCTestCase {
 
     var width: Double { Double(timeline.frame.width) }
 
-    func splitAtPlayhead() { app.buttons["Split"].tap() }
+    /// The cut tools (Split, Delete, Clip…) are a second row behind Edit; a tap on the timeline opens it too.
+    func clipTools() {
+        if !app.buttons["Split"].exists { app.buttons["Edit"].tap() }
+        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 5), "the cut tools row is shown")
+    }
+
+    func splitAtPlayhead() { clipTools(); app.buttons["Split"].tap() }
 
     /// True once `button` is enabled (within 2 s): SwiftUI enables the add button a moment after a cell is tapped.
     func waitEnabled(_ button: XCUIElement) -> Bool {
@@ -77,6 +83,7 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertGreaterThan(moved.playhead, start.playhead + 0.5, "scrub did not move the playhead")
         splitAtPlayhead()
         XCTAssertEqual(state().cuts.count, 2)
+        clipTools()
         app.buttons["Delete"].tap()
         XCTAssertTrue(state().cuts.contains { $0.2 }, "a cut should be marked deleted")
         app.buttons["Undo"].tap()
