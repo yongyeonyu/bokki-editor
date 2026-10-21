@@ -48,4 +48,40 @@ final class SubtitleGridUITests: XCTestCase {
         app.buttons["applySubtitle"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "Done closes the subtitle sheet")
     }
+
+    /// A subtitle and an overlay video in one edit, exported with the subtitles burned in: the path that failed with -11841.
+    func testExportWithSubtitleAndOverlayFinishesAndSaves() {
+        waitForTimeline()
+        app.buttons["Text"].firstMatch.tap()
+        let add = app.buttons["Add subtitle"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        let tool = app.buttons["Subtitle"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 10))
+        tool.tap()
+        let field = app.descendants(matching: .any)["subtitleText"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Overlay test")
+        app.buttons["applySubtitle"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+
+        app.buttons["insertMenu"].firstMatch.tap()
+        app.buttons["Add overlay video…"].firstMatch.tap()
+        let cell = app.descendants(matching: .any).matching(identifier: "asset-cell").firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 20), "the overlay picker opens with the album")
+        cell.tap()
+        let addButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add (' OR label BEGINSWITH 'Add 1'")).firstMatch
+        XCTAssertTrue(addButton.waitForExistence(timeout: 5))
+        addButton.tap()
+
+        let export = app.buttons["exportVideo"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 30))
+        export.tap()
+        let start = app.buttons["startExport"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 30), "the export options open")
+        start.tap()
+        XCTAssertTrue(app.staticTexts["Saved to your library"].waitForExistence(timeout: 1500),
+                      "the export with an overlay and subtitles finishes and saves")
+    }
 }
