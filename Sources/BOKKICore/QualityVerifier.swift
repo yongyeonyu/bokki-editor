@@ -8,6 +8,8 @@ public enum QualityVerifier {
         public var frames: Int
         public var averagePSNR: Double
         public var minimumPSNR: Double
+        /// True when only a spread of the frames was compared (a long sped-up cut).
+        public var sampled = false
     }
 
     /// Default floor: average PSNR in dB, and no single frame below `minimumFloor`.
@@ -32,7 +34,7 @@ public enum QualityVerifier {
         stride: Int = 2,
         speed: Double = 1,
         sourceTimes: [CMTime]? = nil,
-        maxSamples: Int = 24
+        maxSamples: Int = 48
     ) async throws -> Stats {
         guard let sv = try await source.loadTracks(withMediaType: .video).first,
               let ov = try await output.loadTracks(withMediaType: .video).first,
@@ -47,7 +49,8 @@ public enum QualityVerifier {
         return try await Task.detached(priority: .utility) {
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
-            if speed > 1, let sourceTimes, !sourceTimes.isEmpty {
+            // sampling only pays when the full comparison would decode a lot: more source frames than ten seconds of 60 fps
+            if speed > 1, let sourceTimes, sourceTimes.count > 600 {
                 // the output frames the render kept, in order; a spread of them is compared
                 var kept: [Int] = []
                 while case let i = Renderer.keptIndex(kept.count, speed: speed), i < sourceTimes.count { kept.append(i) }
@@ -66,7 +69,7 @@ public enum QualityVerifier {
                     let value = Self.lumaPSNR(x.picture, out.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
                     sum += value; minimum = min(minimum, value); count += 1
                 }
-                return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum)
+                return Stats(frames: count, averagePSNR: sum / Double(count), minimumPSNR: minimum, sampled: count < kept.count)
             }
             let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: tenBit)
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)

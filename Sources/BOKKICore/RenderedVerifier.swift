@@ -50,9 +50,10 @@ extension CutVerifier {
                                                    speed: segment.speed, sourceTimes: segment.speed > 1 ? inRange : nil)
         }
         let text = "\(label): " + String(format: tr(
-            "re-encoded at %.2f×: %d frames, display times within %.2f ms, PSNR avg %.1f dB (min %.1f dB)",
-            "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, PSNR 평균 %.1f dB (최저 %.1f dB)"),
-            segment.speed, stats.frames, worst * 1000, stats.averagePSNR, stats.minimumPSNR)
+            "re-encoded at %.2f×: %d frames, display times within %.2f ms, PSNR avg %.1f dB (min %.1f dB)%@",
+            "%.2f배속으로 재인코딩: %d프레임, 표시 시각 오차 %.2fms 이내, PSNR 평균 %.1f dB (최저 %.1f dB)%@"),
+            segment.speed, expected.count, worst * 1000, stats.averagePSNR, stats.minimumPSNR,
+            stats.sampled ? tr(" on a sample of \(stats.frames) frames", " (표본 \(stats.frames)프레임)") : "")
         if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
     }
 
