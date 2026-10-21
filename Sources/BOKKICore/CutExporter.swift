@@ -408,18 +408,26 @@ public enum CutExporter {
         }
     }
 
+    /// Timing trace for diagnosing slow exports (set by the app's `-export` harness; nil otherwise).
+    nonisolated(unsafe) public static var perfTrace: (@Sendable (String) -> Void)?
+    static func perf(_ message: @autoclosure () -> String) { perfTrace?(message()) }
+
     /// Renders a whole retimed (or forced) segment with a quality check; one retry at a higher bitrate, then fail.
     static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil) async throws -> (URL, Renderer.Info, QualityVerifier.Stats) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
         for scale in Reencoder.bitrateLadder + [4.5] {   // sharp text on a screen recording can need more than a camera clip
+            let t0 = Date()
             let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform)
+            perf(String(format: "renderFull encode scale %.1f speed %.0fx src %.1fs out %.1fs conform %@: %.1f s", scale, segment.speed, segment.range.duration.seconds, segment.duration.seconds, conform != nil ? "yes" : "no", Date().timeIntervalSince(t0)))
             // A conformed picture has another size and frame rate, so it cannot be compared pixel by pixel; its frame
             // times and length are checked by the verifier instead.
             if conform != nil { return (url, info, QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan)) }
+            let t1 = Date()
             let stats = try await QualityVerifier.psnr(source: source, sourceRange: segment.range,
                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: segment.duration), speed: segment.speed)
             last = stats
+            perf(String(format: "renderFull psnr %.1f dB (min %.1f) passes %@: %.1f s", stats.averagePSNR, stats.minimumPSNR, QualityVerifier.passes(stats) ? "yes" : "NO", Date().timeIntervalSince(t1)))
             if QualityVerifier.passes(stats) { return (url, info, stats) }
         }
         try? FileManager.default.removeItem(at: url)
@@ -481,8 +489,13 @@ public enum CutExporter {
         var round = 0
         while true {
             onRound(round)
+            let tRound = Date()
+            perf("round \(round) start (forceRender \(used.forceRender.sorted()))")
             let (notes, usedOptions) = try await exportAdaptive(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress)
+            perf(String(format: "round %d export done: %.1f s", round, Date().timeIntervalSince(tRound)))
+            let tVerify = Date()
             let report = try await CutVerifier.verify(plan: plan, output: destination, options: usedOptions, provider: provider, progress: verifyProgress)
+            perf(String(format: "round %d verify %@: %.1f s, failed segments %@", round, report.ok ? "ok" : "FAILED", Date().timeIntervalSince(tVerify), report.failedSegments.sorted().description))
             var extra = notes
             if !rendered.isEmpty {
                 extra.append(tr("\(rendered.count) cut(s) couldn't be copied exactly, so they were re-encoded; the others are exact copies.",

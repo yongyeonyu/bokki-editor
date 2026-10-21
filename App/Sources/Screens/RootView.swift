@@ -131,7 +131,7 @@ struct RootView: View {
                 return
             }
             // the edit that was in progress comes back (not for the debug and UI-test launches, which start empty or open a video)
-            if launch == nil, !didRestore, library.hasAccess, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-demo"),
+            if launch == nil, !didRestore, library.hasAccess, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-project"), !args.contains("-demo"),
                let text = UserDefaults.standard.string(forKey: EditorModel.restoreKey), let id = UUID(uuidString: text),
                let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty {
                 didRestore = true
@@ -144,6 +144,13 @@ struct RootView: View {
                     await open(project: project)
                     return
                 }
+            }
+            // `-project <UUID>`: opens that saved edit (for export timing runs)
+            if launch == nil, let i = args.firstIndex(of: "-project"), i + 1 < args.count, let id = UUID(uuidString: args[i + 1]),
+               library.hasAccess, !didAutoOpen, let project = store.projects.first(where: { $0.id == id }) {
+                didAutoOpen = true
+                await open(project: project)
+                return
             }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
                   library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }

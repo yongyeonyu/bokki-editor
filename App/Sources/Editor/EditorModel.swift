@@ -1237,6 +1237,15 @@ final class EditorModel {
             exportPreview = try await CutExporter.preview(plan: plan, options: options)
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
             // the cuts that verified stay exact copies.
+            if CommandLine.arguments.contains("-export") {
+                let started = Date()
+                let path = (try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appendingPathComponent("export-perf.log")
+                if let path { try? "".write(to: path, atomically: true, encoding: .utf8) }
+                CutExporter.perfTrace = { line in
+                    guard let path, let h = try? FileHandle(forWritingTo: path) else { return }
+                    h.seekToEndOfFile(); h.write(Data(String(format: "[%7.1f s] %@\n", Date().timeIntervalSince(started), line).utf8)); try? h.close()
+                }
+            }
             let (exportNotes, report, _) = try await CutExporter.exportVerified(
                 plan: plan, destination: temp, container: .mov, options: options,
                 onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
