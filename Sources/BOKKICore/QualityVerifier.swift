@@ -56,6 +56,14 @@ public enum QualityVerifier {
         let tenBit = bits >= 10 || transfer.contains("HLG") || transfer.contains("2084")
 
         let nominalRate = Double(try await sv.load(.nominalFrameRate))
+        // The reader hands out media times; the grid's times (and the ranges) are movie times. A camera file whose edit list
+        // trims the first frames shifts one against the other, so a delivered time is mapped through the edit list before it
+        // is compared with a grid time (the same mapping FrameGrid applies).
+        let edits = try await sv.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
+        func movieTime(_ pts: CMTime) -> CMTime {
+            guard let edit = edits.first(where: { $0.source.containsTime(pts) }) else { return pts }
+            return CMTimeAdd(edit.target.start, CMTimeSubtract(pts, edit.source.start))
+        }
         return try await Task.detached(priority: .utility) {
             let peak = tenBit ? 1023.0 : 255.0
             var sum = 0.0, minimum = Double.infinity, count = 0
@@ -72,23 +80,25 @@ public enum QualityVerifier {
                 // the output frames the render kept, in order; a spread of them is compared
                 var kept: [Int] = []
                 while case let i = Renderer.keptIndex(kept.count, speed: speed), i < sourceTimes.count { kept.append(i) }
-                guard !kept.isEmpty else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                guard !kept.isEmpty else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [kept 0 of \(sourceTimes.count)]") }
                 let n = min(max(maxSamples, 1), kept.count)
                 let chosen = (0..<n).map { kept.count == n ? $0 : Int((Double($0) * Double(kept.count - 1) / Double(max(n - 1, 1))).rounded()) }
                 let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
                 var j = 0, y = b.next()
                 for output in chosen {
                     while j < output, y != nil { y = b.next(); j += 1 }
-                    guard let out = y else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                    guard let out = y else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [output has \(j) frames, wanted #\(output) of \(kept.count)]") }
                     // the source frame from its own keyframe: the reader decodes from the sync sample before the time and hands out
                     // the frame shown AT the range start first (a frame that spans the start is delivered with its time clipped to
                     // it), so the range starts exactly on the grid time. The grid is read from the same sample table, so the two
                     // agree; a frame that still lands more than half a frame away is a mismatch, not a comparison.
                     let t = sourceTimes[kept[output]]
                     let a = try Frames(asset: source, track: sv, range: CMTimeRange(start: t, duration: CMTime(value: 1, timescale: 4)), tenBit: tenBit)
-                    guard let x = a.next(), abs(CMTimeSubtract(x.time, t).seconds) <= half else { throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.")) }
+                    guard let x = a.next(), abs(CMTimeSubtract(movieTime(x.time), t).seconds) <= half else {
+                        throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + String(format: " [source frame #%d at %.4f s not found]", kept[output], t.seconds))
+                    }
                     let m = Self.lumaMetrics(x.picture, out.picture, peak: peak, tenBit: tenBit, stride: max(stride, 1))
-                    debugLog(String(format: "sample out #%d vs src #%d at %.4f: psnr %.1f ssim %.4f", output, kept[output], x.time.seconds, m.psnr, m.ssim))
+                    debugLog(String(format: "sample out #%d vs src #%d at %.4f (media %.4f): psnr %.1f ssim %.4f", output, kept[output], t.seconds, x.time.seconds, m.psnr, m.ssim))
                     add(m)
                 }
                 var stats = result(); stats.sampled = count < kept.count
