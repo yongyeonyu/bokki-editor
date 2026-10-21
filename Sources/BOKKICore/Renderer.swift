@@ -291,9 +291,10 @@ public enum Renderer {
         return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: max(audioTracks.count - 1, 0))
     }
 
-    /// How many pieces a long sped-up cut is rendered in at once (its pictures only; the sound is one pass). Decoding is what
-    /// takes the time, and a second decoder session nearly doubles the throughput (Mac: 7 s alone, 8 s for two at once).
-    static var parallelPieces: Int { Int(ProcessInfo.processInfo.environment["BOKKI_PIECES"] ?? "") ?? 2 }
+    /// How many pieces a long sped-up cut is rendered in at once (its pictures only; the sound is one pass). On the Mac a
+    /// second decoder session nearly doubles the throughput (7 s alone, 8 s for two at once), but on an iPhone 18 Pro Max it
+    /// gained nothing (58 s either way), so one piece is the default; BOKKI_PIECES=2 turns the parallel render on.
+    static var parallelPieces: Int { Int(ProcessInfo.processInfo.environment["BOKKI_PIECES"] ?? "") ?? 1 }
     /// A sped-up cut with at least this many source frames is rendered in pieces.
     static let parallelMinimumFrames = 1200
 
