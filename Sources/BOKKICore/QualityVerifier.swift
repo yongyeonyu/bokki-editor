@@ -131,18 +131,35 @@ public enum QualityVerifier {
     /// for them. Nothing of the source is decoded again, and no clock has to be matched: the output frame with index i is
     /// the i-th frame the render wrote.
     public static func compare(references: [Reference], output: AVAsset, outputRange: CMTimeRange) async throws -> Stats {
-        guard let ov = try await output.loadTracks(withMediaType: .video).first else {
-            throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다."))
+        try await compare(references: references, outputs: [(output, outputRange)])
+    }
+
+    /// The same over several files that hold the output's frames one after another (a cut rendered in pieces).
+    public static func compare(references: [Reference], outputs: [(asset: AVAsset, range: CMTimeRange)]) async throws -> Stats {
+        var tracks: [(AVAsset, AVAssetTrack, CMTimeRange)] = []
+        for piece in outputs {
+            guard let ov = try await piece.asset.loadTracks(withMediaType: .video).first else { throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다.")) }
+            tracks.append((piece.asset, ov, piece.range))
         }
         guard let first = references.first else { throw CoreError(tr("No reference frames to compare.", "비교할 기준 프레임이 없습니다.")) }
         let tenBit = first.grid.tenBit
         let wanted = references.sorted { $0.index < $1.index }
         return try await Task.detached(priority: .utility) {
-            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: tenBit)
+            // the output frames in order across the files
+            var readers = [Frames?](repeating: nil, count: tracks.count)
+            var at = 0
+            func next() throws -> (time: CMTime, picture: CVPixelBuffer)? {
+                while at < tracks.count {
+                    if readers[at] == nil { readers[at] = try Frames(asset: tracks[at].0, track: tracks[at].1, range: tracks[at].2, tenBit: tenBit) }
+                    if let frame = readers[at]!.next() { return frame }
+                    readers[at] = nil; at += 1
+                }
+                return nil
+            }
             var sum = 0.0, minimum = Double.infinity, ssimSum = 0.0, ssimMinimum = Double.infinity, count = 0
-            var j = 0, y = b.next()
+            var j = 0, y = try next()
             for reference in wanted {
-                while j < reference.index, y != nil { y = b.next(); j += 1 }
+                while j < reference.index, y != nil { y = try next(); j += 1 }
                 guard let out = y else {
                     throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [output has \(j) frames, wanted #\(reference.index)]")
                 }

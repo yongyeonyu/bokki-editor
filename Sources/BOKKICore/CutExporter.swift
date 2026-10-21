@@ -58,7 +58,7 @@ public enum CutExporter {
         // Intermediate assets are kept alive until the export finishes: composition tracks reference them.
         var tempFiles: [URL] = []
         var headAssets: [Int: [(AVURLAsset, CMTime)]] = [:]
-        var fullAssets: [Int: AVURLAsset] = [:]
+        var fullAssets: [Int: Rendered] = [:]
         var audioAssets: [Int: AVURLAsset] = [:]
         // BOKKI_KEEP_TEMP=1 keeps the intermediate renders for inspection (debugging only).
         defer { if ProcessInfo.processInfo.environment["BOKKI_KEEP_TEMP"] == nil { for url in tempFiles { try? FileManager.default.removeItem(at: url) } } }
@@ -97,10 +97,12 @@ public enum CutExporter {
             }
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
-                let (url, info, stats, references) = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source])
+                let rendered = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source])
+                let (info, stats, references) = (rendered.info, rendered.stats, rendered.references)
                 if !references.isEmpty { onRenderedReference?(index, references) }
-                tempFiles.append(url)
-                fullAssets[index] = AVURLAsset(url: url)
+                tempFiles.append(contentsOf: rendered.pieces.map(\.url))
+                if let audio = rendered.audio { tempFiles.append(audio.url) }
+                fullAssets[index] = rendered
                 renderedSeconds += item.segment.duration.seconds
                 if info.skippedAudioTracks > 0, item.segment.speed != 1 || item.segment.volume != 1 || item.conform {
                     notes.append(tr("Extra audio tracks (such as spatial audio) were silenced in a cut that was re-encoded with a changed speed, volume or format.", "속도·볼륨·형식을 바꿔 재인코딩한 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
@@ -183,8 +185,18 @@ public enum CutExporter {
 
                 // A rendered segment brings its own picture and sound; other tracks are not carried for it.
                 if item.renderAll {
-                    if let asset = fullAssets[index], firstVideo || firstAudio,
-                       let track = try await asset.loadTracks(withMediaType: pair.type).first {
+                    if let rendered = fullAssets[index], firstVideo {
+                        // the picture pieces one after another (one piece for a cut rendered whole)
+                        var at = cursor, left = segment.duration
+                        for piece in rendered.pieces where CMTimeCompare(left, .zero) > 0 {
+                            guard let track = try await piece.asset.loadTracks(withMediaType: .video).first else { continue }
+                            let available = try await track.load(.timeRange).duration
+                            let take = CMTimeMinimum(CMTimeMinimum(piece.duration, available), left)
+                            try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: track, at: at)
+                            at = CMTimeAdd(at, take); left = CMTimeSubtract(left, take)
+                        }
+                    } else if let rendered = fullAssets[index], firstAudio, let asset = rendered.audio?.asset ?? rendered.pieces.first?.asset,
+                              let track = try await asset.loadTracks(withMediaType: .audio).first {
                         let available = try await track.load(.timeRange).duration
                         try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
                     }
@@ -417,9 +429,20 @@ public enum CutExporter {
     static func perf(_ message: @autoclosure () -> String) { perfTrace?(message()) }
 
     /// Renders a whole retimed (or forced) segment with a quality check; one retry at a higher bitrate, then fail.
-    /// Returns the rendered file, its frame count, the measured quality and — for a long sped-up cut — the reference frames
-    /// captured during the render (a spread of the kept source pictures), which the verifier compares the finished file against.
-    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil, grid: FrameGrid? = nil) async throws -> (URL, Renderer.Info, QualityVerifier.Stats, [QualityVerifier.Reference]) {
+    /// A cut rendered whole: its picture file(s) in order with the output length each covers (several for a long sped-up cut
+    /// rendered in pieces), a separate sound file when the pieces have none, the frame count, the measured quality and — for a
+    /// long sped-up cut — the reference frames captured during the render, which the verifier compares the finished file against.
+    struct Rendered {
+        // the assets are kept here for the whole export: a composition only references a track, and an asset that is
+        // released before the final write makes that write fail
+        var pieces: [(url: URL, duration: CMTime, asset: AVURLAsset)]
+        var audio: (url: URL, asset: AVURLAsset)?
+        var info: Renderer.Info
+        var stats: QualityVerifier.Stats
+        var references: [QualityVerifier.Reference]
+    }
+
+    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil, grid: FrameGrid? = nil) async throws -> Rendered {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
         // A long sped-up cut is compared on reference frames taken while the render decodes them (the frames it keeps are
@@ -427,7 +450,10 @@ public enum CutExporter {
         let sourceFrames = grid?.times.filter { segment.range.containsTime($0) }.count ?? 0
         let useReferences = conform == nil && segment.speed > 1 && sourceFrames > QualityVerifier.fullCompareLimit
         let wanted = Set(useReferences ? QualityVerifier.sampleIndices(count: Renderer.keptCount(sourceFrames, speed: segment.speed)) : [])
-        for scale in Reencoder.bitrateLadder + [4.5] {   // sharp text on a screen recording can need more than a camera clip
+        // A fast cut (4× and up) packs far more change into each frame, and on real footage the first rung missed the floor
+        // (16×: SSIM 0.972 / worst 0.935 at 2×, 0.982 / 0.965 at 3×) — a wasted minute of decoding. It starts one rung up.
+        let ladder = (segment.speed >= 4 ? Array(Reencoder.bitrateLadder.dropFirst()) : Reencoder.bitrateLadder) + [4.5]
+        for scale in ladder {   // sharp text on a screen recording can need more than a camera clip
             let t0 = Date()
             let references = ReferenceBox()
             var capture: (@Sendable (Int, CVPixelBuffer) -> Void)?
@@ -438,21 +464,32 @@ public enum CutExporter {
                     references.add(QualityVerifier.Reference(index: index, grid: QualityVerifier.lumaGrid(pixels, stride: stride)))
                 }
             }
-            let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform, captureVideo: capture)
-            perf(String(format: "renderFull encode scale %.1f speed %.0fx src %.1fs out %.1fs conform %@: %.1f s", scale, segment.speed, segment.range.duration.seconds, segment.duration.seconds, conform != nil ? "yes" : "no", Date().timeIntervalSince(t0)))
+            var result: Rendered
+            if let grid, Renderer.rendersInPieces(segment, conform: conform, sourceFrames: sourceFrames) {
+                let pieces = try await Renderer.renderSegmentInPieces(asset: source, segment: segment, grid: grid, bitrateScale: scale, captureVideo: capture)
+                result = Rendered(pieces: pieces.video.map { ($0.url, $0.duration, AVURLAsset(url: $0.url)) }, audio: pieces.audio.map { ($0, AVURLAsset(url: $0)) },
+                                  info: pieces.info, stats: QualityVerifier.Stats(frames: pieces.info.frames, averagePSNR: .nan, minimumPSNR: .nan), references: [])
+            } else {
+                let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform, captureVideo: capture)
+                result = Rendered(pieces: [(url, segment.duration, AVURLAsset(url: url))], audio: nil, info: info, stats: QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan), references: [])
+            }
+            let info = result.info
+            perf(String(format: "renderFull encode scale %.1f speed %.0fx src %.1fs out %.1fs conform %@ pieces %d: %.1f s", scale, segment.speed, segment.range.duration.seconds, segment.duration.seconds, conform != nil ? "yes" : "no", result.pieces.count, Date().timeIntervalSince(t0)))
             // A conformed picture has another size and frame rate, so it cannot be compared pixel by pixel; its frame
             // times and length are checked by the verifier instead.
-            if conform != nil { return (url, info, QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan), []) }
+            if conform != nil { return result }
             let t1 = Date()
             if useReferences { perf("quality check: grid frames \(sourceFrames), kept \(Renderer.keptCount(sourceFrames, speed: segment.speed)), written \(info.frames), references \(references.values.count)") }
-            let outputRange = CMTimeRange(start: .zero, duration: segment.duration)
+            let outputs = result.pieces.map { (asset: $0.asset as AVAsset, range: CMTimeRange(start: .zero, duration: $0.duration)) }
             let stats = useReferences
-                ? try await QualityVerifier.compare(references: references.values, output: AVURLAsset(url: url), outputRange: outputRange)
-                : try await QualityVerifier.psnr(source: source, sourceRange: segment.range, output: AVURLAsset(url: url), outputRange: outputRange, speed: segment.speed)
+                ? try await QualityVerifier.compare(references: references.values, outputs: outputs)
+                : try await QualityVerifier.psnr(source: source, sourceRange: segment.range, output: outputs[0].asset, outputRange: outputs[0].range, speed: segment.speed)
             last = stats
             perf(String(format: "renderFull ssim %.4f (min %.4f) psnr %.1f dB (min %.1f) passes %@: %.1f s", stats.averageSSIM, stats.minimumSSIM, stats.averagePSNR, stats.minimumPSNR, QualityVerifier.passes(stats) ? "yes" : "NO", Date().timeIntervalSince(t1)))
-            if QualityVerifier.passes(stats) { return (url, info, stats, references.values) }
+            if QualityVerifier.passes(stats) { result.stats = stats; result.references = references.values; return result }
             Reencoder.frameUntick?(info.frames)   // the retry writes the same frames again: the progress bar must not run past them
+            for piece in result.pieces { try? FileManager.default.removeItem(at: piece.url) }
+            if let audio = result.audio { try? FileManager.default.removeItem(at: audio.url) }
         }
         try? FileManager.default.removeItem(at: url)
         throw CoreError(String(format: tr("A re-encoded cut didn't reach the quality floor (SSIM %.4f, minimum %.4f; PSNR %.1f dB), so nothing was exported.", "재인코딩한 컷의 화질이 기준에 못 미쳐(SSIM %.4f, 최저 %.4f, PSNR %.1f dB) 내보내지 않았습니다."), last?.averageSSIM ?? 0, last?.minimumSSIM ?? 0, last?.averagePSNR ?? 0))

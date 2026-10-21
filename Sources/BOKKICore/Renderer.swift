@@ -113,7 +113,10 @@ public enum Renderer {
         to url: URL,
         bitrateScale: Double,
         conform: ConformTarget? = nil,
-        captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil
+        captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
+        pictureRange: CMTimeRange? = nil,
+        includeVideo: Bool = true,
+        includeAudio: Bool = true
     ) async throws -> Info {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
@@ -121,7 +124,11 @@ public enum Renderer {
         }
         let config = try await VideoEncoderConfig.make(for: conform?.video ?? video, format: conform?.format ?? format, bitrateScale: bitrateScale, output: conform?.output)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        var sourceAudio = try await decodableAudioTrack(in: audioTracks)
+        var sourceAudio = includeAudio ? try await decodableAudioTrack(in: audioTracks) : nil
+        // `pictureRange`: a stretch of the cut rendered on its own (a long sped-up cut is rendered in parallel pieces); its
+        // frames are stamped on the cut's own output clock, so the pieces are placed one after another by `stitch`.
+        let picture = pictureRange ?? segment.range
+        let pictureOffset = CMTimeSubtract(picture.start, segment.range.start)
         // Where the rendered sound must stop, in output time: the source's sound may end before the cut does (a screen
         // recording whose microphone stopped early). The mix output would otherwise fill the rest with silence samples.
         var soundEnd = segment.duration
@@ -141,7 +148,7 @@ public enum Renderer {
         guard let cv = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw CoreError(tr("Couldn't prepare the render.", "렌더링을 준비하지 못했습니다."))
         }
-        try cv.insertTimeRange(segment.range, of: video, at: .zero)
+        if includeVideo { try cv.insertTimeRange(picture, of: video, at: .zero) }
         if conform == nil { cv.preferredTransform = config.transform }
         let fine = config.fineTimescale(speed: segment.speed)
         if segment.speed > 1 { cv.naturalTimeScale = fine }
@@ -164,6 +171,8 @@ public enum Renderer {
         // times instead and re-stamped below (`retime`) on a fine scale. A conformed render resamples through the video
         // compositor at the target frame rate, whose times are whole ticks, so it keeps the scaled composition.
         var retime: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)?
+        // where this render's pictures start and end on the cut's output clock (the whole cut unless a piece is rendered)
+        var outStart = CMTime.zero, outEnd = segment.duration
         if segment.speed != 1 {
             let whole = CMTimeRange(start: .zero, duration: segment.sourceDuration)
             if conform != nil { cv.scaleTimeRange(whole, toDuration: segment.duration) }
@@ -173,14 +182,19 @@ public enum Renderer {
                 // source length), both lengths in ticks, then expressed on the fine scale — no seconds, no rounding drift
                 let out = segment.duration.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
                 let src = segment.sourceDuration.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
+                let offset = pictureOffset.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
+                @Sendable func scaled(_ t: CMTime) -> CMTime {
+                    let fine = t.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
+                    return CMTime(value: fine.value * out.value / max(src.value, 1), timescale: Renderer.retimedTimescale)
+                }
+                if pictureRange != nil {
+                    outStart = Renderer.outputTime(sourceOffset: pictureOffset, segment: segment)
+                    outEnd = CMTimeCompare(picture.end, segment.range.end) < 0 ? Renderer.outputTime(sourceOffset: CMTimeSubtract(picture.end, segment.range.start), segment: segment) : segment.duration
+                }
                 retime = { sample in
                     var timing = CMSampleTimingInfo()
                     CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
-                    func scaled(_ t: CMTime) -> CMTime {
-                        let fine = t.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
-                        return CMTime(value: fine.value * out.value / max(src.value, 1), timescale: Renderer.retimedTimescale)
-                    }
-                    timing.presentationTimeStamp = scaled(timing.presentationTimeStamp)
+                    timing.presentationTimeStamp = scaled(CMTimeAdd(timing.presentationTimeStamp.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero), offset))
                     if timing.duration.isValid { timing.duration = scaled(timing.duration) }
                     timing.decodeTimeStamp = .invalid
                     var copy: CMSampleBuffer?
@@ -216,7 +230,7 @@ public enum Renderer {
         } else {
             videoOut = AVAssetReaderTrackOutput(track: cv, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
         }
-        reader.add(videoOut)
+        if includeVideo { reader.add(videoOut) }
         var audioOut: AVAssetReaderAudioMixOutput?
         var audioInput: AVAssetWriterInput?
         if let ca, let sourceAudio {
@@ -241,16 +255,23 @@ public enum Renderer {
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        // a retimed render's movie length is kept exact (the default 600-tick movie scale would round a piece's length, and
+        // the next piece would then start up to a tick early)
+        if retime != nil { writer.movieTimeScale = Renderer.retimedTimescale }
         let videoIn = config.makeInput(timescale: retime != nil ? Renderer.retimedTimescale : fine)
-        writer.add(videoIn)
+        if includeVideo { writer.add(videoIn) }
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
+        guard includeVideo || audioInput != nil else {   // a sound-only pass of a silent cut: nothing to write
+            writer.cancelWriting(); try? FileManager.default.removeItem(at: url)
+            return Info(frames: 0, hasAudio: false, skippedAudioTracks: max(audioTracks.count - 1, 0))
+        }
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start rendering.", "렌더링을 시작하지 못했습니다.")) }
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: outStart)
 
         let counter = Reencoder.FrameCounter()
         let speed = segment.speed
-        var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = [(videoIn, videoOut)]
+        var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = includeVideo ? [(videoIn, videoOut)] : []
         if let audioInput, let audioOut { pairs.append((audioInput, audioOut)) }
         var keep: (@Sendable (Int, Int) -> Bool)?
         if speed > 1, conform == nil {   // a conformed render is already resampled to the target frame rate
@@ -261,14 +282,90 @@ public enum Renderer {
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
         await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo,
-                   holdLastVideoFrameUntil: segment.duration, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
+                   holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
-        writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
+        writer.endSession(atSourceTime: includeVideo ? outEnd : segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
-        guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
+        guard !includeVideo || counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
         return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: max(audioTracks.count - 1, 0))
     }
+
+    /// How many pieces a long sped-up cut is rendered in at once (its pictures only; the sound is one pass). Decoding is what
+    /// takes the time, and a second decoder session nearly doubles the throughput (Mac: 7 s alone, 8 s for two at once).
+    static var parallelPieces: Int { Int(ProcessInfo.processInfo.environment["BOKKI_PIECES"] ?? "") ?? 2 }
+    /// A sped-up cut with at least this many source frames is rendered in pieces.
+    static let parallelMinimumFrames = 1200
+
+    /// True when `segment` is rendered in parallel pieces: a whole-number speed of 2 or more (so each piece keeps the same
+    /// frames the whole would — every speed-th one from a piece start that is itself a kept frame), not conformed, long.
+    static func rendersInPieces(_ segment: CutSegment, conform: ConformTarget?, sourceFrames: Int) -> Bool {
+        conform == nil && segment.speed >= 2 && segment.speed == segment.speed.rounded() && sourceFrames >= parallelMinimumFrames && parallelPieces > 1
+    }
+
+    /// A long sped-up cut rendered in pieces: the picture files in order with the output length each covers, the sound
+    /// file (nil for a silent cut), and the whole's frame count. The exporter places the pieces one after another.
+    struct Pieces {
+        var video: [(url: URL, duration: CMTime)]
+        var audio: URL?
+        var info: Info
+    }
+
+    /// `renderSegment` for a long sped-up cut: the pictures in `pieces` stretches rendered at once (each starting on a kept
+    /// frame, so the kept frames and their output times are exactly the whole's) and the sound in one pass. The files are
+    /// the caller's to place and to delete. `captureVideo` is called with the output frame index of the whole cut.
+    static func renderSegmentInPieces(
+        asset: AVAsset, segment: CutSegment, grid: FrameGrid, bitrateScale: Double,
+        captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil
+    ) async throws -> Pieces {
+        let frames = grid.times.filter { segment.range.containsTime($0) }
+        let step = Int(segment.speed)
+        let keptTotal = keptCount(frames.count, speed: segment.speed)
+        // two pieces: a third would bring little (decoding scales to about two sessions) and each join rounds the piece's
+        // length to the movie's 600-tick scale, under a millisecond that the verifier's 2 ms tolerance must absorb
+        let pieces = max(2, min(parallelPieces, 2, keptTotal / 60))
+        // piece k starts at kept frame n_k (source frame n_k × step): the kept frames split evenly
+        var starts: [Int] = [0]
+        for k in 1..<pieces { starts.append((keptTotal * k / pieces) * step) }
+        var ranges: [(outIndex: Int, range: CMTimeRange)] = []
+        for (k, s) in starts.enumerated() {
+            let end = k + 1 < starts.count ? frames[starts[k + 1]] : segment.range.end
+            ranges.append((s / step, CMTimeRange(start: frames[s], end: end)))
+        }
+        let folder = FileManager.default.temporaryDirectory
+        let audioURL = folder.appendingPathComponent("bokki-piece-audio-\(UUID().uuidString).mov")
+        let pieceURLs = ranges.map { _ in folder.appendingPathComponent("bokki-piece-\(UUID().uuidString).mov") }
+        // the output length each piece covers: from its start to the next piece's start on the cut's clock
+        let placements = ranges.map { outputTime(sourceOffset: CMTimeSubtract($0.range.start, segment.range.start), segment: segment) } + [segment.duration]
+        let lengths = (0..<ranges.count).map { CMTimeSubtract(placements[$0 + 1], placements[$0]) }
+        debugLog("render in \(ranges.count) pieces: \(ranges.map { String(format: "%.2f-%.2f", $0.range.start.seconds, $0.range.end.seconds) })")
+
+        var infos = [Info?](repeating: nil, count: ranges.count)
+        var audioInfo: Info?
+        try await withThrowingTaskGroup(of: (Int, Info).self) { group in
+            // the sound, in one pass (it is cheap: no pictures are decoded)
+            group.addTask { (-1, try await renderSegment(asset: asset, segment: segment, to: audioURL, bitrateScale: bitrateScale, includeVideo: false)) }
+            for (k, piece) in ranges.enumerated() {
+                let base = piece.outIndex
+                let capture: (@Sendable (Int, CVPixelBuffer) -> Void)? = captureVideo.map { c in { index, pixels in c(base + index, pixels) } }
+                group.addTask { (k, try await renderSegment(asset: asset, segment: segment, to: pieceURLs[k], bitrateScale: bitrateScale, captureVideo: capture, pictureRange: piece.range, includeAudio: false)) }
+            }
+            for try await (k, info) in group {
+                debugLog("piece \(k) done: \(info.frames) frames")
+                if k < 0 { audioInfo = info } else { infos[k] = info }
+            }
+        }
+        let pieceInfos = infos.compactMap { $0 }
+        guard pieceInfos.count == ranges.count else {
+            for f in pieceURLs + [audioURL] { try? FileManager.default.removeItem(at: f) }
+            throw CoreError(tr("Rendering failed.", "렌더링에 실패했습니다."))
+        }
+        let hasAudio = audioInfo?.hasAudio == true
+        if !hasAudio { try? FileManager.default.removeItem(at: audioURL) }
+        return Pieces(video: Array(zip(pieceURLs, lengths)).map { (url: $0.0, duration: $0.1) }, audio: hasAudio ? audioURL : nil,
+                      info: Info(frames: pieceInfos.reduce(0) { $0 + $1.frames }, hasAudio: hasAudio, skippedAudioTracks: audioInfo?.skippedAudioTracks ?? 0))
+    }
+
 
     /// Only the sound of `range`, at `volume`, as an AAC movie that starts at time zero (the picture is copied elsewhere).
     public static func renderAudio(asset: AVAsset, range: CMTimeRange, volume: Double, fadeIn: Double = 0, fadeOut: Double = 0, to url: URL) async throws {
@@ -434,6 +531,15 @@ public enum Renderer {
     /// (the mix output renders a source's missing tail as silence samples, which the source never had).
     /// The timescale retimed frames are stamped in: fine enough for any speed (1/90000 s), a multiple of the 600 ticks iPhone files use.
     static let retimedTimescale: CMTimeScale = 90000
+
+    /// Where a point `sourceOffset` into a sped-up cut's source lands on the cut's output clock: whole-number arithmetic on
+    /// ticks, offset × (rendered length ÷ source length), both lengths on the fine scale.
+    static func outputTime(sourceOffset: CMTime, segment: CutSegment) -> CMTime {
+        let out = segment.duration.convertScale(retimedTimescale, method: .roundHalfAwayFromZero)
+        let src = segment.sourceDuration.convertScale(retimedTimescale, method: .roundHalfAwayFromZero)
+        let fine = sourceOffset.convertScale(retimedTimescale, method: .roundHalfAwayFromZero)
+        return CMTime(value: fine.value * out.value / max(src.value, 1), timescale: retimedTimescale)
+    }
 
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
                              keepVideo: (@Sendable (Int, Int) -> Bool)?, retimeVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
