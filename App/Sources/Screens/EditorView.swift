@@ -65,6 +65,7 @@ struct EditorView: View {
             if args.contains("-speed2") { model.applyDemoAdjustments() }
             if args.contains(where: { $0 == "-layers" || $0.hasPrefix("-layers=") }) { await model.addDemoLayers(library: library) }
             if args.contains("-playtest") { await model.runPlayTest() }
+            if args.contains("-burn") { model.burnSubtitles = true }   // the export harness burns the subtitles in
             if args.contains("-touchtest") { await model.runTouchTest() }
             if args.contains("-export") { await model.export() }
             if args.contains("-save") { _ = model.save() }
@@ -732,11 +733,15 @@ struct OutputSheet: View {
                 Section(tr("Frame shape", "화면 비율")) {
                     Picker(tr("Frame shape", "화면 비율"), selection: $model.outputCanvas) {
                         Text(tr("Original", "원본")).tag(OutputSpec.Canvas.original)
-                        Text("9:16").tag(OutputSpec.Canvas.portrait)
+                        Text(tr("Portrait", "세로")).tag(OutputSpec.Canvas.portrait)
                         Text("1:1").tag(OutputSpec.Canvas.square)
-                        Text("16:9").tag(OutputSpec.Canvas.landscape)
+                        Text(tr("Landscape", "가로")).tag(OutputSpec.Canvas.landscape)
                     }
                     .pickerStyle(.segmented)
+                    Text(model.outputCanvas == .original
+                         ? tr("The video's own shape, as it was filmed.", "촬영한 그대로의 모양입니다.")
+                         : tr("Portrait 9:16 · Landscape 16:9", "세로 9:16 · 가로 16:9"))
+                        .font(.caption).foregroundStyle(.secondary)
                     if model.outputCanvas != .original {
                         Picker(tr("Picture", "화면 채우기"), selection: $model.outputFit) {
                             Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(OutputSpec.Fit.fit)
@@ -767,6 +772,7 @@ struct OutputSheet: View {
                 if model.hasSubtitles {
                     Section(tr("Subtitles", "자막")) {
                         Toggle(tr("Burn into the video", "영상에 입히기"), isOn: $model.burnSubtitles)
+                            .onChange(of: model.burnSubtitles) { _, _ in model.burnSubtitlesChosen = true }
                         if let srt = model.srtFileURL() { ShareLink(item: srt) { Label(tr("Share .srt file", "SRT 파일 공유"), systemImage: "square.and.arrow.up") } }
                     }
                 }

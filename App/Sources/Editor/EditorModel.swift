@@ -1126,9 +1126,14 @@ final class EditorModel {
     func openOutputOptions() async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
+        // subtitles go into the picture unless the sheet is told otherwise (an SRT file can still be shared from there)
+        if hasSubtitles, !burnSubtitlesChosen { burnSubtitles = true }
         await refreshOutput()
         showOutputOptions = true
     }
+
+    /// True once the user has set the burn toggle on the sheet; before that it follows the subtitles (on when there are any).
+    var burnSubtitlesChosen = false
 
     /// The screen stays on while the export runs, and the app asks the system for the extra minutes a backgrounded app gets.
     private func beginExportCare() {
@@ -1297,15 +1302,6 @@ final class EditorModel {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
             let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade,
                                               audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
-            var options = await options(for: wanted)
-            estimatedExportBytes = estimateExportBytes(spec: options.output)
-            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
-            defer { prepared.cleanup() }
-            let plan = prepared.plan
-            if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
-            exportPreview = try await CutExporter.preview(plan: plan, options: options)
-            // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
-            // the cuts that verified stay exact copies.
             // Timing of every export goes to the app log (a few lines per cut), so an uploaded log shows where a slow export
             // spent its time; the -export harness also writes them to Documents/export-perf.log.
             let started = Date()
@@ -1319,6 +1315,15 @@ final class EditorModel {
                 h.seekToEndOfFile(); h.write(Data((stamped + "\n").utf8)); try? h.close()
             }
             defer { CutExporter.perfTrace = nil }
+            var options = await options(for: wanted)
+            estimatedExportBytes = estimateExportBytes(spec: options.output)
+            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
+            defer { prepared.cleanup() }
+            let plan = prepared.plan
+            if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
+            exportPreview = try await CutExporter.preview(plan: plan, options: options)
+            // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
+            // the cuts that verified stay exact copies.
             let (exportNotes, report, _) = try await CutExporter.exportVerified(
                 plan: plan, destination: temp, container: .mov, options: options,
                 onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },

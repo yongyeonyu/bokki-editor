@@ -119,9 +119,12 @@ public enum DissolvePlan {
         if burnSubtitles, !plan.subtitles.isEmpty {
             // the canvas as the viewer sees it (the first video's size with its rotation, or the chosen canvas)
             let canvas = CGRect(origin: .zero, size: target.storedSize).applying(target.transform).size
+            CutExporter.perf("prepare: burning \(plan.subtitles.count) subtitle(s) on a \(Int(abs(canvas.width)))x\(Int(abs(canvas.height))) canvas")
             layers += try await SubtitleBurn.overlays(for: plan.subtitles, style: plan.subtitleStyle, canvas: CGSize(width: abs(canvas.width), height: abs(canvas.height)), files: &files)
+            CutExporter.perf("prepare: subtitle stills written")
         }
         if !layers.isEmpty {
+            CutExporter.perf("prepare: applying \(layers.count) overlay(s)")
             let applied = try await OverlayPlan.apply(to: result, overlays: layers, target: target, assets: assets)
             result = applied.segments
             files += applied.files

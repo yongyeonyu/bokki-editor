@@ -101,6 +101,7 @@ enum OverlayPlan {
             files.append(url)
             var resolved: [(asset: AVAsset, segment: CutSegment)] = []
             for piece in pieces { resolved.append((try await assets.asset(for: piece.source), piece)) }
+            CutExporter.perf(String(format: "overlay at %.3f for %.3f s over %d base piece(s) (%@): region %.3f-%.3f, insert %.3f, skip %.3f, length %.3f", a.seconds, overlay.duration.seconds, pieces.count, pieces.map { $0.prerendered ? "rendered" : String(format: "x%.0f", $0.speed) }.joined(separator: ","), regionStart.seconds, regionEnd.seconds, insertAt.seconds, skip.seconds, length.seconds))
             let info = try await Renderer.renderComposite(
                 pieces: resolved, overlayAsset: try await assets.asset(for: overlay.source),
                 overlayRange: CMTimeRange(start: CMTimeAdd(overlay.start.cmTime, skip), duration: length), overlayInsertAt: insertAt,
@@ -210,6 +211,12 @@ extension Renderer {
                 instructions.append(instruction)
             }
         }
+        // The instructions must cover the composition to its last tick: a retimed base piece's sound is stretched to a length
+        // rounded on its own, a hair longer than the picture, and an instruction list that stops short of the composition's
+        // end is an invalid video composition (-11841). The last instruction runs on to the end; the writer stops at `total`.
+        if let last = instructions.last as? AVMutableVideoCompositionInstruction, CMTimeCompare(composition.duration, last.timeRange.end) > 0 {
+            last.timeRange = CMTimeRange(start: last.timeRange.start, end: composition.duration)
+        }
         let vc = AVMutableVideoComposition()
         vc.renderSize = target.storedSize
         vc.frameDuration = target.frameDuration
@@ -219,6 +226,7 @@ extension Renderer {
            let m = CMFormatDescriptionGetExtension(target.format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String {
             vc.colorPrimaries = p; vc.colorTransferFunction = t; vc.colorYCbCrMatrix = m
         }
+        CutExporter.perf("composite: render \(Int(target.storedSize.width))x\(Int(target.storedSize.height)) frame \(target.frameDuration.value)/\(target.frameDuration.timescale), base \(slots.count) piece(s) \(slots.map { String(format: "%.3f+%.3f", $0.range.start.seconds, $0.range.duration.seconds) }), overlay \(overlayVideo.naturalSize.debugDescription) at \(overlayInsertAt.seconds) for \(overlayRange.duration.seconds) s, instructions \(instructions.map { String(format: "%.3f+%.3f", $0.timeRange.start.seconds, $0.timeRange.duration.seconds) }), composition \(composition.duration.seconds) s")
         let reader = try AVAssetReader(asset: composition)
         let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: [cvBase, cvTop], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
         videoOut.videoComposition = vc
@@ -256,7 +264,10 @@ extension Renderer {
         let videoIn = config.makeInput(timescale: fine)
         writer.add(videoIn)
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
-        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
+        guard reader.startReading() else {
+            CutExporter.perf("composite: reader failed \(String(describing: reader.error))")
+            throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다."))
+        }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start rendering.", "렌더링을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
         let counter = Reencoder.FrameCounter()

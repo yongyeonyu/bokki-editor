@@ -167,7 +167,9 @@ public enum CutExporter {
             for (index, source) in (template[type] ?? []).enumerated() {
                 guard let track = composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
                 if type == .video {
-                    track.preferredTransform = try await source.load(.preferredTransform)
+                    // a chosen frame (canvas or preset) is rendered upright into its own size, so the file must not carry the
+                    // reference clip's rotation on top of it (a portrait phone clip came out lying on its side)
+                    track.preferredTransform = options.output == nil ? try await source.load(.preferredTransform) : .identity
                     track.naturalTimeScale = try await source.load(.naturalTimeScale)
                 }
                 if let tag = try? await source.load(.extendedLanguageTag) { track.extendedLanguageTag = tag }
@@ -448,7 +450,9 @@ public enum CutExporter {
         // A long sped-up cut is compared on reference frames taken while the render decodes them (the frames it keeps are
         // known in advance: every speed-th one), so the source is never decoded a second time and no clock has to be matched.
         let sourceFrames = grid?.times.filter { segment.range.containsTime($0) }.count ?? 0
-        let useReferences = conform == nil && segment.speed > 1 && sourceFrames > QualityVerifier.fullCompareLimit
+        // every sped-up cut: a camera file's frames at the edges of a cut are not always the same set when read through the
+        // composition the render uses and the plain reader the comparison used, which made the frame counts disagree
+        let useReferences = conform == nil && segment.speed > 1 && sourceFrames > 0
         let wanted = Set(useReferences ? QualityVerifier.sampleIndices(count: Renderer.keptCount(sourceFrames, speed: segment.speed)) : [])
         // A fast cut (4× and up) packs far more change into each frame, and on real footage the first rung missed the floor
         // (16×: SSIM 0.972 / worst 0.935 at 2×, 0.982 / 0.965 at 3×) — a wasted minute of decoding. It starts one rung up.
