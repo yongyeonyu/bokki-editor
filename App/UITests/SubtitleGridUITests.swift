@@ -74,6 +74,11 @@ final class SubtitleGridUITests: XCTestCase {
         let addButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add (' OR label BEGINSWITH 'Add 1'")).firstMatch
         XCTAssertTrue(addButton.waitForExistence(timeout: 5))
         addButton.tap()
+        sleep(3)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "editor-with-subtitle-and-overlay"
+        shot.lifetime = .keepAlways
+        self.add(shot)
 
         let export = app.buttons["exportVideo"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 30))
