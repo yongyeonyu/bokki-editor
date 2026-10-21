@@ -213,17 +213,6 @@ struct EditorView: View {
             .tint(.white)
             .accessibilityLabel(tr("Close", "닫기"))
             Spacer()
-            if !empty {
-                Button { model.showStartCanvas = true } label: {
-                    HStack(spacing: 3) {
-                        Text(frameChipTitle).font(.system(size: 12, weight: .semibold))
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 30)
-                    .background(Color.white.opacity(0.12), in: Capsule())
-                }
-                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
-            }
             Menu {
                 Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
@@ -235,10 +224,21 @@ struct EditorView: View {
                 Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
                     .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36)
+                Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 36, height: 36)
             }
             .tint(.white)
             .accessibilityLabel(tr("More", "더 보기"))
+            if !empty {
+                Button { model.showStartCanvas = true } label: {
+                    HStack(spacing: 3) {
+                        Text(frameChipTitle).font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 30)
+                    .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
+            }
             // Export is on the bar, not in the menu: it is what the edit is for
             Button { Task { await model.openOutputOptions() } } label: {
                 Text(tr("Export", "내보내기")).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
