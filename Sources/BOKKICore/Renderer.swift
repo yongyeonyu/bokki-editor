@@ -157,10 +157,29 @@ public enum Renderer {
             try track.insertTimeRange(audioRange, of: sourceAudio, at: .zero)
             ca = track
         }
+        // A retimed picture is NOT scaled on the composition when the frames are passed through as they are: the composition
+        // hands out the scaled times rounded to its own ticks (600 a second on an iPhone file), so a 16× cut's frames, 0.6 tick
+        // apart, came out with repeated times and iOS dropped three quarters of them. The frames are read at their source
+        // times instead and re-stamped below (`retime`) on a fine scale. A conformed render resamples through the video
+        // compositor at the target frame rate, whose times are whole ticks, so it keeps the scaled composition.
+        var retime: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)?
         if segment.speed != 1 {
             let whole = CMTimeRange(start: .zero, duration: segment.sourceDuration)
-            cv.scaleTimeRange(whole, toDuration: segment.duration)
+            if conform != nil { cv.scaleTimeRange(whole, toDuration: segment.duration) }
             ca?.scaleTimeRange(whole, toDuration: segment.duration)
+            if conform == nil {
+                let effective = segment.sourceDuration.seconds / segment.duration.seconds   // the rendered length is whole ticks
+                retime = { sample in
+                    var timing = CMSampleTimingInfo()
+                    CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
+                    timing.presentationTimeStamp = CMTime(seconds: timing.presentationTimeStamp.seconds / effective, preferredTimescale: Renderer.retimedTimescale)
+                    if timing.duration.isValid { timing.duration = CMTime(seconds: timing.duration.seconds / effective, preferredTimescale: Renderer.retimedTimescale) }
+                    timing.decodeTimeStamp = .invalid
+                    var copy: CMSampleBuffer?
+                    CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+                    return copy
+                }
+            }
         }
 
         let reader = try AVAssetReader(asset: composition)
@@ -214,7 +233,7 @@ public enum Renderer {
 
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let videoIn = config.makeInput(timescale: fine)
+        let videoIn = config.makeInput(timescale: retime != nil ? Renderer.retimedTimescale : fine)
         writer.add(videoIn)
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
@@ -233,7 +252,7 @@ public enum Renderer {
         }
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, holdLastVideoFrameUntil: segment.duration,
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, holdLastVideoFrameUntil: segment.duration,
                    padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: segment.duration)   // a frame held to the end of the cut keeps its full length
@@ -405,8 +424,12 @@ public enum Renderer {
     /// `holdLastVideoFrameUntil` stretches the last video frame to that time; `padAudioUntil` appends silence so the
     /// sound reaches that time when the decoded audio stops a hair short of it; `trimAudioAt` drops sound past that time
     /// (the mix output renders a source's missing tail as silence samples, which the source never had).
+    /// The timescale retimed frames are stamped in: fine enough for any speed (1/90000 s), a multiple of the 600 ticks iPhone files use.
+    static let retimedTimescale: CMTimeScale = 90000
+
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
-                             keepVideo: (@Sendable (Int, Int) -> Bool)?, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
+                             keepVideo: (@Sendable (Int, Int) -> Bool)?, retimeVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
+                             holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
                              trimAudioAt: CMTime? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
@@ -449,6 +472,10 @@ public enum Renderer {
                             defer { sourceIndex += 1 }
                             guard keepVideo(sourceIndex, written) else { continue }
                             written += 1
+                        }
+                        if isVideo, let retimeVideo {
+                            guard let stamped = retimeVideo(sample) else { continue }
+                            sample = stamped
                         }
                         if isVideo, holdLastVideoFrameUntil != nil {
                             if let previous = held, input.append(previous) { counter.increment() }
