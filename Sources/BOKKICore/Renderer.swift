@@ -168,12 +168,19 @@ public enum Renderer {
             if conform != nil { cv.scaleTimeRange(whole, toDuration: segment.duration) }
             ca?.scaleTimeRange(whole, toDuration: segment.duration)
             if conform == nil {
-                let effective = segment.sourceDuration.seconds / segment.duration.seconds   // the rendered length is whole ticks
+                // whole-number arithmetic on the source's own ticks: a frame at source tick t lands at t × (rendered length ÷
+                // source length), both lengths in ticks, then expressed on the fine scale — no seconds, no rounding drift
+                let out = segment.duration.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
+                let src = segment.sourceDuration.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
                 retime = { sample in
                     var timing = CMSampleTimingInfo()
                     CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
-                    timing.presentationTimeStamp = CMTime(seconds: timing.presentationTimeStamp.seconds / effective, preferredTimescale: Renderer.retimedTimescale)
-                    if timing.duration.isValid { timing.duration = CMTime(seconds: timing.duration.seconds / effective, preferredTimescale: Renderer.retimedTimescale) }
+                    func scaled(_ t: CMTime) -> CMTime {
+                        let fine = t.convertScale(Renderer.retimedTimescale, method: .roundHalfAwayFromZero)
+                        return CMTime(value: fine.value * out.value / max(src.value, 1), timescale: Renderer.retimedTimescale)
+                    }
+                    timing.presentationTimeStamp = scaled(timing.presentationTimeStamp)
+                    if timing.duration.isValid { timing.duration = scaled(timing.duration) }
                     timing.decodeTimeStamp = .invalid
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
