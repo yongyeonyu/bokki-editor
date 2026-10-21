@@ -216,9 +216,12 @@ struct TimelineView: View {
                     context.draw(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: kind == .audio ? rect.minY + 8 : rect.midY))
                 }
                 if isSelected {
+                    // the handles are as wide as the grab zone that trims (a third of a short piece), so what looks grabbable is
                     for edge in [rect.minX, rect.maxX] {
-                        let handle = CGRect(x: edge - 4, y: rect.minY + 2, width: 8, height: rect.height - 4)
+                        let wide = min(12, max(rect.width / 3, 6))
+                        let handle = CGRect(x: edge - wide / 2, y: rect.minY + 2, width: wide, height: rect.height - 4)
                         context.fill(Path(roundedRect: handle, cornerRadius: 3), with: .color(.yellow))
+                        context.fill(Path(CGRect(x: edge - 0.75, y: rect.minY + 8, width: 1.5, height: rect.height - 16)), with: .color(.black.opacity(0.35)))
                     }
                 }
             }

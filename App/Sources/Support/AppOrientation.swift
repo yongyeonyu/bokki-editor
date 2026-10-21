@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,10 @@ final class AppOrientationController {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         AppLog.shared.startSession()
+        // a video editor plays its sound with the ring/silent switch on silent, as every editor and player does; the default
+        // (ambient) session is silenced by the switch, which looked like "no sound on play"
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         return true
     }
 

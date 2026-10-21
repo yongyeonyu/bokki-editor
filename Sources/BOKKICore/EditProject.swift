@@ -624,6 +624,32 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return kept
     }
 
+    /// A stretch of the full timeline cut into the parts that survive the deleted cuts: each part with where it starts in the
+    /// output. A sound or overlay laid over deleted footage is exported (and previewed) in these parts, so the removed
+    /// footage takes its slice of the layer with it and the remaining parts join up.
+    public func keptPieces(ofTimeline range: CMTimeRange) -> [(timeline: CMTimeRange, outputStart: CMTime)] {
+        var pieces: [(timeline: CMTimeRange, outputStart: CMTime)] = []
+        for kept in keptTimelineRanges() {
+            let part = range.intersection(kept)
+            guard !part.isEmpty, part.duration.seconds > 0.0005 else { continue }
+            pieces.append((part, keptTime(forTimeline: part.start)))
+        }
+        // past the end of the picture (an overlay or sound that runs on): the stretch after the last kept range runs on with
+        // the last piece when it touches it (the layer simply continues past the end), otherwise it is a piece of its own
+        let keptEnd = keptTimelineRanges().last?.end ?? .zero
+        if CMTimeCompare(range.end, keptEnd) > 0 {
+            let tail = CMTimeRange(start: CMTimeMaximum(range.start, keptEnd), end: range.end)
+            if tail.duration.seconds > 0.0005 {
+                if let last = pieces.last, CMTimeCompare(last.timeline.end, tail.start) == 0 {
+                    pieces[pieces.count - 1] = (CMTimeRange(start: last.timeline.start, end: tail.end), last.outputStart)
+                } else {
+                    pieces.append((tail, keptTime(forTimeline: tail.start)))
+                }
+            }
+        }
+        return pieces
+    }
+
     /// Full-timeline position for a position on the kept-only timeline (inverse of `keptTime`).
     public func timelineTime(forKept k: CMTime) -> CMTime {
         if hasExplicitPlacement { return genericTimelineTime(forKept: k) }
@@ -704,8 +730,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         var overlaySegments: [OverlaySegment] = []
         for overlay in overlayList {
             guard let clip = clip(overlay.clipID), CMTimeCompare(overlay.duration, .zero) > 0 else { continue }
-            overlaySegments.append(OverlaySegment(source: source(clip), start: overlay.start, end: overlay.end, outputStart: RationalTime(outputStart(of: overlay)),
-                                                  style: overlay.style, volume: overlay.effectiveVolume, lane: overlay.lane))
+            // in parts around deleted footage: the overlay's own source advances with the timeline, so the parts join up
+            for piece in keptPieces(ofTimeline: CMTimeRange(start: overlay.timelineStart.cmTime, end: overlay.timelineEnd)) {
+                let offset = CMTimeSubtract(piece.timeline.start, overlay.timelineStart.cmTime)
+                let start = CMTimeAdd(overlay.start.cmTime, offset), end = CMTimeAdd(start, piece.timeline.duration)
+                overlaySegments.append(OverlaySegment(source: source(clip), start: RationalTime(start), end: RationalTime(end), outputStart: RationalTime(piece.outputStart),
+                                                      style: overlay.style, volume: overlay.effectiveVolume, lane: overlay.lane))
+            }
         }
         overlaySegments.sort { ($0.lane, $0.outputStart.seconds) < ($1.lane, $1.outputStart.seconds) }
         let baseEnd = segments.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
@@ -719,8 +750,14 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             let reference: SourceRef?
             if let id = clip.clipID, let video = self.clip(id) { reference = source(video) } else { reference = audioFile(clip) }
             guard let reference else { continue }
-            audioSegments.append(AudioSegment(source: reference, start: clip.start, end: clip.end, outputStart: RationalTime(outputStart(of: clip)),
-                                              volume: clip.volume, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut))
+            // in parts around deleted footage; the fades stay on the first part's start and the last part's end
+            let pieces = keptPieces(ofTimeline: CMTimeRange(start: clip.timelineStart.cmTime, end: clip.timelineEnd))
+            for (k, piece) in pieces.enumerated() {
+                let offset = CMTimeSubtract(piece.timeline.start, clip.timelineStart.cmTime)
+                let start = CMTimeAdd(clip.start.cmTime, offset), end = CMTimeAdd(start, piece.timeline.duration)
+                audioSegments.append(AudioSegment(source: reference, start: RationalTime(start), end: RationalTime(end), outputStart: RationalTime(piece.outputStart),
+                                                  volume: clip.volume, fadeIn: k == 0 ? clip.fadeIn : 0, fadeOut: k == pieces.count - 1 ? clip.fadeOut : 0))
+            }
         }
         audioSegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
         // subtitles at output times (what an SRT or a burn-in needs)

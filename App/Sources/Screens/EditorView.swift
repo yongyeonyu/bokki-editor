@@ -1340,20 +1340,52 @@ struct SubtitleSheet: View {
         self.done = done
     }
 
+    @FocusState private var editing: Bool
+
     var body: some View {
-        VStack(spacing: 14) {
-            Text(tr("Subtitle", "자막")).font(.headline)
-            TextField(tr("Text", "내용"), text: $text, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).accessibilityIdentifier("subtitleText")
+        VStack(spacing: 0) {
+            // Cancel · Subtitle · Done, like a phone editor's text panel
             HStack {
-                Text(tr("Size of all subtitles", "모든 자막 크기")).font(.subheadline)
-                Slider(value: $size, in: SubtitleStyle.sizeRange)
+                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                Text(tr("Subtitle", "자막")).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button { push(); done(); dismiss() } label: {
+                    Text(tr("Done", "완료")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).frame(height: 32).background(Color.accentColor, in: Capsule())
+                }
+                .accessibilityIdentifier("applySubtitle")
             }
-            HStack {
-                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
-                Button(tr("Done", "완료")) { push(); done(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applySubtitle")
+            .padding(.horizontal, 16).frame(height: 52)
+            // the text, big and multi-line, with the keyboard up at once
+            TextField(tr("Enter subtitle", "자막 입력"), text: $text, axis: .vertical)
+                .font(.system(size: 20, weight: .medium))
+                .lineLimit(2...6)
+                .focused($editing)
+                .padding(14)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 16)
+                .accessibilityIdentifier("subtitleText")
+            // line break, size
+            HStack(spacing: 14) {
+                Button { text += "\n"; editing = true } label: {
+                    Label(tr("Line break", "줄바꿈"), systemImage: "return").font(.system(size: 14, weight: .medium))
+                        .padding(.horizontal, 12).frame(height: 36).background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .tint(.white)
+                .accessibilityIdentifier("subtitleLineBreak")
+                Image(systemName: "textformat.size.smaller").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
+                Slider(value: $size, in: SubtitleStyle.sizeRange).tint(.white)
+                    .accessibilityLabel(tr("Size of all subtitles", "모든 자막 크기"))
+                Image(systemName: "textformat.size.larger").font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
             }
+            .padding(.horizontal, 16).padding(.top, 12)
+            Spacer(minLength: 0)
         }
-        .padding(22)
+        .padding(.bottom, 12)
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .onAppear { editing = true }
         // the preview shows the text and size as they are typed and dragged
         .onChange(of: text) { _, _ in push() }
         .onChange(of: size) { _, _ in push() }

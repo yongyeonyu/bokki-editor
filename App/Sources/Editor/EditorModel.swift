@@ -347,34 +347,51 @@ final class EditorModel {
         var overlayWindows: [OverlayWindow] = []
         var overlayGains: [AVMutableAudioMixInputParameters] = []
         for ov in project.overlayList {
-            guard let source = videoTracks[ov.clipID], let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
-            let at = kept ? project.keptTime(forTimeline: ov.timelineStart.cmTime) : ov.timelineStart.cmTime
-            let range = CMTimeRange(start: ov.start.cmTime, end: ov.end.cmTime)
-            guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { composition.removeTrack(track); continue }
-            overlayWindows.append(OverlayWindow(range: CMTimeRange(start: at, duration: range.duration), track: track, overlay: ov))
-            if !ov.isMuted, let sound = audioTracks[ov.clipID], let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
-               (try? audioTrack.insertTimeRange(range, of: sound, at: at)) != nil {
-                let parameters = AVMutableAudioMixInputParameters(track: audioTrack)
-                parameters.setVolume(Float(ov.effectiveVolume), at: .zero)
-                overlayGains.append(parameters)
+            guard let source = videoTracks[ov.clipID] else { continue }
+            // in the kept preview the overlay is in parts around deleted footage, as the export has it
+            let pieces: [(timeline: CMTimeRange, outputStart: CMTime)] = kept
+                ? project.keptPieces(ofTimeline: CMTimeRange(start: ov.timelineStart.cmTime, end: ov.timelineEnd))
+                : [(CMTimeRange(start: ov.timelineStart.cmTime, end: ov.timelineEnd), ov.timelineStart.cmTime)]
+            for piece in pieces {
+                guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+                let at = piece.outputStart
+                let offset = CMTimeSubtract(piece.timeline.start, ov.timelineStart.cmTime)
+                let range = CMTimeRange(start: CMTimeAdd(ov.start.cmTime, offset), duration: piece.timeline.duration)
+                guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { composition.removeTrack(track); continue }
+                overlayWindows.append(OverlayWindow(range: CMTimeRange(start: at, duration: range.duration), track: track, overlay: ov))
+                if !ov.isMuted, let sound = audioTracks[ov.clipID], let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
+                   (try? audioTrack.insertTimeRange(range, of: sound, at: at)) != nil {
+                    let parameters = AVMutableAudioMixInputParameters(track: audioTrack)
+                    parameters.setVolume(Float(ov.effectiveVolume), at: .zero)
+                    overlayGains.append(parameters)
+                }
             }
         }
         // the audio track: music and videos' sound, each on its own track at its place
         for clip in project.audioList {
             let source: AVAssetTrack? = clip.clipID.flatMap { audioTracks[$0] } ?? musicTracks[clip.id]
-            guard let source, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
-            let at = kept ? project.keptTime(forTimeline: clip.timelineStart.cmTime) : clip.timelineStart.cmTime
-            guard (try? track.insertTimeRange(CMTimeRange(start: clip.start.cmTime, end: clip.end.cmTime), of: source, at: at)) != nil else { composition.removeTrack(track); continue }
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            let level = Float(clip.volume)
-            let length = clip.duration.seconds
-            let fadeIn = min(clip.fadeIn, length / 2), fadeOut = min(clip.fadeOut, length / 2)
-            if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolume(level, at: at) }
-            if fadeOut > 0 {
-                let from = CMTimeAdd(at, CMTime(seconds: length - fadeOut, preferredTimescale: 600))
-                parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
+            guard let source else { continue }
+            // in the kept preview the sound is in parts around deleted footage, as the export has it
+            let pieces: [(timeline: CMTimeRange, outputStart: CMTime)] = kept
+                ? project.keptPieces(ofTimeline: CMTimeRange(start: clip.timelineStart.cmTime, end: clip.timelineEnd))
+                : [(CMTimeRange(start: clip.timelineStart.cmTime, end: clip.timelineEnd), clip.timelineStart.cmTime)]
+            for (k, piece) in pieces.enumerated() {
+                guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+                let at = piece.outputStart
+                let offset = CMTimeSubtract(piece.timeline.start, clip.timelineStart.cmTime)
+                let range = CMTimeRange(start: CMTimeAdd(clip.start.cmTime, offset), duration: piece.timeline.duration)
+                guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { composition.removeTrack(track); continue }
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                let level = Float(clip.volume)
+                let length = range.duration.seconds
+                let fadeIn = k == 0 ? min(clip.fadeIn, length / 2) : 0, fadeOut = k == pieces.count - 1 ? min(clip.fadeOut, length / 2) : 0
+                if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolume(level, at: at) }
+                if fadeOut > 0 {
+                    let from = CMTimeAdd(at, CMTime(seconds: length - fadeOut, preferredTimescale: 600))
+                    parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
+                }
+                overlayGains.append(parameters)
             }
-            overlayGains.append(parameters)
         }
         guard (explicit || !overlayWindows.isEmpty || !project.audioList.isEmpty ? composition.duration : cursor) > .zero else { return nil }
         video.preferredTransform = transform
@@ -568,7 +585,7 @@ final class EditorModel {
         if isPlaying { pause() }
         time = snapped(t)
         // the playhead sticks to the end of any segment (clip, overlay, sound, subtitle)
-        let reach = 5 / pointsPerSecond
+        let reach = snapReach
         if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }), abs(point - t.seconds) <= reach {
             if abs(point - time.seconds) > 0.0001 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             time = CMTime(seconds: point, preferredTimescale: 600).clamped(.zero, duration)
@@ -2007,11 +2024,13 @@ extension EditorModel {
         laneTouch = nil
         laneScrub = nil
         let items = laneItems(kind)
-        // the handles of the selected piece come first: a touch within a few points of an end trims it
+        // the handles of the selected piece come first: a touch near an end trims it. The grab zone is a finger wide (28 pt,
+        // a third of the piece on a short one) so a trim is not mistaken for a move; only the middle of the piece moves it.
         if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
             let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
-            if abs(x - left) <= 18, abs(x - left) <= abs(x - right) { laneTouch = (kind, item.id, x, item.start, false, 1); return }
-            if abs(x - right) <= 18 { laneTouch = (kind, item.id, x, item.start, false, 2); return }
+            let grab = min(28, max((right - left) / 3, 8))
+            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { laneTouch = (kind, item.id, x, item.start, false, 1); return }
+            if abs(x - right) <= grab { laneTouch = (kind, item.id, x, item.start, false, 2); return }
         }
         let seconds = geometry.seconds(forX: x)
         let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
@@ -2108,12 +2127,21 @@ extension EditorModel {
         }
     }
 
-    /// The nearest sticking point (playhead, start, cut/layer edges, end) within a few points of a time; `nil` when none is near.
+    /// How far a dragged edge reaches for something to stick to: ten screen points at any zoom (the same finger feel zoomed in
+    /// or out), never under a tenth of a second — the magnet BOKKI Studio uses for its clip and subtitle edges.
+    var snapReach: Double { max(10 / pointsPerSecond, 0.1) }
+
+    /// The nearest sticking point (a cut boundary, the playhead, a layer's start or end, the timeline's ends) within reach of a
+    /// time; `nil` when none is near. At the same distance a cut boundary wins over the playhead, the playhead over a layer.
     private func nearestStick(to seconds: Double, excluding id: UUID?) -> Double? {
-        let reach = 5 / pointsPerSecond
-        var best: (distance: Double, value: Double)?
-        for point in project.snapPoints(excluding: id) + [time.seconds] where abs(point - seconds) <= reach {
-            if best == nil || abs(point - seconds) < best!.distance { best = (abs(point - seconds), point) }
+        let reach = snapReach
+        var best: (distance: Double, rank: Int, value: Double)?
+        for point in project.snapCandidates(excluding: id) + [(time.seconds, 2)] {
+            let distance = abs(point.seconds - seconds)
+            guard distance <= reach else { continue }
+            if best == nil || distance < best!.distance - 0.0001 || (abs(distance - best!.distance) <= 0.0001 && point.rank > best!.rank) {
+                best = (distance, point.rank, point.seconds)
+            }
         }
         return best?.value
     }
