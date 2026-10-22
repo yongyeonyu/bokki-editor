@@ -150,6 +150,7 @@ struct TimelineView: View {
         )
     }
     @State private var rulerTouching = false
+    @State private var emptyMoving = false
 
     static let overlayLaneHeight: CGFloat = 56
     static let audioLaneHeight: CGFloat = 52
@@ -169,34 +170,59 @@ struct TimelineView: View {
         return h
     }
 
-    /// The + row of a kind: one pill for each empty stretch, left-aligned where it starts; its + inserts that stretch.
+    /// The + row of a kind: one pill for each empty stretch, left-aligned where it starts. A tap on a pill inserts that stretch;
+    /// a sideways drag on the row moves the timeline first, the same as dragging the strip.
     private func emptyRow(kind: LaneKind, width: CGFloat, time: CMTime, pps: Double) -> some View {
         let height = Self.laneHeight(kind)
         let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
+        let gaps = model.emptyGaps(kind)
         return ZStack(alignment: .topLeading) {
-            ForEach(model.emptyGaps(kind)) { gap in
+            ForEach(gaps) { gap in
                 let x0 = width / 2 + (gap.start - time.seconds) * pps
                 let w = gap.length * pps
                 if x0 + w >= 0, x0 <= width, w >= 6 {
-                    Button { model.insertEmptySegment(kind, gap: gap) } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus").font(.system(size: 10, weight: .bold))
-                            if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
-                        }
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(.leading, 6)
-                        .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                        if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.leading, 6)
+                    .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .offset(x: x0, y: 3)
-                    .accessibilityLabel(tr("Add to empty space", "빈 구간에 추가"))
+                    .allowsHitTesting(false)
                     .accessibilityIdentifier("emptySegment-\(kind)")
                 }
             }
         }
         .frame(width: width, height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    // a short press is a tap on a pill; only a sideways move begins a timeline move
+                    if !emptyMoving && abs(value.translation.width) > 6 {
+                        emptyMoving = true
+                        model.touchBegan(x: Double(value.startLocation.x))
+                    }
+                    if emptyMoving { model.touchMoved(x: Double(value.location.x)) }
+                }
+                .onEnded { value in
+                    if emptyMoving {
+                        model.touchEnded(x: Double(value.location.x))
+                    } else {
+                        let x = Double(value.startLocation.x)
+                        if let gap = gaps.first(where: { gap in
+                            let x0 = width / 2 + (gap.start - time.seconds) * pps
+                            return x >= x0 && x <= x0 + max(gap.length * pps, 6)
+                        }) {
+                            model.insertEmptySegment(kind, gap: gap)
+                        }
+                    }
+                    emptyMoving = false
+                }
+        )
     }
 
     /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.
