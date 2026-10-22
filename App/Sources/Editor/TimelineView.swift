@@ -37,7 +37,7 @@ struct TimelineView: View {
                 bowTieRow(width: geo.size.width)
                 speedLane(width: geo.size.width, time: time, pps: pps, project: project, selected: selected)
             } else {
-                Color.clear.frame(width: geo.size.width, height: Self.bowTieRowHeight + Self.speedLaneHeight)
+                Color.clear.frame(width: geo.size.width, height: 0)
             }
             // the + row of empty stretches sits on top of the overlay lanes
             if model.emptyRowCount(.overlay) > 0 { emptyPills(kind: .overlay, width: geo.size.width, time: time, pps: pps) }
@@ -181,7 +181,8 @@ struct TimelineView: View {
     /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
     /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
-        var h = Self.stripHeight + 12 + Self.rulerHeight + Self.bowTieRowHeight + Self.speedLaneHeight
+        // the dissolve and speed rows take their height only while a cut is selected: no gap under the ruler otherwise
+        var h = Self.stripHeight + 12 + Self.rulerHeight + (helpers ? Self.bowTieRowHeight + Self.speedLaneHeight : 0)
         h += CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * Self.overlayLaneHeight
         h += CGFloat(model.laneCount(.audio) + model.emptyRowCount(.audio)) * Self.audioLaneHeight
         h += CGFloat(model.laneCount(.subtitle) + model.emptyRowCount(.subtitle)) * Self.subtitleLaneHeight

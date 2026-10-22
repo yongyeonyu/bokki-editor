@@ -491,7 +491,7 @@ struct EditorView: View {
 
     /// Where the + sits: level with the picture track (under the ruler and the helper rows the timeline keeps space for).
     private var addTileTop: CGFloat {
-        TimelineView.rulerHeight + TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight
+        TimelineView.rulerHeight + (model.selectedCutID != nil ? TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight : 0)
             + CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * TimelineView.overlayLaneHeight + 6 + (TimelineView.stripHeight - 40) / 2
     }
 
