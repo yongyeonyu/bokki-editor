@@ -30,7 +30,7 @@ struct ClipStrip: View {
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
                 }
             }
-            .frame(height: 74)
+            .frame(height: 96)
             .accessibilityIdentifier("clipStrip")
         }
     }
@@ -39,7 +39,7 @@ struct ClipStrip: View {
     private func addTile(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(Color.accentColor)
-                .frame(width: 66, height: 66)
+                .frame(width: 86, height: 86)
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color.accentColor.opacity(0.7)))
         }
         .buttonStyle(.plain)

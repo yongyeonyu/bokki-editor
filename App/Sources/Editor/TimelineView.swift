@@ -6,7 +6,7 @@ import SwiftUI
 /// Deleted cuts stay visible but dimmed. A waveform is drawn inside each cut.
 struct TimelineView: View {
     let model: EditorModel
-    static let stripHeight: CGFloat = 60
+    static let stripHeight: CGFloat = 88
     /// Tapping a bow tie opens the dissolve sheet for that boundary.
     var onDissolve: ((EditorModel.DissolveSpot) -> Void)?
 
@@ -151,9 +151,9 @@ struct TimelineView: View {
     }
     @State private var rulerTouching = false
 
-    static let overlayLaneHeight: CGFloat = 38
-    static let audioLaneHeight: CGFloat = 34
-    static let subtitleLaneHeight: CGFloat = 30
+    static let overlayLaneHeight: CGFloat = 56
+    static let audioLaneHeight: CGFloat = 52
+    static let subtitleLaneHeight: CGFloat = 48
 
     static func laneHeight(_ kind: LaneKind) -> CGFloat {
         switch kind { case .overlay: overlayLaneHeight; case .audio: audioLaneHeight; case .subtitle: subtitleLaneHeight }
