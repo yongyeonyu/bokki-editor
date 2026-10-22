@@ -538,6 +538,10 @@ struct EditorView: View {
                     } else {
                         tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
                         tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead) { model.joinAtPlayhead() }
+                        if model.targetClipFills != nil {
+                            tool(model.targetClipFills == true ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+                                 model.targetClipFills == true ? tr("Fill", "채움") : tr("Fit", "맞춤"), disabled: false) { model.toggleTargetClipFill() }
+                        }
                         // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
                         tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
                         tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",

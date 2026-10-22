@@ -6,6 +6,8 @@ import AVFoundation
 public struct SourceRef: Hashable, Sendable, Codable {
     public var id: String
     public var url: URL?
+    /// How this clip's picture fills a chosen canvas: true = fill (cropped), false = fit (black bars), nil = the output's choice.
+    public var fill: Bool? = nil
 
     public init(id: String, url: URL? = nil) {
         self.id = id

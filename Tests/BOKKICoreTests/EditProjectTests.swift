@@ -455,6 +455,18 @@ final class EditProjectTests: XCTestCase {
         XCTAssertNil(p.boundary(nearTimeline: t(100), tolerance: 0.25))
     }
 
+    func testAClipsFitOrFillChoiceReachesItsSegments() throws {
+        var p = try twoClipProject()
+        let a = p.clips[0].id
+        XCTAssertNil(try p.editPlan(sourceURL: url).segments[0].source.fill, "no choice: the output decides")
+        p.setClipFill(clipID: a, fill: true)
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments[0].source.fill, true)
+        XCTAssertNil(plan.segments.last?.source.fill, "the other clip keeps the output's choice")
+        p.setClipFill(clipID: a, fill: nil)
+        XCTAssertNil(p.clipFills, "back to the output's choice leaves nothing stored")
+    }
+
     func testDissolveNeedsAnotherKeptCutAfterIt() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)

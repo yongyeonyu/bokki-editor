@@ -58,8 +58,8 @@ struct ConformTarget {
 
     /// Where a source's stored pixels must go so that, shown with the first clip's rotation, the picture fits
     /// the first clip's display size (scaled to fit, centred, black bars where the shapes differ).
-    func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform) -> CGAffineTransform {
-        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform, fill: output?.fit == .fill)
+    func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform, clipFill: Bool? = nil) -> CGAffineTransform {
+        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform, fill: clipFill ?? (output?.fit == .fill))
     }
 }
 
@@ -210,7 +210,7 @@ public enum Renderer {
             // The video composition resamples to the first clip's frame rate and places the picture in its frame.
             let natural = try await video.load(.naturalSize), sourceTransform = try await video.load(.preferredTransform)
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: cv)
-            layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform), at: .zero)
+            layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform, clipFill: segment.source.fill), at: .zero)
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
             instruction.backgroundColor = CGColor(gray: 0, alpha: 1)

@@ -451,12 +451,14 @@ final class EditorModel {
             return size != refSize || t != refTransform
         }
         // a chosen canvas: the preview shows the frame the export will have (every picture placed in it, fit or fill)
-        var layoutSize = refSize, layoutTransform = refTransform, fill = false
-        if let spec = outputSpec { layoutSize = spec.size; layoutTransform = .identity; fill = spec.fit == .fill }
+        var layoutSize = refSize, layoutTransform = refTransform
+        if let spec = outputSpec { layoutSize = spec.size; layoutTransform = .identity }
+        let outputFills = outputSpec?.fit == .fill
         guard differs || outputSpec != nil || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
         func placement(_ clipID: UUID) -> CGAffineTransform? {
             guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
+            let fill = project.clipFills?[clipID] ?? outputFills
             return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill).concatenating(layoutTransform)
         }
         var cursor = CMTime.zero
@@ -693,6 +695,18 @@ final class EditorModel {
     // MARK: - Editing
 
     /// Cuts at the playhead: the selected layer only, or (nothing selected) the base cut and every overlay, sound and subtitle under it.
+    /// Whether the selected cut's clip fills the chosen canvas (cropped) rather than fitting it (black bars).
+    var targetClipFills: Bool? {
+        guard let clipID = targetCut?.clipID else { return nil }
+        return project.clipFills?[clipID] ?? (outputSpec?.fit == .fill)
+    }
+
+    /// Switches the selected cut's clip between fit and fill (undoable).
+    func toggleTargetClipFill() {
+        guard let clipID = targetCut?.clipID, let current = targetClipFills else { return }
+        perform { $0.setClipFill(clipID: clipID, fill: !current) }
+    }
+
     /// Whether the cut boundary at the playhead can be joined (both sides are the same file, in one run).
     var canJoinAtPlayhead: Bool {
         guard let k = project.boundary(nearTimeline: time, tolerance: max(snapReach, 0.25)) else { return false }
