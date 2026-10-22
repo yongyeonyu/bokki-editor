@@ -2253,6 +2253,11 @@ extension EditorModel {
 
     var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
 
+    /// The playhead in the edit: the time with the deleted footage taken out.
+    var editTime: CMTime { project.keptTime(forTimeline: time) }
+    /// The length of the edit (deleted footage and dissolve overlaps taken out).
+    var editDuration: CMTime { project.keptDuration }
+
     /// A stretch of a lane's timeline where no piece of that kind lies (seconds).
     struct EmptyGap: Identifiable {
         var start: Double

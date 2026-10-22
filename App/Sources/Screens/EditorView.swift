@@ -388,12 +388,13 @@ struct EditorView: View {
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 
-    /// The time of the playhead over the length of the edit, like 00:03 / 00:12. (The exact/re-encoded split is in the export sheet.)
+    /// The time of the playhead over the length of the edit, like 00:03 / 00:12, counted in the edit (deleted footage is not counted).
+    /// (The exact/re-encoded split is in the export sheet.)
     private var timeBadge: some View {
         HStack(spacing: 3) {
-            Text(Self.clock(model.time)).foregroundStyle(.white)
+            Text(Self.clock(model.editTime)).foregroundStyle(.white)
             Text("/").foregroundStyle(.white.opacity(0.4))
-            Text(Self.clock(model.duration)).foregroundStyle(.white.opacity(0.6))
+            Text(Self.clock(model.editDuration)).foregroundStyle(.white.opacity(0.6))
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.bold)).foregroundStyle(.red) }
         }
         .font(.system(size: 12, weight: .medium, design: .monospaced))

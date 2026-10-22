@@ -119,7 +119,11 @@ struct TimelineView: View {
 
     /// Time ruler: ticks and m:ss labels that follow the zoom (about 60 points between labels).
     private func ruler(width: CGFloat, time: CMTime, pps: Double) -> some View {
-        Canvas { context, size in
+        // the labels count the edit: the deleted footage is not counted, so its stretch has no label, only a dimmed tick
+        let project = model.project
+        let kept = project.keptTimelineRanges().map { ($0.start.seconds, $0.end.seconds) }
+        func isKept(_ t: Double) -> Bool { kept.contains { t >= $0.0 - 0.0005 && t <= $0.1 + 0.0005 } }
+        return Canvas { context, size in
             let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
             let major = steps.first { $0 * pps >= 60 } ?? 600
             let minor = major / 5
@@ -130,9 +134,12 @@ struct TimelineView: View {
             while t <= end {
                 let x = center + (t - time.seconds) * pps
                 let isMajor = abs(t / major - (t / major).rounded()) < 0.001
-                context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)), with: .color(.secondary.opacity(isMajor ? 0.8 : 0.45)))
-                if isMajor {
-                    let whole = Int(t.rounded()), label = major < 1 ? String(format: "%d:%04.1f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60)) : String(format: "%d:%02d", whole / 60, whole % 60)
+                let shown = isKept(t)
+                context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)),
+                             with: .color(.secondary.opacity((isMajor ? 0.8 : 0.45) * (shown ? 1 : 0.35))))
+                if isMajor && shown {
+                    let edit = project.keptTime(forTimeline: CMTime(seconds: t, preferredTimescale: 600)).seconds
+                    let whole = Int(edit.rounded()), label = major < 1 ? String(format: "%d:%04.1f", Int(edit) / 60, edit.truncatingRemainder(dividingBy: 60)) : String(format: "%d:%02d", whole / 60, whole % 60)
                     context.draw(Text(label).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary), at: CGPoint(x: x + 3, y: 6), anchor: .leading)
                 }
                 t += minor
