@@ -121,14 +121,26 @@ final class TimelineInteractionTests: XCTestCase {
         XCTAssertNil(i.trimmedSource(x: 200, pointsPerSecond: 100))
     }
 
-    func testTouchOnAHandleStartsATrimInSourceSeconds() throws {
+    func testTouchOnAHandleTrimsOnlyAfterItIsHeld() throws {
         let (p, g, first, _, _) = try fixture()
         var i = TimelineInteraction()
         i.begin(x: 396, geometry: g, project: p, selected: first)          // end handle of cut 0 (source end = 2 s)
+        // a touch that is not held yet scrubs, so a quick move cannot trim by accident
+        XCTAssertEqual(i.mode, .scrub(originPlayhead: 0))
+        XCTAssertTrue(i.longPress())
         XCTAssertEqual(i.mode, .trim(cutIndex: 0, edge: .end, originSource: 2))
         i.update(x: 450)
         XCTAssertEqual(i.trimmedSource(x: 446, pointsPerSecond: 100)!, 2.5, accuracy: 1e-9)
         XCTAssertNil(i.scrubbedPlayhead(x: 446, pointsPerSecond: 100))
+    }
+
+    func testAHandleMovedBeforeTheHoldScrubs() throws {
+        let (p, g, first, _, _) = try fixture()
+        var i = TimelineInteraction()
+        i.begin(x: 396, geometry: g, project: p, selected: first)
+        i.update(x: 450)                                                 // moved before the hold: no longPress
+        XCTAssertFalse(i.longPress())
+        XCTAssertEqual(i.mode, .scrub(originPlayhead: 0))
     }
 
     func testLongPressOnACutStartsReorderOnlyIfTheFingerHasNotMoved() throws {

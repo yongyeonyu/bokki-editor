@@ -86,7 +86,15 @@ public struct TimelineInteraction: Sendable, Equatable {
         case reorder(cutIndex: Int)
     }
 
+    /// A handle touched but not yet held: it trims only after the finger has rested on it (see `longPress`).
+    public struct PendingTrim: Equatable, Sendable {
+        public var cutIndex: Int
+        public var edge: EditProject.Edge
+        public var origin: Double
+    }
+
     public private(set) var mode: Mode = .idle
+    public private(set) var pendingTrim: PendingTrim?
     public private(set) var startX: Double = 0
     public private(set) var hit: TimelineHit = .none
     /// Moved far enough to count as a drag rather than a tap or a long press.
@@ -100,12 +108,13 @@ public struct TimelineInteraction: Sendable, Equatable {
         startX = x
         moved = false
         hit = project.hitTest(x: x, geometry: geometry, selected: selected)
+        // a handle does not trim at once: until the finger has rested on it, the touch scrubs (a quick touch or a drag)
+        pendingTrim = nil
         if case .handle(let i, let edge) = hit {
             let cut = project.cuts[i]
-            mode = .trim(cutIndex: i, edge: edge, originSource: (edge == .start ? cut.start : cut.end).seconds)
-        } else {
-            mode = .scrub(originPlayhead: geometry.playhead)
+            pendingTrim = PendingTrim(cutIndex: i, edge: edge, origin: (edge == .start ? cut.start : cut.end).seconds)
         }
+        mode = .scrub(originPlayhead: geometry.playhead)
     }
 
     /// Updates `moved`; returns true when this movement is what first made it a drag.
@@ -119,7 +128,12 @@ public struct TimelineInteraction: Sendable, Equatable {
     /// A long press without movement on a cut body starts a reorder.
     @discardableResult
     public mutating func longPress() -> Bool {
-        guard !moved, case .cut(let i) = hit else { return false }
+        guard !moved else { return false }
+        if let trim = pendingTrim {
+            mode = .trim(cutIndex: trim.cutIndex, edge: trim.edge, originSource: trim.origin)
+            return true
+        }
+        guard case .cut(let i) = hit else { return false }
         mode = .reorder(cutIndex: i)
         return true
     }

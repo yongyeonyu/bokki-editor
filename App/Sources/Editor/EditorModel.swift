@@ -116,6 +116,9 @@ final class EditorModel {
     /// The piece under a lane touch that was not selected yet: selected if the touch ends as a tap.
     @ObservationIgnored fileprivate var pendingLaneTap: (kind: LaneKind, id: UUID)?
     @ObservationIgnored private var holdTask: Task<Void, Never>?
+    /// A lane's handle touched and waiting for its hold (half a second) before it trims.
+    @ObservationIgnored fileprivate var laneHandle: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, mode: Int)?
+    @ObservationIgnored private var laneHandleHold: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
     var longPressArmed = false
@@ -1847,7 +1850,7 @@ extension EditorModel {
         dragMode = touch.mode
         holdTask?.cancel()
         holdTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             self?.touchHeld()
         }
@@ -2090,6 +2093,7 @@ extension EditorModel {
 
     func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
         lastSnap = nil
+        laneHandle = nil; laneHandleHold?.cancel()
         if isPlaying { pause() }
         laneTouch = nil
         laneScrub = nil
@@ -2099,8 +2103,8 @@ extension EditorModel {
         if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
             let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
             let grab = min(28, max((right - left) / 3, 8))
-            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { laneTouch = (kind, item.id, x, item.start, false, 1); return }
-            if abs(x - right) <= grab { laneTouch = (kind, item.id, x, item.start, false, 2); return }
+            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 1); return }
+            if abs(x - right) <= grab { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 2); return }
         }
         let seconds = geometry.seconds(forX: x)
         let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
@@ -2114,6 +2118,19 @@ extension EditorModel {
         laneScrub = (x, time.seconds, false)
     }
 
+    /// A lane handle trims once the finger has rested on it for half a second (a haptic buzz marks the moment).
+    private func armLaneHandle(kind: LaneKind, id: UUID, x: Double, start: Double, mode: Int) {
+        laneHandle = (kind, id, x, start, mode)
+        laneHandleHold?.cancel()
+        laneHandleHold = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self, let handle = self.laneHandle else { return }
+            self.laneHandle = nil
+            self.laneTouch = (handle.kind, handle.id, handle.startX, handle.originStart, false, handle.mode)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
     /// Scrubbing from the ruler: the same as from an empty part of a lane.
     func rulerTouchBegan(x: Double) {
         if isPlaying { pause() }
@@ -2123,6 +2140,13 @@ extension EditorModel {
     }
 
     func laneTouchMoved(x: Double) {
+        // a handle still waiting for its hold: a move before the hold scrubs, as the strip does
+        if let handle = laneHandle {
+            guard abs(x - handle.startX) > TimelineInteraction.dragThreshold else { return }
+            laneHandle = nil
+            laneHandleHold?.cancel()
+            laneScrub = (handle.startX, time.seconds, false)
+        }
         if var drag = laneScrub {
             if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
             drag.moved = true
@@ -2158,6 +2182,7 @@ extension EditorModel {
     }
 
     func laneTouchEnded() {
+        laneHandle = nil; laneHandleHold?.cancel()
         if let scrub = laneScrub {
             laneScrub = nil
             if !scrub.moved {
