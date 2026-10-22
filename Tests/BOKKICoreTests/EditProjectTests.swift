@@ -439,6 +439,22 @@ final class EditProjectTests: XCTestCase {
         return p
     }
 
+    func testJoinAtAPlayheadBoundaryOnlyWhenTheSameFileRunsOn() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        // the playhead at the split: the two halves are one file, so they join
+        XCTAssertEqual(p.boundary(nearTimeline: t(3000), tolerance: 0.25), 0)
+        XCTAssertTrue(p.canJoin(boundary: 0))
+        try p.joinWithNext(cutID: p.cuts[0].id)
+        XCTAssertEqual(p.cuts.count, 1)
+        // two different files never join
+        var q = project(clip("a"), clip("b"))
+        XCTAssertFalse(q.canJoin(boundary: 0))
+        XCTAssertThrowsError(try q.joinWithNext(cutID: q.cuts[0].id))
+        // a playhead far from any boundary finds nothing
+        XCTAssertNil(p.boundary(nearTimeline: t(100), tolerance: 0.25))
+    }
+
     func testDissolveNeedsAnotherKeptCutAfterIt() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)

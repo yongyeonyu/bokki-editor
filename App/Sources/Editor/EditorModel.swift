@@ -693,6 +693,26 @@ final class EditorModel {
     // MARK: - Editing
 
     /// Cuts at the playhead: the selected layer only, or (nothing selected) the base cut and every overlay, sound and subtitle under it.
+    /// Whether the cut boundary at the playhead can be joined (both sides are the same file, in one run).
+    var canJoinAtPlayhead: Bool {
+        guard let k = project.boundary(nearTimeline: time, tolerance: max(snapReach, 0.25)) else { return false }
+        return project.canJoin(boundary: k)
+    }
+
+    /// Joins the two cuts at the playhead when they are the same file in one run (the join undoes a split).
+    func joinAtPlayhead() {
+        guard let k = project.boundary(nearTimeline: time, tolerance: max(snapReach, 0.25)) else {
+            flash(tr("Put the playhead on a cut boundary to join", "재생 헤드를 컷 경계에 놓아야 합칠 수 있습니다"))
+            return
+        }
+        guard project.canJoin(boundary: k) else {
+            flash(tr("These cuts are not the same file in one run, so they can't be joined", "같은 파일의 이어진 컷이 아니라서 합칠 수 없습니다"))
+            return
+        }
+        perform { p in try p.joinWithNext(cutID: p.cuts[k].id) }
+        flash(tr("Joined the cuts", "컷을 합쳤습니다"))
+    }
+
     func split() {
         let at = time
         let snap: (ClipRef, CMTime) -> CMTime = { clip, t in self.grids[clip.id]?.nearest(t) ?? t }

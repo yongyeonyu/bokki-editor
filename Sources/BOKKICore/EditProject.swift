@@ -414,6 +414,26 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         touch()
     }
 
+    /// The index of the cut before the cut boundary nearest to `t`, when that boundary lies within `tolerance` seconds.
+    public func boundary(nearTimeline t: CMTime, tolerance: Double) -> Int? {
+        guard cuts.count > 1 else { return nil }
+        let starts = timelineStarts()
+        var best: (index: Int, distance: Double)?
+        for k in 0..<(cuts.count - 1) {
+            let distance = abs(starts[k + 1].seconds - t.seconds)
+            if best == nil || distance < best!.distance { best = (k, distance) }
+        }
+        guard let best, best.distance <= tolerance else { return nil }
+        return best.index
+    }
+
+    /// Whether the cut before boundary `index` and the cut after it are pieces of the same file, in one run, with the same look.
+    public func canJoin(boundary index: Int) -> Bool {
+        guard cuts.indices.contains(index), cuts.indices.contains(index + 1) else { return false }
+        let a = cuts[index], b = cuts[index + 1]
+        return a.clipID == b.clipID && a.end == b.start && a.hasSameSettings(as: b)
+    }
+
     /// Re-joins a cut with the next one when they are contiguous pieces of the same clip with the same state.
     public mutating func joinWithNext(cutID: UUID) throws {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), i + 1 < cuts.count else { throw EditError.cutNotFound }
