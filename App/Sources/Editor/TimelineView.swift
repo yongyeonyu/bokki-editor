@@ -485,13 +485,17 @@ struct TimelineView: View {
                         var x = inner.minX - h
                         while x < inner.maxX { p.move(to: CGPoint(x: x, y: inner.maxY)); p.addLine(to: CGPoint(x: x + h, y: inner.minY)); x += 10 }
                     }
-                    layer.stroke(stripe, with: .color(Color.secondary.opacity(0.22)), lineWidth: 1)
+                    layer.stroke(stripe, with: .color(Color.secondary.opacity(0.4)), lineWidth: 1)
                     if inner.width > 26 {
                         layer.draw(Text(Image(systemName: "trash.slash")).font(.system(size: 15)).foregroundColor(.secondary), at: CGPoint(x: inner.midX, y: inner.midY))
                     }
                 }
             }
 
+            // a deleted cut keeps a visible edge, so where the kept footage stops and the deleted starts (and back) is clear
+            if cut.isDeleted {
+                context.stroke(path, with: .color(Color.secondary.opacity(0.9)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
             if !cut.isDeleted, let kind = kinds[cut.id] { drawKindLine(&context, kind: kind, rect: inner, pps: pps) }
             if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
 
