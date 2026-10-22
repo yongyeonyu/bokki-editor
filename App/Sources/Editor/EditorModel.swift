@@ -604,9 +604,14 @@ final class EditorModel {
         time = snapped(t)
         // the playhead sticks to the end of any segment (clip, overlay, sound, subtitle)
         let reach = snapReach
-        if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }), abs(point - t.seconds) <= reach {
-            if abs(point - time.seconds) > 0.0001 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }),
+           abs(point - t.seconds) <= reach || (lastSnap == point && abs(point - t.seconds) <= reach * Self.releaseFactor) {
+            // the buzz comes once when the playhead takes hold of a point; it holds the point until the finger is well away
+            if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            lastSnap = point
             time = CMTime(seconds: point, preferredTimescale: 600).clamped(.zero, duration)
+        } else {
+            lastSnap = nil
         }
         seekFull(time)
     }
@@ -1800,6 +1805,7 @@ extension EditorModel {
     }
 
     func touchBegan(x: Double) {
+        lastSnap = nil
         logTouch("B\(Int(x))")
         if isPlaying { pause() }
         touch = TimelineInteraction()
@@ -2049,6 +2055,7 @@ extension EditorModel {
     }
 
     func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
+        lastSnap = nil
         if isPlaying { pause() }
         laneTouch = nil
         laneScrub = nil
@@ -2099,9 +2106,7 @@ extension EditorModel {
         let originalEnd = touch.originStart + length
         let delta = (x - touch.startX) / pointsPerSecond
         var copy = original
-        // the magnet buzzes once when it takes hold of a point, not on every move while it holds: the last point is kept
-        // to compare against, and only cleared when the finger leaves it
-        let held = snapIndicator
+        // the magnet buzzes once when it takes hold of a point, not on every move while it holds (see `nearestStick`)
         snapIndicator = nil
         switch touch.mode {
         case 0:
@@ -2165,8 +2170,10 @@ extension EditorModel {
 
     /// The nearest sticking point (a cut boundary, the playhead, a layer's start or end, the timeline's ends) within reach of a
     /// time; `nil` when none is near. At the same distance a cut boundary wins over the playhead, the playhead over a layer.
-    private func nearestStick(to seconds: Double, excluding id: UUID?) -> Double? {
+    private func nearestStick(to seconds: Double, excluding id: UUID?, hold: Double? = nil) -> Double? {
         let reach = snapReach
+        // the point the edge already holds keeps it until the finger is well outside the reach: no flicker at the edge
+        if let hold, abs(hold - seconds) <= reach * Self.releaseFactor { return hold }
         var best: (distance: Double, rank: Int, value: Double)?
         for point in project.snapCandidates(excluding: id) + [(time.seconds, 2)] {
             let distance = abs(point.seconds - seconds)
@@ -2178,9 +2185,12 @@ extension EditorModel {
         return best?.value
     }
 
+    /// How far beyond its reach a held point lets go (1.6: a finger has to leave the boundary clearly to release it).
+    static let releaseFactor = 1.6
+
     /// A moved piece sticks by its start or its end, whichever is closer to a point.
     private func snapped(start proposed: Double, length: Double, excluding id: UUID?) -> Double {
-        let a = nearestStick(to: proposed, excluding: id), b = nearestStick(to: proposed + length, excluding: id)
+        let a = nearestStick(to: proposed, excluding: id, hold: lastSnap), b = nearestStick(to: proposed + length, excluding: id, hold: lastSnap)
         var chosen: (value: Double, point: Double)?
         if let a { chosen = (a, a) }
         if let b, chosen == nil || abs(b - (proposed + length)) < abs(a! - proposed) { chosen = (b - length, b) }
@@ -2194,7 +2204,7 @@ extension EditorModel {
     }
 
     private func snapped(edge proposed: Double, excluding id: UUID?) -> Double {
-        if let point = nearestStick(to: proposed, excluding: id) {
+        if let point = nearestStick(to: proposed, excluding: id, hold: lastSnap) {
             if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             snapIndicator = point; lastSnap = point
             return point

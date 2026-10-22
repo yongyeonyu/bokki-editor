@@ -1199,11 +1199,23 @@ struct OverlayHandles: View {
         func snappedMove(_ style: OverlayStyle, guideX: inout CGFloat?, guideY: inout CGFloat?) -> OverlayStyle {
             let f = frame(for: style), c = canvasRect, reach: CGFloat = 8
             var result = style
-            let xs = [(c.minX, f.minX), (c.midX, f.midX), (c.maxX, f.maxX)].filter { abs($0.0 - $0.1) <= reach }.min { abs($0.0 - $0.1) < abs($1.0 - $1.1) }
-            let ys = [(c.minY, f.minY), (c.midY, f.midY), (c.maxY, f.maxY)].filter { abs($0.0 - $0.1) <= reach }.min { abs($0.0 - $0.1) < abs($1.0 - $1.1) }
+            // a guide that is already held lets go only well outside its reach (no flicker at the line)
+            let keep = SubtitleOverlay.releaseFactor
+            func nearest(_ pairs: [(CGFloat, CGFloat)], held: CGFloat?) -> (CGFloat, CGFloat)? {
+                var best: (CGFloat, CGFloat)?
+                for pair in pairs {
+                    let reachHere = held == pair.0 ? reach * keep : reach
+                    guard abs(pair.0 - pair.1) <= reachHere else { continue }
+                    if best == nil || abs(pair.0 - pair.1) < abs(best!.0 - best!.1) { best = pair }
+                }
+                return best
+            }
+            let xs = nearest([(c.minX, f.minX), (c.midX, f.midX), (c.maxX, f.maxX)], held: guideX)
+            let ys = nearest([(c.minY, f.minY), (c.midY, f.midY), (c.maxY, f.maxY)], held: guideY)
             if let xs { result.centerX += Double((xs.0 - xs.1) / c.width) }
             if let ys { result.centerY += Double((ys.0 - ys.1) / c.height) }
-            if (xs?.0 != guideX) || (ys?.0 != guideY), xs != nil || ys != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            // one buzz when a guide is taken (not when it is kept, nor when one lets go)
+            if (xs != nil && xs?.0 != guideX) || (ys != nil && ys?.0 != guideY) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             guideX = xs?.0; guideY = ys?.0
             return result
         }
@@ -1385,17 +1397,21 @@ struct SubtitleOverlay: View {
         .allowsHitTesting(false)
     }
 
+    /// A held guide lets go only this many times its reach away.
+    static let releaseFactor: CGFloat = 1.6
+
     /// The centre sticks to the grid lines, the canvas's middle and its edges when it comes within a few points.
     private func snapped(_ style: SubtitleStyle, rect: CGRect, lines: [Double]) -> SubtitleStyle {
         let reach: CGFloat = 8
         let targets = Set(lines + [0, 0.5, 1]).sorted()
         var result = style
         let px = rect.minX + rect.width * CGFloat(style.centerX), py = rect.minY + rect.height * CGFloat(style.centerY)
-        let sx = targets.map { (f: $0, x: rect.minX + rect.width * CGFloat($0)) }.filter { abs($0.x - px) <= reach }.min { abs($0.x - px) < abs($1.x - px) }
-        let sy = targets.map { (f: $0, y: rect.minY + rect.height * CGFloat($0)) }.filter { abs($0.y - py) <= reach }.min { abs($0.y - py) < abs($1.y - py) }
+        let sx = targets.map { (f: $0, x: rect.minX + rect.width * CGFloat($0)) }.filter { abs($0.x - px) <= ($0.x == guideX ? reach * Self.releaseFactor : reach) }.min { abs($0.x - px) < abs($1.x - px) }
+        let sy = targets.map { (f: $0, y: rect.minY + rect.height * CGFloat($0)) }.filter { abs($0.y - py) <= ($0.y == guideY ? reach * Self.releaseFactor : reach) }.min { abs($0.y - py) < abs($1.y - py) }
         if let sx { result.centerX = sx.f }
         if let sy { result.centerY = sy.f }
-        if (sx?.x != guideX) || (sy?.y != guideY), sx != nil || sy != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        // one buzz when a guide is taken (not when it is kept, nor when one lets go)
+        if (sx != nil && sx?.x != guideX) || (sy != nil && sy?.y != guideY) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         guideX = sx?.x; guideY = sy?.y
         return result
     }
