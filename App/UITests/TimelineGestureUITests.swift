@@ -109,6 +109,29 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(after.cuts.last!.1, before.cuts.last!.1, accuracy: 1e-6, "total length unchanged")
     }
 
+    /// A sped-up cut can take a dissolve: the bow tie appears at the boundary and the dissolve is set on the cut.
+    func testDissolveCanBeSetOnASpedUpCut() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
+        splitAtPlayhead()
+        // speed the right (last) cut to 2x: select it, open Clip, pick 2x
+        point(width * 0.8).tap()
+        app.buttons["Clip"].tap()
+        XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
+        app.buttons["speedPicker"].tap()
+        XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
+        app.buttons["2×"].tap()
+        app.buttons["Done"].tap()
+        let spot = app.buttons["dissolveSpot"].firstMatch
+        XCTAssertTrue(spot.waitForExistence(timeout: 10), "the boundary before a sped-up cut has a dissolve bow tie")
+        spot.tap()
+        XCTAssertTrue(app.buttons["applyDissolve"].waitForExistence(timeout: 10))
+        app.buttons["applyDissolve"].tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && !cutlist.label.contains("dissolves=0.5") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(cutlist.label.contains("dissolves=0.5"), "the dissolve is set on the boundary before the sped-up cut")
+    }
+
     func testLongPressAndDragReordersACut() {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))

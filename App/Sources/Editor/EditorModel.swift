@@ -312,15 +312,18 @@ final class EditorModel {
             : project.cuts.indices.filter { !(kept && project.cuts[$0].isDeleted) }
         for index in order {
             let cut = project.cuts[index]
-            let skip = headSkip[cut.id] ?? .zero
+            let skip = headSkip[cut.id] ?? .zero            // in output seconds
+            // a sped-up cut skips the same output time, which is more source footage than `skip` itself
+            let sourceSkip = cut.speed == 1 ? skip : CMTimeMultiplyByFloat64(skip, multiplier: cut.speed)
             if explicit { cursor = CMTimeAdd(kept ? project.keptTime(forTimeline: places[index].start) : places[index].start, skip) }
-            let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, skip), end: cut.end.cmTime)
+            let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, sourceSkip), end: cut.end.cmTime)
             if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
             if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
             if cut.speed != 1 {   // the preview retimes the piece the same way the export does
                 let placed = CMTimeRange(start: cursor, duration: range.duration)
-                video.scaleTimeRange(placed, toDuration: cut.timelineDuration)
-                audio?.scaleTimeRange(placed, toDuration: cut.timelineDuration)
+                let outputLength = CMTimeSubtract(cut.timelineDuration, skip)
+                video.scaleTimeRange(placed, toDuration: outputLength)
+                audio?.scaleTimeRange(placed, toDuration: outputLength)
             }
             // the preview plays the cut's sound fades like the export: ramp up over the fade in, down over the fade out
             if let gain {
@@ -342,8 +345,12 @@ final class EditorModel {
                     if overlay == nil { overlay = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
                     // `cursor` is already at the end of this cut: the dissolve sits over the last `length` seconds of it
                     let at = CMTimeSubtract(cursor, length)
-                    let head = CMTimeRange(start: project.cuts[next].start.cmTime, duration: length)
+                    let nextCut = project.cuts[next]
+                    // a sped-up next cut's first part is more source footage, squeezed into the same output length
+                    let headDuration = nextCut.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: nextCut.speed)
+                    let head = CMTimeRange(start: nextCut.start.cmTime, duration: headDuration)
                     if (try? overlay?.insertTimeRange(head, of: nextSource, at: at)) != nil {
+                        if nextCut.speed != 1 { overlay?.scaleTimeRange(CMTimeRange(start: at, duration: headDuration), toDuration: length) }
                         dissolves.append((CMTimeRange(start: at, duration: length), true))
                     }
                 }
