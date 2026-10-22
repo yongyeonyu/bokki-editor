@@ -800,10 +800,11 @@ final class EditorModel {
     struct DissolveSpot: Identifiable { let id: UUID; let cutID: UUID; let seconds: Double; let active: Double? }
     var dissolveSpots: [DissolveSpot] {
         let p = displayProject
+        let starts = p.timelineStarts()
         var spots: [DissolveSpot] = []
         for i in p.cuts.indices where p.canDissolve(afterCutAt: i) {
             guard let next = p.nextKeptIndex(after: i) else { continue }
-            let from = p.timelineRange(ofCutAt: i).end.seconds, to = p.timelineStart(ofCutAt: next).seconds
+            let from = starts[i].seconds + p.cuts[i].timelineDuration.seconds, to = starts[next].seconds
             spots.append(DissolveSpot(id: p.cuts[i].id, cutID: p.cuts[i].id, seconds: (from + to) / 2, active: p.cuts[i].transitionOut))
         }
         return spots
@@ -1572,6 +1573,7 @@ extension EditorModel {
     /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
     func addVideoSounds(_ assets: [PHAsset]) async {
         guard isPro() else { paywall = .multitrack; return }
+        defer { pendingEmptySeconds = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -1592,7 +1594,6 @@ extension EditorModel {
                     if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
                 }
             }
-            pendingEmptySeconds = nil
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
             selectedAudioID = ids.last; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
             flash(tr("Added the sound of \(added.count) video\(added.count == 1 ? "" : "s")", "영상 \(added.count)개의 소리를 추가했습니다"))
@@ -1636,6 +1637,7 @@ extension EditorModel {
     /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
     func addOverlays(_ assets: [PHAsset]) async {
         guard isPro() else { paywall = .multitrack; return }
+        defer { pendingEmptySeconds = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -1656,7 +1658,6 @@ extension EditorModel {
                     if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
                 }
             }
-            pendingEmptySeconds = nil
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
             selectedOverlayID = ids.last; selectedCutID = nil; selectedGapCutID = nil
             flash(tr("Added \(added.count) overlay\(added.count == 1 ? "" : "s"). Drag it on the top lane to move it.", "오버레이 \(added.count)개를 추가했습니다. 위쪽 줄에서 끌어 옮길 수 있습니다."))
@@ -2261,16 +2262,7 @@ extension EditorModel {
         let seconds = emptySegmentSeconds(kind)
         switch kind {
         case .subtitle:
-            guard isPro() else { paywall = .multitrack; return nil }
-            var newID: UUID?
-            let at = time
-            let saved = Self.savedSubtitleDefault
-            perform { p in
-                if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
-                newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: seconds)
-            }
-            if let newID { selectLayer(.subtitle, newID) }
-            return newID
+            return insertSubtitle(maxLength: seconds)
         case .overlay:
             guard isPro() else { paywall = .multitrack; return nil }
             pendingEmptySeconds = seconds
@@ -2284,15 +2276,18 @@ extension EditorModel {
         }
     }
 
-    /// A new subtitle at the playhead (2 s); the text sheet opens for it.
-    func addSubtitle() -> UUID? {
+    /// A new subtitle at the playhead (3 s); the text sheet opens for it.
+    func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3) }
+
+    /// A subtitle at the playhead, at most `maxLength` long (shorter before the next subtitle), with the default look.
+    private func insertSubtitle(maxLength: Double) -> UUID? {
         guard isPro() else { paywall = .multitrack; return nil }
         var newID: UUID?
         let at = time
         let saved = Self.savedSubtitleDefault
         perform { p in
             if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
-            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at)
+            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: maxLength)
         }
         if let newID { selectLayer(.subtitle, newID) }
         return newID
@@ -2313,7 +2308,10 @@ extension EditorModel {
         // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
         liveEdit(rebuild: false) { p in
             try p.setSubtitleText(id: id, text: text)
-            try p.setSubtitleStyle(id: id, style: style)
+            // a look equal to the one the subtitle already has stays unpinned, so later changes to the default still reach it
+            if let segment = p.subtitleList.first(where: { $0.id == id }), style != p.subtitleStyle(for: segment) {
+                try p.setSubtitleStyle(id: id, style: style)
+            }
         }
     }
 

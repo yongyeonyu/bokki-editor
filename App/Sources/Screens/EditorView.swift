@@ -525,7 +525,7 @@ struct EditorView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(tr("Add empty \(title)", "빈 \(title) 추가"))
-            .accessibilityIdentifier("emptySegment-\(title)")
+            .accessibilityIdentifier("emptySegment-\(kind)")
             Capsule().fill(Color.white.opacity(0.6)).frame(width: 3, height: 14)
                 .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
                 .gesture(DragGesture()
@@ -1348,7 +1348,6 @@ struct AudioSheet: View {
 }
 
 
-/// The subtitle at the playhead, drawn on the preview where it will be burned into the video (top or bottom of the picture).
 /// The subtitle at the playhead, drawn as the style says (and, when it is the selected one, dragged to move it, pinched to size it,
 /// sticking to the grid and the canvas's middle and edges).
 struct SubtitleOverlay: View {
@@ -1369,16 +1368,7 @@ struct SubtitleOverlay: View {
                 let selected = model.selectedSubtitleID == subtitle.id
                 let lines = model.gridLines
                 ZStack {
-                    if !lines.isEmpty {
-                        Canvas { context, _ in
-                            for f in lines {
-                                let x = rect.minX + rect.width * CGFloat(f), y = rect.minY + rect.height * CGFloat(f)
-                                context.stroke(Path { $0.move(to: CGPoint(x: x, y: rect.minY)); $0.addLine(to: CGPoint(x: x, y: rect.maxY)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
-                                context.stroke(Path { $0.move(to: CGPoint(x: rect.minX, y: y)); $0.addLine(to: CGPoint(x: rect.maxX, y: y)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
-                            }
-                        }
-                        .allowsHitTesting(false)
-                    }
+                    if !lines.isEmpty { gridCanvas(in: rect, lines: lines) }
                     if let guideX { Rectangle().fill(Color.cyan).frame(width: 1, height: rect.height).position(x: guideX, y: rect.midY) }
                     if let guideY { Rectangle().fill(Color.cyan).frame(width: rect.width, height: 1).position(x: rect.midX, y: guideY) }
                     SubtitleText(text: subtitle.text, style: style, height: height)
@@ -1427,16 +1417,21 @@ struct SubtitleOverlay: View {
                 let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
                 let width = canvas.width * fit, height = canvas.height * fit
                 let rect = CGRect(x: (geo.size.width - width) / 2, y: (geo.size.height - height) / 2, width: width, height: height)
-                Canvas { context, _ in
-                    for f in model.gridLines {
-                        let x = rect.minX + rect.width * CGFloat(f), y = rect.minY + rect.height * CGFloat(f)
-                        context.stroke(Path { $0.move(to: CGPoint(x: x, y: rect.minY)); $0.addLine(to: CGPoint(x: x, y: rect.maxY)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
-                        context.stroke(Path { $0.move(to: CGPoint(x: rect.minX, y: y)); $0.addLine(to: CGPoint(x: rect.maxX, y: y)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
-                    }
-                }
-                .allowsHitTesting(false)
+                gridCanvas(in: rect, lines: model.gridLines)
             }
         }
+    }
+
+    /// The grid lines over the picture rectangle, as fractions of its width and height.
+    private func gridCanvas(in rect: CGRect, lines: [Double]) -> some View {
+        Canvas { context, _ in
+            for f in lines {
+                let x = rect.minX + rect.width * CGFloat(f), y = rect.minY + rect.height * CGFloat(f)
+                context.stroke(Path { $0.move(to: CGPoint(x: x, y: rect.minY)); $0.addLine(to: CGPoint(x: x, y: rect.maxY)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                context.stroke(Path { $0.move(to: CGPoint(x: rect.minX, y: y)); $0.addLine(to: CGPoint(x: rect.maxX, y: y)) }, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     /// The centre sticks to the grid lines, the canvas's middle and its edges when it comes within a few points.

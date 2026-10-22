@@ -67,8 +67,8 @@ public enum DissolvePlan {
             // n output frames of a sped-up side are n * speed frames of its source
             let tailSpan = CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: a.speed)
             let headSpan = CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: b.speed)
-            let tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, tailSpan))
-            let headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, headSpan))
+            var tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, tailSpan))
+            var headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, headSpan))
             guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
             // both sides must really have n frames' worth of footage after snapping to their own frame grids
             let tail = CMTimeSubtract(a.end.cmTime, tailStart).seconds / a.speed, head = CMTimeSubtract(headEnd, b.start.cmTime).seconds / b.speed
@@ -76,6 +76,10 @@ public enum DissolvePlan {
             n = min(n, Int((tail / frame.seconds + 0.5).rounded(.down)), Int((head / frame.seconds + 0.5).rounded(.down)))
             debugLog("dissolve: n after snapping \(n)")
             guard n >= 2 else { skip(); continue }
+            // the window of the final n: a shorter dissolve takes its frames from the ends, so both ends are placed again
+            tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: a.speed)))
+            headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: b.speed)))
+            guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
 
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-\(UUID().uuidString).mov")
             files.append(url)

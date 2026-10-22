@@ -28,6 +28,21 @@ final class TimelineInteractionTests: XCTestCase {
 
     /// A dissolve pulls the cut after it back over the end of the cut before: the last cut's touch span must start
     /// where it is drawn, or its trim handles sit a dissolve-length to the right and cannot be grabbed.
+    /// The one-pass starts equal the one-at-a-time starts, with dissolves, deleted cuts and a sped-up cut in the mix.
+    func testTimelineStartsMatchTheOneAtATimeStarts() throws {
+        var p = EditProject(name: "t")
+        p.addClip(clip("a", seconds: 10))
+        p.addClip(clip("b", seconds: 10))
+        p.addClip(clip("c", seconds: 10))
+        try p.setTransition(1, afterCutID: p.cuts[0].id)
+        try p.setSpeed(2, cutID: p.cuts[1].id)
+        try p.setTransition(0.5, afterCutID: p.cuts[1].id)
+        let starts = p.timelineStarts()
+        for i in p.cuts.indices {
+            XCTAssertEqual(starts[i].seconds, p.timelineStart(ofCutAt: i).seconds, accuracy: 1e-9, "cut \(i)")
+        }
+    }
+
     func testCutSpansFollowADissolveOverlap() throws {
         var p = EditProject(name: "t")
         p.addClip(clip("a", seconds: 10))

@@ -348,6 +348,27 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         CMTimeRange(start: timelineStart(ofCutAt: index), duration: cuts[index].timelineDuration)
     }
 
+    /// Where every cut starts on the timeline, in one pass: the same values `timelineStart(ofCutAt:)` gives one at a time.
+    public func timelineStarts() -> [CMTime] {
+        if hasExplicitPlacement {
+            let places = placements()
+            return cuts.indices.map { places[$0].start }
+        }
+        // a dissolve takes its length out of the cut that follows it (from that cut on)
+        var overlapAt = [CMTime](repeating: .zero, count: cuts.count + 1)
+        for j in cuts.indices where canDissolve(afterCutAt: j) {
+            if let next = nextKeptIndex(after: j) { overlapAt[next] = CMTimeAdd(overlapAt[next], dissolveLength(afterCutAt: j)) }
+        }
+        var starts: [CMTime] = []
+        var sum = CMTime.zero, overlap = CMTime.zero
+        for i in cuts.indices {
+            overlap = CMTimeAdd(overlap, overlapAt[i])
+            starts.append(CMTimeSubtract(sum, overlap))
+            sum = CMTimeAdd(sum, cuts[i].timelineDuration)
+        }
+        return starts
+    }
+
     /// The cut under a timeline position and the source-clip time there. A position in a dissolve's overlap belongs to
     /// the cut that starts there (the last instant maps to the final cut).
     public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {

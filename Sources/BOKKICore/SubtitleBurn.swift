@@ -49,7 +49,8 @@ enum SubtitleBurn {
         let boxWidth = ceil(fit.width + fontSize), boxHeight = ceil(fit.height + fontSize * 0.5)
         // the box is centred where the style puts it, kept inside the picture (CoreGraphics y grows upwards)
         let cx = CGFloat(width) * CGFloat(style.centerX), cy = CGFloat(height) * CGFloat(1 - style.centerY)
-        let box = CGRect(x: min(max(cx - boxWidth / 2, 0), CGFloat(width) - boxWidth), y: min(max(cy - boxHeight / 2, 0), CGFloat(height) - boxHeight), width: boxWidth, height: boxHeight)
+        // kept inside the picture, and at the left or bottom edge when the box is larger than the picture
+        let box = CGRect(x: max(min(cx - boxWidth / 2, CGFloat(width) - boxWidth), 0), y: max(min(cy - boxHeight / 2, CGFloat(height) - boxHeight), 0), width: boxWidth, height: boxHeight)
         if style.background {
             context.setFillColor(CGColor(gray: 0, alpha: 0.6))
             context.addPath(CGPath(roundedRect: box, cornerWidth: fontSize * 0.25, cornerHeight: fontSize * 0.25, transform: nil))

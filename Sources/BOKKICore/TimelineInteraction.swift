@@ -38,8 +38,9 @@ extension EditProject {
             }
         }
         // where each cut is drawn: a dissolve pulls the next cut back over the end of this one, so the span starts there
+        let starts = timelineStarts()
         return cuts.indices.map { i in
-            let start = timelineStart(ofCutAt: i).seconds
+            let start = starts[i].seconds
             // a cut whose length is negative or not a number (a damaged project) counts as empty instead of making the range invalid
             let length = cuts[i].timelineDuration.seconds
             let end = start + (length.isFinite ? max(length, 0) : 0)
