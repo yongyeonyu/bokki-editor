@@ -40,9 +40,12 @@ struct TimelineView: View {
                 Color.clear.frame(width: geo.size.width, height: Self.bowTieRowHeight + Self.speedLaneHeight)
             }
             // the + row of empty stretches sits on top of the overlay lanes
-            if model.emptyRowCount(.overlay) > 0 { emptyRow(kind: .overlay, width: geo.size.width, time: time, pps: pps) }
+            if model.emptyRowCount(.overlay) > 0 { emptyPills(kind: .overlay, width: geo.size.width, time: time, pps: pps) }
             ForEach((0..<model.laneCount(.overlay)).reversed(), id: \.self) { lane in
-                laneRow(kind: .overlay, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+                ZStack(alignment: .topLeading) {
+                    laneRow(kind: .overlay, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+                    if lane == model.laneCount(.overlay) - 1 { emptyPills(kind: .overlay, width: geo.size.width, time: time, pps: pps) }
+                }
             }
             ZStack {
                 Canvas { context, size in
@@ -81,11 +84,19 @@ struct TimelineView: View {
             .accessibilityAction(named: tr("Split", "분할")) { model.split() }
             .accessibilityAction(named: tr("Delete or restore cut", "컷 삭제/복원")) { model.toggleDeleteOfTarget() }
             ForEach(0..<model.laneCount(.audio), id: \.self) { lane in
-                laneRow(kind: .audio, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+                ZStack(alignment: .topLeading) {
+                    laneRow(kind: .audio, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
+                    if lane == 0 { emptyPills(kind: .audio, width: geo.size.width, time: time, pps: pps) }
+                }
             }
-            if model.emptyRowCount(.audio) > 0 { emptyRow(kind: .audio, width: geo.size.width, time: time, pps: pps) }
-            if model.laneCount(.subtitle) > 0 { laneRow(kind: .subtitle, lane: 0, width: geo.size.width, time: time, pps: pps, project: project) }
-            if model.emptyRowCount(.subtitle) > 0 { emptyRow(kind: .subtitle, width: geo.size.width, time: time, pps: pps) }
+            if model.emptyRowCount(.audio) > 0 { emptyPills(kind: .audio, width: geo.size.width, time: time, pps: pps) }
+            if model.laneCount(.subtitle) > 0 {
+                ZStack(alignment: .topLeading) {
+                    laneRow(kind: .subtitle, lane: 0, width: geo.size.width, time: time, pps: pps, project: project)
+                    emptyPills(kind: .subtitle, width: geo.size.width, time: time, pps: pps)
+                }
+            }
+            if model.emptyRowCount(.subtitle) > 0 { emptyPills(kind: .subtitle, width: geo.size.width, time: time, pps: pps) }
           }
           .overlay(alignment: .top) {
               // the playhead runs through every row, ruler to the last lane
@@ -177,14 +188,14 @@ struct TimelineView: View {
         return h
     }
 
-    /// The + row of a kind: one pill for each empty stretch, left-aligned where it starts. A tap on a pill inserts that stretch;
-    /// a sideways drag on the row moves the timeline first, the same as dragging the strip.
-    private func emptyRow(kind: LaneKind, width: CGFloat, time: CMTime, pps: Double) -> some View {
+    /// The + pills of a kind: one for each empty stretch, left-aligned where it starts. They sit on the kind's lane (or on
+    /// their own line while the kind has no lane). Each pill takes its own touches: a tap inserts that stretch, a sideways drag
+    /// moves the timeline first, as the strip does.
+    private func emptyPills(kind: LaneKind, width: CGFloat, time: CMTime, pps: Double) -> some View {
         let height = Self.laneHeight(kind)
         let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
-        let gaps = model.emptyGaps(kind)
         return ZStack(alignment: .topLeading) {
-            ForEach(gaps) { gap in
+            ForEach(model.emptyGaps(kind)) { gap in
                 let x0 = width / 2 + (gap.start - time.seconds) * pps
                 let w = gap.length * pps
                 if x0 + w >= 0, x0 <= width, w >= 6 {
@@ -197,39 +208,29 @@ struct TimelineView: View {
                     .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
                     .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                // a short press is a tap; only a sideways move begins a timeline move
+                                if !emptyMoving && abs(value.translation.width) > 6 {
+                                    emptyMoving = true
+                                    model.touchBegan(x: Double(x0 + value.startLocation.x))
+                                }
+                                if emptyMoving { model.touchMoved(x: Double(x0 + value.location.x)) }
+                            }
+                            .onEnded { value in
+                                if emptyMoving { model.touchEnded(x: Double(x0 + value.location.x)) }
+                                else { model.insertEmptySegment(kind, gap: gap) }
+                                emptyMoving = false
+                            }
+                    )
                     .offset(x: x0, y: 3)
-                    .allowsHitTesting(false)
                     .accessibilityIdentifier("emptySegment-\(kind)")
                 }
             }
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    // a short press is a tap on a pill; only a sideways move begins a timeline move
-                    if !emptyMoving && abs(value.translation.width) > 6 {
-                        emptyMoving = true
-                        model.touchBegan(x: Double(value.startLocation.x))
-                    }
-                    if emptyMoving { model.touchMoved(x: Double(value.location.x)) }
-                }
-                .onEnded { value in
-                    if emptyMoving {
-                        model.touchEnded(x: Double(value.location.x))
-                    } else {
-                        let x = Double(value.startLocation.x)
-                        if let gap = gaps.first(where: { gap in
-                            let x0 = width / 2 + (gap.start - time.seconds) * pps
-                            return x >= x0 && x <= x0 + max(gap.length * pps, 6)
-                        }) {
-                            model.insertEmptySegment(kind, gap: gap)
-                        }
-                    }
-                    emptyMoving = false
-                }
-        )
     }
 
     /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.

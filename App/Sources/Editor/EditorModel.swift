@@ -2072,7 +2072,7 @@ extension EditorModel {
     }
 
     /// The row of + that shows a kind's empty stretches: one once there is footage, none before.
-    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty ? 0 : 1 }
+    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
 
     var selectedLayer: (kind: LaneKind, id: UUID)? {
         if let id = selectedOverlayID { return (.overlay, id) }
