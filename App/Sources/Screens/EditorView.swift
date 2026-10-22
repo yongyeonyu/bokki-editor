@@ -214,6 +214,17 @@ struct EditorView: View {
             }
             .tint(.white)
             .accessibilityLabel(tr("Close", "닫기"))
+            if !empty {
+                Button { model.showStartCanvas = true } label: {
+                    HStack(spacing: 3) {
+                        Text(frameChipTitle).font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 30)
+                    .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
+            }
             Spacer()
             if !empty {
                 // the grid over the preview: off, thirds, quarters, sixths, centre cross
@@ -246,17 +257,6 @@ struct EditorView: View {
             }
             .tint(.white)
             .accessibilityLabel(tr("More", "더 보기"))
-            if !empty {
-                Button { model.showStartCanvas = true } label: {
-                    HStack(spacing: 3) {
-                        Text(frameChipTitle).font(.system(size: 12, weight: .semibold))
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 30)
-                    .background(Color.white.opacity(0.12), in: Capsule())
-                }
-                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
-            }
             // Export is on the bar, not in the menu: it is what the edit is for
             Button { Task { await model.openOutputOptions() } } label: {
                 Text(tr("Export", "내보내기")).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
