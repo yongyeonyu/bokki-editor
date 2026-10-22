@@ -39,6 +39,8 @@ struct TimelineView: View {
             } else {
                 Color.clear.frame(width: geo.size.width, height: Self.bowTieRowHeight + Self.speedLaneHeight)
             }
+            // the + row of empty stretches sits on top of the overlay lanes
+            if model.emptyRowCount(.overlay) > 0 { emptyRow(kind: .overlay, width: geo.size.width, time: time, pps: pps) }
             ForEach((0..<model.laneCount(.overlay)).reversed(), id: \.self) { lane in
                 laneRow(kind: .overlay, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
             }
@@ -81,7 +83,9 @@ struct TimelineView: View {
             ForEach(0..<model.laneCount(.audio), id: \.self) { lane in
                 laneRow(kind: .audio, lane: lane, width: geo.size.width, time: time, pps: pps, project: project)
             }
+            if model.emptyRowCount(.audio) > 0 { emptyRow(kind: .audio, width: geo.size.width, time: time, pps: pps) }
             if model.laneCount(.subtitle) > 0 { laneRow(kind: .subtitle, lane: 0, width: geo.size.width, time: time, pps: pps, project: project) }
+            if model.emptyRowCount(.subtitle) > 0 { emptyRow(kind: .subtitle, width: geo.size.width, time: time, pps: pps) }
           }
           .overlay(alignment: .top) {
               // the playhead runs through every row, ruler to the last lane
@@ -159,10 +163,40 @@ struct TimelineView: View {
     /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
         var h = Self.stripHeight + 12 + Self.rulerHeight + Self.bowTieRowHeight + Self.speedLaneHeight
-        h += CGFloat(model.laneCount(.overlay)) * Self.overlayLaneHeight
-        h += CGFloat(model.laneCount(.audio)) * Self.audioLaneHeight
-        h += CGFloat(model.laneCount(.subtitle)) * Self.subtitleLaneHeight
+        h += CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * Self.overlayLaneHeight
+        h += CGFloat(model.laneCount(.audio) + model.emptyRowCount(.audio)) * Self.audioLaneHeight
+        h += CGFloat(model.laneCount(.subtitle) + model.emptyRowCount(.subtitle)) * Self.subtitleLaneHeight
         return h
+    }
+
+    /// The + row of a kind: one pill for each empty stretch, left-aligned where it starts; its + inserts that stretch.
+    private func emptyRow(kind: LaneKind, width: CGFloat, time: CMTime, pps: Double) -> some View {
+        let height = Self.laneHeight(kind)
+        let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
+        return ZStack(alignment: .topLeading) {
+            ForEach(model.emptyGaps(kind)) { gap in
+                let x0 = width / 2 + (gap.start - time.seconds) * pps
+                let w = gap.length * pps
+                if x0 + w >= 0, x0 <= width, w >= 6 {
+                    Button { model.insertEmptySegment(kind, gap: gap) } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                            if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+                        }
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.leading, 6)
+                        .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: x0, y: 3)
+                    .accessibilityLabel(tr("Add to empty space", "빈 구간에 추가"))
+                    .accessibilityIdentifier("emptySegment-\(kind)")
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
     }
 
     /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.

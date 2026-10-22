@@ -47,10 +47,9 @@ final class EditorModel {
         didSet { UserDefaults.standard.set(grid.rawValue, forKey: "previewGrid") }
     }
     var pointsPerSecond: Double = 80
-    /// Length of the empty segment on each lane (overlay, sound, subtitle), set by dragging its end; 3 s at first.
-    var emptySeconds: [LaneKind: Double] = [:]
-    /// Set while the album picker is open for an empty segment: the picked video gets this length, from its start.
+    /// Set while the album picker is open for an empty segment: the picked video fills it (its length and where it starts).
     var pendingEmptySeconds: Double?
+    var pendingEmptyStart: Double?
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?
     var thumbnails: [UUID: ThumbnailSet] = [:]
@@ -1573,7 +1572,7 @@ extension EditorModel {
     /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
     func addVideoSounds(_ assets: [PHAsset]) async {
         guard isPro() else { paywall = .multitrack; return }
-        defer { pendingEmptySeconds = nil }
+        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -1586,7 +1585,7 @@ extension EditorModel {
                 await recordInfo(of: clip)
             }
             var ids: [UUID] = []
-            var at = time
+            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
             perform { p in
                 for (clip, _) in added {
                     let id = try p.addVideoSound(clip: clip, atTimeline: at, range: emptyRange(for: clip))
@@ -1637,7 +1636,7 @@ extension EditorModel {
     /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
     func addOverlays(_ assets: [PHAsset]) async {
         guard isPro() else { paywall = .multitrack; return }
-        defer { pendingEmptySeconds = nil }
+        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -1650,7 +1649,7 @@ extension EditorModel {
                 await recordInfo(of: clip)
             }
             var ids: [UUID] = []
-            var at = time
+            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
             perform { p in
                 for (clip, _) in added {
                     let id = try p.addOverlay(clip, atTimeline: at, range: emptyRange(for: clip))
@@ -2032,6 +2031,9 @@ extension EditorModel {
         (laneItems(kind).map(\.lane).max() ?? -1) + 1
     }
 
+    /// The row of + that shows a kind's empty stretches: one once there is footage, none before.
+    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty ? 0 : 1 }
+
     var selectedLayer: (kind: LaneKind, id: UUID)? {
         if let id = selectedOverlayID { return (.overlay, id) }
         if let id = selectedAudioID { return (.audio, id) }
@@ -2241,49 +2243,58 @@ extension EditorModel {
 
     var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
 
-    /// The length an empty segment of this lane has now (3 s to start with), in seconds.
-    func emptySegmentSeconds(_ kind: LaneKind) -> Double { emptySeconds[kind] ?? 3 }
-
-    /// Sets the length of a lane's empty segment: half a second to a minute, in half-second steps.
-    func setEmptySegmentSeconds(_ kind: LaneKind, _ seconds: Double) {
-        emptySeconds[kind] = min(max((seconds * 2).rounded() / 2, 0.5), 60)
+    /// A stretch of a lane's timeline where no piece of that kind lies (seconds).
+    struct EmptyGap: Identifiable {
+        var start: Double
+        var end: Double
+        var id: Double { start }
+        var length: Double { end - start }
     }
 
-    /// The part of a picked video an empty overlay or sound takes: from its start, as long as the empty segment (nil = the whole video).
+    /// The empty stretches of a kind, from the start of the timeline to its end: the whole timeline while the lane is empty.
+    func emptyGaps(_ kind: LaneKind) -> [EmptyGap] {
+        let total = displayProject.timelineDuration.seconds
+        guard total.isFinite, total > 0.05 else { return [] }
+        var gaps: [EmptyGap] = []
+        var cursor = 0.0
+        for item in laneItems(kind).sorted(by: { $0.start < $1.start }) {
+            if item.start > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: min(item.start, total))) }
+            cursor = max(cursor, item.end)
+        }
+        if total > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: total)) }
+        return gaps
+    }
+
+    /// The part of a picked video an empty overlay or sound takes: from its start, as long as the empty stretch (nil = the whole video).
     func emptyRange(for clip: ClipRef) -> CMTimeRange? {
         guard let seconds = pendingEmptySeconds else { return nil }
         return CMTimeRange(start: .zero, duration: CMTime(seconds: min(seconds, clip.duration.seconds), preferredTimescale: 600))
     }
 
-    /// The + of a lane's empty segment: a subtitle goes in at once (its text sheet opens next); an overlay or sound
-    /// asks for a video, which takes the segment's length. Returns the new subtitle, if one was added.
+    /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
+    /// video, which fills the stretch. Returns the new subtitle, if one was added.
     @discardableResult
-    func insertEmptySegment(_ kind: LaneKind) -> UUID? {
-        let seconds = emptySegmentSeconds(kind)
+    func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
         switch kind {
         case .subtitle:
-            return insertSubtitle(maxLength: seconds)
-        case .overlay:
+            return insertSubtitle(maxLength: gap.length, at: gap.start)
+        case .overlay, .audio:
             guard isPro() else { paywall = .multitrack; return nil }
-            pendingEmptySeconds = seconds
-            showAlbumForEmpty = .overlay
-            return nil
-        case .audio:
-            guard isPro() else { paywall = .multitrack; return nil }
-            pendingEmptySeconds = seconds
-            showAlbumForEmpty = .audio
+            pendingEmptySeconds = gap.length
+            pendingEmptyStart = gap.start
+            showAlbumForEmpty = kind
             return nil
         }
     }
 
     /// A new subtitle at the playhead (3 s); the text sheet opens for it.
-    func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3) }
+    func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3, at: time.seconds) }
 
-    /// A subtitle at the playhead, at most `maxLength` long (shorter before the next subtitle), with the default look.
-    private func insertSubtitle(maxLength: Double) -> UUID? {
+    /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.
+    private func insertSubtitle(maxLength: Double, at seconds: Double) -> UUID? {
         guard isPro() else { paywall = .multitrack; return nil }
         var newID: UUID?
-        let at = time
+        let at = CMTime(seconds: seconds, preferredTimescale: 600)
         let saved = Self.savedSubtitleDefault
         perform { p in
             if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
