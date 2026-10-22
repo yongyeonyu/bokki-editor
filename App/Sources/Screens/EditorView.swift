@@ -1107,6 +1107,8 @@ struct OverlayHandles: View {
     @State private var dragStart: OverlayStyle?
     @State private var pinchStart: OverlayStyle?
     @State private var handleStart: (style: OverlayStyle, frame: CGRect)?
+    /// True while a move is in progress: when the system cancels it, the preview goes back to the saved look.
+    @GestureState private var moving = false
     @State private var guideX: CGFloat?
     @State private var guideY: CGFloat?
 
@@ -1130,10 +1132,12 @@ struct OverlayHandles: View {
                         .position(x: frame.midX, y: frame.midY)
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 2, coordinateSpace: .named("overlayArea"))
+                                .updating($moving) { _, state, _ in state = true }
                                 .onChanged { value in
                                     if dragStart == nil { dragStart = overlay.style; if model.isPlaying { model.pause() } }
                                     let base = dragStart ?? overlay.style
-                                    var next = base
+                                    // the move keeps the size a pinch may have set (live), and changes only the position
+                                    var next = live ?? base
                                     next.centerX = base.centerX + Double(value.translation.width / layout.canvasRect.width)
                                     next.centerY = base.centerY + Double(value.translation.height / layout.canvasRect.height)
                                     live = layout.snappedMove(next, guideX: &guideX, guideY: &guideY)
@@ -1182,6 +1186,10 @@ struct OverlayHandles: View {
                 }
                 .coordinateSpace(name: "overlayArea")
                 .accessibilityIdentifier("overlayFrame")
+                .onChange(of: moving) { _, active in
+                    // a gesture the system cancelled never reaches onEnded: drop the unsaved look
+                    if !active && live != nil && dragStart != nil { live = nil; dragStart = nil; guideX = nil; guideY = nil }
+                }
             }
         }
     }
@@ -1324,6 +1332,8 @@ struct SubtitleOverlay: View {
     @State private var live: SubtitleStyle?
     @State private var dragStart: SubtitleStyle?
     @State private var pinchStart: SubtitleStyle?
+    /// True while a move is in progress (see OverlayHandles.moving).
+    @GestureState private var moving = false
     @State private var guideX: CGFloat?
     @State private var guideY: CGFloat?
 
@@ -1350,11 +1360,12 @@ struct SubtitleOverlay: View {
                         .allowsHitTesting(selected)
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 2)
+                                .updating($moving) { _, state, _ in state = true }
                                 .onChanged { value in
                                     guard selected else { return }
                                     if dragStart == nil { dragStart = model.subtitleStyle(for: subtitle); if model.isPlaying { model.pause() } }
                                     let base = dragStart ?? style
-                                    var next = base
+                                    var next = live ?? base
                                     next.centerX = min(max(base.centerX + Double(value.translation.width / rect.width), 0), 1)
                                     next.centerY = min(max(base.centerY + Double(value.translation.height / rect.height), 0), 1)
                                     live = snapped(next, rect: rect, lines: lines)
@@ -1381,6 +1392,9 @@ struct SubtitleOverlay: View {
                         )
                 }
                 .accessibilityIdentifier("subtitlePreview")
+                .onChange(of: moving) { _, active in
+                    if !active && live != nil && dragStart != nil { live = nil; dragStart = nil; guideX = nil; guideY = nil }
+                }
             } else if let canvas = model.canvasDisplaySize, !model.gridLines.isEmpty {
                 // the grid shows even without a subtitle under the playhead
                 let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
