@@ -89,4 +89,14 @@ final class SubtitleGridUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Saved to your library"].waitForExistence(timeout: 1500),
                       "the export with an overlay and subtitles finishes and saves")
     }
+
+    /// The + of the subtitle lane's empty segment adds a subtitle at once and opens its text sheet.
+    func testEmptySubtitleSegmentInsertsAndOpensTheSheet() {
+        waitForTimeline()
+        let plus = app.buttons["emptySegment-subtitle"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 10), "the subtitle lane shows an empty segment")
+        plus.tap()
+        let field = app.descendants(matching: .any)["subtitleText"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the + adds a subtitle and opens its text sheet")
+    }
 }

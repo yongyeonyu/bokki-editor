@@ -466,12 +466,21 @@ struct EditorView: View {
                 .accessibilityIdentifier("addVideosTile")
             }
             if !model.project.clips.isEmpty {
-                // the empty rows start at the playhead, where a new piece would go
-                Group {
-                    if model.laneCount(.audio) == 0 { placeholderRow("music.note", tr("Add audio", "오디오 추가")) { showAudioMenu = true } }
-                    if model.laneCount(.subtitle) == 0 { placeholderRow("textformat", tr("Add text", "텍스트 추가")) { _ = model.addSubtitle() } }
+                // one empty segment per lane, starting at the playhead, where a new piece would go
+                VStack(alignment: .leading, spacing: 4) {
+                    emptySegmentRow(.overlay, tr("overlay", "오버레이"), "square.on.square")
+                    emptySegmentRow(.audio, tr("sound", "소리"), "music.note")
+                    emptySegmentRow(.subtitle, tr("subtitle", "자막"), "textformat")
                 }
                 .padding(.leading, max(CGFloat(model.viewportWidth) / 2 - 2, 0))
+                .onChange(of: model.showAlbumForEmpty) { _, kind in
+                    switch kind {
+                    case .overlay: showAddOverlay = true
+                    case .audio: showAddVideoSound = true
+                    default: break
+                    }
+                    model.showAlbumForEmpty = nil
+                }
             }
         }
         .padding(.leading, 12)
@@ -479,7 +488,7 @@ struct EditorView: View {
         .background(GeometryReader { geo in Color.clear.onAppear { fitOnce(geo.size.width) } })
         .confirmationDialog(tr("Audio", "오디오"), isPresented: $showAudioMenu, titleVisibility: .hidden) {
             Button(tr("Add music from Files…", "파일 앱에서 음악 추가…")) { showMusicPicker = true }
-            Button(tr("Add sound of an album video…", "앨범 영상의 소리 추가…")) { showAddVideoSound = true }
+            Button(tr("Add sound of an album video…", "앨범 영상의 소리 추가…")) { model.pendingEmptySeconds = nil; showAddVideoSound = true }
             if model.selectedCutID != nil, model.targetCut?.isMuted != true {
                 Button(tr("Detach sound of selected cut", "선택한 컷의 소리 분리")) { model.detachTargetCutSound() }
             }
@@ -494,21 +503,45 @@ struct EditorView: View {
             + CGFloat(model.laneCount(.overlay)) * TimelineView.overlayLaneHeight + 6 + (TimelineView.stripHeight - 40) / 2
     }
 
-    /// A dim row standing in for a lane that has nothing on it yet: "+ Add audio" / "+ Add text".
-    private func placeholderRow(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 10, weight: .bold))
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.system(size: 12, weight: .medium))
+    /// An empty segment on a lane: its + inserts it at once (a subtitle opens its text sheet, an overlay or sound asks for
+    /// a video that takes the segment's length). The right end is a handle: drag it to change the length (0.5 s steps).
+    private func emptySegmentRow(_ kind: LaneKind, _ title: String, _ symbol: String) -> some View {
+        let seconds = model.emptySegmentSeconds(kind)
+        let width = max(CGFloat(seconds * model.pointsPerSecond), 64)
+        return HStack(spacing: 0) {
+            Button {
+                if model.insertEmptySegment(kind) != nil { showSubtitleSheet = true }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                    Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                    Text(String(format: "%.1f", seconds)).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                }
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.leading, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 26)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(.white.opacity(0.55))
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            .buttonStyle(.plain)
+            .accessibilityLabel(tr("Add empty \(title)", "빈 \(title) 추가"))
+            .accessibilityIdentifier("emptySegment-\(title)")
+            Capsule().fill(Color.white.opacity(0.6)).frame(width: 3, height: 14)
+                .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
+                .gesture(DragGesture()
+                    .onChanged { value in
+                        let base = emptyDragBase[kind] ?? seconds
+                        emptyDragBase[kind] = base
+                        model.setEmptySegmentSeconds(kind, base + value.translation.width / model.pointsPerSecond)
+                    }
+                    .onEnded { _ in emptyDragBase[kind] = nil })
+                .accessibilityLabel(tr("Change length", "길이 조절"))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        .frame(width: width, height: 26, alignment: .leading)
+        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
     }
+
+    @State private var emptyDragBase: [LaneKind: Double] = [:]
 
     /// Exposes exact numbers to XCUITest (only with `-ui-test`); invisible and ignored otherwise.
     @ViewBuilder private var uiTestProbe: some View {
@@ -530,11 +563,11 @@ struct EditorView: View {
     /// its own row with a back arrow (Split, Speed/Volume, Delete, …).
     private var toolbar: some View {
         let empty = model.project.cuts.isEmpty
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
+        // every item gets the same share of the width, so the gaps between the items are equal
+        return HStack(spacing: 0) {
                 if clipTools {
                     Button { leaveClipTools() } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 56)
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 56)
                     }
                     .tint(.white)
                     .accessibilityLabel(tr("Back", "뒤로"))
@@ -572,7 +605,7 @@ struct EditorView: View {
                     } label: { toolLabel("textformat", tr("Text", "텍스트")) }
                         .tint(.white).disabled(empty).opacity(empty ? 0.35 : 1)
                     Menu {
-                        Button { showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
+                        Button { model.pendingEmptySeconds = nil; showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
                         Button { showImagePicker = true } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
                         Button { showImageFiles = true } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
                     } label: { toolLabel("square.on.square", tr("Overlay", "오버레이")) }
@@ -583,7 +616,6 @@ struct EditorView: View {
                 }
             }
             .padding(.horizontal, 6)
-        }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
         .frame(height: 64)
@@ -601,7 +633,7 @@ struct EditorView: View {
             Image(systemName: symbol).font(.system(size: 20))
             Text(title).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(width: 64, height: 56)
+        .frame(maxWidth: .infinity).frame(height: 56)
     }
 
     private func tool(_ symbol: String, _ title: String, disabled: Bool, label: String? = nil, action: @escaping () -> Void) -> some View {

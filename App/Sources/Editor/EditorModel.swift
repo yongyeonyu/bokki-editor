@@ -47,6 +47,12 @@ final class EditorModel {
         didSet { UserDefaults.standard.set(grid.rawValue, forKey: "previewGrid") }
     }
     var pointsPerSecond: Double = 80
+    /// Length of the empty segment on each lane (overlay, sound, subtitle), set by dragging its end; 3 s at first.
+    var emptySeconds: [LaneKind: Double] = [:]
+    /// Set while the album picker is open for an empty segment: the picked video gets this length, from its start.
+    var pendingEmptySeconds: Double?
+    /// Which album picker an empty segment's + asked for (the view opens it and clears this).
+    var showAlbumForEmpty: LaneKind?
     var thumbnails: [UUID: ThumbnailSet] = [:]
     var peaks: [UUID: [Float]] = [:]
     var exportStage: ExportStage = .idle { didSet { if case .failed(let m) = exportStage { AppLog.shared.log("export stage failed: \(m)") } } }
@@ -1581,11 +1587,12 @@ extension EditorModel {
             var at = time
             perform { p in
                 for (clip, _) in added {
-                    let id = try p.addVideoSound(clip: clip, atTimeline: at)
+                    let id = try p.addVideoSound(clip: clip, atTimeline: at, range: emptyRange(for: clip))
                     ids.append(id)
                     if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
                 }
             }
+            pendingEmptySeconds = nil
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
             selectedAudioID = ids.last; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
             flash(tr("Added the sound of \(added.count) video\(added.count == 1 ? "" : "s")", "영상 \(added.count)개의 소리를 추가했습니다"))
@@ -1644,11 +1651,12 @@ extension EditorModel {
             var at = time
             perform { p in
                 for (clip, _) in added {
-                    let id = try p.addOverlay(clip, atTimeline: at)
+                    let id = try p.addOverlay(clip, atTimeline: at, range: emptyRange(for: clip))
                     ids.append(id)
                     if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
                 }
             }
+            pendingEmptySeconds = nil
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
             selectedOverlayID = ids.last; selectedCutID = nil; selectedGapCutID = nil
             flash(tr("Added \(added.count) overlay\(added.count == 1 ? "" : "s"). Drag it on the top lane to move it.", "오버레이 \(added.count)개를 추가했습니다. 위쪽 줄에서 끌어 옮길 수 있습니다."))
@@ -2231,6 +2239,50 @@ extension EditorModel {
     }
 
     var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
+
+    /// The length an empty segment of this lane has now (3 s to start with), in seconds.
+    func emptySegmentSeconds(_ kind: LaneKind) -> Double { emptySeconds[kind] ?? 3 }
+
+    /// Sets the length of a lane's empty segment: half a second to a minute, in half-second steps.
+    func setEmptySegmentSeconds(_ kind: LaneKind, _ seconds: Double) {
+        emptySeconds[kind] = min(max((seconds * 2).rounded() / 2, 0.5), 60)
+    }
+
+    /// The part of a picked video an empty overlay or sound takes: from its start, as long as the empty segment (nil = the whole video).
+    func emptyRange(for clip: ClipRef) -> CMTimeRange? {
+        guard let seconds = pendingEmptySeconds else { return nil }
+        return CMTimeRange(start: .zero, duration: CMTime(seconds: min(seconds, clip.duration.seconds), preferredTimescale: 600))
+    }
+
+    /// The + of a lane's empty segment: a subtitle goes in at once (its text sheet opens next); an overlay or sound
+    /// asks for a video, which takes the segment's length. Returns the new subtitle, if one was added.
+    @discardableResult
+    func insertEmptySegment(_ kind: LaneKind) -> UUID? {
+        let seconds = emptySegmentSeconds(kind)
+        switch kind {
+        case .subtitle:
+            guard isPro() else { paywall = .multitrack; return nil }
+            var newID: UUID?
+            let at = time
+            let saved = Self.savedSubtitleDefault
+            perform { p in
+                if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
+                newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: seconds)
+            }
+            if let newID { selectLayer(.subtitle, newID) }
+            return newID
+        case .overlay:
+            guard isPro() else { paywall = .multitrack; return nil }
+            pendingEmptySeconds = seconds
+            showAlbumForEmpty = .overlay
+            return nil
+        case .audio:
+            guard isPro() else { paywall = .multitrack; return nil }
+            pendingEmptySeconds = seconds
+            showAlbumForEmpty = .audio
+            return nil
+        }
+    }
 
     /// A new subtitle at the playhead (2 s); the text sheet opens for it.
     func addSubtitle() -> UUID? {
