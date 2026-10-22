@@ -456,6 +456,26 @@ struct TimelineView: View {
         }
     }
 
+    /// A thin blue line under the strip that joins all the pieces of one video file, from the first piece to the last.
+    /// Drawn only for a video that was cut into more than one piece.
+    static func drawSourceGroups(_ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject, originY: CGFloat, height: CGFloat) {
+        let starts = project.timelineStarts()
+        var groups: [UUID: (lo: Double, hi: Double, count: Int)] = [:]
+        for (index, cut) in project.cuts.enumerated() {
+            let lo = starts[index].seconds
+            let hi = lo + cut.timelineDuration.seconds
+            if let g = groups[cut.clipID] { groups[cut.clipID] = (min(g.lo, lo), max(g.hi, hi), g.count + 1) }
+            else { groups[cut.clipID] = (lo, hi, 1) }
+        }
+        let y = originY + height + 4
+        let center = size.width / 2
+        for (_, g) in groups where g.count > 1 {
+            let x0 = center + (g.lo - time.seconds) * pps, x1 = center + (g.hi - time.seconds) * pps
+            guard x1 >= 0, x0 <= size.width else { continue }
+            context.stroke(Path { p in p.move(to: CGPoint(x: x0, y: y)); p.addLine(to: CGPoint(x: x1, y: y)) }, with: .color(.blue.opacity(0.5)), lineWidth: 1)
+        }
+    }
+
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, time: CMTime, pps: Double, project: EditProject,
         selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
@@ -465,6 +485,7 @@ struct TimelineView: View {
         let originY = (size.height - h) / 2
         let center = size.width / 2
         drawGaps(&context, size: size, time: time, pps: pps, project: project, selectedGap: selectedGap, originY: originY, height: h)
+        drawSourceGroups(&context, size: size, time: time, pps: pps, project: project, originY: originY, height: h)
         for (index, cut) in project.cuts.enumerated() {
             let startX = center + (project.timelineStart(ofCutAt: index).seconds - time.seconds) * pps
             let width = cut.timelineDuration.seconds * pps
