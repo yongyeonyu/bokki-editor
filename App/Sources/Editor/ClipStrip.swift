@@ -29,6 +29,16 @@ struct ClipStrip: View {
                     guard let id else { return }
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
                 }
+                // the video under the playhead stays in the middle: when it changes (the playhead crosses into another video)
+                // or when the strip appears, the strip moves it to the centre
+                .onChange(of: current) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onAppear {
+                    guard let current else { return }
+                    proxy.scrollTo(current, anchor: .center)
+                }
             }
             .frame(height: 96)
             .accessibilityIdentifier("clipStrip")
