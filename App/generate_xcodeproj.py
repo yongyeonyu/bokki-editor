@@ -2,6 +2,11 @@
 """Generates App/BOKKI.xcodeproj (folder-synchronized Sources/, local package ".." providing BOKKICore)."""
 import os
 
+# Everything below is written to relative paths, so anchor them to this file rather than to wherever
+# the script was started from. Running it from the repo root used to write a second BOKKI.xcodeproj
+# there and leave App/BOKKI.xcodeproj untouched — the archive then carried the old build number.
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
 NAME = "BOKKI"; BUNDLE_ID = "com.bokki.editor"
 PHOTO_USAGE = "BOKKI Editor reads videos from your library so you can cut them, and saves your edited video back as a new item. Your originals are never changed."
 PHOTO_ADD_USAGE = "BOKKI Editor saves the videos you export to your photo library as new items."

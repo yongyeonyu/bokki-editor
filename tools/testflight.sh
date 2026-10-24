@@ -131,7 +131,7 @@ else
   BUILD=$((LATEST + 1))
 fi
 if [ "$BUILD" != "$CURRENT" ]; then
-  python3 - "$GEN" "$BUILD" <<'PY'
+  python3 - "$GEN" "$BUILD" <<'PY' || fail "could not write the build number into generate_xcodeproj.py"
 import re, sys
 path, build = sys.argv[1], sys.argv[2]
 s = open(path).read()
@@ -145,9 +145,15 @@ else
   ok "keeping $BUILD (already above $LATEST)"
 fi
 
-python3 "$GEN" >/dev/null || fail "generate_xcodeproj.py failed"
+# The generator writes relative paths; run it from App/ so it cannot land somewhere else.
+( cd "$APP_DIR" && python3 generate_xcodeproj.py ) >/dev/null || fail "generate_xcodeproj.py failed"
 [ -d "$APP_DIR/BOKKI.xcodeproj" ] || fail "BOKKI.xcodeproj was not generated"
-ok "project regenerated"
+# Assert the number actually reached the project. A stale project file is how a 409 happens at the
+# very end of a five-minute build: the archive carries the old number and nobody notices until altool.
+if ! grep -q "CURRENT_PROJECT_VERSION = $BUILD;" "$APP_DIR/BOKKI.xcodeproj/project.pbxproj"; then
+  fail "BOKKI.xcodeproj does not carry $BUILD — the project was not regenerated from generate_xcodeproj.py"
+fi
+ok "project regenerated, CURRENT_PROJECT_VERSION = $BUILD"
 
 step "4/7  archive ($BUILD)"
 ARCHIVE="$ROOT/build/BOKKI-$BUILD.xcarchive"
@@ -183,7 +189,11 @@ run_marked "** EXPORT SUCCEEDED **" "$LOGS/export.log" \
   || fail "export failed (log: $LOGS/export.log)"
 IPA="$EXPORT_DIR/BOKKI.ipa"
 [ -f "$IPA" ] || fail "no BOKKI.ipa in $EXPORT_DIR"
-ok "$(basename "$IPA") $(du -h "$IPA" | cut -f1)"
+# What App Store Connect reads is this plist, not the filename and not our intentions.
+unzip -p "$IPA" Payload/BOKKI.app/Info.plist > "$LOGS/ipa-info.plist" 2>/dev/null || fail "could not read the IPA's Info.plist"
+IPA_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$LOGS/ipa-info.plist" 2>/dev/null)
+[ "$IPA_VERSION" = "$BUILD" ] || fail "the IPA says CFBundleVersion '$IPA_VERSION' but this run is build $BUILD — not uploading it"
+ok "$(basename "$IPA") $(du -h "$IPA" | cut -f1), CFBundleVersion $IPA_VERSION"
 
 step "6/7  upload"
 # altool needs the key id and the issuer id; both come from the same place asc.py reads.
