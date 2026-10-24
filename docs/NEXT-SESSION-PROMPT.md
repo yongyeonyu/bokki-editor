@@ -1,14 +1,16 @@
 BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-editor main) 작업을 이어간다. 모든 대답은 한국어, 애매한 것은 전부 객관식(AskUserQuestion)으로 묻는다.
 먼저 temp.md(남은 항목), ENGINE.md(맨 아래 절들), docs/NLE-DESIGN.md, docs/store/release-checklist.md 를 읽어라.
 
-상태(2026-10-24): main = origin/main, 브랜치 하나(main)·워크트리 1개·클린. 저장소 빌드 74(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 74). TestFlight는 빌드 74까지 VALID(74는 2026-10-24 업로드). 엔진 테스트는 `xcodebuild test -scheme BOKKICore`(또는 `-scheme BOKKIEditor-Package`)로 **141개** 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고). 업로드 방법·Issuer ID 위치는 App/README.md의 "TestFlight 업로드" 절에 있다.
+상태(2026-10-24): main = origin/main, 브랜치 하나(main)·워크트리 1개·클린. 저장소 빌드 75(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 75). TestFlight는 빌드 75까지 VALID(75는 2026-10-24 업로드, Pro 잠금을 뺀 첫 빌드). 엔진 테스트는 `xcodebuild test -scheme BOKKICore`(또는 `-scheme BOKKIEditor-Package`)로 **141개** 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고). 업로드 방법·Issuer ID 위치는 App/README.md의 "TestFlight 업로드" 절에 있다.
 
 이번에 들어간 것(빌드 35~71): 레인(클립 위 오버레이·이미지 3줄, 아래 사운드 2줄 + 자막 1줄), 자막 직접 입력·SRT 가져오기·내보내기·자막 전용 스타일(64), 자석 스냅, « » 이동, 룰러, 오버레이 8핸들·크롭·초기화, 새 편집 시작 시트, 프레임 레이트 선택(44), 미리보기에 캔버스 반영(45)·클립별 fit/fill(69), SSIM 품질 게이트와 16배속 렌더의 기기 함정 4건 수정(52~57), 검증 실패해도 저장(56), 지운 장면 위에 걸친 레이어를 잘라 내보내기(60), 겹치는 오버레이 내보내기 버그 수정 + 7조합 재현 테스트(AllLayersRepro), 그리고 **디자인 시스템**(`App/Sources/Design/`): 스테이지(항상 검정)와 라이브러리(시스템 외관) 두 세계, 토큰·컴포넌트로 화면에서 스타일 리터럴 제거, 히트 영역 감사.
 
 완료(2026-10-24): **무음 레이어 내보내기** — `AudioMix.apply`가 `MixResult`를 돌려주고, 섞을 게 없으면 파일을 쓰지 않는다(`AudioMixTests` 3건, 옛 `throw`로 되돌리면 `섞을 수 있는 소리가 없습니다`로 실패). iPhone 18 Pro Max 실기기 확인: `-open 0 -layers=all -export`에서 앨범의 무음 클립(IMG_3563.MOV)이 레이어로 잡혀 "섞을 수 있는 소리가 없어 제외했습니다" 안내 후 **EXPORT OK verified=true**, `-open 2 -layers=music -export`에서는 "소리 섞기: 1개 레이어" + 검증 통과. `bokki-cli`도 무음 → `NOTHING TO MIX`(exit 0), 소리 있음 → `MIX VERIFIED`.
 
+완료(2026-10-24, 오후): **출시 준비 세 가지** — (1) `ProStore.init`의 임시 `isPro = true` 제거(커밋 `ec3e7ee`) 후 **빌드 75 업로드·VALID**(delivery 4743ac14). (2) 스크린샷 6장을 ASC에 **직접 업로드**(`tools/asc.py shots` 신규: 6.9"=APP_IPHONE_67 슬롯 1320×2868 3장, 6.5"=APP_IPHONE_65 1242×2688 3장, 전부 COMPLETE). (3) LGPL §6 고정 URL을 **bokkiyaw.com**으로 결정 → `docs/site/CODEX-PROMPT.md`에 `products/editor/opensource/` 페이지·파일 규칙 추가, 홈페이지 태스크로 전달(태스크 #13).
+
 바로 할 것(우선순위 순):
-1. **출시 게이트**(`docs/store/release-checklist.md`): support·privacy·products URL 셋 다 404 — 페이지는 `docs/site/`에 완성돼 있고 배포만 남았다(ChatGPT 사이트 프로젝트 `bokkiyaw-company`, 지시문은 `docs/site/CODEX-PROMPT.md`). 그다음 제출용 빌드에서 `ProStore.init`의 임시 `isPro = true` 제거 → 빌드 번호 올려 업로드 → **스크린샷 업로드**(초안 완성: `docs/store/shots/`에 6.9"·6.5" 각 3장, 정확한 픽셀 크기, 생성한 여행 영상만 사용 — ASC에 올리는 것은 사람 손) → `listing-ko.md` 입력 → 빌드·IAP를 버전 1.0에 연결. FFmpeg LGPL 재링크 자료·소스 번들 URL도 제출 전에 정리.
+1. **출시 게이트**(`docs/store/release-checklist.md`): support·privacy·products URL 셋 다 404 — 페이지는 `docs/site/`에 완성돼 있고 배포만 남았다(ChatGPT 사이트 프로젝트 `bokkiyaw-company`, 지시문은 `docs/site/CODEX-PROMPT.md`). 그다음 `listing-ko.md`를 한국어 로컬라이제이션에 입력 → 빌드 75·IAP를 버전 1.0에 연결 → 제출. FFmpeg LGPL 재링크 자료(동적 프레임워크 vs 오브젝트 제공)는 제출 전에 결정.
 2. **오버레이 미리보기가 -11800으로 죽는 문제**(`test.md`의 "오버레이 미리보기 실패"): 오버레이 레이어가 있으면 미리보기 무대가 검게 죽는다. 시뮬레이터에서는 100% 재현(영상 트랙 2개 + 정상 컴포지션), 수출 경로는 같은 상태에서 정상. 실기기 확인이 다음 단계 — 기기가 연결되면 `-open 0 -layers=pip`으로 미리보기만 보고 `app.log`의 `preview failed` 줄을 확인한다.
 3. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림.
 

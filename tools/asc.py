@@ -14,6 +14,10 @@ Commands:
   builds [--limit N]        recent builds, newest first
   latest                    print the highest build number on App Store Connect (0 if none)
   wait --version N          block until that build is VALID (or a terminal failure)
+  shots [--dir DIR] [--version V] [--locale L] [--dry-run]
+                            upload the PNGs in DIR (default docs/store/shots) as the version's
+                            screenshots: a name starting 69-/67-/65-/61-/ipad- picks the display
+                            type, and the files go up in name order
 """
 import base64
 import json
@@ -28,6 +32,18 @@ import urllib.request
 API = "https://api.appstoreconnect.apple.com"
 BUNDLE_ID = "com.bokki.editor"
 HOME_ASC = os.path.expanduser("~/.appstoreconnect")
+
+# What a screenshot file name starts with, and the App Store Connect display type it belongs to.
+# There is no APP_IPHONE_69: the 6.9" listing slot is the APP_IPHONE_67 bucket, which takes 1320×2868 (or 1290×2796).
+DISPLAY_TYPES = [
+    ("69-", "APP_IPHONE_67"),
+    ("67-", "APP_IPHONE_67"),
+    ("65-", "APP_IPHONE_65"),
+    ("61-", "APP_IPHONE_61"),
+    ("ipad-", "APP_IPAD_PRO_3GEN_129"),
+]
+# A version can only take screenshots while it is still being edited.
+EDITABLE = ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")
 
 
 def die(msg, code=1):
@@ -132,6 +148,62 @@ class Client:
             self._app = data["data"][0]
         return self._app
 
+    def request(self, method, path, body=None):
+        """One call that may change something. Returns the decoded body ({} when there is none)."""
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Authorization": "Bearer " + self.bearer}
+        if data:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(API + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            die(f"{method} {path} -> {e.code}\n{e.read().decode(errors='replace')[:900]}")
+        except urllib.error.URLError as e:
+            die(f"{method} {path} failed: {e.reason}")
+
+    def delete(self, path):
+        req = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + self.bearer}, method="DELETE")
+        try:
+            with urllib.request.urlopen(req, timeout=60):
+                return
+        except urllib.error.HTTPError as e:
+            die(f"DELETE {path} -> {e.code}\n{e.read().decode(errors='replace')[:600]}")
+        except urllib.error.URLError as e:
+            die(f"DELETE {path} failed: {e.reason}")
+
+    def put(self, operation, path):
+        """One uploadOperation the API handed back: a byte range of the file, its own headers, its own URL."""
+        offset = int(operation.get("offset", 0))
+        with open(path, "rb") as f:
+            f.seek(offset)
+            chunk = f.read(int(operation["length"]))
+        headers = {h["name"]: h["value"] for h in operation.get("requestHeaders", [])}
+        req = urllib.request.Request(operation["url"], data=chunk, headers=headers,
+                                     method=operation.get("method", "PUT"))
+        try:
+            with urllib.request.urlopen(req, timeout=300):
+                return
+        except urllib.error.HTTPError as e:
+            die(f"upload {os.path.basename(path)} @{offset} -> {e.code}\n{e.read().decode(errors='replace')[:600]}")
+        except urllib.error.URLError as e:
+            die(f"upload {os.path.basename(path)} @{offset} failed: {e.reason}")
+
+    def wait_asset(self, path, timeout=180):
+        """App Store Connect checks the picture after the bytes are in; only COMPLETE means it is on the listing."""
+        deadline = time.time() + timeout
+        state = "?"
+        while time.time() < deadline:
+            state = (self.get(path)["data"]["attributes"].get("assetDeliveryState") or {}).get("state", "?")
+            if state == "COMPLETE":
+                return state
+            if state == "FAILED":
+                die(f"asset processing failed: {self.get(path)['data']['attributes'].get('assetDeliveryState')}")
+            time.sleep(3)
+        return f"{state} (still processing after {timeout}s)"
+
     def builds(self, limit=20):
         app_id = self.app["id"]
         data = self.get(f"/v1/builds?filter%5Bapp%5D={app_id}&limit={limit}&sort=-uploadedDate"
@@ -149,6 +221,102 @@ class Client:
             out.append({"id": b["id"], "version": version, "state": a.get("processingState", "?"),
                         "uploaded": a.get("uploadedDate", "")})
         return sorted(out, key=lambda x: x["version"], reverse=True)
+
+
+def groups(directory):
+    """The PNGs in `directory`, grouped by display type, each group in file-name order."""
+    out, from_prefix = {}, {}
+    for name in sorted(os.listdir(directory)):
+        if not name.lower().endswith(".png"):
+            continue
+        for prefix, kind in DISPLAY_TYPES:
+            if name.startswith(prefix):
+                # 69- and 67- are the same slot on App Store Connect; two of them would overwrite each other
+                if from_prefix.setdefault(kind, prefix) != prefix:
+                    die(f"{name}: {from_prefix[kind]} and {prefix} are the same App Store slot — keep one set")
+                out.setdefault(kind, []).append(os.path.join(directory, name))
+                break
+        else:
+            die(f"{name}: the name does not start with 69-, 67-, 65-, 61- or ipad-, so its display type is unknown")
+    return out
+
+
+def shots(c, rest):
+    """Put the screenshots in a folder on the editable App Store version, replacing what is there."""
+    directory, want_version, locale, dry = "docs/store/shots", None, "en-US", False
+    for flag, key in (("--dir", "dir"), ("--version", "version"), ("--locale", "locale")):
+        if flag in rest:
+            i = rest.index(flag)
+            if i + 1 >= len(rest):
+                die(f"{flag} needs a value")
+            if key == "dir":
+                directory = rest[i + 1]
+            elif key == "version":
+                want_version = rest[i + 1]
+            else:
+                locale = rest[i + 1]
+    dry = "--dry-run" in rest
+
+    if not os.path.isdir(directory):
+        die(f"no such folder: {directory}")
+    by_kind = groups(directory)
+    if not by_kind:
+        die(f"no PNGs in {directory}")
+
+    app_id = c.app["id"]
+    versions = c.get(f"/v1/apps/{app_id}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=10"
+                     "&fields%5BappStoreVersions%5D=versionString,appStoreState,platform")["data"]
+    if want_version:
+        versions = [v for v in versions if v["attributes"]["versionString"] == want_version]
+        if not versions:
+            die(f"no iOS version {want_version} on App Store Connect")
+    editable = [v for v in versions if v["attributes"].get("appStoreState") in EDITABLE]
+    version = (editable or versions)[0]
+    state = version["attributes"].get("appStoreState")
+    if state not in EDITABLE:
+        die(f"version {version['attributes']['versionString']} is {state} — screenshots can only go on a version "
+            "that is still being edited (PREPARE_FOR_SUBMISSION)")
+
+    locs = c.get(f"/v1/appStoreVersions/{version['id']}/appStoreVersionLocalizations?limit=50"
+                 "&fields%5BappStoreVersionLocalizations%5D=locale")["data"]
+    loc = next((l for l in locs if l["attributes"]["locale"] == locale), None)
+    if not loc:
+        die(f"version {version['attributes']['versionString']} has no {locale} localization "
+            f"(has: {', '.join(l['attributes']['locale'] for l in locs)})")
+
+    print(f"version {version['attributes']['versionString']} ({state})  locale {loc['attributes']['locale']}")
+    existing = c.get(f"/v1/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets?limit=50"
+                     "&fields%5BappScreenshotSets%5D=screenshotDisplayType")["data"]
+    for kind, files in by_kind.items():
+        print(f"\n{kind}  ({len(files)} file(s))")
+        for f in files:
+            print(f"    {os.path.basename(f):<22} {os.path.getsize(f) / 1024:>8.0f} KB")
+        if dry:
+            continue
+        old = next((s for s in existing if s["attributes"]["screenshotDisplayType"] == kind), None)
+        if old:
+            c.delete(f"/v1/appScreenshotSets/{old['id']}")
+            print("    replaced the set that was there")
+        set_id = c.request("POST", "/v1/appScreenshotSets", {
+            "data": {"type": "appScreenshotSets",
+                     "attributes": {"screenshotDisplayType": kind},
+                     "relationships": {"appStoreVersionLocalization": {
+                         "data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}})["data"]["id"]
+        for f in files:
+            shot = c.request("POST", "/v1/appScreenshots", {
+                "data": {"type": "appScreenshots",
+                         "attributes": {"fileSize": os.path.getsize(f), "fileName": os.path.basename(f)},
+                         "relationships": {"appScreenshotSet": {
+                             "data": {"type": "appScreenshotSets", "id": set_id}}}}})["data"]
+            for op in shot["attributes"].get("uploadOperations") or []:
+                c.put(op, f)
+            c.request("PATCH", f"/v1/appScreenshots/{shot['id']}",
+                      {"data": {"type": "appScreenshots", "id": shot["id"], "attributes": {"uploaded": True}}})
+            state_ = c.wait_asset(f"/v1/appScreenshots/{shot['id']}?fields%5BappScreenshots%5D=assetDeliveryState")
+            print(f"    {os.path.basename(f):<22} {state_}")
+    if dry:
+        print("\ndry run — nothing was uploaded")
+    return 0
 
 
 def main(argv):
@@ -204,6 +372,9 @@ def main(argv):
             time.sleep(20)
         print(f"build {want}: still {last} after {timeout}s", flush=True)
         return 3
+
+    if cmd == "shots":
+        return shots(c, rest)
 
     die(f"unknown command {cmd!r}")
 

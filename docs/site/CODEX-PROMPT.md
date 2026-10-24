@@ -11,3 +11,28 @@ bokkiyaw.com is served from the ChatGPT-hosted site project "bokkiyaw-company" (
 > 4. keep every existing page and asset unchanged otherwise. Deploy to the custom domain and check that `https://bokkiyaw.com/support/editor/`, `/privacy/editor/` and `/products/editor/` return 200.
 
 The text of the three pages is final for App Store review (support e-mail support@bokkiyaw.com; "no data collected" privacy policy; 7-day trial then one purchase). The product page has no screenshots yet; they can be added later.
+
+## Open-source notice page, and the stable URL the licence needs (2026-10-24)
+
+BOKKI Editor decodes AVI/WMV/MKV through FFmpeg, statically linked, so LGPL 2.1 §6 applies: every
+release has to offer the complete corresponding source **and** the means to relink it. That offer
+needs a URL that survives between releases, and the decision is that it lives on bokkiyaw.com.
+
+Add a fourth page plus a folder that can hold release files:
+
+- `products/editor/opensource/index.html` → `https://bokkiyaw.com/products/editor/opensource/`
+  What is bundled (FFmpeg 8.1.1, LGPL 2.1, statically linked), the licence texts (the same ones the
+  app shows under Settings → About, in `App/Sources/OpenSource/`), the written offer, and a list of
+  releases with their files.
+- Files, one pair per release, **never deleted and never renamed**:
+  - `…/opensource/BOKKIEditor-<version>-<build>-Source.tar.xz` — FFmpeg's corresponding source plus
+    the exact build configuration
+  - `…/opensource/BOKKIEditor-<version>-<build>-RelinkMaterials.tar.xz` — the app's object files and
+    the link command, so the FFmpeg part can be replaced and relinked
+- Link the page from `/products/editor/` and `/support/editor/`, and add the page to `sitemap.xml`.
+
+The files are produced from `Vendor/OpenSourceCompliance/` in the app repository once a build is
+final, so the page can go up first with the offer text and the links appear when the files land. The
+`RelinkMaterials` half is only published after the relinking approach is settled (dynamic framework
+versus object files); the URL is reserved either way. Do not change these URLs afterwards — a dead
+offer link is the same as no offer.
