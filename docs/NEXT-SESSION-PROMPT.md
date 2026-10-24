@@ -1,7 +1,7 @@
 BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-editor main) 작업을 이어간다. 모든 대답은 한국어, 애매한 것은 전부 객관식(AskUserQuestion)으로 묻는다.
 먼저 temp.md(남은 항목), ENGINE.md(맨 아래 절들), docs/NLE-DESIGN.md, docs/store/release-checklist.md 를 읽어라.
 
-상태(2026-10-24): main = 작업 브랜치 spatial-audio-rendered-cuts = origin/main, 워크트리 1개·클린. 저장소 빌드 71(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 71). **TestFlight 최신 업로드 빌드는 이 세션에서 확인하지 못했다** — 49 이후 업로드 기록이 저장소에 없으니 App Store Connect에서 먼저 확인할 것. 엔진 테스트는 `xcodebuild test -scheme BOKKIEditor-Package`로 122개 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고).
+상태(2026-10-24): main = 작업 브랜치 spatial-audio-rendered-cuts = origin/main, 워크트리 1개·클린. 저장소 빌드 71(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 71). **TestFlight 최신 업로드 빌드는 이 세션에서 확인하지 못했다** — 49 이후 업로드 기록이 저장소에 없으니 App Store Connect에서 먼저 확인할 것. 엔진 테스트는 `xcodebuild test -scheme BOKKICore`(또는 `-scheme BOKKIEditor-Package`)로 132개 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고).
 
 이번에 들어간 것(빌드 35~71): 레인(클립 위 오버레이·이미지 3줄, 아래 사운드 2줄 + 자막 1줄), 자막 직접 입력·SRT 가져오기·내보내기·자막 전용 스타일(64), 자석 스냅, « » 이동, 룰러, 오버레이 8핸들·크롭·초기화, 새 편집 시작 시트, 프레임 레이트 선택(44), 미리보기에 캔버스 반영(45)·클립별 fit/fill(69), SSIM 품질 게이트와 16배속 렌더의 기기 함정 4건 수정(52~57), 검증 실패해도 저장(56), 지운 장면 위에 걸친 레이어를 잘라 내보내기(60), 겹치는 오버레이 내보내기 버그 수정 + 7조합 재현 테스트(AllLayersRepro), 그리고 **디자인 시스템**(`App/Sources/Design/`): 스테이지(항상 검정)와 라이브러리(시스템 외관) 두 세계, 토큰·컴포넌트로 화면에서 스타일 리터럴 제거, 히트 영역 감사.
 

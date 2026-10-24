@@ -3,7 +3,14 @@
 .DS_Store
 .bokki_sim_udid
 .build/
-.swiftpm/
+# SwiftPM's own state, except the shared schemes: `BOKKICore.xcscheme` is what gives the BOKKICore
+# scheme a test action, so a fresh clone can run `xcodebuild test -scheme BOKKICore`.
+.swiftpm/*
+!.swiftpm/xcode/
+.swiftpm/xcode/*
+!.swiftpm/xcode/xcshareddata/
+.swiftpm/xcode/xcshareddata/*
+!.swiftpm/xcode/xcshareddata/xcschemes/
 App/BOKKI.xcodeproj/xcuserdata/
 DerivedData/
 build/

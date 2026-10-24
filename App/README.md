@@ -60,10 +60,12 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 ## 테스트
 - **엔진·모델·타임라인 로직**: 저장소 루트에서
   ```bash
-  xcodebuild test -scheme BOKKIEditor-Package -destination 'platform=macOS' \
+  xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
     -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
   ```
   `swift test`는 이 저장소에서 매니페스트 단계에 막히므로 위 명령을 씁니다. 개별 테스트는 `-only-testing:BOKKICoreTests/<클래스>`로 좁힙니다.
+
+  `BOKKICore` 와 `BOKKIEditor-Package` 둘 다 같은 테스트를 돌립니다. SwiftPM 패키지를 그냥 열면 Xcode가 제품마다 스킴을 자동으로 만들고, 그 자동 스킴에는 test 액션이 없습니다 — 라이브러리 제품이라 테스트를 모르기 때문입니다. 그래서 `.swiftpm/xcode/xcshareddata/xcschemes/BOKKICore.xcscheme` 을 저장소에 넣어 두었습니다. 이 파일이 있으면 `-scheme BOKKICore` 가 `BOKKICoreTests` 를 테스트합니다. **스킴을 손대기 전에 이 파일이 자동 생성 스킴을 이긴다는 것을 기억하세요** — 스킴을 바꾸면 여기도 같이 고쳐야 합니다.
 - **실제 터치 테스트(XCUITest)**: `xcodebuild test -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'platform=iOS Simulator,id=<UDID>' -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" -only-testing:BOKKIUITests`
   드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장, 자막 시트, 클립 스트립, 트랜스포트 버튼을 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고(일부 테스트는 영상 2개 이상 필요 — `xcrun simctl addmedia`) `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다.
   테스트 케이스가 `passed`로 찍힌 뒤 번들 후처리에서 수 분간 멈추는 일이 있습니다. 통과 기록이 나왔으면 하네스 특성으로 보고 중단해도 됩니다.
