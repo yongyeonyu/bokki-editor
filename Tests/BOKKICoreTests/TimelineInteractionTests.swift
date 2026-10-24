@@ -171,4 +171,99 @@ final class TimelineInteractionTests: XCTestCase {
         XCTAssertEqual(i.mode, .idle)
         XCTAssertFalse(i.isTap)
     }
+
+    // MARK: - Deleted cuts closed up
+
+    /// A mapping with the stretch 2 s…5 s removed: two kept pieces, 2 s and 5 s, on a 10 s timeline.
+    func compressed() -> TimelineMapping {
+        TimelineMapping(kept: [0...2, 5...10], total: 10)
+    }
+
+    func testWholeMappingIsTheIdentity() {
+        let m = TimelineMapping.whole(12)
+        XCTAssertFalse(m.isCompressed)
+        XCTAssertEqual(m.displayDuration, 12, accuracy: 1e-9)
+        for t in [0.0, 3.25, 12.0] {
+            XCTAssertEqual(m.display(t), t, accuracy: 1e-9)
+            XCTAssertEqual(m.timeline(t), t, accuracy: 1e-9)
+        }
+    }
+
+    func testCompressedMappingClosesUpOverTheDeletedStretch() {
+        let m = compressed()
+        XCTAssertTrue(m.isCompressed)
+        XCTAssertEqual(m.displayDuration, 7, accuracy: 1e-9, "10 s with 3 s cut out")
+        XCTAssertEqual(m.display(1), 1, accuracy: 1e-9)
+        XCTAssertEqual(m.display(2), 2, accuracy: 1e-9, "the deleted stretch starts here")
+        XCTAssertEqual(m.display(3.5), 2, accuracy: 1e-9, "inside it: where the next kept footage starts")
+        XCTAssertEqual(m.display(5), 2, accuracy: 1e-9)
+        XCTAssertEqual(m.display(6), 3, accuracy: 1e-9)
+        XCTAssertEqual(m.display(10), 7, accuracy: 1e-9)
+        XCTAssertEqual(m.display(99), 7, accuracy: 1e-9, "past the end it stays at the end")
+        XCTAssertEqual(m.timeline(2), 5, accuracy: 1e-9, "a position right at the join is the footage after it")
+        XCTAssertEqual(m.timeline(2.5), 5.5, accuracy: 1e-9, "a drawn position after the cut is footage after it")
+        XCTAssertEqual(m.timeline(7), 10, accuracy: 1e-9)
+        for t in [0.0, 1.0, 5.0, 7.5, 10.0] { XCTAssertEqual(m.timeline(m.display(t)), t, accuracy: 1e-9, "round trip at \(t)") }
+    }
+
+    /// Deleting the middle of three 2 s cuts shortens the drawn timeline by exactly that cut, and the film after
+    /// it moves left to meet the film before it.
+    func testDeletingACutShortensTheDrawnTimeline() throws {
+        var p = EditProject(name: "t")
+        p.addClip(clip("a", seconds: 6))
+        try p.split(atTimeline: t(2), snap: snap)
+        try p.split(atTimeline: t(4), snap: snap)
+        XCTAssertEqual(p.timelineMapping(compressDeleted: true).displayDuration, 6, accuracy: 1e-6, "nothing cut away yet")
+        XCTAssertFalse(p.timelineMapping(compressDeleted: true).isCompressed)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        let m = p.timelineMapping(compressDeleted: true)
+        XCTAssertTrue(m.isCompressed)
+        XCTAssertEqual(m.displayDuration, 4, accuracy: 1e-6)
+        XCTAssertEqual(m.display(1), 1, accuracy: 1e-6)
+        XCTAssertEqual(m.display(3), 2, accuracy: 1e-6, "the cut after the deleted one starts where it did")
+        XCTAssertEqual(m.display(5), 3, accuracy: 1e-6)
+        XCTAssertEqual(m.display(6), 4, accuracy: 1e-6)
+        // with the deleted cuts shown in place nothing moves
+        XCTAssertEqual(p.timelineMapping(compressDeleted: false).displayDuration, 6, accuracy: 1e-6)
+    }
+
+    /// On the compressed timeline a touch never lands on deleted footage, and the deleted cut cannot be touched at all.
+    func testCompressedGeometrySkipsDeletedFootage() throws {
+        var p = EditProject(name: "t")
+        p.addClip(clip("a", seconds: 6))
+        try p.split(atTimeline: t(2), snap: snap)
+        try p.split(atTimeline: t(4), snap: snap)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        let g = TimelineGeometry(pointsPerSecond: 100, viewportWidth: 400, playhead: 0, mapping: p.timelineMapping(compressDeleted: true))
+        XCTAssertEqual(g.x(forSeconds: 0), 200, accuracy: 1e-6, "the playhead sits in the middle")
+        XCTAssertEqual(g.x(forSeconds: 5), 500, accuracy: 1e-6, "3 s of drawn time past the playhead is 5 s of footage")
+        XCTAssertEqual(g.x(forSeconds: 2), g.x(forSeconds: 3), accuracy: 1e-6, "the deleted stretch takes no room")
+        XCTAssertEqual(g.x(forSeconds: 3), g.x(forSeconds: 4), accuracy: 1e-6)
+        XCTAssertEqual(g.seconds(forX: 300), 1, accuracy: 1e-6)
+        XCTAssertEqual(g.seconds(forX: g.x(forSeconds: 5)), 5, accuracy: 1e-6, "and back again")
+        // nothing to grab: the deleted cut has no width left
+        XCTAssertEqual(p.hitTest(x: g.x(forSeconds: 2), geometry: g, selected: nil), .cut(0), "the kept cut before it wins the boundary")
+        XCTAssertEqual(p.hitTest(x: g.x(forSeconds: 5), geometry: g, selected: nil), .cut(2))
+    }
+
+    /// Dragging 100 pt on the compressed timeline moves the playhead by the footage, not by the footage plus the cut.
+    func testScrubbingOnTheCompressedTimelineJumpsOverTheCut() throws {
+        var p = EditProject(name: "t")
+        p.addClip(clip("a", seconds: 6))
+        try p.split(atTimeline: t(2), snap: snap)
+        try p.split(atTimeline: t(4), snap: snap)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        let mapping = p.timelineMapping(compressDeleted: true)
+        let g = TimelineGeometry(pointsPerSecond: 100, viewportWidth: 400, playhead: 1, mapping: mapping)
+        var i = TimelineInteraction()
+        i.begin(x: 300, geometry: g, project: p, selected: nil)
+        i.update(x: 200)
+        // the film moves 100 pt = 1 s of drawn time; the playhead goes from 1 s to 2 s of drawn time, which is 4 s of
+        // footage because the deleted cut in between takes no room
+        XCTAssertEqual(i.scrubbedPlayhead(x: 200, pointsPerSecond: 100, mapping: mapping)!, 4, accuracy: 1e-6)
+        // and further: past the cut a drawn second is footage again
+        XCTAssertEqual(i.scrubbedPlayhead(x: 150, pointsPerSecond: 100, mapping: mapping)!, 4.5, accuracy: 1e-6)
+        // without the compression the same drag walks into the deleted footage
+        XCTAssertEqual(i.scrubbedPlayhead(x: 200, pointsPerSecond: 100)!, 2, accuracy: 1e-6)
+    }
 }

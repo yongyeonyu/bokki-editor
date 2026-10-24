@@ -4,8 +4,29 @@ import CoreMedia
 
 /// The app's export path with every kind of layer at once: a burned-in subtitle, an overlay (PiP) and a music track.
 final class AllLayersRepro: XCTestCase {
-    func testAllLayersExport() async throws {
+    /// The three clips the repro needs are tracked in the repo (`--help/`); this puts them where the
+    /// test expects them, so a clean checkout runs it instead of failing on a missing file.
+    private func fixtureDir() throws -> String {
         let d = "/tmp/bokki-full/"
+        let fm = FileManager.default
+        let needed = ["A1.mov", "A2.mov", "B.mov"]
+        if needed.allSatisfy({ fm.fileExists(atPath: d + $0) }) { return d }
+        // …/Tests/BOKKICoreTests/AllLayersRepro.swift → the repo root
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
+        for name in needed where !fm.fileExists(atPath: d + name) {
+            let from = root.appendingPathComponent("--help").appendingPathComponent(name)
+            guard fm.fileExists(atPath: from.path) else {
+                throw XCTSkip("missing clip \(from.path) — the repro needs A1.mov, A2.mov and B.mov")
+            }
+            try fm.copyItem(at: from, to: URL(fileURLWithPath: d + name))
+        }
+        return d
+    }
+
+    func testAllLayersExport() async throws {
+        let d = try fixtureDir()
         func r(_ s: Double) -> RationalTime { RationalTime(value: Int64(s * 600), timescale: 600) }
         let base = SourceRef(url: URL(fileURLWithPath: d + "A1.mov")), top = SourceRef(url: URL(fileURLWithPath: d + "A2.mov")), music = SourceRef(url: URL(fileURLWithPath: d + "B.mov"))
         for (name, overlays, audio, cues) in [

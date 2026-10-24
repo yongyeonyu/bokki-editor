@@ -47,6 +47,9 @@ final class EditorModel {
         didSet { UserDefaults.standard.set(grid.rawValue, forKey: "previewGrid") }
     }
     var pointsPerSecond: Double = 80
+    /// Whether the timeline keeps the deleted cuts in place (dimmed) instead of closing up over them. Off by
+    /// default: the timeline is what plays. The editor keeps this in step with the setting of the same name.
+    var showDeletedCuts = false
     /// Set while the album picker is open for an empty segment: the picked video fills it (its length and where it starts).
     var pendingEmptySeconds: Double?
     var pendingEmptyStart: Double?
@@ -115,6 +118,10 @@ final class EditorModel {
     @ObservationIgnored fileprivate var laneScrub: (startX: Double, origin: Double, moved: Bool)?
     /// The piece under a lane touch that was not selected yet: selected if the touch ends as a tap.
     @ObservationIgnored fileprivate var pendingLaneTap: (kind: LaneKind, id: UUID)?
+    /// The last tap that landed on a lane piece: a second tap on the same piece within `doubleTapWindow` opens it.
+    @ObservationIgnored private var lastLaneTap: (kind: LaneKind, id: UUID, at: Date)?
+    /// How close two taps on the same lane piece must be to count as a double tap (the system's own is 0.3–0.5 s).
+    static let doubleTapWindow: TimeInterval = 0.4
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// A lane's handle touched and waiting for its hold (half a second) before it trims.
     @ObservationIgnored fileprivate var laneHandle: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, mode: Int)?
@@ -264,6 +271,8 @@ final class EditorModel {
             rebuildItems()
             AppLog.shared.crumb("load: preview items built")
             time = snapped(time.clamped(.zero, duration))
+            // an edit whose first cut was deleted opens on the footage that plays, not inside the deleted part
+            keepPlayheadInKept()
             player.isMuted = isMuted
             installObservers()
             loadState = .ready
@@ -618,6 +627,8 @@ final class EditorModel {
         } else {
             lastSnap = nil
         }
+        // the compressed timeline has no room for deleted footage: a snap must not park the playhead inside one
+        keepPlayheadInKept()
         seekFull(time)
     }
 
@@ -641,7 +652,8 @@ final class EditorModel {
     func fit(width: CGFloat) {
         fitWidth = width
         userZoomed = false
-        let seconds = max(duration.seconds, 0.1)
+        // the fit is to the drawn timeline: what plays, when the deleted cuts are closed up
+        let seconds = max(timelineMapping.displayDuration, 0.1)
         pointsPerSecond = min(max(Double(width) / seconds, 8), 900)
     }
 
@@ -649,7 +661,7 @@ final class EditorModel {
     /// and would be fitted to a fraction of a second, which is extremely zoomed in). Does nothing after a manual zoom.
     private func refitIfNotZoomed() {
         guard !userZoomed, let width = fitWidth, duration.seconds > 0 else { return }
-        pointsPerSecond = min(max(Double(width) / duration.seconds, 8), 900)
+        pointsPerSecond = min(max(Double(width) / max(timelineMapping.displayDuration, 0.1), 8), 900)
     }
 
     func zoom(to pps: Double) { userZoomed = true; pointsPerSecond = min(max(pps, 8), 900) }
@@ -764,6 +776,7 @@ final class EditorModel {
         let target: Double? = direction < 0 ? starts.last(where: { $0 < now - 0.05 }) ?? (now > 0.05 ? 0 : nil) : starts.first(where: { $0 > now + 0.05 }) ?? (now < duration.seconds - 0.05 ? duration.seconds : nil)
         guard let target else { return }
         time = CMTime(seconds: target, preferredTimescale: 600).clamped(.zero, duration)
+        keepPlayheadInKept()
         seekFull(time)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -966,6 +979,8 @@ final class EditorModel {
         scheduleKinds()
         if let id = selectedCutID, !project.cuts.contains(where: { $0.id == id }) { selectedCutID = nil }
         time = snapped(time)
+        // a cut deleted under the playhead leaves it in footage the compressed timeline does not show
+        keepPlayheadInKept()
         if rebuild { rebuildItems() }
         if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     }
@@ -996,7 +1011,7 @@ final class EditorModel {
         if keep { undoStack.append(snapshot); redoStack.removeAll() } else { apply(snapshot) }
     }
 
-    /// Set when a tap lands on the already selected lane piece: the view opens that piece's properties.
+    /// Set when a lane piece is double tapped: the view opens that piece's properties (overlay, subtitle or sound).
     var propertiesRequest: LaneKind?
 
     func flash(_ text: String, error: Bool = false) {
@@ -1837,12 +1852,45 @@ extension EditorModel {
     /// What the timeline draws: the live drag preview when there is one.
     var displayProject: EditProject { previewProject ?? project }
 
+    /// How the timeline is drawn right now: everything, or only what plays (deleted footage closed up).
+    /// It comes from the committed project, not from a drag preview, so a trim or a reorder does not make the
+    /// whole timeline jump under the finger while it is being dragged.
+    var timelineMapping: TimelineMapping { project.timelineMapping(compressDeleted: !showDeletedCuts) }
+
     var geometry: TimelineGeometry {
-        TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds)
+        TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds, mapping: timelineMapping)
+    }
+
+    /// Switches the timeline between "only what plays" and "deleted cuts shown in place". The playhead stays on
+    /// the same footage; when the deleted cuts come back into view it is only pushed out of one if it was sitting
+    /// in one (which the compressed timeline never allows).
+    func setShowDeletedCuts(_ value: Bool) {
+        let changed = showDeletedCuts != value
+        showDeletedCuts = value
+        if changed { refitIfNotZoomed() }
+        guard !value else { return }
+        let before = time
+        keepPlayheadInKept()
+        if time != before { seekFull(time) }
+    }
+
+    /// A playhead moved by dragging `delta` points from `origin` (timeline seconds), on the drawn timeline.
+    func scrubbedTime(origin: Double, delta: Double) -> Double {
+        let mapping = timelineMapping
+        guard mapping.isCompressed else { return origin - delta / pointsPerSecond }
+        return mapping.timeline(mapping.display(origin) - delta / pointsPerSecond)
+    }
+
+    /// Keeps the playhead out of deleted footage while the timeline does not show it: a snap, a jump or a cut
+    /// deleted under the playhead must not park it where nothing plays.
+    func keepPlayheadInKept() {
+        guard !showDeletedCuts, let playable = project.playableTime(from: time), playable != time else { return }
+        time = playable
     }
 
     func touchBegan(x: Double) {
         lastSnap = nil
+        lastLaneTap = nil
         logTouch("B\(Int(x))")
         if isPlaying { pause() }
         touch = TimelineInteraction()
@@ -1872,7 +1920,7 @@ extension EditorModel {
         guard touch.moved || { if case .reorder = touch.mode { return true }; return false }() else { return }
         switch touch.mode {
         case .scrub:
-            if let seconds = touch.scrubbedPlayhead(x: x, pointsPerSecond: pointsPerSecond) {
+            if let seconds = touch.scrubbedPlayhead(x: x, pointsPerSecond: pointsPerSecond, mapping: timelineMapping) {
                 scrub(to: CMTime(seconds: seconds, preferredTimescale: 600))
             }
         case .trim(let i, let edge, _):
@@ -2136,6 +2184,7 @@ extension EditorModel {
         if isPlaying { pause() }
         laneTouch = nil
         pendingLaneTap = nil
+        lastLaneTap = nil
         laneScrub = (x, time.seconds, false)
     }
 
@@ -2151,7 +2200,7 @@ extension EditorModel {
             if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
             drag.moved = true
             laneScrub = drag
-            scrub(to: CMTime(seconds: drag.origin - (x - drag.startX) / pointsPerSecond, preferredTimescale: 600))
+            scrub(to: CMTime(seconds: scrubbedTime(origin: drag.origin, delta: x - drag.startX), preferredTimescale: 600))
             return
         }
         guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
@@ -2181,20 +2230,36 @@ extension EditorModel {
         previewProject = copy
     }
 
+    /// A tap on a lane piece: the first one selects it, the second one within `Self.doubleTapWindow` opens its sheet.
+    /// (A double tap has to be read here rather than with a `TapGesture(count: 2)`: the lane's drag gesture takes every
+    /// touch, so a separate tap recognizer never sees one.)
+    private func laneTapped(_ kind: LaneKind, _ id: UUID) {
+        let now = Date()
+        let isDouble = lastLaneTap.map { $0.kind == kind && $0.id == id && now.timeIntervalSince($0.at) <= Self.doubleTapWindow } ?? false
+        lastLaneTap = isDouble ? nil : (kind: kind, id: id, at: now)
+        selectLayer(kind, id)
+        guard isDouble else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        propertiesRequest = kind
+    }
+
     func laneTouchEnded() {
+        let releasedHandle = laneHandle
         laneHandle = nil; laneHandleHold?.cancel()
         if let scrub = laneScrub {
             laneScrub = nil
             if !scrub.moved {
                 // a tap: select the piece under the finger, or clear every selection on empty space
-                if let tap = pendingLaneTap { selectLayer(tap.kind, tap.id) }
-                else { selectLayer(nil); selectedCutID = nil; selectedGapCutID = nil }
+                if let tap = pendingLaneTap { laneTapped(tap.kind, tap.id) }
+                else { selectLayer(nil); selectedCutID = nil; selectedGapCutID = nil; lastLaneTap = nil }
             }
             pendingLaneTap = nil
             return
         }
         defer { laneTouch = nil; previewProject = nil; snapIndicator = nil; lastSnap = nil }
-        if let touch = laneTouch, !touch.moved, touch.mode == 0 { propertiesRequest = touch.kind; return }   // tap on the selected piece
+        // a handle touched but released without a trim (the finger rested on the end of a selected piece) is still a tap
+        if laneTouch == nil, let handle = releasedHandle { laneTapped(handle.kind, handle.id); return }
+        if let touch = laneTouch, !touch.moved, touch.mode == 0 { laneTapped(touch.kind, touch.id); return }   // tap on the selected piece
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
         undoStack.append(project)
         redoStack.removeAll()

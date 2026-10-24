@@ -98,9 +98,11 @@ final class TimelineGestureUITests: XCTestCase {
         splitAtPlayhead()
         let before = state()
         XCTAssertEqual(before.cuts.count, 2)
-        // select the LEFT cut by tapping it, then drag its end handle (at the playhead, x = width / 2) to the right
+        // select the LEFT cut by tapping it, then rest on its end handle (at the playhead, x = width / 2) and drag
+        // it to the right. The rest is part of the gesture: a handle only trims once the finger has stayed on it
+        // (TimelineInteraction.begin → pendingTrim), because a quick drag across a boundary has to scrub instead.
         point(width * 0.3).tap()
-        point(width * 0.5 - 2).press(forDuration: 0.05, thenDragTo: point(width * 0.5 + 60))
+        point(width * 0.5 - 2).press(forDuration: 0.7, thenDragTo: point(width * 0.5 + 60))
         let after = state()
         let delta = after.cuts[0].1 - before.cuts[0].1
         // real touchscreens add a few points of touch slop to a drag, so allow about 6 pt
@@ -201,13 +203,12 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10))
         app.buttons["mergeVideos"].tap()
         waitForTimeline()
-        // starting a new edit (the edit is kept in Projects) returns to the empty editor
-        app.buttons["More"].tap()
-        app.buttons["Start a new edit"].tap()
+        // closing (the X) keeps the edit in Projects and returns to the empty editor
+        app.buttons["Close"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["addFirstVideos"].firstMatch.waitForExistence(timeout: 20), "a new edit starts in the empty editor")
     }
 
-    func testThePickerKeepsSelectOnAndMergesTwoVideos() {
+    func testThePickerKeepsSelectOnAndMergesTwoVideos() throws {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]
         app.launch()
@@ -215,6 +216,8 @@ final class TimelineGestureUITests: XCTestCase {
         app.descendants(matching: .any)["addFirstVideos"].firstMatch.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
+        // the picker can only be tested against a library with two videos; a fresh simulator may hold one
+        try XCTSkipIf(cells.count < 2, "this simulator's library has \(cells.count) video(s)")
         cells.firstMatch.tap()
         cells.element(boundBy: 1).tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add 2'")).firstMatch.waitForExistence(timeout: 10), "two taps pick two videos")
