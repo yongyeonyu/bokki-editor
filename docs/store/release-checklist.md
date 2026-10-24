@@ -24,7 +24,9 @@ observed; anything marked ? needs a human in the ASC web UI.
   three on `APP_IPHONE_67` (the 6.9" slot, 1320×2868) and three on `APP_IPHONE_65` (1242×2688), from
   `docs/store/shots/`, taken in the simulator from generated travel footage. The overlay (PiP) layer is
   missing from the set: any preview with an overlay track fails with `-11800` in the simulator (see
-  `test.md`, "오버레이 미리보기 실패"), so the shots use the subtitle and sound lanes only.
+  `test.md`, "오버레이 미리보기 실패"), so the shots use the subtitle and sound lanes only. As of
+  2026-10-25 that failure is known to be simulator-only — on an iPhone 11 Pro the same build renders
+  the overlay preview — so a device capture can fill the gap later; it does not block the release.
 - ✔ **The Pro unlock is gone.** `ProStore.init` no longer sets `isPro = true` in Release (commit
   `ec3e7ee`); build 75 is the first one that starts locked and unlocks through the trial and StoreKit.
 - ✔ **Build 76 is attached to version 1.0** (`PATCH …/relationships/build`, 2026-10-24), replacing 75. Before

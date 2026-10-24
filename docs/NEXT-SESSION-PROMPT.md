@@ -19,11 +19,12 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 
 완료(2026-10-25 새벽): **사이트 네 번째 페이지 + 심사 노트** — `docs/site/products/editor/opensource/index.html`을 새로 썼다(무엇이 들어갔는지, 서면 제안, 76 쌍의 SHA-256, 라이선스 링크). support 페이지의 "네 단계"가 빌드 72 UI를 설명하고 있어 빌드 76에 맞게 고쳤다(앱은 빈 편집기에서 시작해 `+`로 앨범을 연다, Export는 상단 바 버튼, "Adjust"라는 도구는 없고 컷 줄의 Speed/Volume이다). `build/site-deploy/`에 올릴 트리 그대로(HTML 4장 + tar.xz 2개 + SHA256SUMS + README-DEPLOY.txt)를 만들고 `build/bokki-editor-site-1.0-76.zip`(15MB)으로 묶었다. ASC 심사 노트는 `tools/asc.py review`(신규)로 밀어 넣었다 — 마크다운을 평문으로 바꾸고 4000자 제한을 검사한 뒤 다시 읽어 확인한다. 905자(빌드 72 UI 설명) → 2715자.
 
+완료(2026-10-25 새벽): **오버레이 미리보기 -11800은 시뮬레이터 한정이었다** — iPhone 11 Pro(iOS 27.0.1)에 빌드 76을 넣고 `-lang ko -open 0 -layers=pip`로 띄우니 `preview failed` 줄이 없고, `devicectl device capture screenshot`에 오버레이가 합성된 미리보기가 찍혔다. 앱 코드는 고치지 않았다(원인은 시뮬레이터 컴포지터). 근거는 `test.md`의 "오버레이 미리보기 실패 — 시뮬레이터 한정" 절.
+
 바로 할 것(우선순위 순):
 1. **출시 게이트**(`docs/store/release-checklist.md`): 남은 차단 항목은 **사이트 배포 하나**다 — support·privacy·products·opensource 네 URL 모두 404, 페이지 네 장은 `docs/site/`에 완성(ChatGPT 사이트 프로젝트 `bokkiyaw-company`, 지시문 `docs/site/CODEX-PROMPT.md`, 올릴 트리는 `build/site-deploy/` 또는 `build/bokki-editor-site-1.0-76.zip`). 배포 후 (a) tar.xz 두 개가 실제로 내려받히는지, (b) 네 URL이 200인지 확인하고, (c) 제출. ASC API로 안 되는 것: App Privacy 설문(리소스 자체가 없음), Paid Applications 계약, EU trader 신고.
-2. **오버레이 미리보기가 -11800으로 죽는 문제**(`test.md`의 "오버레이 미리보기 실패"): 오버레이 레이어가 있으면 미리보기 무대가 검게 죽는다. 시뮬레이터에서는 100% 재현, 수출 경로는 같은 상태에서 정상. 실기기 확인이 다음 단계 — `-open 0 -layers=pip`으로 미리보기만 보고 `app.log`의 `preview failed` 줄을 확인한다.
-3. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림.
-4. 1.1에서: 릴리스마다 위 두 스크립트를 돌려 tar.xz 두 개를 올린다(`Vendor/OpenSourceCompliance/bokki/README.md`가 절차). 앱 안 고지문(`App/Sources/OpenSource/FFmpeg-LGPL-Decode-Bridge.txt`)은 아직 "지원 링크로 요청"이라고만 쓰여 있다 — 사이트가 열리면 `https://bokkiyaw.com/products/editor/opensource/`를 직접 명시한다. 앱 안 문구라 **새 빌드가 필요하다**(76은 그대로 출고).
+2. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림. `-trial-days=30`/`0`은 여전히 실기기 한 번씩 띄워 보는 것이 검증이다.
+3. 1.1에서: 릴리스마다 위 두 스크립트를 돌려 tar.xz 두 개를 올린다(`Vendor/OpenSourceCompliance/bokki/README.md`가 절차). 앱 안 고지문(`App/Sources/OpenSource/FFmpeg-LGPL-Decode-Bridge.txt`)은 아직 "지원 링크로 요청"이라고만 쓰여 있다 — 사이트가 열리면 `https://bokkiyaw.com/products/editor/opensource/`를 직접 명시한다. 앱 안 문구라 **새 빌드가 필요하다**(76은 그대로 출고).
 
 반드시 지킬 것:
 - TestFlight 업로드는 사용자가 시킬 때만 한다. **"테스트플라이트 연결해서 빌드업해"가 그 신호다** — 그 말이 나오면 `tools/testflight.sh`를 돌린다(빌드 번호를 ASC에서 계산 → 아카이브 → IPA → 업로드 → VALID 확인까지 한 번에). xcodebuild 4단계를 손으로 치지 않는다. 성공 보고에는 빌드 번호·커밋·Delivery UUID·`VALID` 확인을 모두 넣는다.
