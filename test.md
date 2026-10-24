@@ -1,4 +1,4 @@
-# BOKKI Editor — 테스트 현황 (2026-10-24, 빌드 76)
+# BOKKI Editor — 테스트 현황 (2026-10-25, 빌드 76)
 
 ## 지금 돌리는 명령
 
@@ -30,6 +30,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | 테스트 | 결과 | 언제 |
 |---|---|---|
 | 엔진 전체 (`-scheme BOKKICore`) | **146/146**, 0 failures, 216초 | 2026-10-24 (finalier-kit 연결 후) |
+| 엔진 전체 (`-scheme BOKKICore`, 코드 변경 없음) | **146/146**, 0 failures | 2026-10-25 01:17 (xcresult `passedTests:146`) |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
 | `FinalierTemplatesTests` (settings.json 계약 5건) | **5/5** | 2026-10-24 |
@@ -47,6 +48,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | iPhone 18 Pro Max `-open 0 -layers=all -export` (무음 클립이 레이어로 잡힘) | **EXPORT OK verified=true** — "IMG_3563.MOV에는 섞을 수 있는 소리가 없어 제외했습니다" 안내 후 저장 | 2026-10-24 |
 | iPhone 18 Pro Max `-open 2 -layers=music -export` (소리 있는 레이어) | **verified=true** — "소리 섞기: 1개 레이어", 소리 검증 일치 | 2026-10-24 |
 | `bokki-cli` 무음 레이어 / 소리 있는 레이어 | `NOTHING TO MIX` exit 0 / `MIX VERIFIED` exit 0 | 2026-10-24 |
+| iPhone 11 Pro `-lang ko -open 0 -layers=pip` (오버레이 미리보기) | **실패 없음** — `preview failed` 줄 0건, 기기 캡처에 오버레이 합성 확인 | 2026-10-25 |
 
 `AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
 
@@ -64,18 +66,20 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 `emptySegment-*` 알약은 이번에 처음 접근성 요소가 됐습니다(라벨 + `.isButton` + 기본 액션). 그전에는 식별자만 붙은 도형이라 VoiceOver에도, XCUITest의 `app.buttons[...]`에도 잡히지 않았습니다.
 
-## LGPL §6 자료 (2026-10-24, 통과)
+## LGPL §6 자료 (2026-10-25, 76용으로 재생성·통과)
 
-`Vendor/OpenSourceCompliance/bokki/`의 두 스크립트는 산출물을 만들면서 스스로를 검사합니다. 빌드 75로 돌린 결과:
+`Vendor/OpenSourceCompliance/bokki/`의 두 스크립트는 산출물을 만들면서 스스로를 검사합니다. **빌드 76**으로 돌린 결과(75용 쌍은 폐기 — 올리지 않는다):
 
 | 검사 | 방법 | 결과 |
 |---|---|---|
 | FFmpeg 원본이 맞는가 | `prepare_source_bundle.sh`가 tar.xz의 SHA-256을 빌드 스크립트에 박힌 값과 대조 | 일치 (`b6863add…`), 불일치면 패키징 거부 |
-| 링크 명령이 진짜 그 빌드의 것인가 | Release 빌드 로그에서 `clang … -filelist … BOKKI.app/BOKKI` 줄을 뽑아 경로를 변수로 정규화 | 46개 오브젝트, `/Users/` 잔여 0 |
-| 그 명령이 같은 바이너리를 내는가 | 명령을 빌드의 오브젝트 디렉터리에 대해 실제로 실행 → 산출물과 바이트 비교 | **동일** (`9b7df23e…`) |
+| 링크 명령이 진짜 그 빌드의 것인가 | Release 빌드 로그에서 `clang … -filelist … BOKKI.app/BOKKI` 줄을 뽑아 경로를 변수로 정규화 | **48개 오브젝트**, `/Users/` 잔여 0 |
+| 그 명령이 같은 바이너리를 내는가 | 명령을 빌드의 오브젝트 디렉터리에 대해 실제로 실행 → 산출물과 바이트 비교 | **동일** (`relinkedBinaryMatchesBuild=true`, UUID 정규화 `2360c99c…`) |
 | 패키지가 혼자서도 링크되는가 | 추출된 패키지 배치에서 다시 실행 | 성공 (AST에 기록되는 모듈 경로 때문에 바이트는 다름 — README에 명시) |
 
 `LC_UUID`는 출력 경로에서 파생되므로 비교할 때 양쪽 모두 0으로 지우고 합니다. 첫 시도에서 이걸 몰라 "다르다"로 실패했고, 바이트 차이가 정확히 16바이트(UUID)뿐임을 `cmp`/`otool -l`로 확인한 뒤 비교기를 고쳤습니다.
+
+산출물: `BOKKIEditor-1.0-76-Source.tar.xz` 11.7MB `ce949613…` · `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` 4.2MB `7d969389…`(48 오브젝트). 둘 다 `build/opensource/`에 있고 커밋하지 않는다. 75용 쌍은 폐기.
 
 ## 오버레이 미리보기 실패 — 시뮬레이터 한정 (2026-10-24 발견 → 2026-10-25 실기기로 종결)
 

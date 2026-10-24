@@ -1,4 +1,4 @@
-# BOKKI Editor — 남은 항목 (2026-10-24 기준)
+# BOKKI Editor — 남은 항목 (2026-10-25 기준)
 
 이 파일은 **제품 방향과 제품 쪽 남은 것**만 담습니다. 개발 상태·다음 작업은 `docs/NEXT-SESSION-PROMPT.md`,
 엔진 변경 이력은 `ENGINE.md`, 테스트 현황은 `test.md`, 제출 준비물은 `docs/store/release-checklist.md`,

@@ -235,13 +235,16 @@ a malformed blob being reported by key. A malformed blob throws `TemplateError.m
 cast, which is a programming error rather than a user-facing failure. **146/146** pass with the split and the kit in
 place.
 
-## Current state (2026-10-24, build 76)
+## Current state (2026-10-25, build 76)
 
-- Engine suite: **146 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (216 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
+- Engine suite: **146 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (216 s; last run 2026-10-25 01:17, `passedTests: 146`, 0 failures). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
 - Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
 - Project format is version 6. A project saved by a newer version is refused with a message.
 - **Minimum OS is iOS 18.0**, set in `App/generate_xcodeproj.py`. The floor comes from `../finalier-kit`, not from anything the app uses; raising it was the alternative to vendoring the kit.
 - Build 76 is the current TestFlight build; 75 was the first one without the temporary Pro unlock.
 - Release builds start locked: `isTrialActive` covers the seven-day trial and `refresh()` grants the purchase from StoreKit. `ProStore.init` must not set `isPro = true` again — see `docs/store/release-checklist.md`.
 - Debug-only trial controls (`-free`, `-pro`, `-trial-expired`, `-trial-days=N`) exist so the paywall can be reached without waiting a week. Release builds ignore all of them; the store text says seven days.
+- **Overlay preview works on a device.** `-11800` ("the preview couldn't be built") only happens in the simulator, with any overlay layer present; the export path is unaffected. Verified on an iPhone 11 Pro with build 76 (`-lang ko -open 0 -layers=pip`): no `preview failed` line in `app.log`, and a device screenshot shows the overlay composited in the preview stage. No code change — see `test.md`, "오버레이 미리보기 실패".
+- **The site pages are written but not deployed** (2026-10-25). `docs/site/` holds four finished pages, including the open-source page the LGPL §6 offer needs; the four URLs still answer 404, so the release is blocked there until the pages are published from the ChatGPT-hosted site project.
+- **App Review Information is current** as of 2026-10-25: `tools/asc.py review` pushes `docs/store/review-notes.md` as plain text (2715 characters, describing the build-76 UI).
 
