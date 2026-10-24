@@ -2082,12 +2082,23 @@ extension EditorModel {
 
 
 extension EditorModel {
-    /// "pps=48.3;playhead=2.07;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
+    /// What is selected, as one word: none, cut, gap, overlay, audio or subtitle. Only one lane can be selected at a
+    /// time, so the order of these checks is the order of precedence, not a priority.
+    var selectionKind: String {
+        if selectedCutID != nil { return "cut" }
+        if selectedGapCutID != nil { return "gap" }
+        if selectedOverlayID != nil { return "overlay" }
+        if selectedAudioID != nil { return "audio" }
+        if selectedSubtitleID != nil { return "subtitle" }
+        return "none"
+    }
+
+    /// "pps=48.3;playhead=2.07;sel=none;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
         let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
         let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), touchLog.joined(separator: " "), dissolves, cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, touchLog.joined(separator: " "), dissolves, cuts)
     }
 }
 
@@ -2130,6 +2141,18 @@ extension EditorModel {
         if let id = selectedAudioID { return (.audio, id) }
         if let id = selectedSubtitleID { return (.subtitle, id) }
         return nil
+    }
+
+    /// Lets go of every selected piece — cut, empty stretch, overlay, sound, subtitle. An add flow starts here: the
+    /// piece being edited is released *before* its picker or text sheet covers the editor, so the tools row behind the
+    /// sheet is the plain one and a dismissed sheet never comes back to another segment's half-finished selection.
+    /// (`selectLayer(nil)` is not this: it keeps the cut selection on purpose, for the clip row's own back arrow.)
+    func clearSelection() {
+        selectedCutID = nil
+        selectedGapCutID = nil
+        selectedOverlayID = nil
+        selectedAudioID = nil
+        selectedSubtitleID = nil
     }
 
     func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
@@ -2251,7 +2274,7 @@ extension EditorModel {
             if !scrub.moved {
                 // a tap: select the piece under the finger, or clear every selection on empty space
                 if let tap = pendingLaneTap { laneTapped(tap.kind, tap.id) }
-                else { selectLayer(nil); selectedCutID = nil; selectedGapCutID = nil; lastLaneTap = nil }
+                else { clearSelection(); lastLaneTap = nil }
             }
             pendingLaneTap = nil
             return
