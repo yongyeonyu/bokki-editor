@@ -33,12 +33,12 @@ Add a fourth page plus a folder that can hold release files:
 
 The files are produced from `Vendor/OpenSourceCompliance/bokki/` in the app repository once a build
 is final, so the page can go up first with the offer text and the links appear when the files land.
-For the first release (1.0, build 75) they are already built and waiting in `build/opensource/`:
+For the first release (1.0, build 76) they are built and waiting in `build/opensource/`:
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `BOKKIEditor-1.0-75-Source.tar.xz` | 11.7 MB | `8ebacb1d9dcf88b0e9dcd8703a8a20915932d619ed9a3ba72fcca1e7a7bb3d6b` |
-| `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` | 4.0 MB | `a72759057aac90927dc3b5aeb1854b4b85eb1aff6dd6028cceadd318c436cb65` |
+| `BOKKIEditor-1.0-76-Source.tar.xz` | 11.7 MB | `ce94961356393ff7c901304a8b1c43378395e43aaf8b2df440dc7462b9bb315d` |
+| `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` | 4.0 MB | `7d96938936af5e19f4b590f8b05637ecf8fc4a8a7d1c0283191b00bfc2effae6` |
 
 The relinking approach is settled: **object files plus the link command**, not a dynamic framework,
 so both halves go up together. List the SHA-256 next to each download on the page — that is how a

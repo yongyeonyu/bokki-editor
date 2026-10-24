@@ -6,8 +6,13 @@ observed; anything marked ? needs a human in the ASC web UI.
 ## Done
 
 - ✔ Bundle id `com.bokki.editor` registered, app record exists, iOS 1.0 created 2026-10-16.
-- ✔ Builds on App Store Connect, all VALID: **75** (2026-10-24, first build with the Pro unlock removed),
-  72, 71, 70, 69, 68, 67.
+- ✔ Builds on App Store Connect, all VALID: **76** (2026-10-24, delivery `a8227b2c-8d0e-459a-81f2-14ad857a09a3`),
+  75 (2026-10-24, first build with the Pro unlock removed), 72, 71, 70, 69, 68, 67.
+- ✔ **Minimum OS is now iOS 18.0** (2026-10-24). `BOKKICore` depends on the shared `.finalier` format kit at
+  `../finalier-kit`, whose manifest floors at iOS 18 / macOS 15, so `Package.swift` and
+  `App/generate_xcodeproj.py` were raised to match. Nothing in the app needs 18 on its own, and 1.0 has not
+  shipped, so no existing install is left behind — but **the App Store listing will read "iOS 18.0 or later"**,
+  and the archive needs `../finalier-kit` present next to this checkout.
 - ✔ In-app purchase `com.bokki.editor.pro` ("BOKKI Editor Unlock", $4.99 non-consumable), state
   `READY_TO_SUBMIT`.
 - ✔ Privacy manifest (`App/Sources/Resources/PrivacyInfo.xcprivacy`), usage descriptions EN/KO,
@@ -22,8 +27,9 @@ observed; anything marked ? needs a human in the ASC web UI.
   `test.md`, "오버레이 미리보기 실패"), so the shots use the subtitle and sound lanes only.
 - ✔ **The Pro unlock is gone.** `ProStore.init` no longer sets `isPro = true` in Release (commit
   `ec3e7ee`); build 75 is the first one that starts locked and unlocks through the trial and StoreKit.
-- ✔ **Build 75 is attached to version 1.0** (`PATCH …/relationships/build`). It had been pointing at
-  build **4** from 2026-10-17 — the release would have shipped that instead.
+- ✔ **Build 76 is attached to version 1.0** (`PATCH …/relationships/build`, 2026-10-24), replacing 75. Before
+  that the version had been pointing at build **4** from 2026-10-17 — the release would have shipped that
+  instead. Build 76 is the first one carrying the format-kit refactor and the iOS 18 floor.
 - ✔ **Korean localization entered** (2026-10-24): `appStoreVersionLocalizations` for `ko` with the
   description, keywords, promotional text and both URLs from `listing-ko.md`; `appInfoLocalizations`
   for `ko` with the name and subtitle. The English subtitle was empty and is now filled too.
@@ -41,7 +47,8 @@ observed; anything marked ? needs a human in the ASC web UI.
    has to resolve. The pages exist in `docs/site/` — see `docs/site/CODEX-PROMPT.md` for the
    deployment instruction. The support address in the policy and in the site pages is
    `support@bokkiyaw.com`.
-2. **The two LGPL tarballs are built but not published.** See the last section.
+2. **The two LGPL tarballs are built for 76 but not published.** They are in `build/opensource/` with the
+   hashes below; the pages that host them are the same four URLs as item 1. See the last section.
 3. ? **Paid Applications agreement, EU trader status, App Privacy answers** — not exposed by the API
    (`appDataUsages` is not a resource in the ASC API; the privacy questionnaire is web-only). The
    agreement is an account-owner action in ASC → Business; without it IAP review cannot proceed.
@@ -56,20 +63,26 @@ observed; anything marked ? needs a human in the ASC web UI.
    To redo one, replace the PNG in `docs/store/shots/` and run `tools/asc.py shots` (it replaces the
    set it finds and waits for each picture to be `COMPLETE`); `--dry-run` shows the plan first.
 4. ~~Paste `listing-ko.md` into the Korean localization.~~ Done, including the subtitle.
-5. ~~Attach build 75 to version 1.0.~~ Done.
-6. Upload the two LGPL tarballs from `build/opensource/` to the opensource folder, then paste
-   `docs/store/review-notes.md` into App Review Information and submit.
+5. ~~Attach a build to version 1.0.~~ Done twice: 75, then **76** (the one that ships).
+6. Upload the two LGPL tarballs from `build/opensource/` (the **76** pair — see the hashes above) to the
+   opensource folder, then paste `docs/store/review-notes.md` into App Review Information and submit.
 
 ## The LGPL side, as of 2026-10-24
 
 Static linking means LGPL 2.1 §6 applies. The approach is the offer plus object files (not a dynamic
 framework), and both halves are now built and self-checked:
 
-| Artefact | Script | Build 75 result |
+| Artefact | Script | Result |
 |---|---|---|
-| `BOKKIEditor-1.0-75-Source.tar.xz` (11.7 MB) | `Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh` | FFmpeg 8.1.1 tarball SHA-256 matches the pinned value; bridge source, recipe, flags and licence texts inside |
-| `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` (4.0 MB) | `…/bokki/prepare_relink_materials.sh` | 46 objects; its link command reproduced the shipped binary **byte for byte** (`9b7df23e…`) |
+| `BOKKIEditor-1.0-76-Source.tar.xz` (11.7 MB) | `Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh` | FFmpeg 8.1.1 tarball SHA-256 matches the pinned value; bridge source, recipe, flags and licence texts inside. `ce949613…` |
+| `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` (4.0 MB) | `…/bokki/prepare_relink_materials.sh` | **48 objects**; its link command reproduced the shipped binary **byte for byte** (`relinkedBinaryMatchesBuild=true`, UUID-normalised `2360c99c…`). `7d969389…` |
 
-Both land in `build/opensource/` and are not committed. The URLs they belong at are in
-`docs/site/CODEX-PROMPT.md`. `Vendor/OpenSourceCompliance/bokki/README.md` is the procedure to follow
-for 1.1.
+Both land in `build/opensource/` and are not committed. These are the **build 76** artefacts, which is the build
+attached to version 1.0 — the 75 pair (`8ebacb1d…`, `a7275905…`) is superseded and must not be published. The
+URLs they belong at are in `docs/site/CODEX-PROMPT.md`. `Vendor/OpenSourceCompliance/bokki/README.md` is the
+procedure to follow for 1.1.
+
+One thing the script cannot do for you: the Release build it needs fails inside this agent's sandbox at
+`CompileAssetCatalogVariant` (`actool` cannot rename `Assets.car` — "Operation not permitted"), and the script's
+own `rm -rf` of the derived data trips the bulk-delete guard. Delete the derived data directory yourself and run
+the script outside the sandbox; that is how 76 was produced.
