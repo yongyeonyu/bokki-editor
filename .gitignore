@@ -21,3 +21,6 @@ build/
 
 # LLVM profiling output from running the CLI/test binaries by hand
 *.profraw
+
+# Python bytecode from the release scripts in tools/
+__pycache__/

@@ -38,17 +38,31 @@ observed; anything marked ? needs a human in the ASC web UI.
 - ✔ **In-app purchase localized for Korean** ("BOKKI Editor 잠금 해제"). It already had an English
   localization, a review screenshot (219 KB) and a manual USD price.
 
+- ✔ **App Review Information carries the current notes** (2026-10-25, `tools/asc.py review`): 2715
+  characters of plain text written from `docs/store/review-notes.md` and read back identical. It
+  replaced a 905-character note that still described the build-72 UI ("Pick a video", the ••• menu →
+  Export to Photos). The notes are not re-verified on a device; they were checked against the view
+  code in `App/Sources/Screens/EditorView.swift`.
+- ✔ **The fourth site page exists in the repository** (2026-10-25):
+  `docs/site/products/editor/opensource/index.html` — what is bundled, the written offer, the 76 pair
+  with its SHA-256 values, the licence links. The support page's "four steps" were rewritten against
+  the build-76 UI at the same time (the app opens in an empty editor with a +; Export is a button on
+  the top bar, not a ••• menu item; there is no "Adjust" — it is Speed/Volume in the cut row).
+
 ## Blocking, in the order they hurt
 
 1. **The support and privacy URLs are dead.** `supportUrl` = `https://bokkiyaw.com/support/editor/`
    and `marketingUrl` = `https://bokkiyaw.com/products/editor/`; both return **404** today (the domain
    root answers 200). `https://bokkiyaw.com/privacy/editor/` is also 404, and so is
    `/products/editor/opensource/`. Apple requires a working support URL, and the privacy policy URL
-   has to resolve. The pages exist in `docs/site/` — see `docs/site/CODEX-PROMPT.md` for the
-   deployment instruction. The support address in the policy and in the site pages is
-   `support@bokkiyaw.com`.
-2. **The two LGPL tarballs are built for 76 but not published.** They are in `build/opensource/` with the
-   hashes below; the pages that host them are the same four URLs as item 1. See the last section.
+   has to resolve. All four pages are finished in `docs/site/`; the deployment instruction is
+   `docs/site/CODEX-PROMPT.md`, and `build/site-deploy/` (also zipped as
+   `build/bokki-editor-site-1.0-76.zip`, 15 MB) holds the exact tree to publish, tarballs included.
+   The support address in the policy and in the site pages is `support@bokkiyaw.com`.
+2. **The two LGPL tarballs are built for 76 but not published.** They are in `build/opensource/` and
+   already copied into the deploy bundle under `products/editor/opensource/`, with a `SHA256SUMS`
+   beside them; the page that hosts them is `/products/editor/opensource/`, one of the four URLs in
+   item 1. See the last section.
 3. ? **Paid Applications agreement, EU trader status, App Privacy answers** — not exposed by the API
    (`appDataUsages` is not a resource in the ASC API; the privacy questionnaire is web-only). The
    agreement is an account-owner action in ASC → Business; without it IAP review cannot proceed.
@@ -65,7 +79,9 @@ observed; anything marked ? needs a human in the ASC web UI.
 4. ~~Paste `listing-ko.md` into the Korean localization.~~ Done, including the subtitle.
 5. ~~Attach a build to version 1.0.~~ Done twice: 75, then **76** (the one that ships).
 6. Upload the two LGPL tarballs from `build/opensource/` (the **76** pair — see the hashes above) to the
-   opensource folder, then paste `docs/store/review-notes.md` into App Review Information and submit.
+   opensource folder, then submit. ~~Paste `docs/store/review-notes.md` into App Review Information~~
+   Done 2026-10-25 with `tools/asc.py review` (it converts the markdown to plain text, refuses anything
+   over 4000 characters, and reads the field back to confirm).
 
 ## The LGPL side, as of 2026-10-24
 
@@ -75,7 +91,7 @@ framework), and both halves are now built and self-checked:
 | Artefact | Script | Result |
 |---|---|---|
 | `BOKKIEditor-1.0-76-Source.tar.xz` (11.7 MB) | `Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh` | FFmpeg 8.1.1 tarball SHA-256 matches the pinned value; bridge source, recipe, flags and licence texts inside. `ce949613…` |
-| `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` (4.0 MB) | `…/bokki/prepare_relink_materials.sh` | **48 objects**; its link command reproduced the shipped binary **byte for byte** (`relinkedBinaryMatchesBuild=true`, UUID-normalised `2360c99c…`). `7d969389…` |
+| `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` (4.2 MB) | `…/bokki/prepare_relink_materials.sh` | **48 objects**; its link command reproduced the shipped binary **byte for byte** (`relinkedBinaryMatchesBuild=true`, UUID-normalised `2360c99c…`). `7d969389…` |
 
 Both land in `build/opensource/` and are not committed. These are the **build 76** artefacts, which is the build
 attached to version 1.0 — the 75 pair (`8ebacb1d…`, `a7275905…`) is superseded and must not be published. The

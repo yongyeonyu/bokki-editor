@@ -18,6 +18,9 @@ Commands:
                             upload the PNGs in DIR (default docs/store/shots) as the version's
                             screenshots: a name starting 69-/67-/65-/61-/ipad- picks the display
                             type, and the files go up in name order
+  review [--file F] [--version V] [--dry-run]
+                            put the markdown in F (default docs/store/review-notes.md) into App Review
+                            Information as plain text; the field is limited to 4000 characters
 """
 import base64
 import json
@@ -319,6 +322,93 @@ def shots(c, rest):
     return 0
 
 
+def plain_notes(md):
+    """Markdown in, the plain text App Review reads out.
+
+    Headings lose their hashes, emphasis its stars, and a paragraph that was hard-wrapped in the file
+    becomes one long line — the field in App Store Connect wraps by itself, and a stray newline in the
+    middle of a sentence there reads like a mistake.
+    """
+    blocks, current = [], []
+    def flush():
+        if current:
+            blocks.append(" ".join(current))
+            current.clear()
+    for line in md.splitlines():
+        s = line.strip()
+        if not s:
+            flush()
+            continue
+        if s.startswith("# "):
+            continue                      # the document's own title: the field has its own label
+        if s.startswith("## "):
+            flush()
+            blocks.append(s[3:].strip())
+            continue
+        s = s.replace("**", "").replace("`", "")
+        if s[0].isdigit() or s.startswith("- "):
+            flush()                       # every list item stands on its own
+        current.append(s)
+    flush()
+    return "\n\n".join(blocks)
+
+
+def review(c, rest):
+    """Put a markdown file into App Review Information, as the plain text that field expects."""
+    path, want_version, dry = "docs/store/review-notes.md", None, False
+    for flag, key in (("--file", "file"), ("--version", "version")):
+        if flag in rest:
+            i = rest.index(flag)
+            if i + 1 >= len(rest):
+                die(f"{flag} needs a value")
+            if key == "file":
+                path = rest[i + 1]
+            else:
+                want_version = rest[i + 1]
+    dry = "--dry-run" in rest
+
+    if not os.path.isfile(path):
+        die(f"no such file: {path}")
+    notes = plain_notes(open(path, encoding="utf-8").read())
+    if len(notes) > 4000:
+        die(f"{path} is {len(notes)} characters as plain text; App Review Information takes 4000")
+
+    app_id = c.app["id"]
+    versions = c.get(f"/v1/apps/{app_id}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=10"
+                     "&fields%5BappStoreVersions%5D=versionString,appStoreState")["data"]
+    if want_version:
+        versions = [v for v in versions if v["attributes"]["versionString"] == want_version]
+        if not versions:
+            die(f"no iOS version {want_version} on App Store Connect")
+    version = (versions or [None])[0]
+    if not version:
+        die("this app has no iOS version on App Store Connect")
+    v = version["attributes"]
+    detail = c.get(f"/v1/appStoreVersions/{version['id']}/appStoreReviewDetail"
+                   "?fields%5BappStoreReviewDetails%5D=notes,contactEmail")["data"]
+    if not detail:
+        die(f"version {v['versionString']} has no App Review Information record; the field cannot be created by the API")
+
+    old = detail["attributes"].get("notes") or ""
+    print(f"version {v['versionString']} ({v.get('appStoreState')})  contact {detail['attributes'].get('contactEmail')}")
+    print(f"notes: {len(old)} -> {len(notes)} characters")
+    print("----")
+    print(notes)
+    print("----")
+    if dry:
+        print("dry run — nothing was written")
+        return 0
+    if old == notes:
+        print("already identical — nothing to write")
+        return 0
+    c.request("PATCH", f"/v1/appStoreReviewDetails/{detail['id']}",
+              {"data": {"type": "appStoreReviewDetails", "id": detail["id"], "attributes": {"notes": notes}}})
+    back = c.get(f"/v1/appStoreReviewDetails/{detail['id']}?fields%5BappStoreReviewDetails%5D=notes")["data"]
+    same = (back["attributes"].get("notes") or "") == notes
+    print(f"written; read back {'identical' if same else 'DIFFERENT'}")
+    return 0 if same else 2
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -375,6 +465,9 @@ def main(argv):
 
     if cmd == "shots":
         return shots(c, rest)
+
+    if cmd == "review":
+        return review(c, rest)
 
     die(f"unknown command {cmd!r}")
 
