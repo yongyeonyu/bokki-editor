@@ -181,11 +181,25 @@ The old code compared `cuts[i ± 1]` only. For a moved cut that test failed, so 
 
 Tests: `EditProjectTests.testMovingACutLeavesTheDeletedPiecesWhereTheyWere`, `…GrowsLeftIntoItsDeletedNeighbour`, `…GrowsRightIntoItsDeletedNeighbour`, `…SwallowsADeletedNeighbourButNotTheKeptFootageBeyondIt`, `…StillShrinksAndTakesTheFootageBack`, `…GrowsBothWaysWithoutDuplicatingFootage` (which also asserts the export plan: A `0-5`, C `16-21`, B `7-15`).
 
-## Current state (2026-10-24, build 72)
+## A sound layer with no sound (2026-10-24)
 
-- Engine suite: **138 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (68 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
+A video added as a sound layer may have no audio track at all — a silent clip, a screen recording, a photo turned into a movie. That is not a broken project, and it is not a failed export: the layer is left out and the picture is saved as it is. `AudioMix.apply` used to throw `None of the sounds can be mixed.` when every layer turned out silent, which killed the whole export (`-layers=music/all` on a device with a silent clip). It now returns a **`MixResult`**:
+
+| field | meaning |
+|---|---|
+| `mixed` | false when nothing was mixed — then `destination` was **not written** and the caller keeps its own file |
+| `notes` | one line per layer that was left out, naming the file, plus a closing line |
+| `layers` | how many layers went into the mix (0 when nothing was) |
+
+An empty `audio` list is not an error either (it returns `mixed: false` with no notes: nothing was asked for). The two callers that could still hit this — `bokki-cli` and the verify kit — now check `mixed` and report "nothing to mix" instead of failing; `bokki-cli` exits with the verification result, the kit treats an empty mix of the *tone* fixtures as a fixture problem. The app already filtered with `AudioMix.mixable()` before mixing (2026-10-21), so it never reached the throw; the contract is now safe for every caller instead of only the one that remembered to filter.
+
+Tests: `AudioMixTests` (3) — a silent layer is a note and writes nothing; a silent layer next to a loud one is dropped while the mix still verifies; no layers at all is not a failure. The silent fixture is made at test time from `--help/B.mov` by copying only its video track, so the test does not depend on a committed silent clip. Putting the old `throw` back makes the first test fail with exactly the reported error (`섞을 수 있는 소리가 없습니다`).
+
+## Current state (2026-10-24, build 74)
+
+- Engine suite: **141 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (66 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
 - Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
 - Project format is version 6. A project saved by a newer version is refused with a message.
-- Build 72 is the current TestFlight build (VALID on App Store Connect, 2026-10-24). Build 72 changed no engine code: it is build 71 plus the design-system and timeline work described above, with the build number bumped because 71 had already been uploaded.
+- Build 74 is the current TestFlight build (VALID on App Store Connect, 2026-10-24).
 - Every release build is Pro-unlocked by a deliberate temporary line in `ProStore.init` (`#else` branch). It must be removed before App Store submission — `docs/store/release-checklist.md` lists it among the blockers.
 

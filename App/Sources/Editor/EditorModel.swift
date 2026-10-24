@@ -1327,8 +1327,9 @@ final class EditorModel {
                 if !kept.audio.isEmpty {
                     let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
                     mixedFiles.append(mixedURL)
-                    notes += try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL)
-                    saved = mixedURL
+                    let mix = try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL)
+                    notes += mix.notes
+                    if mix.mixed { saved = mixedURL }
                 }
                 let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
                 let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
@@ -1430,13 +1431,16 @@ final class EditorModel {
                 exportStage = .verifying(0)
                 let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
                 mixedFiles.append(mixedURL)
-                mixNotes += try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL)
-                let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
-                guard mixReport.ok else {
-                    throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
+                let mix = try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL)
+                mixNotes += mix.notes
+                if mix.mixed {
+                    let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
+                    guard mixReport.ok else {
+                        throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
+                    }
+                    mixNotes += mixReport.details
+                    saved = mixedURL
                 }
-                mixNotes += mixReport.details
-                saved = mixedURL
             }
             defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
             try Task.checkCancellation()

@@ -55,9 +55,10 @@ final class AllLayersRepro: XCTestCase {
             XCTAssertTrue(report.ok, "\(name): " + report.failures.joined(separator: " | "))
             if !prepared.plan.audio.isEmpty {
                 let mixed = FileManager.default.temporaryDirectory.appendingPathComponent("allmix-\(name)-\(UUID()).mov")
-                _ = try await AudioMix.apply(exported: out, audio: prepared.plan.audio, to: mixed)
-                let mix = try await AudioMix.verify(original: out, mixed: mixed, audio: prepared.plan.audio)
-                XCTAssertTrue(mix.ok, "\(name) mix: " + mix.failures.joined(separator: " | "))
+                let mix = try await AudioMix.apply(exported: out, audio: prepared.plan.audio, to: mixed)
+                XCTAssertTrue(mix.mixed, "\(name): the layer had sound, so something must be mixed")
+                let report = try await AudioMix.verify(original: out, mixed: mixed, audio: prepared.plan.audio)
+                XCTAssertTrue(report.ok, "\(name) mix: " + report.failures.joined(separator: " | "))
             }
             print("OK \(name): \(prepared.plan.segments.count) segments, notes \(prepared.notes)")
         }

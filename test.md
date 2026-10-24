@@ -29,8 +29,10 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
-| 엔진 전체 (`-scheme BOKKICore`) | **138/138**, 0 failures, 48초 | 2026-10-24 |
+| 엔진 전체 (`-scheme BOKKICore`) | **141/141**, 0 failures, 66초 | 2026-10-24 |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
+| `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
+| 같은 무음 레이어 테스트를 옛 `throw`로 되돌림 | **실패** — `섞을 수 있는 소리가 없습니다` | 2026-10-24 |
 | `AllLayersRepro` (자막·PiP·음악 7조합 실제 내보내기) | 7/7, 65.4초 | 2026-10-24 |
 | `-scheme BOKKIEditor-Package` (같은 스위트) | 통과 | 2026-10-24 |
 | 편집기 UI 테스트 (iPhone 18) | 16/16 | 2026-10-21 (마지막 전체 기록) |
@@ -70,7 +72,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 ## 아직 검증 안 된 것
 
 - **iPhone 11에서 "자막 넣고 출력 안 됨"** — 사용자 보고. 로그가 아직 없어 원인 미확정.
-- 무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패(iPhone 18에서 재현).
+- ~~무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패~~ — 고침(`AudioMix.MixResult`, `AudioMixTests` 3건). 앱 경로는 2026-10-21에 이미 `mixable()`로 막혀 있었고, 남아 있던 CLI·검증 키트 경로와 API 계약을 정리했습니다. **기기(iPhone 18)에서 `-layers=music/all` 재실행은 아직 안 했습니다.**
 - iPhone 18 Pro Max 슬로모 코퍼스 완주(기기 연결 끊김으로 중단된 기록).
 - 실카메라 슬로모(아이폰 18)로 `Flattener` 재검증 — 지금은 생성 240fps 클립으로만 확인.
 - 공간 오디오(`apac`) 실클립 검증 — `docs/design/spatial-audio-rendered-cuts.md`.

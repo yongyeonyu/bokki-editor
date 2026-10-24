@@ -1,12 +1,12 @@
 BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-editor main) 작업을 이어간다. 모든 대답은 한국어, 애매한 것은 전부 객관식(AskUserQuestion)으로 묻는다.
 먼저 temp.md(남은 항목), ENGINE.md(맨 아래 절들), docs/NLE-DESIGN.md, docs/store/release-checklist.md 를 읽어라.
 
-상태(2026-10-24): main = origin/main, 브랜치 하나(main)·워크트리 1개·클린. 저장소 빌드 72(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 72). TestFlight는 빌드 71까지 VALID였고(2026-10-22 업로드) **72를 2026-10-24에 업로드**했다. 엔진 테스트는 `xcodebuild test -scheme BOKKICore`(또는 `-scheme BOKKIEditor-Package`)로 132개 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고). 업로드 방법·Issuer ID 위치는 App/README.md의 "TestFlight 업로드" 절에 있다.
+상태(2026-10-24): main = origin/main, 브랜치 하나(main)·워크트리 1개·클린. 저장소 빌드 74(App/generate_xcodeproj.py CURRENT_PROJECT_VERSION = 74). TestFlight는 빌드 74까지 VALID(74는 2026-10-24 업로드). 엔진 테스트는 `xcodebuild test -scheme BOKKICore`(또는 `-scheme BOKKIEditor-Package`)로 **141개** 통과(`swift test`는 이 저장소에서 매니페스트 단계에 막힌다 — App/README.md 참고). 업로드 방법·Issuer ID 위치는 App/README.md의 "TestFlight 업로드" 절에 있다.
 
 이번에 들어간 것(빌드 35~71): 레인(클립 위 오버레이·이미지 3줄, 아래 사운드 2줄 + 자막 1줄), 자막 직접 입력·SRT 가져오기·내보내기·자막 전용 스타일(64), 자석 스냅, « » 이동, 룰러, 오버레이 8핸들·크롭·초기화, 새 편집 시작 시트, 프레임 레이트 선택(44), 미리보기에 캔버스 반영(45)·클립별 fit/fill(69), SSIM 품질 게이트와 16배속 렌더의 기기 함정 4건 수정(52~57), 검증 실패해도 저장(56), 지운 장면 위에 걸친 레이어를 잘라 내보내기(60), 겹치는 오버레이 내보내기 버그 수정 + 7조합 재현 테스트(AllLayersRepro), 그리고 **디자인 시스템**(`App/Sources/Design/`): 스테이지(항상 검정)와 라이브러리(시스템 외관) 두 세계, 토큰·컴포넌트로 화면에서 스타일 리터럴 제거, 히트 영역 감사.
 
 바로 할 것(우선순위 순):
-1. 무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패한다(iPhone 18에서 -layers=music/all 재현). 소리 없는 레이어는 건너뛰고 안내만 하도록 AudioMix/EditorModel.export 수정 후, 소리 있는 영상으로 -layers=music, all 을 iPhone 18에서 재실행해 통과 확인.
+1. **기기에서 재확인만 남음**: 무음 레이어 내보내기 실패는 고쳤다(`AudioMix.apply`가 `MixResult`를 돌려주고, 섞을 게 없으면 파일을 쓰지 않으며 호출자가 원본을 유지한다 — `AudioMixTests` 3건, 옛 `throw`로 되돌리면 `섞을 수 있는 소리가 없습니다`로 실패). 앱 경로는 2026-10-21에 이미 `mixable()`로 막혀 있었고, 남아 있던 CLI·검증 키트 경로와 API 계약을 정리한 것. iPhone 18에서 소리 없는 클립을 레이어로 넣고 `-layers=music`, `-layers=all`을 다시 돌려 "저장됨 + 안내 문구"를 확인하면 끝난다.
 2. 사용자가 iPhone 11에서 "자막 넣고 출력 안 됨"을 겪었다. 아이클라우드(tools/pull-icloud.sh Logs)에 iPhone 11 로그가 아직 없다 — 사용자에게 로그 업로드를 요청해 원인 확정. iPhone 11에서도 -layers 4회 실행.
 3. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림, 편집기 안에서 클립 스트립 스크린샷을 못 찍었다(사진 권한 대화상자가 화면을 덮음 — 가이드 화면과 UI 테스트로 대체).
 

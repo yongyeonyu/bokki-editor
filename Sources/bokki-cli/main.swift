@@ -132,8 +132,13 @@ case "cut":
             // sound laid over the export: mixed into a copy, then checked against the export
             let mixedURL = dest.deletingLastPathComponent().appendingPathComponent("mixed-" + dest.lastPathComponent)
             try? FileManager.default.removeItem(at: mixedURL)
-            let mixNotes = try await AudioMix.apply(exported: dest, audio: plan.audio, to: mixedURL, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov)
-            mixNotes.forEach { print("note: \($0)") }
+            let mix = try await AudioMix.apply(exported: dest, audio: plan.audio, to: mixedURL, container: dest.pathExtension.lowercased() == "mp4" ? .mp4 : .mov)
+            mix.notes.forEach { print("note: \($0)") }
+            guard mix.mixed else {
+                // every layer turned out silent: the export is still the file the user asked for, so this is not a failure
+                print("NOTHING TO MIX — kept \(dest.path)")
+                exit(verified ? 0 : 1)
+            }
             let report = try await AudioMix.verify(original: dest, mixed: mixedURL, audio: plan.audio)
             report.details.forEach { print("  mix: \($0)") }
             report.failures.forEach { print("  mix FAILED: \($0)") }

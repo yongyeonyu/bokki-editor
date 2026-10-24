@@ -26,12 +26,27 @@ public enum AudioMix {
         return (kept, notes)
     }
 
+    /// What `apply` did. `mixed` is false when no layer turned out to have sound — then `destination` was not written and
+    /// the caller keeps the file it passed in. A silent video added as a sound layer is a note, never a failure: the
+    /// export itself is fine, only the extra layer is missing.
+    public struct MixResult: Sendable {
+        public var mixed: Bool
+        public var notes: [String]
+        /// How many layers went into the mix (0 when nothing was mixed).
+        public var layers: Int
+        public init(mixed: Bool, notes: [String] = [], layers: Int = 0) {
+            self.mixed = mixed
+            self.notes = notes
+            self.layers = layers
+        }
+    }
+
     /// `exported` is the verified export (picture and its sound). The result at `destination` has the same picture and the mixed sound.
     public static func apply(
         exported: URL, audio: [AudioSegment], to destination: URL, container: OutputContainer = .mov,
         provider: SourceAssetProvider = FileSourceProvider(), progress: @escaping @Sendable (Double) -> Void = { _ in }
-    ) async throws -> [String] {
-        guard !audio.isEmpty else { throw CoreError(tr("There is no sound to mix.", "섞을 소리가 없습니다.")) }
+    ) async throws -> MixResult {
+        guard !audio.isEmpty else { return MixResult(mixed: false) }
         let src = AVURLAsset(url: exported)
         let assets = SourceAssets(provider: provider)
         let duration = try await src.load(.duration)
@@ -47,7 +62,10 @@ public enum AudioMix {
             }
             layers.append((track, asset, segment))
         }
-        guard !layers.isEmpty else { throw CoreError(tr("None of the sounds can be mixed.", "섞을 수 있는 소리가 없습니다.")) }
+        guard !layers.isEmpty else {
+            notes.append(tr("Nothing could be mixed, so the picture was kept as it is.", "섞을 수 있는 소리가 없어 영상만 남겼습니다."))
+            return MixResult(mixed: false, notes: notes)
+        }
 
         // 1. the mix: the file's sound and the layers on one composition, read through an audio mix, written once as AAC
         let mixComposition = AVMutableComposition()
@@ -142,7 +160,7 @@ public enum AudioMix {
         if container == .mov { session.metadata = try await src.load(.metadata) }
         try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
         notes.append(String(format: tr("Sound mixed in: %d layer(s); the picture is unchanged.", "소리 섞기: %d개 레이어. 영상은 그대로입니다."), layers.count))
-        return notes
+        return MixResult(mixed: true, notes: notes, layers: layers.count)
     }
 
     /// Checks `mixed` against `original`: the picture identical frame for frame (data and display time), the length the same, and the

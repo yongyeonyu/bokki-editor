@@ -133,7 +133,12 @@ public enum VerifyScenarios {
         let plan = EditPlan(segments: [CutSegment(source: base, start: t(0), end: t(360))],
                             audio: [AudioSegment(source: SourceRef(url: other), start: t(60), end: t(180), outputStart: t(90), volume: 0.5, fadeIn: 0.2, fadeOut: 0.2)])
         do { _ = try await CutExporter.exportAdaptive(plan: plan, destination: output, container: .mov, options: ExportOptions()) { _ in } } catch { return ["export failed: \(error.localizedDescription)"] }
-        do { _ = try await AudioMix.apply(exported: output, audio: plan.audio, to: mixed) } catch { return ["mixing failed: \(error.localizedDescription)"] }
+        do {
+            let mix = try await AudioMix.apply(exported: output, audio: plan.audio, to: mixed)
+            mix.notes.forEach { log("    A1 mix: \($0)") }
+            // A2 is a tone clip, so a mix that came back empty means the fixture lost its sound, not that the code is fine
+            guard mix.mixed else { return ["nothing was mixed: A2 should have sound to lay over A1"] }
+        } catch { return ["mixing failed: \(error.localizedDescription)"] }
         do {
             let report = try await AudioMix.verify(original: output, mixed: mixed, audio: plan.audio)
             report.details.forEach { log("    A1 mix: \($0)") }
