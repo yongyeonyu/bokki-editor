@@ -537,44 +537,58 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     public enum Edge: String, Codable, Sendable { case start, end }
 
+    /// Where the footage touching a cut on one side lives, as an index — nil when the cut is at that end of its clip.
+    /// The neighbour *on the timeline* is not the neighbour *in the footage* once a cut has been moved, so this looks
+    /// through the whole list instead of at `i ± 1`. A second of source belongs to one cut, so there is at most one.
+    private func neighbourInFootage(of index: Int, edge: Edge) -> Int? {
+        let cut = cuts[index]
+        return cuts.indices.first { other in
+            guard other != index, cuts[other].clipID == cut.clipID else { return false }
+            return edge == .end ? cuts[other].start == cut.end : cuts[other].end == cut.start
+        }
+    }
+
     /// Moves the start or end of a cut to `sourceTime` (snapped to a frame by `snap`).
-    /// When the neighbouring cut is the contiguous piece of the same clip, the shared boundary moves for both so the
-    /// pieces keep tiling the clip (a deleted neighbour may shrink to nothing and disappears). At an outer edge the
-    /// footage that is trimmed off stays on the timeline as a deleted piece, dimmed like a deletion, so the clip's
-    /// real length stays visible and the edge can be dragged back out. Returns false when nothing changed.
+    /// The cut that owns the neighbouring footage keeps tiling the clip with it, wherever it sits in the timeline: a
+    /// deleted piece gives up (or takes back) the length and may be swallowed whole, a kept one only shrinks — so a
+    /// clip that has been moved grows and shrinks against its own footage, not against whatever happens to be next to
+    /// it on the timeline. At the outer edge of the clip the footage that is trimmed off stays on the timeline as a
+    /// deleted piece, dimmed like a deletion, so the clip's real length stays visible and the edge can be dragged back
+    /// out. Returns false when nothing changed.
     @discardableResult
     public mutating func trim(cutID: UUID, edge: Edge, to sourceTime: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> Bool {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), let clip = clip(cuts[i].clipID) else { throw EditError.cutNotFound }
         let cut = cuts[i]
         let target = snap(clip, sourceTime)
-        let zero = CMTime.zero
         switch edge {
         case .end:
             if CMTimeCompare(target, cut.end.cmTime) == 0 { return false }
-            let next = cuts[safe: i + 1]
-            let tiles = next.map { $0.clipID == cut.clipID && $0.start == cut.end } ?? false
-            let upper = tiles ? next!.end.cmTime : clip.duration.cmTime
+            let nextIndex = neighbourInFootage(of: i, edge: .end)
+            let next = nextIndex.map { cuts[$0] }
+            let upper = next?.end.cmTime ?? clip.duration.cmTime
             // a kept neighbour keeps at least one frame; a deleted one may be swallowed whole
-            let mayReach = !tiles || next!.isDeleted
+            let mayReach = next?.isDeleted ?? true
             guard CMTimeCompare(target, cut.start.cmTime) > 0, mayReach ? CMTimeCompare(target, upper) <= 0 : CMTimeCompare(target, upper) < 0 else { throw EditError.onBoundary }
             cuts[i].end = RationalTime(target)
-            if tiles {
-                if CMTimeCompare(target, upper) == 0 { cuts.remove(at: i + 1) } else { cuts[i + 1].start = RationalTime(target) }
-            } else if CMTimeCompare(target, upper) < 0 {
+            if let nextIndex {
+                if CMTimeCompare(target, upper) == 0 { cuts.remove(at: nextIndex) } else { cuts[nextIndex].start = RationalTime(target) }
+            } else if CMTimeCompare(target, cut.end.cmTime) < 0 {
+                // trimmed off the end of the clip: the footage it gave up stays on the timeline, deleted
                 var off = cut; off.id = UUID(); off.start = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
                 cuts.insert(off, at: i + 1)
             }
         case .start:
             if CMTimeCompare(target, cut.start.cmTime) == 0 { return false }
-            let prev = i > 0 ? cuts[i - 1] : nil
-            let tiles = prev.map { $0.clipID == cut.clipID && $0.end == cut.start } ?? false
-            let lower = tiles ? prev!.start.cmTime : zero
-            let mayReach = !tiles || prev!.isDeleted
+            let prevIndex = neighbourInFootage(of: i, edge: .start)
+            let prev = prevIndex.map { cuts[$0] }
+            let lower = prev?.start.cmTime ?? .zero
+            let mayReach = prev?.isDeleted ?? true
             guard CMTimeCompare(target, cut.end.cmTime) < 0, mayReach ? CMTimeCompare(target, lower) >= 0 : CMTimeCompare(target, lower) > 0 else { throw EditError.onBoundary }
             cuts[i].start = RationalTime(target)
-            if tiles {
-                if CMTimeCompare(target, lower) == 0 { cuts.remove(at: i - 1) } else { cuts[i - 1].end = RationalTime(target) }
-            } else if CMTimeCompare(target, lower) > 0 {
+            if let prevIndex {
+                if CMTimeCompare(target, lower) == 0 { cuts.remove(at: prevIndex) } else { cuts[prevIndex].end = RationalTime(target) }
+            } else if CMTimeCompare(target, cut.start.cmTime) > 0 {
+                // trimmed off the start of the clip: the footage it gave up stays on the timeline, deleted
                 var off = cut; off.id = UUID(); off.end = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
                 cuts.insert(off, at: i)
             }

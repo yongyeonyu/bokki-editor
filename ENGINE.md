@@ -173,9 +173,17 @@ The magnet is ten screen points at any zoom, never under a tenth of a second, wi
 
 The editor became "always dark" in build 59, laid out like a phone video editor, and that decision is now enforced by tokens rather than repeated by hand: `App/Sources/Design/BOKKIDesign.swift` holds the tokens, `BOKKIComponents.swift` the shared components, and a screen is not allowed to restyle what it uses. The two worlds are the rule that matters: the **stage** (editor) is always black with white text pinned via `BKColor.onMedia`, the **library** (album, projects, settings) follows system appearance. A stage component that reads `label`/`primary` renders black on black and disappears. Tokens, components and adoption: `docs/design/design-system.md`; hit-area audit: `docs/design/accessibility-audit.md`. The living guide is the app itself, launched with `-design-system [section]`.
 
+## Trimming a cut that has been moved (2026-10-24)
+
+`trim` follows the **footage**, not the timeline. A cut's resize neighbour is the cut that owns the second of source next to it (`neighbourInFootage`), wherever that cut sits in the list — after a reorder the piece beside it on the timeline is usually *not* the piece beside it in the file. So moving B in `A 1 B 2 C 3` (1/2/3 deleted) to `A 1 2 C B 3` and dragging its start left takes the second from **1**, and dragging its end right takes it from **2**: the deleted piece shrinks in place, B grows, the clip keeps its length, and no second of footage ends up owned twice. A deleted neighbour may be swallowed whole; a kept one only shrinks (it always keeps a frame), and a drag that would reach past it into other kept footage throws instead of eating it.
+
+The old code compared `cuts[i ± 1]` only. For a moved cut that test failed, so the edge took the "outer edge of the clip" path, which inserted the piece it had "trimmed off" as `[cut.start, target)` — a **negative-length** piece whenever the drag was an outward one (`8.0-7.0x`). That piece's duration is negative, so the timeline did not grow where the user dragged and the clip appeared not to resize at all. The outer-edge path is now only reachable at the real ends of the clip, and it builds the piece from the footage that was actually given up.
+
+Tests: `EditProjectTests.testMovingACutLeavesTheDeletedPiecesWhereTheyWere`, `…GrowsLeftIntoItsDeletedNeighbour`, `…GrowsRightIntoItsDeletedNeighbour`, `…SwallowsADeletedNeighbourButNotTheKeptFootageBeyondIt`, `…StillShrinksAndTakesTheFootageBack`, `…GrowsBothWaysWithoutDuplicatingFootage` (which also asserts the export plan: A `0-5`, C `16-21`, B `7-15`).
+
 ## Current state (2026-10-24, build 72)
 
-- Engine suite: **132 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (68 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
+- Engine suite: **138 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (68 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
 - Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
 - Project format is version 6. A project saved by a newer version is refused with a message.
 - Build 72 is the current TestFlight build (VALID on App Store Connect, 2026-10-24). Build 72 changed no engine code: it is build 71 plus the design-system and timeline work described above, with the build number bumped because 71 had already been uploaded.

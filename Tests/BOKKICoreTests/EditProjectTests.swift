@@ -270,6 +270,92 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0)
     }
 
+    /// The shape of the reported bug: one 30 s clip cut into A 1 B 2 C 3 (1, 2 and 3 deleted), then B dragged
+    /// after C, which gives A 1 2 C B 3. The deleted pieces keep their own footage; only the timeline order changes.
+    func movedCutProject() throws -> (project: EditProject, b: UUID) {
+        var p = project(clip("a", seconds: 30))
+        for seconds in [5.0, 8, 13, 16, 21] { try p.split(atTimeline: CMTime(seconds: seconds, preferredTimescale: 600), snap: snap60) }
+        for index in [1, 3, 5] { try p.setDeleted(true, cutID: p.cuts[index].id) }
+        let b = p.cuts[2].id
+        XCTAssertTrue(try p.moveCut(cutID: b, toIndex: 4))
+        return (p, b)
+    }
+
+    /// `"0-5"`, `"5-8x"` (deleted) … so a whole arrangement can be compared in one assertion.
+    func ranges(_ p: EditProject) -> [String] {
+        p.cuts.map { "\($0.start.seconds)-\($0.end.seconds)\($0.isDeleted ? "x" : "")" }
+    }
+
+    func testMovingACutLeavesTheDeletedPiecesWhereTheyWere() throws {
+        let (p, _) = try movedCutProject()
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-8.0x", "13.0-16.0x", "16.0-21.0", "8.0-13.0", "21.0-30.0x"])
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(18000)), 0)
+    }
+
+    /// Dragging the moved cut's start out gives it the second that the deleted piece before it in the footage owns:
+    /// that piece shrinks, the clip does not grow, and no second copy of the footage appears.
+    func testAMovedCutGrowsLeftIntoItsDeletedNeighbour() throws {
+        var (p, b) = try movedCutProject()
+        XCTAssertTrue(try p.trim(cutID: b, edge: .start, to: t(4200), snap: snap60))       // 8 s -> 7 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-7.0x", "13.0-16.0x", "16.0-21.0", "7.0-13.0", "21.0-30.0x"])
+        XCTAssertEqual(p.cuts.count, 6, "no extra piece: the footage was already on the timeline")
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(18000)), 0, "the clip keeps its length")
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(9600)), 0, "but a second more of it plays")
+    }
+
+    /// The same to the right: the deleted piece that follows the moved cut in the footage gives up the second.
+    func testAMovedCutGrowsRightIntoItsDeletedNeighbour() throws {
+        var (p, b) = try movedCutProject()
+        XCTAssertTrue(try p.trim(cutID: b, edge: .end, to: t(9000), snap: snap60))         // 13 s -> 15 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-8.0x", "15.0-16.0x", "16.0-21.0", "8.0-15.0", "21.0-30.0x"])
+        XCTAssertEqual(p.cuts.count, 6)
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(18000)), 0)
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(10200)), 0, "B is 7 s now, so 17 s of the clip plays")
+    }
+
+    /// A moved cut can swallow a deleted neighbour whole, and stops at a kept one instead of eating into it.
+    func testAMovedCutSwallowsADeletedNeighbourButNotTheKeptFootageBeyondIt() throws {
+        var (p, b) = try movedCutProject()
+        XCTAssertTrue(try p.trim(cutID: b, edge: .end, to: t(9600), snap: snap60))         // 16 s: the far edge of 2
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-8.0x", "16.0-21.0", "8.0-16.0", "21.0-30.0x"])
+        // B starts at 8 s; the deleted piece before it starts at 5 s, so 4.8 s would have to come out of A
+        XCTAssertThrowsError(try p.trim(cutID: b, edge: .start, to: t(2880), snap: snap60))
+    }
+
+    /// Shrinking a moved cut still works the way it does anywhere else: the footage taken off joins the deleted piece
+    /// that already covers the footage next to it (no second piece for the same stretch), and dragging the edge back
+    /// out gives it back.
+    func testAMovedCutStillShrinksAndTakesTheFootageBack() throws {
+        var (p, b) = try movedCutProject()
+        XCTAssertTrue(try p.trim(cutID: b, edge: .end, to: t(7200), snap: snap60))         // 13 s -> 12 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-8.0x", "12.0-16.0x", "16.0-21.0", "8.0-12.0", "21.0-30.0x"])
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(18000)), 0)
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(8400)), 0)
+        XCTAssertTrue(try p.trim(cutID: b, edge: .end, to: t(7800), snap: snap60))         // back out to 13 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-8.0x", "13.0-16.0x", "16.0-21.0", "8.0-13.0", "21.0-30.0x"])
+    }
+
+    /// The whole reported sequence in one go: move, grow left, grow right — the timeline length never changes and
+    /// no footage is ever owned by two cuts at once.
+    func testAMovedCutGrowsBothWaysWithoutDuplicatingFootage() throws {
+        var (p, b) = try movedCutProject()
+        XCTAssertTrue(try p.trim(cutID: b, edge: .start, to: t(4200), snap: snap60))
+        XCTAssertTrue(try p.trim(cutID: b, edge: .end, to: t(9000), snap: snap60))
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-7.0x", "15.0-16.0x", "16.0-21.0", "7.0-15.0", "21.0-30.0x"])
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(18000)), 0)
+        // every second of the clip is owned exactly once: sorted by footage, the pieces still tile it
+        let byFootage = p.cuts.sorted { $0.start.seconds < $1.start.seconds }
+        XCTAssertEqual(byFootage.first?.start.seconds, 0)
+        XCTAssertEqual(byFootage.last?.end.seconds, 30)
+        for (before, after) in zip(byFootage, byFootage.dropFirst()) {
+            XCTAssertEqual(before.end.seconds, after.start.seconds, accuracy: 1e-9,
+                           "\(before.start.seconds)-\(before.end.seconds) and \(after.start.seconds)-\(after.end.seconds) overlap")
+        }
+        // and the export follows the same footage: A 0-5, C 16-21, B 7-15, in timeline order
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments.map { "\($0.start.seconds)-\($0.end.seconds)" }, ["0.0-5.0", "16.0-21.0", "7.0-15.0"])
+    }
+
     func testMoveCutReordersTheTimelineAndThePlan() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(2400), snap: snap60)          // 0..4 | 4..10

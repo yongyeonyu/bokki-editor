@@ -3,7 +3,7 @@
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (132개, macOS)
+# 엔진·모델·타임라인 (138개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
@@ -29,15 +29,20 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
-| 엔진 전체 (`-scheme BOKKICore`) | **132/132**, 0 failures, 68.3초 | 2026-10-24 |
+| 엔진 전체 (`-scheme BOKKICore`) | **138/138**, 0 failures, 48초 | 2026-10-24 |
+| `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AllLayersRepro` (자막·PiP·음악 7조합 실제 내보내기) | 7/7, 65.4초 | 2026-10-24 |
 | `-scheme BOKKIEditor-Package` (같은 스위트) | 통과 | 2026-10-24 |
 | 편집기 UI 테스트 (iPhone 18) | 16/16 | 2026-10-21 (마지막 전체 기록) |
 | `TransportUITests` (프레임 이동·재생 토글) | 통과, 16.9초 | 2026-10-23 |
+| `SelectionBeforeAddUITests` (추가 플로우 진입 시 선택 해제 3건) | **3/3**, 26.5 / 18.7 / 27.3초 | 2026-10-24 |
+| 같은 테스트를 픽스 없이 (`addVideosTile`의 `clearSelection()` 제거) | **실패** — `sel=cut` | 2026-10-24 |
 | `bokki-verify` 검증 키트 (Mac) | 38/38 | 빌드 63 (마지막 기록) |
 | `bokki-verify` 검증 키트 (iPhone 18 Pro Max) | 38/38 | 빌드 63 (마지막 기록) |
 
 `AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
+
+`-ui-test`의 `cutlist` 라벨에는 `sel=cut|gap|overlay|audio|subtitle|none`이 들어 있습니다. 선택 상태를 직접 단언할 수 있게 하려고 넣었고, `SelectionBeforeAddUITests`가 이 값으로 "추가 화면이 뜨기 전에 선택이 해제됐는지"를 검사합니다. 마지막 행은 그 검사가 실제로 회귀를 잡는지 확인한 기록입니다 — 픽스를 빼면 같은 테스트가 `sel=cut`으로 떨어집니다.
 
 ## 기기 검증 (과거 기록, 빌드 18~35)
 
