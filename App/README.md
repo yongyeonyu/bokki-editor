@@ -87,7 +87,7 @@ tools/testflight.sh --push          # 빌드 번호 커밋까지 푸시
 
   `BOKKICore` 와 `BOKKIEditor-Package` 둘 다 같은 테스트를 돌립니다. SwiftPM 패키지를 그냥 열면 Xcode가 제품마다 스킴을 자동으로 만들고, 그 자동 스킴에는 test 액션이 없습니다 — 라이브러리 제품이라 테스트를 모르기 때문입니다. 그래서 `.swiftpm/xcode/xcshareddata/xcschemes/BOKKICore.xcscheme` 을 저장소에 넣어 두었습니다. 이 파일이 있으면 `-scheme BOKKICore` 가 `BOKKICoreTests` 를 테스트합니다. **스킴을 손대기 전에 이 파일이 자동 생성 스킴을 이긴다는 것을 기억하세요** — 스킴을 바꾸면 여기도 같이 고쳐야 합니다.
 - **실제 터치 테스트(XCUITest)**: `xcodebuild test -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'platform=iOS Simulator,id=<UDID>' -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" -only-testing:BOKKIUITests`
-  드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장, 자막 시트, 클립 스트립, 트랜스포트 버튼, 추가 플로우 진입 시 선택 해제를 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고(일부 테스트는 영상 2개 이상 필요 — `xcrun simctl addmedia`) `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다 — 그 라벨에는 `sel=cut|gap|overlay|audio|subtitle|none`이 들어 있어 선택 상태를 직접 단언할 수 있습니다.
+  드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장, 자막 시트, 클립 스트립, 트랜스포트 버튼, 추가 플로우 진입 시 선택 해제(영상 `+`, 빈 구간 알약, 메뉴 항목)를 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고(일부 테스트는 영상 2개 이상 필요 — `xcrun simctl addmedia`) `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다 — 그 라벨에는 `sel=cut|gap|overlay|audio|subtitle|none`이 들어 있어 선택 상태를 직접 단언할 수 있습니다. 빈 구간 알약은 `emptySegment-audio|overlay|subtitle` 식별자로 잡히고, 라벨·버튼 형질·기본 액션을 가진 한 요소입니다.
   테스트 케이스가 `passed`로 찍힌 뒤 번들 후처리에서 수 분간 멈추는 일이 있습니다. 통과 기록이 나왔으면 하네스 특성으로 보고 중단해도 됩니다.
 
 `AllLayersRepro`는 자막·오버레이·음악이 한꺼번에 얹힌 7가지 조합을 실제로 내보내 검증합니다. 필요한 클립(`--help/A1.mov`, `A2.mov`, `B.mov`)은 저장소에 들어 있고, 테스트가 `/tmp/bokki-full/`로 복사해 씁니다.

@@ -249,7 +249,7 @@ struct EditorView: View {
                 }
             }
             Menu {
-                Button { model.clearSelection(); showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
+                Button { addFlow { showAddClips = true } } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                 if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
                 Divider()
@@ -321,7 +321,7 @@ struct EditorView: View {
             Color.black
             if model.project.clips.isEmpty {
                 // nothing added yet: the + adds videos (the app starts here)
-                Button { model.clearSelection(); showAddClips = true } label: {
+                Button { addFlow { showAddClips = true } } label: {
                     VStack(spacing: 10) {
                         Image(systemName: "plus").font(.system(size: 44, weight: .light))
                         Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
@@ -450,7 +450,7 @@ struct EditorView: View {
                 TimelineView(model: model, onDissolve: { dissolveSpot = $0 })
                     .overlay(alignment: .topLeading) { uiTestProbe }
                 // the + that adds more videos to the project, at the end of the picture track (also on the empty rows below)
-                Button { model.clearSelection(); showAddClips = true } label: {
+                Button { addFlow { showAddClips = true } } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black)
                         .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: 6))
                         .frame(width: 52, height: 44).contentShape(Rectangle())
@@ -463,9 +463,8 @@ struct EditorView: View {
         .padding(.leading, 12)
         .padding(.bottom, 8)
         .onChange(of: model.showAlbumForEmpty) { _, kind in
-            // the empty stretch's + asks for a video: the piece that was selected is let go before the picker opens
-            // (the stretch itself is carried by pendingEmpty*, not by the selection)
-            if kind != nil { model.clearSelection() }
+            // the empty stretch's + has already let go of the selection (EditorModel.insertEmptySegment does it in the
+            // same turn as the tap, before the picker is asked for); this only presents the picker
             switch kind {
             case .overlay: showAddOverlay = true
             case .audio: showAddVideoSound = true
@@ -474,13 +473,11 @@ struct EditorView: View {
             model.showAlbumForEmpty = nil
         }
         .background(GeometryReader { geo in Color.clear.onAppear { fitOnce(geo.size.width) } })
-        // The menu keeps the selection (it offers "Detach sound of selected cut"); the two add items let it go first.
+        // The tab already let go of the selection when it was pressed, so this menu never has a selected cut to offer
+        // "detach its sound" for — that action lives in the clip row's More menu, where a cut really is selected.
         .confirmationDialog(tr("Audio", "오디오"), isPresented: $showAudioMenu, titleVisibility: .hidden) {
-            Button(tr("Add music from Files…", "파일 앱에서 음악 추가…")) { model.clearSelection(); showMusicPicker = true }
-            Button(tr("Add sound of an album video…", "앨범 영상의 소리 추가…")) { model.clearSelection(); model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddVideoSound = true }
-            if model.selectedCutID != nil, model.targetCut?.isMuted != true {
-                Button(tr("Detach sound of selected cut", "선택한 컷의 소리 분리")) { model.detachTargetCutSound() }
-            }
+            Button(tr("Add music from Files…", "파일 앱에서 음악 추가…")) { addFlow { showMusicPicker = true } }
+            Button(tr("Add sound of an album video…", "앨범 영상의 소리 추가…")) { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddVideoSound = true } }
         }
     }
 
@@ -565,27 +562,38 @@ struct EditorView: View {
                     }
                 } else {
                     tool("scissors", tr("Edit", "편집"), disabled: empty) { model.selectCut(atTimeline: model.time) }
-                    tool("music.note", tr("Audio", "오디오"), disabled: empty) { showAudioMenu = true }
+                    tool("music.note", tr("Audio", "오디오"), disabled: empty) { addFlow { showAudioMenu = true } }
                     Menu {
-                        // Adding a subtitle moves the selection to the new cue itself (EditorModel.insertSubtitle), so the
-                        // previous piece is already released by the time its text editor opens: nothing to clear first.
-                        Button { _ = model.addSubtitle() } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
-                        Button { model.clearSelection(); showSRTImport = true } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
+                        // A menu cannot be hooked on open, so each item that leads to an add screen is a flow of its own.
+                        // "Add subtitle" is one too: the new cue takes the selection (EditorModel.insertSubtitle), and the
+                        // old piece is let go first so a paywall that stops the add cannot leave two things selected.
+                        Button { addFlow { _ = model.addSubtitle() } } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
+                        Button { addFlow { showSRTImport = true } } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
                     } label: { toolLabel("textformat", tr("Text", "텍스트")) }
                         .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
                     Menu {
-                        Button { model.clearSelection(); model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
-                        Button { model.clearSelection(); showImagePicker = true } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
-                        Button { model.clearSelection(); showImageFiles = true } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
+                        Button { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
+                        Button { addFlow { showImagePicker = true } } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
+                        Button { addFlow { showImageFiles = true } } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
                     } label: { toolLabel("square.on.square", tr("Overlay", "오버레이")) }
                         .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
                         .accessibilityIdentifier("insertMenu")
                     // the frame's shape and size have their own chip on the top bar, next to the name of the frame
-                    tool("rectangle.dashed", tr("Space", "빈 구간"), disabled: empty) { model.clearSelection(); showGapSheet = true }
+                    tool("rectangle.dashed", tr("Space", "빈 구간"), disabled: empty) { addFlow { showGapSheet = true } }
                 }
             }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
+    }
+
+    /// Every way into an add flow goes through here — a tab that opens a menu, a + that opens a picker, a sheet — so the
+    /// order is the same everywhere: the selected piece is let go **first**, then the screen appears. One wrapper instead
+    /// of a `clearSelection()` per call site, because a missing call is invisible until someone sees another segment's
+    /// tool row behind a picker. (The empty stretch's + is the one flow that starts in the model: `insertEmptySegment`
+    /// clears there, in the same turn as the tap, before it asks for the picker.)
+    private func addFlow(_ present: () -> Void) {
+        model.clearSelection()
+        present()
     }
 
     private func leaveClipTools() {

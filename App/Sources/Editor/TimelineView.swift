@@ -230,6 +230,11 @@ struct TimelineView: View {
     private func emptyPills(kind: LaneKind, _ p: TimelineProjection) -> some View {
         let height = Self.laneHeight(kind)
         let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
+        let name: String = switch kind {
+        case .overlay: tr("Add overlay here", "여기에 오버레이 추가")
+        case .audio: tr("Add sound here", "여기에 소리 추가")
+        case .subtitle: tr("Add subtitle here", "여기에 자막 추가")
+        }
         return ZStack(alignment: .topLeading) {
             ForEach(model.emptyGaps(kind)) { gap in
                 let x0 = p.x(gap.start)
@@ -262,6 +267,13 @@ struct TimelineView: View {
                             }
                     )
                     .offset(x: x0, y: 3)
+                    // One element with a name and an action of its own: the pill is the only way into an empty stretch, and
+                    // the drag that scrubs the timeline is nothing VoiceOver can drive. (Without this the pill is a bare
+                    // shape — no label, no activation — so both VoiceOver and the UI tests were blind to it.)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { _ = model.insertEmptySegment(kind, gap: gap) }
                     .accessibilityIdentifier("emptySegment-\(kind)")
                 }
             }

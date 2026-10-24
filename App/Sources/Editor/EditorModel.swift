@@ -2435,11 +2435,20 @@ extension EditorModel {
 
     /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
     /// video, which fills the stretch. Returns the new subtitle, if one was added.
+    ///
+    /// The selection is let go *here*, in the same turn as the tap, not in the view that reacts to `showAlbumForEmpty`:
+    /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
+    /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
     @discardableResult
     func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
+        clearSelection()
         switch kind {
         case .subtitle:
-            return insertSubtitle(maxLength: gap.length, at: gap.start)
+            let id = insertSubtitle(maxLength: gap.length, at: gap.start)
+            // the stretch was pressed to put text in it, so the text sheet follows the insert (the same request a double
+            // tap on a lane piece makes); without it the cue sat there named "Subtitle" until the Subtitle tool was tapped
+            if id != nil { propertiesRequest = .subtitle }
+            return id
         case .overlay, .audio:
             guard isPro() else { paywall = .multitrack; return nil }
             pendingEmptySeconds = gap.length
@@ -2449,7 +2458,8 @@ extension EditorModel {
         }
     }
 
-    /// A new subtitle at the playhead (3 s); the text sheet opens for it.
+    /// A new subtitle at the playhead (3 s), selected. Its sheet is opened by the Subtitle tool — the empty stretch's +
+    /// asks for it itself (`insertEmptySegment`), because that press already meant "put text here".
     func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3, at: time.seconds) }
 
     /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.

@@ -128,4 +128,54 @@ final class SelectionBeforeAddUITests: XCTestCase {
         closePicker()
         XCTAssertTrue(app.buttons["Overlay"].firstMatch.waitForExistence(timeout: 10))
     }
+
+    /// The main row's own tabs, pressed with nothing selected: the funnel must not swallow them. (With a piece selected
+    /// there is no main row at all — `clipTools` swaps it for the piece's row — so this is the only state in which the
+    /// Audio tab exists, and the release it does is a no-op there.)
+    func testAudioTabStillOpensItsMenuWithNothingSelected() {
+        waitForTimeline()
+        XCTAssertEqual(selection(), "none", "nothing is selected at launch")
+
+        app.buttons["Audio"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Add music from Files…"].firstMatch.waitForExistence(timeout: 10),
+                      "the Audio tab opens its menu")
+        XCTAssertEqual(selection(), "none", "with nothing to release, the funnel leaves the state alone")
+    }
+
+    /// The + pills on the empty lanes — the music note on the sound row, the squares on the overlay row — pressed while
+    /// a cut is selected. This is the path from the report: the pill asked for a video and the picker came up over an
+    /// editor that still had the cut selected, because the release happened in the view's reaction to `showAlbumForEmpty`
+    /// rather than at the tap. The release now happens inside `insertEmptySegment`, in the same turn as the tap.
+    func testEmptyLanePillsLetGoOfTheSelectedCutFirst() {
+        waitForTimeline()
+        for lane in ["audio", "overlay"] {
+            point(width * 0.3).tap()                                        // select the cut under the playhead
+            XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected (sel=\(selection()))")
+
+            let pill = app.buttons["emptySegment-\(lane)"].firstMatch
+            XCTAssertTrue(pill.waitForExistence(timeout: 10), "\(lane): the empty lane offers its +")
+            pill.tap()
+            XCTAssertTrue(waitForSelection("none", timeout: 3),
+                          "\(lane): the cut is let go before the picker (sel=\(selection()))")
+            let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+            XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the picker opens")
+            closePicker()
+            XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10),
+                          "\(lane): the plain tool row is back")
+        }
+    }
+
+    /// The subtitle lane's + adds a cue at once (no picker): the cut is let go and the new cue takes the selection.
+    func testEmptySubtitlePillReplacesTheSelectedCut() {
+        waitForTimeline()
+        point(width * 0.3).tap()
+        XCTAssertTrue(waitForSelection("cut"), "the cut under the playhead is selected (sel=\(selection()))")
+
+        let pill = app.buttons["emptySegment-subtitle"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "the empty subtitle lane offers its +")
+        pill.tap()
+        XCTAssertTrue(waitForSelection("subtitle"), "the new cue takes the selection (sel=\(selection()))")
+        XCTAssertTrue(app.descendants(matching: .any)["subtitleText"].firstMatch.waitForExistence(timeout: 10),
+                      "and its text editor opens")
+    }
 }
