@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Product overview — Northwind Labs</title>
+<!--
+  DESIGN SYSTEM: Linear (71-system library), dark analytics dashboard.
+  Token source: design/linear-dashboard/DESIGN-SPEC.md — every colour, size, radius,
+  border and duration below is taken verbatim from that spec's :root block.
+  Zero box-shadows. Zero gradients. Radii <= 6px. Accent budget: 3 fills only
+  (Share button, active nav bar + wash, chart series 1).
+  No external assets: icons and charts are hand-authored inline SVG.
+-->
+<style>
+/* ============================================================================
+   1. TOKENS — verbatim from DESIGN-SPEC.md §2–§10
+   ========================================================================== */
+:root {
+  /* Surfaces */
+  --surface-page: #08090A;      --surface-sidebar: #0B0C0D;
+  --surface-card: #0E0F11;      --surface-raised: #15171A;
+  --surface-inset: #050607;     --surface-overlay: #1A1C20;
+
+  /* Borders */
+  --border-hairline: #23252A;   --border-subtle: #191B1F;
+  --border-strong: #2E3138;     --border-control: #3A3E46;
+  --border-accent: #282C4F;     --border-accent-strong: #3A417B;
+
+  /* Text */
+  --text-primary: #F7F8F8;      --text-secondary: #8A8F98;
+  --text-tertiary: #7D828B;     --text-disabled: #4C5058;
+  --text-on-accent: #FFFFFF;
+
+  /* Accent */
+  --accent: #5E6AD2;            --accent-hover: #626DD4;
+  --accent-active: #454FA8;     --accent-strong: #7C86E8;
+  --accent-text: #A9B0F0;       --accent-wash: #161824;
+  --accent-wash-strong: #1B1E30;
+
+  /* Data */
+  --series-1: #7C86E8;          --series-2: #3FA79C;
+  --bar-fill: #5E646E;          --bar-track: #15171A; /* spec #191B1F darkened one step:
+                                   fill vs track measured 2.89:1, now 3.01:1 */
+  --gridline: #191B1F;          --axis-baseline: #23252A;
+
+  /* Area fills — spec §5: series-1 #5E6AD2 @ 7%, series-2 #3FA79C @ 5% (both <= 8%) */
+  --series-1-fill: rgba(94, 106, 210, 0.07);
+  --series-2-fill: rgba(63, 167, 156, 0.05);
+
+  /* Semantic */
+  --positive: #45A85C;          --negative: #C9757A;
+  --negative-strong: #E5484D;   --warning: #D0A24C;
+  --neutral: #8A8F98;
+
+  /* Cohort */
+  --cohort-1: #161824;          --cohort-2: #20233B;  --cohort-3: #2E335E;
+
+  /* Focus */
+  --focus-ring: #7C86E8;
+
+  /* Type */
+  --font-sans: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont,
+               "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+               Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, "JetBrains Mono",
+               "IBM Plex Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Space */
+  --space-1: 2px;  --space-2: 4px;  --space-3: 8px;  --space-4: 12px;
+  --space-5: 16px; --space-6: 20px; --space-7: 24px; --space-8: 32px;
+
+  /* Radii */
+  --radius-xs: 2px; --radius-sm: 3px; --radius-md: 4px;
+  --radius-lg: 6px; --radius-full: 999px;
+
+  /* Motion */
+  --dur-1: 120ms; --dur-2: 160ms; --dur-3: 400ms;
+  --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-out-quiet: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ============================================================================
+   2. BASE
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { background: var(--surface-page); }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--surface-page);
+  color: var(--text-secondary);
+  font: 400 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, p, ul, figure { margin: 0; }
+ul { padding: 0; list-style: none; }
+svg { display: block; }
+button { font-family: inherit; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+
+/* Universal focus ring — spec §9. Never outline:none without a replacement. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+   3. APP SHELL — top bar 48px (spec §9), sidebar 216px (spec §8)
+   ========================================================================== */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 48px;
+  padding: 0 var(--space-5);
+  background: var(--surface-page);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.tb-group { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.tb-divider { width: 1px; height: 20px; background: var(--border-hairline); margin: 0 var(--space-2); flex: none; }
+.tb-spacer { flex: 1 1 auto; min-width: var(--space-4); }
+
+/* Project selector — ghost button, spec §9 "Buttons / Ghost" */
+.proj {
+  display: flex; align-items: center; gap: var(--space-3);
+  height: 28px; padding: 0 var(--space-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+.proj:hover { background: var(--surface-raised); color: var(--text-primary); }
+.proj:active { background: var(--surface-inset); }
+.proj .proj-icon { color: var(--text-tertiary); flex: none; transition: color var(--dur-1) var(--ease-out); }
+.proj:hover .proj-icon { color: var(--text-secondary); }
+.proj .proj-ws { color: var(--text-tertiary); transition: color var(--dur-1) var(--ease-out); }
+.proj:hover .proj-ws { color: var(--text-secondary); }
+.proj .proj-sep { color: var(--text-tertiary); }
+.proj .proj-name { color: var(--text-primary); white-space: nowrap; }
+.proj .chev { color: var(--text-tertiary); flex: none; }
+
+/* Select — spec §9 "Select (Last 30 days)" */
+.select {
+  display: inline-flex; align-items: center; gap: var(--space-3);
+  height: 28px; padding: 0 var(--space-3);
+  background: transparent;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+.select:hover { background: var(--surface-raised); border-color: var(--border-strong); }
+.select:active { background: var(--surface-inset); }
+.select .chev { color: var(--text-secondary); flex: none; }
+
+/* Segmented toggle — spec §9 */
+.seg {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  height: 28px; padding: 2px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.seg button {
+  height: 22px; padding: 0 var(--space-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font: 500 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+.seg button:hover { color: var(--text-secondary); }
+.seg button[aria-pressed="true"] {
+  background: var(--surface-overlay);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.seg button[aria-pressed="true"]:hover { color: var(--text-primary); }
+
+/* Search — spec §9 "Search field (⌘K)" */
+.search {
+  display: flex; align-items: center; gap: var(--space-3);
+  height: 28px; width: 240px; min-width: 200px; max-width: 280px;
+  padding: 0 var(--space-3);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+.search:hover { border-color: var(--border-strong); }
+.search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.search .search-icon { color: var(--text-tertiary); flex: none; }
+.search input {
+  flex: 1 1 auto; min-width: 0;
+  height: 26px; padding: 0;
+  background: transparent; border: 0;
+  color: var(--text-primary);
+  font: 400 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+.search input:focus { outline: none; } /* replaced by .search:focus-within ring */
+.search input::placeholder { color: var(--text-tertiary); opacity: 1; }
+.kbd {
+  display: inline-flex; align-items: center;
+  height: 20px; padding: 0 5px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font: 500 11px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+  flex: none;
+}
+
+/* Filter chip — spec §9 "Filter chip" (neutral variant, keeps accent budget at 3) */
+.chip {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  height: 24px; padding: 0 var(--space-2) 0 var(--space-3);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font: 500 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+.chip:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.chip-main {
+  padding: 0; margin: 0;
+  background: transparent; border: 0;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.chip-main:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.chip .chip-x {
+  display: grid; place-items: center;
+  width: 24px; height: 24px; padding: 0;
+  margin-right: -4px;
+  background: transparent; border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.chip .chip-x:hover { color: var(--text-primary); }
+.chip .chip-x:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* Primary button — spec §9. The only filled accent button on the page. */
+.btn-primary {
+  height: 28px; padding: 0 var(--space-4);
+  background: var(--accent);
+  border: 1px solid transparent;
+  border-top-color: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-on-accent);
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+/* three channels: fill lift + border tint + 1px top highlight (as a border, not a shadow) */
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--border-accent-strong);
+  border-top-color: rgba(255, 255, 255, 0.16);
+}
+.btn-primary:active {
+  background: var(--accent-active);
+  border-color: transparent;
+  border-top-color: transparent;
+}
+
+/* Avatar — spec §9 */
+.avatar {
+  width: 24px; height: 24px; padding: 0;
+  display: grid; place-items: center;
+  background: var(--border-hairline);
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font: 600 11px/16px var(--font-sans);
+  letter-spacing: 0;
+  cursor: pointer;
+  flex: none;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.avatar:hover { color: var(--text-primary); }
+
+/* ============================================================================
+   4. SIDEBAR — spec §9 "Sidebar item" / "Workspace switcher"
+   ========================================================================== */
+.shell {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  align-items: start;
+}
+
+.sidebar {
+  position: sticky;
+  top: 48px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 48px);
+  background: var(--surface-sidebar);
+  border-right: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.ws-switch {
+  display: flex; align-items: center; gap: var(--space-3);
+  height: 48px; padding: 0 var(--space-4);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.ws-switch:hover { background: var(--surface-raised); }
+.ws-switch:active { background: var(--surface-inset); }
+.ws-avatar {
+  display: grid; place-items: center;
+  width: 20px; height: 20px;
+  background: var(--border-hairline);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font: 600 11px/16px var(--font-sans);
+  letter-spacing: 0;
+  flex: none;
+}
+.ws-name {
+  flex: 1 1 auto; min-width: 0;
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-switch .chev { color: var(--text-tertiary); flex: none; }
+
+.nav { display: flex; flex-direction: column; gap: 1px; padding: var(--space-3) 0; }
+.nav-bottom { margin-top: auto; padding-bottom: var(--space-3); }
+
+.nav-item {
+  position: relative;
+  display: flex; align-items: center; gap: var(--space-3);
+  height: 32px;
+  margin: 0 var(--space-3);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  transition: background-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+.nav-item .nav-icon {
+  color: var(--text-tertiary);
+  flex: none;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.nav-item:hover { background: var(--surface-raised); color: var(--text-primary); }
+.nav-item:hover .nav-icon { color: var(--text-secondary); }
+.nav-item:active { background: var(--surface-inset); }
+
+.nav-item[aria-current="page"] {
+  background: var(--accent-wash);
+  color: var(--text-primary);
+  transition: background-color var(--dur-2) var(--ease-out),
+              color var(--dur-2) var(--ease-out);
+}
+.nav-item[aria-current="page"] .nav-icon { color: var(--accent-strong); }
+.nav-item[aria-current="page"]:hover { background: var(--accent-wash-strong); }
+/* 2px x 14px accent bar at the sidebar's left edge — the only active indicator */
+.nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--space-3));
+  top: 50%;
+  width: 2px; height: 14px;
+  transform: translateY(-50%);
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+/* ============================================================================
+   5. MAIN / PANELS
+   ========================================================================== */
+main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-7) var(--space-7);
+  min-width: 0;
+}
+
+/* Table + cohort share one row once there is width for it (>=1400). Below that
+   the cohort panel stacks full-width underneath, where its cells go wide. */
+.table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-4);
+  height: 40px;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+}
+.panel-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel-meta {
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex: none;
+}
+
+/* ============================================================================
+   6. KPI ROW — spec §9 "KPI card"
+   ========================================================================== */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+.kpi {
+  min-width: 0;
+  padding: var(--space-5) var(--space-6);
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+.kpi-label {
+  margin-bottom: var(--space-4);
+  font: 500 11px/16px var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-line { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.kpi-value {
+  font: 500 28px/32px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.kpi-delta {
+  font: 500 12px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.kpi-delta.up { color: var(--positive); }
+.kpi-delta.down { color: var(--negative); }
+.kpi-context {
+  margin-top: var(--space-2);
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   7. CHARTS ROW
+   ========================================================================== */
+.charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: stretch;
+}
+
+.legend { display: flex; align-items: center; gap: var(--space-5); }
+.legend-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 0;
+  background: transparent; border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.legend-item:hover { color: var(--text-primary); }
+/* Off state is an active control in an "off" position, not a disabled control:
+   --text-disabled (2.37:1) would fail AA here, so the label drops to tertiary. */
+.legend-item[aria-pressed="false"] { color: var(--text-tertiary); }
+.swatch { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+.swatch.s1 { background: var(--series-1); }
+.swatch.s2 { background: var(--series-2); }
+.legend-item[aria-pressed="false"] .swatch { opacity: 0.45; }
+
+.chart-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  padding: 6px var(--space-5) 2px;
+}
+.chart-grid { display: grid; grid-template-columns: 36px minmax(0, 1fr); }
+
+.y-axis { position: relative; height: 132px; }
+.y-axis span {
+  position: absolute; right: var(--space-3);
+  font: 400 11px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.y-axis span:nth-child(1) { top: 0; transform: translateY(0); }
+.y-axis span:nth-child(2) { top: 33.333%; transform: translateY(-50%); }
+.y-axis span:nth-child(3) { top: 66.667%; transform: translateY(-50%); }
+.y-axis span:nth-child(4) { top: 100%; transform: translateY(-100%); }
+
+.plot-wrap {
+  position: relative;
+  height: 132px;
+  min-width: 0;
+  border-radius: var(--radius-xs);
+}
+.plot-wrap:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.plot { width: 100%; height: 100%; overflow: visible; }
+.plot .gridline { stroke: var(--gridline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plot .baseline { stroke: var(--axis-baseline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plot .area-1 { fill: var(--series-1-fill); }
+.plot .area-2 { fill: var(--series-2-fill); }
+.plot .line-1 {
+  fill: none; stroke: var(--series-1); stroke-width: 1.5;
+  stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.plot .line-2 {
+  fill: none; stroke: var(--series-2); stroke-width: 1.5;
+  stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.plot.hide-dau .s-dau { display: none; }
+.plot.hide-wau .s-wau { display: none; }
+
+/* crosshair + tooltip — spec §9 "Crosshair / tooltip" */
+.guide {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+.tip {
+  position: absolute; top: 2px; z-index: 300;
+  min-width: 132px;
+  padding: var(--space-3);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+.tip-date {
+  margin-bottom: var(--space-2);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.tip-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.tip-k { display: flex; align-items: center; gap: 6px; }
+.tip-v { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.tip .dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: none; }
+.tip .dot.d1 { background: var(--series-1); }
+.tip .dot.d2 { background: var(--series-2); }
+
+.x-axis { position: relative; height: 16px; margin: 2px 0 0 36px; }
+.x-axis span {
+  position: absolute; top: 0;
+  transform: translateX(-50%);
+  font: 400 11px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* Chart 2 — feature adoption, neutral bars only (no accent) */
+.adopt-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  padding: var(--space-4) var(--space-5);
+}
+.bars { display: flex; flex-direction: column; justify-content: space-between; flex: 1 1 auto; gap: var(--space-3); }
+.bar-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: var(--space-3);
+}
+.bar-label {
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-track {
+  position: relative;
+  height: 8px;
+  background: var(--bar-track);
+  border-radius: var(--radius-xs);
+}
+.bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--bar-fill);
+  border-radius: var(--radius-xs);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.bar-value {
+  font: 500 12px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+/* ============================================================================
+   8. TABLE — spec §9 "Table"
+   ========================================================================== */
+.table-panel { overflow: hidden; }
+
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table thead th {
+  height: 36px;
+  padding: 0 var(--space-5);
+  background: none;
+  font: 500 11px/16px var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.data-table thead th.num { text-align: right; }
+.data-table tbody tr {
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.data-table tbody tr:hover { background: var(--surface-raised); }
+.data-table tbody tr:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.data-table tbody td {
+  height: 44px;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+  font: 400 13px/20px var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.td-account { color: var(--text-primary); }
+.td-num { text-align: right; font-variant-numeric: tabular-nums; }
+.td-events {
+  text-align: right;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.td-last {
+  text-align: right;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: 500 11px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+.delta-up { color: var(--positive); font-variant-numeric: tabular-nums; }
+.delta-down { color: var(--negative); font-variant-numeric: tabular-nums; }
+
+/* ============================================================================
+   9. COHORT PANEL — spec §9 "Cohort cell"
+   ========================================================================== */
+.cohort-body { padding: var(--space-5); }
+.cohort {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 2px;
+  table-layout: fixed;
+}
+.cohort thead th {
+  padding: 0 0 6px;
+  font: 500 11px/16px var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  text-align: center;
+  white-space: nowrap;
+}
+.cohort thead th:first-child { width: 208px; text-align: left; }
+.cohort thead th.num { text-align: right; }
+.cohort tbody th {
+  padding: 0 var(--space-3);
+  font: 400 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.cohort tbody td {
+  height: 28px;
+  min-width: 32px;
+  border-radius: var(--radius-xs);
+  text-align: center;
+  font: 500 10px/12px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--text-primary);
+  cursor: default;
+}
+.cohort td.l1 { background: var(--cohort-1); }
+.cohort td.l2 { background: var(--cohort-2); }
+.cohort td.l3 { background: var(--cohort-3); }
+.cohort td.l0 { background: var(--surface-card); border: 1px solid var(--border-subtle); }
+.cohort td:hover { outline: 1px solid var(--border-strong); outline-offset: -1px; }
+.cohort td:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+/* Cohort size — its own column, deliberately untinted: a raw count cannot sit on
+   the retention ramp without reading as "high retention". */
+.cohort td.size {
+  text-align: right;
+  padding-right: var(--space-3);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tint legend — a 3-step ramp needs its steps named */
+.cohort-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  font: 400 11px/16px var(--font-sans);
+  letter-spacing: 0.01em;
+  color: var(--text-tertiary);
+}
+.cohort-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.cohort-legend i {
+  width: 10px; height: 10px;
+  border-radius: var(--radius-xs);
+  flex: none;
+}
+.cohort-legend i.l1 { background: var(--cohort-1); }
+.cohort-legend i.l2 { background: var(--cohort-2); }
+.cohort-legend i.l3 { background: var(--cohort-3); }
+
+/* ============================================================================
+   10. MOTION PREFERENCES
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-1: 0.01ms; --dur-2: 0.01ms; --dur-3: 0.01ms; }
+}
+
+/* ============================================================================
+   11. WIDE — table and cohort share a row so the cohort reads as a matrix
+       (cells ~33px) instead of a full-width band (~140px), and lands above the fold.
+       Breakpoint is 1360: the table's measured min-content is 637px, so
+       1360 leaves it 708px — 71px of slack — while 1280 would leave it 628px and clip.
+   ========================================================================== */
+@media (min-width: 1360px) {
+  .table-row {
+    grid-template-columns: minmax(0, 1fr) clamp(392px, 26%, 440px);
+  }
+  .cohort thead th:first-child { width: 130px; }
+  .cohort thead th:nth-child(2) { width: 54px; }
+}
+
+/* ============================================================================
+   12. NARROW-WIDTH GUARDS (1280 floor)
+   ========================================================================== */
+@media (max-width: 1365px) {
+  .topbar { gap: var(--space-2); }
+  .search { width: 200px; }
+  main { padding: var(--space-4) var(--space-5) var(--space-6); }
+  .bar-row { grid-template-columns: 76px minmax(0, 1fr) 28px; }
+  .chart-meta { display: none; }
+}
+/* Stacked-cohort mode only (below the 1360 side-by-side breakpoint) */
+@media (max-width: 1359px) {
+  .cohort thead th:first-child { width: 168px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ==========================================================================
+     REGION 1 — TOP BAR (48px, spec §9)
+     ======================================================================= -->
+<header class="topbar">
+  <div class="tb-group">
+    <button type="button" class="proj" aria-haspopup="listbox" aria-expanded="false">
+      <svg class="proj-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+           stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 1.9 13.6 5v6L8 14.1 2.4 11V5L8 1.9Z"/>
+        <path d="M2.4 5 8 8.1 13.6 5M8 8.1v6"/>
+      </svg>
+      <span class="proj-ws">Northwind Labs</span>
+      <span class="proj-sep" aria-hidden="true">/</span>
+      <span class="proj-name">Product</span>
+      <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none"
+           stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true"><path d="m3 4.75 3 3 3-3"/></svg>
+      <span class="sr-only">Switch project</span>
+    </button>
+  </div>
+
+  <span class="tb-divider" aria-hidden="true"></span>
+
+  <div class="tb-group">
+    <button type="button" class="select" aria-haspopup="listbox" aria-expanded="false">
+      Last 30 days
+      <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none"
+           stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true"><path d="m3 4.75 3 3 3-3"/></svg>
+    </button>
+
+    <div class="seg" role="group" aria-label="Comparison period">
+      <button type="button" aria-pressed="false">Current</button>
+      <button type="button" aria-pressed="true">vs prior period</button>
+    </div>
+  </div>
+
+  <div class="tb-spacer"></div>
+
+  <div class="tb-group">
+    <label class="sr-only" for="q">Search accounts, events and reports</label>
+    <div class="search">
+      <svg class="search-icon" width="14" height="14" viewBox="0 0 14 14" fill="none"
+           stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <circle cx="6" cy="6" r="4.2"/><path d="M9.2 9.2 12 12" stroke-linecap="round"/>
+      </svg>
+      <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+      <kbd class="kbd">⌘K</kbd>
+    </div>
+
+    <span class="chip">
+      <button type="button" class="chip-main">Plan: Business</button>
+      <button type="button" class="chip-x" aria-label="Remove Plan: Business filter">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
+             stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <path d="m3.2 3.2 5.6 5.6M8.8 3.2 3.2 8.8"/>
+        </svg>
+      </button>
+    </span>
+
+    <button type="button" class="btn-primary">Share</button>
+
+    <button type="button" class="avatar" aria-label="Account menu for Dana Whitfield">DW</button>
+  </div>
+</header>
+
+<div class="shell">
+
+  <!-- ======================================================================
+       REGION 2 — SIDEBAR (216px, spec §8/§9)
+       ==================================================================== -->
+  <nav class="sidebar" aria-label="Primary">
+    <button type="button" class="ws-switch" aria-haspopup="listbox" aria-expanded="false">
+      <span class="ws-avatar" aria-hidden="true">NW</span>
+      <span class="ws-name">Northwind Labs</span>
+      <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none"
+           stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true"><path d="m3 4.75 3 3 3-3"/></svg>
+      <span class="sr-only">Switch workspace</span>
+    </button>
+
+    <div class="nav">
+      <a class="nav-item" href="#overview" aria-current="page">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+          <rect x="2" y="2" width="5" height="5" rx="1"/>
+          <rect x="9" y="2" width="5" height="5" rx="1"/>
+          <rect x="2" y="9" width="5" height="5" rx="1"/>
+          <rect x="9" y="9" width="5" height="5" rx="1"/>
+        </svg>
+        Overview
+      </a>
+      <a class="nav-item" href="#analytics">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M2.5 13.5V8M8 13.5V3.5M13.5 13.5V10"/>
+        </svg>
+        Analytics
+      </a>
+      <a class="nav-item" href="#events">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+          <path d="M1.5 8.5h3L7 3.5l3 9 2-4h2.5"/>
+        </svg>
+        Events
+      </a>
+      <a class="nav-item" href="#users">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+          <circle cx="6" cy="5.5" r="2.5"/>
+          <path d="M1.5 13.5c0-2.2 2-3.6 4.5-3.6s4.5 1.4 4.5 3.6"/>
+          <path d="M10.8 3.4a2.5 2.5 0 0 1 0 4.7"/>
+          <path d="M12 13.5c0-1.7-.6-2.9-1.6-3.6"/>
+        </svg>
+        Users
+      </a>
+      <a class="nav-item" href="#funnels">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1.8 3h12.4l-4.6 5.2v4.4l-3.2 1.4V8.2L1.8 3Z"/>
+        </svg>
+        Funnels
+      </a>
+      <a class="nav-item" href="#experiments">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.2 2v4.3L2.7 12.6a1 1 0 0 0 .9 1.5h8.8a1 1 0 0 0 .9-1.5L9.8 6.3V2"/>
+          <path d="M5.2 2h5.6M4.4 10.4h7.2"/>
+        </svg>
+        Experiments
+      </a>
+    </div>
+
+    <div class="nav nav-bottom">
+      <a class="nav-item" href="#settings">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+             stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M2 3.5h3M9 3.5h5M2 8h7M13 8h1M2 12.5h1M7 12.5h7"/>
+          <circle cx="7" cy="3.5" r="1.8"/>
+          <circle cx="11.5" cy="8" r="1.8"/>
+          <circle cx="5" cy="12.5" r="1.8"/>
+        </svg>
+        Settings
+      </a>
+    </div>
+  </nav>
+
+  <main>
+    <h1 class="sr-only">Product overview — Northwind Labs</h1>
+
+    <!-- ====================================================================
+         REGION 3 — KPI ROW
+         ================================================================== -->
+    <section class="kpis" aria-labelledby="kpis-title">
+      <h2 id="kpis-title" class="sr-only">Key metrics, last 30 days versus the prior period</h2>
+
+      <article class="kpi">
+        <p class="kpi-label">Weekly active users</p>
+        <p class="kpi-line">
+          <span class="kpi-value">24,318</span>
+          <span class="kpi-delta up">+8.4%</span>
+        </p>
+        <p class="kpi-context">vs 22,434 last period</p>
+      </article>
+
+      <article class="kpi">
+        <p class="kpi-label">Activation rate</p>
+        <p class="kpi-line">
+          <span class="kpi-value">41.2%</span>
+          <span class="kpi-delta up">+2.1 pts</span>
+        </p>
+        <p class="kpi-context">vs 39.1% last period</p>
+      </article>
+
+      <article class="kpi">
+        <p class="kpi-label">7-day retention</p>
+        <p class="kpi-line">
+          <span class="kpi-value">63.8%</span>
+          <span class="kpi-delta down">−1.4 pts</span>
+        </p>
+        <p class="kpi-context">vs 65.2% last period</p>
+      </article>
+
+      <article class="kpi">
+        <p class="kpi-label">Median session</p>
+        <p class="kpi-line">
+          <span class="kpi-value">6m 42s</span>
+          <span class="kpi-delta up">+18s</span>
+        </p>
+        <p class="kpi-context">vs 6m 24s last period</p>
+      </article>
+    </section>
+
+    <!-- ====================================================================
+         REGION 4 — CHARTS ROW
+         ================================================================== -->
+    <section class="charts" aria-labelledby="charts-title">
+      <h2 id="charts-title" class="sr-only">Usage trends and feature adoption</h2>
+
+      <!-- Chart 1 -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title" id="dau-title">Daily and weekly active users</h3>
+          <span class="panel-meta chart-meta">WAU 21,150 → 24,318 · +14.9%</span>
+          <div class="legend" role="group" aria-label="Toggle chart series">
+            <button type="button" class="legend-item" aria-pressed="true" data-series="dau">
+              <span class="swatch s1" aria-hidden="true"></span>Daily active
+            </button>
+            <button type="button" class="legend-item" aria-pressed="true" data-series="wau">
+              <span class="swatch s2" aria-hidden="true"></span>Weekly active
+            </button>
+          </div>
+        </div>
+
+        <div class="chart-body">
+          <div class="chart-grid">
+            <div class="y-axis" aria-hidden="true">
+              <span>30k</span><span>20k</span><span>10k</span><span>0</span>
+            </div>
+
+            <div class="plot-wrap" id="plot-dau" tabindex="0" role="group"
+                 aria-label="Daily and weekly active users, October 1 to October 30. Use the left and right arrow keys to read daily values.">
+              <svg class="plot" id="chart-1" viewBox="0 0 700 200"
+                   preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                <line class="gridline" x1="0" y1="0.5" x2="700" y2="0.5"/>
+                <line class="gridline" x1="0" y1="66.67" x2="700" y2="66.67"/>
+                <line class="gridline" x1="0" y1="133.33" x2="700" y2="133.33"/>
+                <line class="baseline" x1="0" y1="199.5" x2="700" y2="199.5"/>
+
+                <g class="s-wau">
+                  <path class="area-2" d="M0.00 59.00 L24.14 58.27 L48.28 57.47 L72.41 56.87 L96.55 56.40 L120.69 56.07 L144.83 55.20 L168.97 54.33 L193.10 53.60 L217.24 52.93 L241.38 52.20 L265.52 51.67 L289.66 51.27 L313.79 50.40 L337.93 49.60 L362.07 48.87 L386.21 48.13 L410.34 47.47 L434.48 46.93 L458.62 46.53 L482.76 45.67 L506.90 44.87 L531.03 44.13 L555.17 43.47 L579.31 42.80 L603.45 42.33 L627.59 41.93 L651.72 41.07 L675.86 40.27 L700.00 37.88 L700.00 200.00 L0.00 200.00 Z"/>
+                </g>
+                <g class="s-dau">
+                  <path class="area-1" d="M0.00 158.80 L24.14 157.20 L48.28 155.93 L72.41 157.67 L96.55 170.53 L120.69 172.13 L144.83 154.07 L168.97 152.53 L193.10 151.47 L217.24 153.07 L241.38 151.27 L265.52 166.93 L289.66 168.53 L313.79 150.13 L337.93 149.00 L362.07 148.07 L386.21 149.20 L410.34 147.27 L434.48 165.07 L458.62 166.60 L482.76 145.87 L506.90 144.80 L531.03 144.33 L555.17 145.40 L579.31 143.60 L603.45 162.13 L627.59 163.87 L651.72 142.47 L675.86 141.40 L700.00 140.60 L700.00 200.00 L0.00 200.00 Z"/>
+                </g>
+
+                <g class="s-wau">
+                  <path class="line-2" d="M0.00 59.00 L24.14 58.27 L48.28 57.47 L72.41 56.87 L96.55 56.40 L120.69 56.07 L144.83 55.20 L168.97 54.33 L193.10 53.60 L217.24 52.93 L241.38 52.20 L265.52 51.67 L289.66 51.27 L313.79 50.40 L337.93 49.60 L362.07 48.87 L386.21 48.13 L410.34 47.47 L434.48 46.93 L458.62 46.53 L482.76 45.67 L506.90 44.87 L531.03 44.13 L555.17 43.47 L579.31 42.80 L603.45 42.33 L627.59 41.93 L651.72 41.07 L675.86 40.27 L700.00 37.88"/>
+                </g>
+                <g class="s-dau">
+                  <path class="line-1" d="M0.00 158.80 L24.14 157.20 L48.28 155.93 L72.41 157.67 L96.55 170.53 L120.69 172.13 L144.83 154.07 L168.97 152.53 L193.10 151.47 L217.24 153.07 L241.38 151.27 L265.52 166.93 L289.66 168.53 L313.79 150.13 L337.93 149.00 L362.07 148.07 L386.21 149.20 L410.34 147.27 L434.48 165.07 L458.62 166.60 L482.76 145.87 L506.90 144.80 L531.03 144.33 L555.17 145.40 L579.31 143.60 L603.45 162.13 L627.59 163.87 L651.72 142.47 L675.86 141.40 L700.00 140.60"/>
+                </g>
+              </svg>
+              <div class="guide" id="guide-1" hidden></div>
+              <div class="tip" id="tip-1" aria-live="polite" hidden></div>
+            </div>
+          </div>
+
+          <div class="x-axis" aria-hidden="true">
+            <span style="left:0%">Oct 1</span>
+            <span style="left:17.2414%">Oct 6</span>
+            <span style="left:34.4828%">Oct 11</span>
+            <span style="left:51.7241%">Oct 16</span>
+            <span style="left:68.9655%">Oct 21</span>
+            <span style="left:86.2069%">Oct 26</span>
+            <span style="left:100%; transform:translateX(-100%)">Oct 30</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chart 2 -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title" id="adopt-title">Feature adoption — last 7 days</h3>
+          <span class="panel-meta">% of weekly active</span>
+        </div>
+        <div class="adopt-body">
+          <ul class="bars" aria-labelledby="adopt-title">
+            <li class="bar-row">
+              <span class="bar-label">API keys</span>
+              <span class="bar-track"><span class="bar-fill" style="width:72%"></span></span>
+              <span class="bar-value">72</span>
+            </li>
+            <li class="bar-row">
+              <span class="bar-label">Webhooks</span>
+              <span class="bar-track"><span class="bar-fill" style="width:54%"></span></span>
+              <span class="bar-value">54</span>
+            </li>
+            <li class="bar-row">
+              <span class="bar-label">Audit log</span>
+              <span class="bar-track"><span class="bar-fill" style="width:41%"></span></span>
+              <span class="bar-value">41</span>
+            </li>
+            <li class="bar-row">
+              <span class="bar-label">SSO</span>
+              <span class="bar-track"><span class="bar-fill" style="width:33%"></span></span>
+              <span class="bar-value">33</span>
+            </li>
+            <li class="bar-row">
+              <span class="bar-label">Usage alerts</span>
+              <span class="bar-track"><span class="bar-fill" style="width:27%"></span></span>
+              <span class="bar-value">27</span>
+            </li>
+            <li class="bar-row">
+              <span class="bar-label">SCIM</span>
+              <span class="bar-track"><span class="bar-fill" style="width:14%"></span></span>
+              <span class="bar-value">14</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         REGION 5 — TABLE  (+ REGION 6, side by side at >=1400px)
+         ================================================================== -->
+    <div class="table-row">
+    <section class="panel table-panel" aria-labelledby="accts-title">
+      <div class="panel-head">
+        <h2 class="panel-title" id="accts-title">Top accounts by usage</h2>
+        <span class="panel-meta">Last 30 days · 9 of 412 accounts</span>
+      </div>
+      <table class="data-table">
+        <caption class="sr-only">Top accounts by usage in the last 30 days</caption>
+        <thead>
+          <tr>
+            <th scope="col">Account</th>
+            <th scope="col">Plan</th>
+            <th scope="col" class="num">Seats</th>
+            <th scope="col" class="num">Events (7d)</th>
+            <th scope="col" class="num">Δ vs prior</th>
+            <th scope="col" class="num">Last active</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr tabindex="0">
+            <td class="td-account">Northwind Labs</td>
+            <td><span class="pill">Enterprise</span></td>
+            <td class="td-num">84</td>
+            <td class="td-events">128,402</td>
+            <td class="td-num delta-up">+12.4%</td>
+            <td class="td-last">2m ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Kestrel Systems</td>
+            <td><span class="pill">Business</span></td>
+            <td class="td-num">46</td>
+            <td class="td-events">74,118</td>
+            <td class="td-num delta-up">+6.1%</td>
+            <td class="td-last">18m ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Palewood</td>
+            <td><span class="pill">Business</span></td>
+            <td class="td-num">38</td>
+            <td class="td-events">61,905</td>
+            <td class="td-num delta-down">−2.3%</td>
+            <td class="td-last">1h ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Axiom Freight</td>
+            <td><span class="pill">Team</span></td>
+            <td class="td-num">22</td>
+            <td class="td-events">44,270</td>
+            <td class="td-num delta-up">+9.8%</td>
+            <td class="td-last">3h ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Halcyon Health</td>
+            <td><span class="pill">Enterprise</span></td>
+            <td class="td-num">112</td>
+            <td class="td-events">41,663</td>
+            <td class="td-num delta-up">+1.2%</td>
+            <td class="td-last">5h ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Quarry Analytics</td>
+            <td><span class="pill">Team</span></td>
+            <td class="td-num">17</td>
+            <td class="td-events">33,014</td>
+            <td class="td-num delta-up">+4.7%</td>
+            <td class="td-last">8h ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Meridian Bank</td>
+            <td><span class="pill">Business</span></td>
+            <td class="td-num">59</td>
+            <td class="td-events">28,551</td>
+            <td class="td-num delta-down">−0.8%</td>
+            <td class="td-last">1d ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Foxglove Studio</td>
+            <td><span class="pill">Free</span></td>
+            <td class="td-num">4</td>
+            <td class="td-events">12,940</td>
+            <td class="td-num delta-up">+22.6%</td>
+            <td class="td-last">2d ago</td>
+          </tr>
+          <tr tabindex="0">
+            <td class="td-account">Ironwood Robotics</td>
+            <td><span class="pill">Team</span></td>
+            <td class="td-num">31</td>
+            <td class="td-events">9,377</td>
+            <td class="td-num delta-down">−5.4%</td>
+            <td class="td-last">4d ago</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- ====================================================================
+         REGION 6 — COHORT PANEL
+         ================================================================== -->
+    <section class="panel" aria-labelledby="cohort-title">
+      <div class="panel-head">
+        <h2 class="panel-title" id="cohort-title">Weekly retention cohorts</h2>
+        <span class="panel-meta">W1 = first week after signup</span>
+      </div>
+      <div class="cohort-body">
+        <table class="cohort">
+          <caption class="sr-only">Weekly retention by signup cohort, cohort size and weeks 1 to 5</caption>
+          <thead>
+            <tr>
+              <th scope="col">Cohort</th>
+              <th scope="col" class="num">Size</th>
+              <th scope="col">W1</th>
+              <th scope="col">W2</th>
+              <th scope="col">W3</th>
+              <th scope="col">W4</th>
+              <th scope="col">W5</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Week of Sep 15</th>
+              <td class="size" aria-label="Week of Sep 15, cohort size 1,284">1,284</td>
+              <td class="l3" tabindex="0" aria-label="Week of Sep 15, week 1: 68%">68%</td>
+              <td class="l2" tabindex="0" aria-label="Week of Sep 15, week 2: 55%">55%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 15, week 3: 47%">47%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 15, week 4: 41%">41%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 15, week 5: 37%">37%</td>
+            </tr>
+            <tr>
+              <th scope="row">Week of Sep 22</th>
+              <td class="size" aria-label="Week of Sep 22, cohort size 2,046">2,046</td>
+              <td class="l3" tabindex="0" aria-label="Week of Sep 22, week 1: 67%">67%</td>
+              <td class="l2" tabindex="0" aria-label="Week of Sep 22, week 2: 54%">54%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 22, week 3: 45%">45%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 22, week 4: 39%">39%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 22, week 5: 35%">35%</td>
+            </tr>
+            <tr>
+              <th scope="row">Week of Sep 29</th>
+              <td class="size" aria-label="Week of Sep 29, cohort size 1,712">1,712</td>
+              <td class="l3" tabindex="0" aria-label="Week of Sep 29, week 1: 66%">66%</td>
+              <td class="l2" tabindex="0" aria-label="Week of Sep 29, week 2: 53%">53%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 29, week 3: 44%">44%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Sep 29, week 4: 38%">38%</td>
+              <td class="l0" aria-label="Week of Sep 29, week 5: no data yet"></td>
+            </tr>
+            <tr>
+              <th scope="row">Week of Oct 6</th>
+              <td class="size" aria-label="Week of Oct 6, cohort size 3,081">3,081</td>
+              <td class="l3" tabindex="0" aria-label="Week of Oct 6, week 1: 65%">65%</td>
+              <td class="l2" tabindex="0" aria-label="Week of Oct 6, week 2: 51%">51%</td>
+              <td class="l1" tabindex="0" aria-label="Week of Oct 6, week 3: 41%">41%</td>
+              <td class="l0" aria-label="Week of Oct 6, week 4: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 6, week 5: no data yet"></td>
+            </tr>
+            <tr>
+              <th scope="row">Week of Oct 13</th>
+              <td class="size" aria-label="Week of Oct 13, cohort size 2,394">2,394</td>
+              <td class="l2" tabindex="0" aria-label="Week of Oct 13, week 1: 62%">62%</td>
+              <td class="l2" tabindex="0" aria-label="Week of Oct 13, week 2: 48%">48%</td>
+              <td class="l0" aria-label="Week of Oct 13, week 3: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 13, week 4: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 13, week 5: no data yet"></td>
+            </tr>
+            <tr>
+              <th scope="row">Week of Oct 20</th>
+              <td class="size" aria-label="Week of Oct 20, cohort size 1,806">1,806</td>
+              <td class="l2" tabindex="0" aria-label="Week of Oct 20, week 1: 60%">60%</td>
+              <td class="l0" aria-label="Week of Oct 20, week 2: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 20, week 3: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 20, week 4: no data yet"></td>
+              <td class="l0" aria-label="Week of Oct 20, week 5: no data yet"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="cohort-legend">
+          <span><i class="l1" aria-hidden="true"></i>below 48%</span>
+          <span><i class="l2" aria-hidden="true"></i>48–64%</span>
+          <span><i class="l3" aria-hidden="true"></i>65% and above</span>
+        </div>
+      </div>
+    </section>
+    </div>
+  </main>
+</div>
+
+<script>
+/* ============================================================================
+   Chart 1 interaction: crosshair + tooltip (pointer and keyboard),
+   and legend series toggles. Vanilla JS, no dependencies.
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var DAYS = ["Oct 1","Oct 2","Oct 3","Oct 4","Oct 5","Oct 6","Oct 7","Oct 8","Oct 9","Oct 10",
+              "Oct 11","Oct 12","Oct 13","Oct 14","Oct 15","Oct 16","Oct 17","Oct 18","Oct 19","Oct 20",
+              "Oct 21","Oct 22","Oct 23","Oct 24","Oct 25","Oct 26","Oct 27","Oct 28","Oct 29","Oct 30"];
+  var DAU = [6180,6420,6610,6350,4420,4180,6890,7120,7280,7040,7310,4960,4720,7480,7650,7790,7620,7910,5240,5010,8120,8280,8350,8190,8460,5680,5420,8630,8790,8910];
+  var WAU = [21150,21260,21380,21470,21540,21590,21720,21850,21960,22060,22170,22250,22310,22440,22560,22670,22780,22880,22960,23020,23150,23270,23380,23480,23580,23650,23710,23840,23960,24318];
+
+  var wrap = document.getElementById("plot-dau");
+  var svg = document.getElementById("chart-1");
+  var guide = document.getElementById("guide-1");
+  var tip = document.getElementById("tip-1");
+  if (!wrap || !svg || !guide || !tip) return;
+
+  var N = DAU.length;
+  var idx = -1;
+
+  function group(v) {
+    return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function paint(i) {
+    var w = wrap.clientWidth;
+    var x = (i / (N - 1)) * w;
+
+    guide.style.left = x + "px";
+    guide.hidden = false;
+
+    tip.innerHTML =
+      '<div class="tip-date">' + DAYS[i] + "</div>" +
+      '<div class="tip-row"><span class="tip-k"><span class="dot d1"></span>Daily</span>' +
+      '<span class="tip-v">' + group(DAU[i]) + "</span></div>" +
+      '<div class="tip-row"><span class="tip-k"><span class="dot d2"></span>Weekly</span>' +
+      '<span class="tip-v">' + group(WAU[i]) + "</span></div>";
+    tip.hidden = false;
+
+    var tw = tip.offsetWidth;
+    var left = x + 12;
+    if (left + tw > w) left = x - tw - 12;
+    if (left < 0) left = 0;
+    tip.style.left = left + "px";
+  }
+
+  function clear() {
+    guide.hidden = true;
+    tip.hidden = true;
+  }
+
+  wrap.addEventListener("pointermove", function (e) {
+    var r = wrap.getBoundingClientRect();
+    if (!r.width) return;
+    var p = (e.clientX - r.left) / r.width;
+    var i = Math.round(p * (N - 1));
+    i = Math.max(0, Math.min(N - 1, i));
+    if (i !== idx) { idx = i; paint(i); }
+  });
+
+  wrap.addEventListener("pointerleave", function () {
+    idx = -1;
+    clear();
+  });
+
+  wrap.addEventListener("focus", function () {
+    if (idx < 0) { idx = N - 1; paint(idx); }
+  });
+
+  wrap.addEventListener("blur", function () {
+    idx = -1;
+    clear();
+  });
+
+  wrap.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      var step = e.key === "ArrowRight" ? 1 : -1;
+      idx = idx < 0 ? N - 1 : Math.max(0, Math.min(N - 1, idx + step));
+      paint(idx);
+    } else if (e.key === "Escape") {
+      idx = -1;
+      clear();
+    }
+  });
+
+  var legend = document.querySelectorAll(".legend-item");
+  Array.prototype.forEach.call(legend, function (btn) {
+    btn.addEventListener("click", function () {
+      var pressed = btn.getAttribute("aria-pressed") === "true";
+      btn.setAttribute("aria-pressed", pressed ? "false" : "true");
+      var cls = "hide-" + btn.getAttribute("data-series");
+      if (pressed) { svg.classList.add(cls); } else { svg.classList.remove(cls); }
+    });
+  });
+})();
+</script>
+</body>
+</html>
