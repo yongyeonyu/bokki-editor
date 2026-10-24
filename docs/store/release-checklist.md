@@ -17,8 +17,12 @@ observed; anything marked ? needs a human in the ASC web UI.
 
 ## Blocking, in the order they hurt
 
-1. **Screenshots: none.** `appScreenshotSets` for version 1.0 is empty. Nothing can be submitted
-   without at least one 6.9" iPhone set.
+1. **Screenshots: a draft set exists, not uploaded.** `docs/store/shots/` now holds three shots per
+   size (start, editor, layers) at exactly 1320×2868 (6.9") and 1242×2688 (6.5"), taken from the
+   simulator with generated travel footage, so no personal video is in them. `appScreenshotSets` for
+   version 1.0 is still empty — uploading is a human step in the ASC web UI. The overlay (PiP) layer
+   is missing from the set: any preview with an overlay track fails with `-11800` in the simulator
+   (see `test.md`, "Overlay preview"), so those shots are taken with the subtitle and sound lanes only.
 2. **Korean localization missing.** The version has only `en-US`. `listing-ko.md` exists but was never
    entered, so Korean users see English text.
 3. **The support and privacy URLs are dead.** `supportUrl` = `https://bokkiyaw.com/support/editor/`
@@ -42,7 +46,9 @@ observed; anything marked ? needs a human in the ASC web UI.
 1. Deploy `docs/site/{support,privacy,products}/editor/index.html` to bokkiyaw.com, confirm all three
    answer 200.
 2. Remove the temporary Pro line in `ProStore.init`, bump the build, archive and upload.
-3. Take the screenshot set from the simulator (6.9" and 6.5"), upload.
+3. Take the screenshot set from the simulator (6.9" and 6.5"), upload. The draft is in
+   `docs/store/shots/`; regenerate it with `-open N -layers=sub,music -subtitle="…"` on a simulator
+   that has `clip-*.mov` in its album (see `docs/NEXT-SESSION-PROMPT.md`).
 4. Paste `listing-ko.md` into the Korean localization.
 5. Attach the build and the IAP to version 1.0 → Submit for review.
 

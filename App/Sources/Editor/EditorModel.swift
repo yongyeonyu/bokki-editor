@@ -443,6 +443,17 @@ final class EditorModel {
         return item
     }
 
+    /// A one-line description of what a preview item was built from, for the log when one of them fails to load.
+    private func signature(of item: AVPlayerItem, kept: Bool) -> String {
+        let ranges = (item.videoComposition?.instructions ?? []).map { String(format: "%.3f-%.3f", $0.timeRange.start.seconds, $0.timeRange.end.seconds) }
+        let composition = item.asset
+        return String(format: "item %@: %.3fs, video %d audio %d, %d instructions [%@], mix %d, render %.0f×%.0f",
+                      kept ? "kept" : "full", composition.duration.seconds,
+                      composition.tracks(withMediaType: .video).count, composition.tracks(withMediaType: .audio).count,
+                      ranges.count, ranges.joined(separator: " "), item.audioMix?.inputParameters.count ?? 0,
+                      item.videoComposition?.renderSize.width ?? 0, item.videoComposition?.renderSize.height ?? 0)
+    }
+
     /// One overlay as it sits in a preview composition.
     private struct OverlayWindow {
         var range: CMTimeRange
@@ -548,6 +559,21 @@ final class EditorModel {
                 }
             }
             instructions = layered
+            // An overlay longer than what is left of the picture (a 4 s video dropped at 1.6 s of a 4 s timeline) puts video
+            // on a stretch no instruction covers, and a video composition has to cover its own duration. The export lays
+            // black under that tail (`editPlan` ends with a gap segment), so the preview draws the same black here.
+            // (The overlay preview fails in the simulator for a different reason — `test.md`, "오버레이 미리보기 실패".)
+            if let covered = instructions.map(\.timeRange.end).max(), CMTimeCompare(window.range.end, covered) > 0 {
+                let tail = AVMutableVideoCompositionInstruction()
+                tail.timeRange = CMTimeRange(start: covered, end: window.range.end)
+                tail.backgroundColor = CGColor(gray: 0, alpha: 1)
+                let top = AVMutableVideoCompositionLayerInstruction(assetTrack: window.track)
+                top.setTransform(drawn, at: covered)
+                if let crop = JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, style: window.overlay.style) { top.setCropRectangle(crop, at: covered) }
+                top.setOpacity(Float(window.overlay.style.opacity), at: covered)
+                tail.layerInstructions = [top]
+                instructions.append(tail)
+            }
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size
@@ -563,14 +589,26 @@ final class EditorModel {
     private func rebuildItems() {
         fullItem = makeItem(kept: false)
         keptItem = makeItem(kept: true)
-        // a preview that cannot be built says so instead of staying blank
-        itemObservers = [fullItem, keptItem].compactMap { $0 }.map { item in
-            item.observe(\.status, options: [.new]) { [weak self] item, _ in
-                guard item.status == .failed else { return }
-                let message = item.error.map { "\($0.localizedDescription) \(($0 as NSError).code)" } ?? "?"
-                NSLog("BOKKI preview failed: \(message) \(String(describing: item.error))")
-                AppLog.shared.log("preview failed: \(message) \(String(describing: item.error))")
-                Task { @MainActor in self?.flash(tr("The preview couldn't be built: ", "미리보기를 만들지 못했습니다: ") + message) }
+        // a preview that cannot be built says so instead of staying blank — but only the item in the player is on screen,
+        // so a failure of the other one (the kept-cuts copy) is logged, not shown: a message about a picture nobody sees
+        // is worse than no message at all.
+        let watched: [(String, AVPlayerItem?)] = [("full", fullItem), ("kept", keptItem)]
+        itemObservers = watched.compactMap { name, item in
+            item.map { item in
+                item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                    guard item.status == .failed else { return }
+                    let message = item.error.map { "\($0.localizedDescription) \(($0 as NSError).code)" } ?? "?"
+                    // what was built, and what the player itself says about it: the log is the only way to tell a broken
+                    // composition from a picture that simply lost a race (see `signature`)
+                    let events = item.errorLog()?.events.map { "\($0.errorStatusCode)/\($0.errorDomain): \($0.errorComment ?? "-")" } ?? []
+                    let current = self.map { $0.player.currentItem === item } ?? false
+                    NSLog("BOKKI preview failed (\(name)): \(message) \(String(describing: item.error))")
+                    AppLog.shared.log("preview failed (\(name)) current=\(current ? "Y" : "N"): \(message) [\(self?.signature(of: item, kept: name == "kept") ?? "-")] errorLog: \(events)")
+                    Task { @MainActor in
+                        guard let self, self.player.currentItem === item else { return }
+                        self.flash(tr("The preview couldn't be built: ", "미리보기를 만들지 못했습니다: ") + message)
+                    }
+                }
             }
         }
         if !isPlaying {
@@ -671,6 +709,8 @@ final class EditorModel {
     func togglePlay() { isPlaying ? pause() : play() }
 
     func play() {
+        // the kept-cuts copy is built eagerly but only played here; if that one failed, build it again rather than play black
+        if keptItem?.status == .failed { rebuildItems() }
         guard project.hasKeptCuts, let kept = keptItem else { flash(tr("No cuts to play", "재생할 컷이 없습니다")); return }
         let start = project.playableTime(from: time) ?? project.keptTimelineRanges().first?.start ?? .zero
         time = snapped(start)
@@ -1790,24 +1830,34 @@ extension EditorModel {
 
 extension EditorModel {
     /// `-layers`: a subtitle over the first fifth, the next library video as a PiP from 40 %, the sound of the one after from 10 %
-    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music` adds only one of them.
+    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music`, or a comma list of them,
+    /// adds only those.
     func addDemoLayers(library: PhotoLibrary) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let which = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
+        let spec = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
+        let which = spec == "all" ? ["pip", "music", "sub"] : spec.split(separator: ",").map(String.init)
         let d = duration.seconds
         func at(_ f: Double) -> CMTime { CMTime(seconds: d * f, preferredTimescale: 600) }
         let own = Set(project.clips.map(\.assetIdentifier))
         var others: [PHAsset] = []
         library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= 3 { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
-        if which == "all" || which == "pip", let pip = others.first { scrub(to: at(0.4)); await addOverlays([pip]) }
-        if which == "all" || which == "music", others.count > 1 { scrub(to: at(0.1)); await addVideoSounds([others[1]]) }
-        if which == "all" || which == "sub" {
+        if which.contains("pip"), let pip = others.first {
+            scrub(to: at(0.4))
+            // the demo overlay is cut at the end of the picture: one that runs past it makes the movie longer (see
+            // `editPlan`), which is its own case and not what a demo of "every layer at once" is for
+            pendingEmptySeconds = max(0, d - d * 0.4)
+            await addOverlays([pip])
+        }
+        if which.contains("music"), others.count > 1 { scrub(to: at(0.1)); await addVideoSounds([others[1]]) }
+        if which.contains("sub") {
             scrub(to: at(0.2))
-            if let id = addSubtitle() { perform { try $0.setSubtitleText(id: id, text: "BOKKI 자막 burn-in test") } }
+            // `-subtitle=...` puts the text on it (store screenshots); the default names what the run is for
+            let text = CommandLine.arguments.first { $0.hasPrefix("-subtitle=") }.map { String($0.dropFirst("-subtitle=".count)) } ?? "BOKKI 자막 burn-in test"
+            if let id = addSubtitle() { perform { try $0.setSubtitleText(id: id, text: text) } }
             burnSubtitles = true
         }
         selectLayer(nil)
-        AppLog.shared.log("demo layers (\(which)): overlays \(project.overlayList.count), sounds \(project.audioList.count), subtitles \(project.subtitleList.count)")
+        AppLog.shared.log("demo layers (\(spec)): overlays \(project.overlayList.count), sounds \(project.audioList.count), subtitles \(project.subtitleList.count)")
     }
 
     /// `-speed2`: first kept cut at 2x, the last kept cut at half volume (export test of the re-encode path).
