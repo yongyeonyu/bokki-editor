@@ -1,0 +1,70 @@
+FFmpeg 8.1.1 — decode bridge
+============================
+
+BOKKI Editor includes a copy of FFmpeg 8.1.1, statically linked into the app,
+used only to READ video files that the system frameworks cannot open (AVI,
+ASF/WMV, RealMedia, DV, Matroska/WebM and the codecs inside them). Nothing is
+encoded with FFmpeg: the picture and sound it decodes are written back out by
+Apple's AVAssetWriter as an ordinary H.264/AAC MP4.
+
+Licence
+-------
+
+FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or
+later. The full text of that licence is shown in this app under
+"GNU LGPL 2.1". FFmpeg's own licence notes are at https://ffmpeg.org/legal.html
+
+This build was configured WITHOUT --enable-gpl and WITHOUT --enable-nonfree, and
+links no external libraries, so no GPL-only or non-free part of FFmpeg is
+present in the app.
+
+  Source release : https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz
+  SHA-256        : b6863adde98898f42602017462871b5f6333e65aec803fdd7a6308639c52edf3
+
+What is included
+----------------
+
+Libraries: libavformat, libavcodec, libavutil, libswresample, libswscale.
+
+Demuxers:  vc1, avi, mov, dv, asf, rm, matroska (also reads WebM)
+
+Parsers:   ac3, vc1, mpeg4video, vp8, vp9, h264, hevc
+
+Decoders:  vc1, vc1image, y41p, rawvideo, prores_raw, dvvideo, h263, mjpeg,
+           mpeg4, msmpeg4v3, msrle, smc, r10k, r210, rv10, rv20, snow, utvideo,
+           wmv2, h264, hevc, vp8, vp9,
+           pcm_s16le, mp3, aac, ac3, wmav2, opus, vorbis, flac
+
+Protocol:  file (network access is disabled at build time)
+
+Everything else in FFmpeg (encoders, filters, devices, programs, the command
+line tools) is disabled, so it is not part of this app. AV1 is deliberately not
+included: FFmpeg's own AV1 decoder only works with a hardware accelerator, and
+the software decoder for it (libdav1d) is a separate library this app does not
+link. AV1 files are therefore reported as unsupported rather than half-read.
+
+Written offer for the source code
+---------------------------------
+
+The complete corresponding source of the FFmpeg parts used here is the release
+tarball named above, unmodified, together with the bridge source that calls it
+(TaptionFFmpegDecodeBridge.c/.h, module.modulemap) and the script that builds
+it (build_ffmpeg_lgpl_decode_bridge.sh), both of which ship alongside the app's
+source. Anyone who received this app may ask for that source through the
+support link on this app's store page; it is provided on the same terms as the
+licence requires.
+
+Relinking
+---------
+
+The FFmpeg code is linked statically. To keep the freedom the LGPL requires, the
+app's own object code and the exact link command used for each release are
+archived together with the corresponding source, so the FFmpeg part can be
+replaced with a modified version and the app relinked. Those materials are
+available on the same request path as the source.
+
+Changes
+-------
+
+The FFmpeg source is unmodified. The bridge added around it is BOKKI's own code
+and is covered by the same LGPL terms as the library it links to.

@@ -14,7 +14,8 @@ I = dict(build_core="A00000000000000000000001", ref_app="A0000000000000000000000
          ref_uitests="A00000000000000000000013", group_uitests="A00000000000000000000014", phase_ui_sources="A00000000000000000000015",
          phase_ui_frameworks="A00000000000000000000016", phase_ui_resources="A00000000000000000000017", target_ui="A00000000000000000000018",
          cfg_ui_debug="A00000000000000000000019", cfg_ui_release="A0000000000000000000001A", list_ui="A0000000000000000000001B",
-         proxy_ui="A0000000000000000000001C", dep_ui="A0000000000000000000001D")
+         proxy_ui="A0000000000000000000001C", dep_ui="A0000000000000000000001D",
+         ref_bridge="A00000000000000000000020", build_bridge="A00000000000000000000021", group_vendor="A00000000000000000000022")
 
 common = {"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "SDKROOT": "iphoneos", "ALWAYS_SEARCH_USER_PATHS": "NO", "SWIFT_VERSION": "5.0",
           "CLANG_ENABLE_MODULES": "YES", "ENABLE_STRICT_OBJC_MSGSEND": "YES", "GCC_C_LANGUAGE_STANDARD": "gnu17"}
@@ -50,9 +51,11 @@ out = f'''// !$*UTF8*$!
 /* Begin PBXBuildFile section */
 		{I["build_core"]} /* BOKKICore in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep"]} /* BOKKICore */; }};
 		{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep_verify"]} /* BOKKIVerifyKit */; }};
+		{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */ = {{isa = PBXBuildFile; fileRef = {I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */; }};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		{I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TaptionFFmpegDecodeBridge.xcframework; path = "../Vendor/FFmpegLGPLDecodeBridge/TaptionFFmpegDecodeBridge.xcframework"; sourceTree = "<group>"; }};
 		{I["ref_app"]} /* {NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};
 		{I["ref_uitests"]} /* BOKKIUITests.xctest */ = {{isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BOKKIUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; }};
 /* End PBXFileReference section */
@@ -69,6 +72,7 @@ out = f'''// !$*UTF8*$!
 			files = (
 				{I["build_core"]} /* BOKKICore in Frameworks */,
 				{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */,
+				{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -87,8 +91,17 @@ out = f'''// !$*UTF8*$!
 			children = (
 				{I["group_sources"]} /* Sources */,
 				{I["group_uitests"]} /* UITests */,
+				{I["group_vendor"]} /* Vendor */,
 				{I["group_products"]} /* Products */,
 			);
+			sourceTree = "<group>";
+		}};
+		{I["group_vendor"]} /* Vendor */ = {{
+			isa = PBXGroup;
+			children = (
+				{I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */,
+			);
+			name = Vendor;
 			sourceTree = "<group>";
 		}};
 		{I["group_products"]} /* Products */ = {{

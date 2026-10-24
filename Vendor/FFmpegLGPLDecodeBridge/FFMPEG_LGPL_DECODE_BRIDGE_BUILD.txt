@@ -1,0 +1,61 @@
+FFmpeg version: 8.1.1
+FFmpeg source: https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz
+FFmpeg SHA-256: b6863adde98898f42602017462871b5f6333e65aec803fdd7a6308639c52edf3
+Minimum iOS: 17.0
+
+Configure flags:
+  --disable-everything
+  --disable-programs
+  --disable-doc
+  --disable-debug
+  --disable-network
+  --disable-autodetect
+  --disable-avdevice
+  --disable-avfilter
+  --disable-shared
+  --enable-pic
+  --enable-static
+  --enable-avcodec
+  --enable-avformat
+  --enable-avutil
+  --enable-swresample
+  --enable-swscale
+  --enable-protocol=file
+  --enable-demuxer=vc1,avi,mov,dv,asf,rm,matroska
+  --enable-parser=vc1,mpeg4video,vp8,vp9,h264,hevc
+  --enable-decoder=vc1,vc1image,y41p,rawvideo,prores_raw,dvvideo,mjpeg,mpeg4,msmpeg4v3,msrle,smc,r10k,r210,rv10,rv20,snow,utvideo,wmv2,pcm_s16le,mp3,aac,ac3,wmav2,h264,hevc,vp8,vp9,opus,vorbis,flac
+
+Enabled demuxers: vc1, avi, mov, dv, asf, rm, matroska (WebM is read by the same demuxer)
+Enabled decoders: vc1, vc1image, y41p, rawvideo, prores_raw, dvvideo, h263, mjpeg, mpeg4, msmpeg4v3, msrle, smc, r10k, r210, rv10, rv20, snow, utvideo, wmv2, h264, hevc, vp8, vp9, pcm_s16le, mp3, aac, ac3, wmav2, opus, vorbis, flac
+Enabled parsers: ac3, vc1, mpeg4video, vp8, vp9, h264, hevc
+Enabled protocol: file
+Enabled libraries linked into bridge: avformat, avcodec, avutil, swresample, swscale
+Bridge frame outputs: direct NV12 video for even dimensions, BGRA fallback video for odd dimensions, and swresample-converted packed signed 16-bit PCM audio
+
+Policy:
+- No --enable-gpl
+- No --enable-nonfree
+- No external libraries (libdav1d, libvpx, libx264 etc. are NOT linked; the built-in LGPL decoders are used)
+- No FFmpeg executable or runtime-downloaded plugin
+- Decode-only bridge: nothing is ever encoded with FFmpeg. The editor writes H.264/AAC MP4 with AVAssetWriter.
+- Assembly is enabled (NEON), which is roughly 2-4x faster than the previous --disable-asm build and is what
+  makes a long film import bearable. The build is still reproducible on an arm64 Mac.
+
+AV1 is deliberately absent. FFmpeg's built-in AV1 decoder refuses to run without a hardware accelerator
+(libavcodec/av1dec.c returns ENOSYS when avctx->hwaccel is NULL), and the only software decoder, libdav1d, is a
+separate BSD-licensed library that is not linked here. Adding AV1 would mean adding libdav1d to the build; until
+then AV1 files are reported as unsupported instead of failing halfway.
+
+Notice / source / relink checklist (what a release must carry):
+- The official source URL and SHA-256 above record provenance only; they do not
+  by themselves satisfy LGPL distribution requirements for a statically linked
+  application.
+- Local bridge source: Vendor/FFmpegLGPLDecodeBridge/Sources
+- Build script: Vendor/FFmpegLGPLDecodeBridge/build_ffmpeg_lgpl_decode_bridge.sh
+- In-app notice text: App/Sources/OpenSource/FFmpeg-LGPL-Decode-Bridge.txt
+- Licence text shown in the app: App/Sources/OpenSource/LGPL-2.1.txt (and
+  LGPL-3.0.txt, since FFmpeg is "2.1 or later")
+- The notice is reachable in the app at Settings > About > Open-source notices.
+- Still outstanding for public distribution: archive the app's own object files
+  and the exact link command per release (relinking materials), and host the
+  corresponding source bundle at a stable URL that the written offer points to.
