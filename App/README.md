@@ -52,6 +52,25 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 - 내보내기는 `CutVerifier`가 영상 바이트·표시 시각·오디오 PCM까지 계획과 일치함을 확인한 뒤에만 앨범에 저장합니다.
 - 서로 다른 설정의 영상도 묻지 않고 합칩니다: 검증된 구간은 복사하고, 안 되는 구간만 자동 재인코딩합니다. 내보내기 전 시트에서 화면 비율(9:16·1:1·16:9)과 크기(1080p·720p·작은 용량)를 고르면 전체를 재인코딩합니다(Pro).
 
+## TestFlight 업로드
+```bash
+cd App
+python3 generate_xcodeproj.py                  # 빌드 번호를 바꿨다면 먼저 재생성
+xcodebuild archive -project BOKKI.xcodeproj -scheme BOKKI -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath ../build/BOKKI-<빌드>.xcarchive \
+  -derivedDataPath ../build/dd-archive -allowProvisioningUpdates OTHER_SWIFT_FLAGS="-disable-sandbox"
+xcodebuild -exportArchive -archivePath ../build/BOKKI-<빌드>.xcarchive \
+  -exportPath ../build/export-<빌드> -exportOptionsPlist ../build/ExportOptions-export.plist \
+  -allowProvisioningUpdates
+xcrun altool --upload-app -f ../build/export-<빌드>/BOKKI.ipa -t ios \
+  --apiKey AGB82JKGT3 --apiIssuer "$(cat ~/.appstoreconnect/issuer-id.txt)"
+```
+
+- 빌드 번호는 `generate_xcodeproj.py`의 `CURRENT_PROJECT_VERSION` 하나뿐입니다. **이미 올린 번호는 409로 거부**됩니다(`The bundle version must be higher than the previously uploaded version`). 409가 나오면 번호를 올려 아카이브부터 다시 합니다.
+- Issuer ID는 팀 식별자이고 키와 짝을 이루므로 **저장소에 넣지 않습니다**. `~/.appstoreconnect/issuer-id.txt`(600)에 있고, 키는 같은 폴더의 `private_keys/AuthKey_AGB82JKGT3.p8`입니다.
+- 성공 판정은 `UPLOAD SUCCEEDED`와 Delivery UUID입니다. 그 뒤 App Store Connect에서 처리(processing → VALID)에 몇 분 걸립니다.
+- `altool`이 `CDUploads` plist에 쓸 수 없다는 오류를 뱉어도 업로드는 성공하는 경우가 있습니다 — 마지막 줄을 보세요.
+
 ## 디자인 규칙
 화면은 두 세계로 나뉩니다. **스테이지**(편집 화면)는 항상 검은 배경에 흰 글자이고, **라이브러리**(앨범·프로젝트·설정)는 시스템 외관을 따릅니다. 스테이지 컴포넌트에서 `label`/`primary`를 읽으면 검은 배경에 검은 글자가 되어 사라집니다 — 스테이지는 `BKColor.onMedia` 계열만 씁니다.
 
