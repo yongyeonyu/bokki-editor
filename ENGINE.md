@@ -195,11 +195,53 @@ An empty `audio` list is not an error either (it returns `mixed: false` with no 
 
 Tests: `AudioMixTests` (3) — a silent layer is a note and writes nothing; a silent layer next to a loud one is dropped while the mix still verifies; no layers at all is not a failure. The silent fixture is made at test time from `--help/B.mov` by copying only its video track, so the test does not depend on a committed silent clip. Putting the old `throw` back makes the first test fail with exactly the reported error (`섞을 수 있는 소리가 없습니다`).
 
-## Current state (2026-10-24, build 74)
+## The FINALiER settings document (2026-10-24)
 
-- Engine suite: **141 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (66 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
+`settings.json` used to be one long string constant in `FinalierTemplates`, with ten top-level keys and every value
+inside it. That made the key set have two owners — BOKKI's copy of the format and FINALiER's — so a rename on either
+side reset every setting in the other app, silently, with nothing to point at. It is now one constant per key:
+
+| constant | what it becomes |
+|---|---|
+| `userSettings` | `settings.json` → `user_settings` |
+| `editEnvironment` | `settings.json` → `edit_environment` |
+| `videoCanvasDisplaySettings` | `settings.json` → `video_canvas_display_settings` |
+| `waveformVADSettings` | `settings.json` → `waveform_vad_settings` |
+| `waveformVADEnabled`, `waveformVADNoiseSuppressionEnabled` | the two top-level booleans |
+| `settingsDocument()` | the whole document: those six handed to the kit's `FinalierSettingsBuilder` under `schema`, `reference_subtitle_tracks`, `speech_analysis_provenances`, `speech_ranges` |
+
+`FinalierExport` calls `settingsDocument()` and then zeroes `edit_environment.editor.last_playhead_frame`, which is
+already `0` in the template but is kept so a future template edit cannot leak a playhead into a new project.
+
+The key set no longer lives in BOKKI. `BOKKICore` now depends on `../finalier-kit` (products `FinalierProjectFormatKit`
+and `FinalierPackageIO`), so `FinalierSettingsKeys` owns the names, `FinalierSettingsBuilder.make` assembles the
+document, and `FinalierSettingsContract.validate` checks the result at the producer — here — rather than leaving FINALiER
+to discover a missing key when it opens the project. What is left in `FinalierTemplates` is only BOKKI's values, one
+constant per key. `zeroingPlayhead` is BOKKI's one contribution to the shape, because it is the only value the editor
+owns.
+
+That dependency is a path, not a version, so it has two consequences worth knowing before a release:
+
+- The kit must sit at `../finalier-kit` next to this checkout. A fresh clone without it does not resolve, and neither
+  does an archive from one. This is a real cost paid for one implementation instead of two that happen to agree.
+- The kit declares iOS 18 / macOS 15, so `Package.swift` and `App/generate_xcodeproj.py` both floor at **iOS 18**. The
+  app itself uses nothing newer than iOS 17; the floor is the kit's, passed through. 1.0 has not shipped, so no
+  existing install is left behind — but the App Store listing will read "iOS 18.0 or later".
+
+Tests: `FinalierTemplatesTests` (5) pins the document at the producer — the exact key set (`required` plus
+`speech_analysis_provenances`, and no `browser_memo`, which BOKKI has no concept of), every blob being an object, the
+three lists staying empty lists, both booleans, the playhead being forced to 0 even when the template carries 4200, and
+a malformed blob being reported by key. A malformed blob throws `TemplateError.malformed(key)` rather than crashing on a
+cast, which is a programming error rather than a user-facing failure. **146/146** pass with the split and the kit in
+place.
+
+## Current state (2026-10-24, build 76)
+
+- Engine suite: **146 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (216 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
 - Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
 - Project format is version 6. A project saved by a newer version is refused with a message.
-- Build 74 is the current TestFlight build (VALID on App Store Connect, 2026-10-24).
-- Every release build is Pro-unlocked by a deliberate temporary line in `ProStore.init` (`#else` branch). It must be removed before App Store submission — `docs/store/release-checklist.md` lists it among the blockers.
+- **Minimum OS is iOS 18.0**, set in `App/generate_xcodeproj.py`. The floor comes from `../finalier-kit`, not from anything the app uses; raising it was the alternative to vendoring the kit.
+- Build 76 is the current TestFlight build; 75 was the first one without the temporary Pro unlock.
+- Release builds start locked: `isTrialActive` covers the seven-day trial and `refresh()` grants the purchase from StoreKit. `ProStore.init` must not set `isPro = true` again — see `docs/store/release-checklist.md`.
+- Debug-only trial controls (`-free`, `-pro`, `-trial-expired`, `-trial-days=N`) exist so the paywall can be reached without waiting a week. Release builds ignore all of them; the store text says seven days.
 

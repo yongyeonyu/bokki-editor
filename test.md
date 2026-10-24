@@ -1,9 +1,9 @@
-# BOKKI Editor — 테스트 현황 (2026-10-24, 빌드 74)
+# BOKKI Editor — 테스트 현황 (2026-10-24, 빌드 76)
 
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (138개, macOS)
+# 엔진·모델·타임라인 (146개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
@@ -29,9 +29,10 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
-| 엔진 전체 (`-scheme BOKKICore`) | **141/141**, 0 failures, 66초 | 2026-10-24 |
+| 엔진 전체 (`-scheme BOKKICore`) | **146/146**, 0 failures, 216초 | 2026-10-24 (finalier-kit 연결 후) |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
+| `FinalierTemplatesTests` (settings.json 계약 5건) | **5/5** | 2026-10-24 |
 | 같은 무음 레이어 테스트를 옛 `throw`로 되돌림 | **실패** — `섞을 수 있는 소리가 없습니다` | 2026-10-24 |
 | `AllLayersRepro` (자막·PiP·음악 7조합 실제 내보내기) | 7/7, 65.4초 | 2026-10-24 |
 | `-scheme BOKKIEditor-Package` (같은 스위트) | 통과 | 2026-10-24 |
@@ -48,6 +49,12 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | `bokki-cli` 무음 레이어 / 소리 있는 레이어 | `NOTHING TO MIX` exit 0 / `MIX VERIFIED` exit 0 | 2026-10-24 |
 
 `AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
+
+`settings.json`은 이제 **finalier-kit이 소유합니다**. `BOKKICore`가 `../finalier-kit`(products `FinalierProjectFormatKit`·`FinalierPackageIO`)에 의존하고, 키 이름은 `FinalierSettingsKeys`, 조립은 `FinalierSettingsBuilder.make`, 검사는 `FinalierSettingsContract.validate`가 맡습니다. `FinalierTemplates`에 남은 것은 BOKKI의 **값**뿐입니다. 이 변경으로 테스트가 141 → **146**이 됐습니다(`FinalierTemplatesTests` 5건).
+
+대가가 둘 있습니다. (1) 경로 의존이라 `../finalier-kit`이 체크아웃 옆에 없으면 해석이 안 됩니다 — 신선한 클론과 거기서 만든 아카이브 둘 다. (2) 킷 매니페스트가 iOS 18 / macOS 15라 `Package.swift`와 `App/generate_xcodeproj.py`가 **iOS 18**로 올라갔습니다. 앱 자체는 iOS 17 API만 쓰므로 하한은 킷에서 온 것이고, 1.0은 아직 출시 전이라 기존 설치를 버리지는 않습니다. 이 상태에서 iOS 17 앱 빌드는 `compiling for iOS 17.0, but module 'BOKKICore' has a minimum deployment target of iOS 18.0`으로 죽습니다 — 실제로 그 오류를 보고 하한을 올렸습니다.
+
+체험 관련 디버그 인자(`-trial-days=N`, `-trial-expired`)는 **테스트로 덮지 않았습니다** — `#if DEBUG` 안에서 `CommandLine.arguments`를 읽는 몇 줄이고, 제품 경로(Release)에서는 컴파일조차 되지 않습니다. 실기기에서 `-trial-days=30`으로 한 번, `-trial-days=0`으로 한 번 띄워 확인하는 것이 검증입니다.
 
 `-ui-test`의 `cutlist` 라벨에는 `sel=cut|gap|overlay|audio|subtitle|none`이 들어 있습니다. 선택 상태를 직접 단언할 수 있게 하려고 넣었고, `SelectionBeforeAddUITests`가 이 값으로 "추가 화면이 뜨기 전에 선택이 해제됐는지"를 검사합니다. 마지막 행은 그 검사가 실제로 회귀를 잡는지 확인한 기록입니다 — 픽스를 빼면 같은 테스트가 `sel=cut`으로 떨어집니다.
 

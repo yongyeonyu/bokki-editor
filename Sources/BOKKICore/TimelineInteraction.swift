@@ -1,93 +1,17 @@
 import CoreMedia
+import FinalierProjectFormatKit
 import Foundation
 
-/// Full timeline seconds <-> drawn seconds. The full timeline is the one the project keeps (deleted cuts
-/// included); the drawn one is what the editor shows. With "show deleted cuts" off, the deleted stretches take
-/// no room at all and the film closes up over them, so a second of the drawn timeline is always a second of
-/// footage that plays.
-public struct TimelineMapping: Sendable, Equatable {
-    /// The stretches that play, in order, in full-timeline seconds. Empty means nothing is removed.
-    public let kept: [ClosedRange<Double>]
-    /// Where each kept stretch starts on the drawn timeline.
-    private let offset: [Double]
-    /// Length of the full timeline in seconds (the drawn length is `displayDuration`).
-    public let total: Double
-
-    public init(kept: [ClosedRange<Double>], total: Double) {
-        var starts: [Double] = []
-        var cursor = 0.0
-        for range in kept {
-            starts.append(cursor)
-            cursor += max(range.upperBound - range.lowerBound, 0)
-        }
-        self.kept = kept
-        self.offset = starts
-        self.total = total
-    }
-
-    /// Nothing is removed: a second of the timeline is a second on screen.
-    public static func whole(_ total: Double) -> TimelineMapping { TimelineMapping(kept: [], total: total) }
-
-    /// The deleted footage takes no room on the drawn timeline.
-    public var isCompressed: Bool { !kept.isEmpty }
-
-    /// The length of the drawn timeline in seconds.
-    public var displayDuration: Double {
-        guard let last = kept.last, let start = offset.last else { return total }
-        return start + max(last.upperBound - last.lowerBound, 0)
-    }
-
-    /// Drawn position of a full-timeline position. Inside a removed stretch it is where the next kept footage starts.
-    public func display(_ t: Double) -> Double {
-        guard isCompressed else { return t }
-        for (i, range) in kept.enumerated() {
-            if t < range.lowerBound { return offset[i] }
-            if t <= range.upperBound { return offset[i] + (t - range.lowerBound) }
-        }
-        return displayDuration
-    }
-
-    /// Full-timeline position of a drawn position (the inverse of `display`). A position right at a join belongs to
-    /// the footage after it, so scrubbing forward lands on the next kept frame rather than on the end of the last one.
-    public func timeline(_ d: Double) -> Double {
-        guard isCompressed else { return d }
-        for (i, range) in kept.enumerated() {
-            let length = max(range.upperBound - range.lowerBound, 0)
-            if d < offset[i] + length { return range.lowerBound + min(max(d - offset[i], 0), length) }
-        }
-        return kept[kept.count - 1].upperBound
-    }
-}
-
-/// Screen <-> time mapping of the editor timeline. The playhead stays in the middle of the viewport and the
-/// film moves under it, so every position is a function of (pointsPerSecond, viewportWidth, playhead) — and of
-/// how the timeline is drawn, which is what `mapping` says.
-public struct TimelineGeometry: Sendable, Equatable {
-    public var pointsPerSecond: Double
-    public var viewportWidth: Double
-    /// Timeline time (seconds) that sits under the playhead.
-    public var playhead: Double
-    /// How timeline seconds land on the drawn timeline (deleted footage squeezed out or not).
-    public var mapping: TimelineMapping
-
-    public init(pointsPerSecond: Double, viewportWidth: Double, playhead: Double, mapping: TimelineMapping = TimelineMapping.whole(0)) {
-        self.pointsPerSecond = pointsPerSecond
-        self.viewportWidth = viewportWidth
-        self.playhead = playhead
-        self.mapping = mapping
-    }
-
-    public func x(forSeconds seconds: Double) -> Double {
-        viewportWidth / 2 + (mapping.display(seconds) - mapping.display(playhead)) * pointsPerSecond
-    }
-
-    public func seconds(forX x: Double) -> Double {
-        mapping.timeline(mapping.display(playhead) + (x - viewportWidth / 2) / pointsPerSecond)
-    }
-
-    /// The zoom at which `duration` seconds exactly fill `width` points (clamped to a usable range).
-    public static func fit(width: Double, duration: Double) -> Double { min(max(width / max(duration, 0.1), 8), 900) }
-}
+/// The kit's timeline mapping, under the name this module has always used.
+///
+/// The implementation moved to `FinalierProjectFormatKit` (`FinalierTimelineMapping`, `FinalierTimelineGeometry`) so
+/// that "both apps draw the timeline the same way" is one implementation rather than two that happen to agree — which
+/// is what it was: this file held a copy, and a copy is what drifts.
+///
+/// The aliases stay because `App/` is not a Swift Package target and there is no Xcode project in this repository, so a
+/// rename there could not be compile-checked. Delete them once `App/` becomes a target.
+public typealias TimelineMapping = FinalierTimelineMapping
+public typealias TimelineGeometry = FinalierTimelineGeometry
 
 extension EditProject {
     /// How the timeline is drawn: the whole of it, deleted cuts included (`compressDeleted: false`), or only the

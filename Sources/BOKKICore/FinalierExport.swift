@@ -1,10 +1,13 @@
-import CryptoKit
+import FinalierProjectFormatKit
 import Foundation
 
-/// Writes a BOKKI edit as a FINALiER `.finalier` project package (the layout and hashing of FINALiER's
-/// `TaptionProjectFormatKit`: `package.json`, one immutable generation with `timeline/subtitles/settings/translations/media.json`,
+/// Writes a BOKKI edit as a FINALiER `.finalier` project package (the layout and hashing of the format kit's
+/// `FinalierProjectFormatKit`: `package.json`, one immutable generation with `timeline/subtitles/settings/translations/media.json`,
 /// originals copied into `Media/<id>/`). Only the kept cuts become timeline clips, in order, in frames. What FINALiER's clip
 /// record cannot hold (speed, volume, fades, dissolves) is not exported and is listed in `Result.notes`.
+///
+/// The package mechanics — names, hashing, the generation ledger, the manifest — are the kit's, not this file's. What
+/// stays here is the edit model: which cuts are kept, what a clip record looks like, how subtitles land on the timeline.
 public enum FinalierExport {
     public static let appBuildPrefix = "bokki-"
 
@@ -142,57 +145,63 @@ public enum FinalierExport {
             let rate: [String: Any] = ["numerator": reference.fpsNumerator, "denominator": reference.fpsDenominator]
 
             // media.json: every source is managed media (the original copied into the package)
-            var records: [[String: Any]] = []
+            var records: [TaptionFinalierMediaRecord] = []
             for source in sources where kept.contains(where: { $0.clipID == source.clipID }) {
-                let relative = "Media/\(source.clipID.uuidString.lowercased())/\(source.fileName)"
+                let relative = TaptionFinalierPackageLayout.managedMediaRelativePath(mediaID: source.clipID, fileName: source.fileName)
                 let file = staging.appendingPathComponent(relative)
                 guard fm.fileExists(atPath: file.path) else { throw ExportError.missingMedia(source.fileName) }
                 let (size, head, tail) = try Self.fingerprint(of: file)
-                records.append([
-                    "mediaID": source.clipID.uuidString, "mode": "managed", "fileName": source.fileName, "byteSize": size,
-                    "relativePath": relative,
-                    "fingerprint": ["byteSize": size, "headSHA256": head, "tailSHA256": tail],
-                    "durationFrames": source.frameCount, "fpsNumerator": source.fpsNumerator, "fpsDenominator": source.fpsDenominator,
-                    "width": source.width, "height": source.height,
-                ])
+                let record = TaptionFinalierMediaRecord(
+                    mediaID: source.clipID, mode: .managed, fileName: source.fileName, byteSize: size,
+                    relativePath: relative,
+                    fingerprint: TaptionFinalierMediaFingerprint(byteSize: size, headSHA256: head, tailSHA256: tail),
+                    durationFrames: source.frameCount, fpsNumerator: source.fpsNumerator, fpsDenominator: source.fpsDenominator,
+                    width: source.width, height: source.height
+                )
+                try record.validate()
+                records.append(record)
             }
 
-            var settings = try JSONSerialization.jsonObject(with: Data(FinalierTemplates.settings.utf8)) as! [String: Any]
-            if var environment = settings["edit_environment"] as? [String: Any], var editor = environment["editor"] as? [String: Any] {
-                editor["last_playhead_frame"] = 0; environment["editor"] = editor; settings["edit_environment"] = environment
-            }
-            let files: [(FinalierCanonical, Data)] = [
-                (.timeline, try Self.encode(["schema": "finalier.timeline.v1", "fps": rate, "total_frames": totalFrames, "clips": clips,
-                                             "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()]
-                    .merging(transitions.isEmpty ? [:] : ["clip_transitions": transitions]) { a, _ in a })),
-                (.subtitles, try Self.encode(["schema": "finalier.subtitles.v1", "fps": rate, "total_frames": totalFrames, "records": subtitleRecords])),
-                (.settings, try Self.encode(settings)),
+            // The five canonical documents. Timeline and subtitles are built as dictionaries because their shape is
+            // BOKKI's to decide; they are then read back through the kit's JSON model so that every file in the package
+            // is written by the format's own encoder. Settings has no such freedom — its key set is shared with
+            // FINALiER — so it comes from `FinalierTemplates.settingsDocument()`.
+            let timelineDocument = ["schema": "finalier.timeline.v1", "fps": rate, "total_frames": totalFrames, "clips": clips,
+                                    "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()]
+                .merging(transitions.isEmpty ? [:] : ["clip_transitions": transitions]) { a, _ in a }
+            let files: [(TaptionFinalierCanonicalFile, Data)] = [
+                (.timeline, try TaptionFinalierCodec.encode(try Self.canonical(timelineDocument))),
+                (.subtitles, try TaptionFinalierCodec.encode(try Self.canonical(
+                    ["schema": "finalier.subtitles.v1", "fps": rate, "total_frames": totalFrames, "records": subtitleRecords]))),
+                (.settings, try TaptionFinalierCodec.encode(try FinalierTemplates.settingsDocument())),
+                // verbatim: the payload hash inside this file is compared byte for byte by the sibling app
                 (.translations, Data(FinalierTemplates.translations.utf8)),
-                (.media, try Self.encode(["records": records])),
+                (.media, try TaptionFinalierCodec.encode(TaptionFinalierMediaCatalog(records: records))),
             ]
+            let canonicalFiles = Dictionary(uniqueKeysWithValues: files)
 
-            // generation 1
+            // generation 1, sealed by the kit so the ledger and its root hash have one implementation
             let generationID = UUID()
-            let generationDirectory = "1-\(generationID.uuidString.lowercased())"
-            let generationURL = staging.appendingPathComponent("Generations/\(generationDirectory)", isDirectory: true)
+            let generation = TaptionFinalierGeneration.seal(
+                projectID: projectID, sequence: 1, generationID: generationID, parentGenerationIDs: [],
+                savedAt: now, appBuild: appBuild, canonicalFiles: canonicalFiles, blobs: []
+            )
+            try generation.validate()
+            let generationURL = staging.appendingPathComponent("Generations/\(generation.directoryName)", isDirectory: true)
             try fm.createDirectory(at: generationURL, withIntermediateDirectories: true)
-            var entries: [[String: Any]] = []
             for (kind, data) in files {
                 try data.write(to: generationURL.appendingPathComponent(kind.fileName))
-                entries.append(["name": kind.fileName, "role": kind.rawValue, "byteSize": data.count, "sha256": FinalierExport.sha256(data)])
             }
-            let millis = Int64((now.timeIntervalSince1970 * 1000).rounded())
-            let root = FinalierExport.rootHash(projectID: projectID, sequence: 1, generationID: generationID, savedAt: millis, appBuild: appBuild, files: entries)
-            let generation: [String: Any] = [
-                "format": "finalier.generation", "formatVersion": 1, "minReaderVersion": 1,
-                "projectID": projectID.uuidString, "sequence": 1, "generationID": generationID.uuidString,
-                "parentGenerationIDs": [String](), "savedAtMilliseconds": millis, "appBuild": appBuild,
-                "files": entries, "blobs": [Any](), "rootHash": root,
-            ]
-            try Self.encode(generation).write(to: generationURL.appendingPathComponent("generation.json"))
-            try Self.encode(["format": "finalier.project", "formatVersion": 1, "minReaderVersion": 1,
-                             "projectID": projectID.uuidString, "createdAtMilliseconds": Int64((project.createdAt.timeIntervalSince1970 * 1000).rounded())] as [String: Any])
-                .write(to: staging.appendingPathComponent("package.json"))
+            try generation.encoded().write(to: generationURL.appendingPathComponent(TaptionFinalierPackageLayout.generationFileName))
+            // the directories the kit's reader expects beside the generations, so a BOKKI package and a FINALiER one
+            // have the same shape (an empty `Blobs/sha256` is still a location a reader may probe)
+            for name in [TaptionFinalierPackageLayout.stagingDirectoryName,
+                         TaptionFinalierPackageLayout.quarantineDirectoryName,
+                         "\(TaptionFinalierPackageLayout.blobsDirectoryName)/\(TaptionFinalierPackageLayout.blobAlgorithmDirectoryName)"] {
+                try fm.createDirectory(at: staging.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: true)
+            }
+            try TaptionFinalierPackageManifest(projectID: projectID, createdAt: project.createdAt).encoded()
+                .write(to: staging.appendingPathComponent(TaptionFinalierPackageLayout.manifestFileName))
 
             // a name that is free: "Name.finalier", "Name 2.finalier", …
             var target = parent.appendingPathComponent("\(finalName).finalier", isDirectory: true), n = 2
@@ -201,42 +210,31 @@ public enum FinalierExport {
             return Result(packageURL: target, clipCount: clips.count, totalFrames: totalFrames, notes: notes)
         }
 
+        /// Byte size plus the SHA-256 of the first and last megabyte — the kit's fingerprint, which is what `media.json`
+        /// stores and what a relink compares. Returned as a tuple because the callers (and the import path) only ever
+        /// need the three values.
         static func fingerprint(of file: URL) throws -> (Int64, String, String) {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
             let size = Int64(try handle.seekToEnd())
-            let sample = 1_048_576
+            let sample = TaptionFinalierMediaFingerprint.sampleLength
             try handle.seek(toOffset: 0)
             let head = try handle.read(upToCount: sample) ?? Data()
             try handle.seek(toOffset: UInt64(max(size - Int64(sample), 0)))
             let tail = try handle.read(upToCount: sample) ?? Data()
-            return (size, FinalierExport.sha256(head), FinalierExport.sha256(tail))
+            let value = TaptionFinalierMediaFingerprint(byteSize: size, head: head, tail: tail)
+            return (value.byteSize, value.headSHA256, value.tailSHA256)
         }
 
         static func encode(_ object: [String: Any]) throws -> Data {
             try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         }
-    }
 
-    enum FinalierCanonical: String { case timeline, subtitles, settings, translations, media
-        var fileName: String { "\(rawValue).json" } }
-
-    static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
-
-    /// The ledger hash FINALiER computes in `TaptionFinalierGeneration.computeRootHash` (same lines, same order).
-    static func rootHash(projectID: UUID, sequence: Int, generationID: UUID, parents: [UUID] = [], savedAt: Int64, appBuild: String, files: [[String: Any]]) -> String {
-        var lines = [
-            "finalier.generation/1",
-            "project:\(projectID.uuidString.lowercased())",
-            "sequence:\(sequence)",
-            "id:\(generationID.uuidString.lowercased())",
-            "parents:\(parents.sorted { $0.uuidString < $1.uuidString }.map { $0.uuidString.lowercased() }.joined(separator: ","))",
-            "saved:\(savedAt)",
-            "build:\(appBuild)",
-        ]
-        for file in files.sorted(by: { ($0["name"] as! String) < ($1["name"] as! String) }) {
-            lines.append("file:\(file["name"]!):\(file["role"]!):\(file["byteSize"]!):\(file["sha256"]!)")
+        /// A dictionary-built document, read back through the kit's JSON model so it is written by the same encoder as
+        /// every other canonical file. The two encoders agree on these documents — they hold integers and strings only —
+        /// but only one of them is the format's.
+        static func canonical(_ object: [String: Any]) throws -> TaptionFinalierJSONValue {
+            try TaptionFinalierCodec.decode(TaptionFinalierJSONValue.self, from: try encode(object))
         }
-        return sha256(Data(lines.joined(separator: "\n").utf8))
     }
 }

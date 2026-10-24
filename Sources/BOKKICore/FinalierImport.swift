@@ -1,9 +1,14 @@
 import CoreMedia
+import FinalierPackageIO
+import FinalierProjectFormatKit
 import Foundation
 
-/// Reads a FINALiER `.finalier` project package: the newest generation that validates (its files hashed against the ledger),
-/// its video clips in order, and the media files that sit inside the package (managed media). Subtitles, speech analysis and
-/// settings are ignored for now. Media that FINALiER only references (external bookmarks) cannot be read here and is reported.
+/// Reads a FINALiER `.finalier` project package: the newest generation that validates, its video clips in order, and the
+/// media files that sit inside the package (managed media). Subtitles, speech analysis and settings are ignored for now.
+/// Media that FINALiER only references (external bookmarks) cannot be read here and is reported.
+///
+/// Which generation is the truth — and whether its ledger, file hashes and blobs check out — is decided by the format
+/// kit's `FinalierPackage.open()`, not here. This file only turns the resulting documents into BOKKI's edit model.
 public enum FinalierImport {
     public struct Media: Sendable {
         public var mediaID: UUID
@@ -65,118 +70,100 @@ public enum FinalierImport {
     public enum ImportError: LocalizedError {
         case notAPackage
         case noValidGeneration
+        /// The package was written by a newer schema. Reported apart from "damaged" because the fix is to update the app.
+        case newerVersion(found: Int, supported: Int)
+        /// Files that have not downloaded yet (an iCloud folder). Retriable: nothing was changed.
+        case incomplete([String])
         case noVideoClips
         public var errorDescription: String? {
             switch self {
             case .notAPackage: "This is not a FINALiER project (package.json is missing)."
             case .noValidGeneration: "The project has no complete saved version."
+            case .newerVersion(let found, let supported):
+                "The project was saved by a newer version of FINALiER (format \(found); this app reads \(supported))."
+            case .incomplete(let names):
+                "The project is still downloading. Try again once \(names.joined(separator: ", ")) is available."
             case .noVideoClips: "The project has no video clips."
             }
         }
     }
 
     public static func read(_ url: URL) throws -> Package {
-        let fm = FileManager.default
-        guard let manifestData = fm.contents(atPath: url.appendingPathComponent("package.json").path),
-              let manifest = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
-              manifest["format"] as? String == "finalier.project",
-              let projectID = (manifest["projectID"] as? String).flatMap(UUID.init(uuidString:)) else { throw ImportError.notAPackage }
-        let directories = ((try? fm.contentsOfDirectory(atPath: url.appendingPathComponent("Generations").path)) ?? [])
-            .compactMap { name -> (Int, String)? in
-                guard let dash = name.firstIndex(of: "-"), let sequence = Int(name[..<dash]) else { return nil }
-                return (sequence, name)
-            }
-            .sorted { $0.0 > $1.0 }
-        for (_, name) in directories {
-            let directory = url.appendingPathComponent("Generations/\(name)")
-            guard let documents = try? validGeneration(at: directory) else { continue }
-            return try package(url: url, projectID: projectID, documents: documents)
+        let opened: FinalierOpenResult
+        do {
+            opened = try FinalierPackage(url: url).open()
+        } catch FinalierPackageError.notAPackage {
+            throw ImportError.notAPackage
+        } catch FinalierPackageError.newerFormat(let found, let supported) {
+            throw ImportError.newerVersion(found: found, supported: supported)
+        } catch FinalierPackageError.unavailable(let names) {
+            throw ImportError.incomplete(names)
+        } catch {
+            throw ImportError.noValidGeneration
         }
-        throw ImportError.noValidGeneration
+        return try package(url: url, projectID: opened.manifest.projectID, document: opened.head.document)
     }
 
-    /// The five documents of a generation whose ledger and file hashes check out.
-    private static func validGeneration(at directory: URL) throws -> [String: Data] {
-        let data = try Data(contentsOf: directory.appendingPathComponent("generation.json"))
-        guard let ledger = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              ledger["format"] as? String == "finalier.generation",
-              let projectID = (ledger["projectID"] as? String).flatMap(UUID.init(uuidString:)),
-              let generationID = (ledger["generationID"] as? String).flatMap(UUID.init(uuidString:)),
-              let sequence = ledger["sequence"] as? Int, let saved = ledger["savedAtMilliseconds"] as? Int64 ?? (ledger["savedAtMilliseconds"] as? Int).map(Int64.init),
-              let build = ledger["appBuild"] as? String, let files = ledger["files"] as? [[String: Any]],
-              let rootHash = ledger["rootHash"] as? String else { throw ImportError.noValidGeneration }
-        let parents = (ledger["parentGenerationIDs"] as? [String] ?? []).compactMap(UUID.init(uuidString:))
-        guard FinalierExport.rootHash(projectID: projectID, sequence: sequence, generationID: generationID, parents: parents,
-                                      savedAt: saved, appBuild: build, files: files) == rootHash else { throw ImportError.noValidGeneration }
-        var documents: [String: Data] = [:]
-        for file in files {
-            guard let name = file["name"] as? String, let size = file["byteSize"] as? Int, let hash = file["sha256"] as? String,
-                  !name.contains("/") else { throw ImportError.noValidGeneration }
-            let content = try Data(contentsOf: directory.appendingPathComponent(name))
-            guard content.count == size, FinalierExport.sha256(content) == hash else { throw ImportError.noValidGeneration }
-            documents[name] = content
-        }
-        guard documents["timeline.json"] != nil, documents["media.json"] != nil else { throw ImportError.noValidGeneration }
-        return documents
-    }
-
-    private static func package(url: URL, projectID: UUID, documents: [String: Data]) throws -> Package {
+    private static func package(url: URL, projectID: UUID, document: TaptionFinalierDocument) throws -> Package {
         var notes: [String] = []
-        let timeline = (try JSONSerialization.jsonObject(with: documents["timeline.json"]!) as? [String: Any]) ?? [:]
-        let mediaDocument = (try JSONSerialization.jsonObject(with: documents["media.json"]!) as? [String: Any]) ?? [:]
+        let timeline = document.timeline
 
+        // media.json is typed by the kit, so this is a copy rather than a parse
         var media: [UUID: Media] = [:]
         var unavailable: [String] = []
-        for record in mediaDocument["records"] as? [[String: Any]] ?? [] {
-            guard let id = (record["mediaID"] as? String).flatMap(UUID.init(uuidString:)), let fileName = record["fileName"] as? String else { continue }
+        for record in document.media.records {
             var file: URL?
-            if record["mode"] as? String == "managed", let relative = record["relativePath"] as? String,
-               !relative.hasPrefix("/"), !relative.contains(".."), FileManager.default.fileExists(atPath: url.appendingPathComponent(relative).path) {
+            if record.mode == .managed, let relative = record.relativePath,
+               TaptionFinalierPackageLayout.isSafeRelativePath(relative),
+               FileManager.default.fileExists(atPath: url.appendingPathComponent(relative).path) {
                 file = url.appendingPathComponent(relative)
             }
-            if file == nil { unavailable.append(fileName) }
-            media[id] = Media(mediaID: id, fileName: fileName, fileURL: file, width: record["width"] as? Int ?? 0, height: record["height"] as? Int ?? 0,
-                              durationFrames: record["durationFrames"] as? Int ?? 0, fpsNumerator: record["fpsNumerator"] as? Int ?? 30, fpsDenominator: record["fpsDenominator"] as? Int ?? 1,
-                              byteSize: (record["byteSize"] as? NSNumber)?.int64Value ?? 0,
-                              headSHA256: (record["fingerprint"] as? [String: Any])?["headSHA256"] as? String ?? "",
-                              tailSHA256: (record["fingerprint"] as? [String: Any])?["tailSHA256"] as? String ?? "")
+            if file == nil { unavailable.append(record.fileName) }
+            media[record.mediaID] = Media(
+                mediaID: record.mediaID, fileName: record.fileName, fileURL: file,
+                width: record.width ?? 0, height: record.height ?? 0,
+                durationFrames: record.durationFrames ?? 0,
+                fpsNumerator: record.fpsNumerator ?? 30, fpsDenominator: record.fpsDenominator ?? 1,
+                byteSize: record.fingerprint.byteSize,
+                headSHA256: record.fingerprint.headSHA256,
+                tailSHA256: record.fingerprint.tailSHA256
+            )
         }
 
         struct Raw { var order: Int; var start: Int; var clip: TimelineClip }
         var raw: [Raw] = []
         var skipped = 0
-        for clip in timeline["clips"] as? [[String: Any]] ?? [] {
-            guard clip["kind"] as? String == "video" || clip["track_type"] as? String == "video",
-                  let ref = (clip["source_ref"] as? String).flatMap(UUID.init(uuidString:)), media[ref] != nil,
-                  let sourceStart = clip["source_start_frame"] as? Int, let sourceEnd = clip["source_end_frame"] as? Int, sourceEnd > sourceStart,
-                  let rate = clip["source_fps"] as? [String: Any], let numerator = rate["numerator"] as? Int, let denominator = rate["denominator"] as? Int,
+        for clip in timeline["clips"]?.array ?? [] {
+            guard clip["kind"]?.string == "video" || clip["track_type"]?.string == "video",
+                  let ref = (clip["source_ref"]?.string).flatMap(UUID.init(uuidString:)), media[ref] != nil,
+                  let sourceStart = clip["source_start_frame"]?.int, let sourceEnd = clip["source_end_frame"]?.int, sourceEnd > sourceStart,
+                  let numerator = clip["source_fps"]?["numerator"]?.int, let denominator = clip["source_fps"]?["denominator"]?.int,
                   numerator > 0, denominator > 0 else { skipped += 1; continue }
-            raw.append(Raw(order: clip["order"] as? Int ?? 0, start: clip["timeline_start_frame"] as? Int ?? 0,
-                           clip: TimelineClip(id: clip["id"] as? String ?? UUID().uuidString, mediaID: ref, sourceStartFrame: sourceStart, sourceEndFrame: sourceEnd, fpsNumerator: numerator, fpsDenominator: denominator)))
+            raw.append(Raw(order: clip["order"]?.int ?? 0, start: clip["timeline_start_frame"]?.int ?? 0,
+                           clip: TimelineClip(id: clip["id"]?.string ?? UUID().uuidString, mediaID: ref, sourceStartFrame: sourceStart, sourceEndFrame: sourceEnd, fpsNumerator: numerator, fpsDenominator: denominator)))
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
         guard !raw.isEmpty else { throw ImportError.noVideoClips }
         raw.sort { ($0.order, $0.start) < ($1.order, $1.start) }
         let name = url.deletingPathExtension().lastPathComponent
-        let rate = timeline["fps"] as? [String: Any]
         var subtitles: [Subtitle] = []
-        let subtitleDocument = documents["subtitles.json"].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        for record in subtitleDocument?["records"] as? [[String: Any]] ?? [] {
-            guard let start = record["start_frame"] as? Int, let end = record["end_frame"] as? Int, end > start,
-                  let text = record["text"] as? String else { continue }
-            subtitles.append(Subtitle(id: (record["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID(), startFrame: start, endFrame: end,
-                                      text: text, speaker: record["speaker"] as? String, isGap: record["is_gap"] as? Bool ?? false))
+        for record in document.subtitles["records"]?.array ?? [] {
+            guard let start = record["start_frame"]?.int, let end = record["end_frame"]?.int, end > start,
+                  let text = record["text"]?.string else { continue }
+            subtitles.append(Subtitle(id: (record["id"]?.string).flatMap(UUID.init(uuidString:)) ?? UUID(), startFrame: start, endFrame: end,
+                                      text: text, speaker: record["speaker"]?.string, isGap: record["is_gap"]?.bool ?? false))
         }
         var transitions: [Transition] = []
         var otherKinds = 0
-        for transition in timeline["clip_transitions"] as? [[String: Any]] ?? [] {
-            guard let left = transition["leftClipID"] as? String, let right = transition["rightClipID"] as? String,
-                  let frames = transition["durationFrames"] as? Int, frames > 0 else { continue }
-            if transition["kind"] as? String == "dissolve" { transitions.append(Transition(leftClipID: left, rightClipID: right, frames: frames)) } else { otherKinds += 1 }
+        for transition in timeline["clip_transitions"]?.array ?? [] {
+            guard let left = transition["leftClipID"]?.string, let right = transition["rightClipID"]?.string,
+                  let frames = transition["durationFrames"]?.int, frames > 0 else { continue }
+            if transition["kind"]?.string == "dissolve" { transitions.append(Transition(leftClipID: left, rightClipID: right, frames: frames)) } else { otherKinds += 1 }
         }
         if otherKinds > 0 { notes.append("\(otherKinds) transitions other than dissolve were skipped.") }
         notes.append("Analysis and settings are not imported.")
-        return Package(fpsNumerator: rate?["numerator"] as? Int ?? 30, fpsDenominator: rate?["denominator"] as? Int ?? 1, subtitles: subtitles, transitions: transitions,
+        return Package(fpsNumerator: timeline["fps"]?["numerator"]?.int ?? 30, fpsDenominator: timeline["fps"]?["denominator"]?.int ?? 1,
+                       subtitles: subtitles, transitions: transitions,
                        name: name, projectID: projectID, media: Array(media.values), clips: raw.map(\.clip), notes: notes, unavailable: unavailable)
     }
 

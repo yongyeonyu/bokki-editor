@@ -43,6 +43,7 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 **동작을 재현하는 인자** — `-demo` 분할 2번 + 가운데 컷 삭제, `-save` 편집 데이터 저장, `-export` 내보내기 실행(로그 `Documents/export.log`), `-playtest` 재생 건너뛰기 로그(`Documents/playtest.log`)
 **검증 러너** — `-spike` PhotoKit 왕복, `-diag` 자산 진단, `-import-probe <경로>` 외부 파일 가져오기, `-touchtest` 터치 이벤트를 같은 진입점으로 재생해 로그 출력
 **그 밖** — `-ui-test` 접근성 요소(`cutlist`) 노출, `-lang en|ko` 언어
+**결제·체험(DEBUG 전용)** — `-free` 무료 버전으로 시작(페이월 표시), `-pro` 구매한 상태로 시작, `-trial-expired` 체험 종료, `-trial-days=N` 체험 길이를 N일로 바꿔 시작(`0`이면 즉시 종료, `30`이면 한 달). Release 빌드는 이 인자를 무시합니다 — 스토어의 체험은 7일이고 문구도 7일입니다.
 
 `-design-system`은 토큰 하나를 바꿨을 때 화면을 일일이 열어보지 않고 한 페이지에서 확인하는 용도입니다. 컴포넌트 섹션이 맨 앞에 있어 스크롤 스크린샷이 트랜스포트·클립 스트립·시트에 바로 떨어집니다.
 

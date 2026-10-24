@@ -22,7 +22,9 @@ I = dict(build_core="A00000000000000000000001", ref_app="A0000000000000000000000
          proxy_ui="A0000000000000000000001C", dep_ui="A0000000000000000000001D",
          ref_bridge="A00000000000000000000020", build_bridge="A00000000000000000000021", group_vendor="A00000000000000000000022")
 
-common = {"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "SDKROOT": "iphoneos", "ALWAYS_SEARCH_USER_PATHS": "NO", "SWIFT_VERSION": "5.0",
+# iOS 18 rather than 17: BOKKICore now depends on the shared .finalier format kit, whose manifest floors at iOS 18.
+# Nothing in the app needed 18 by itself, and 1.0 has not shipped, so no existing install is left behind.
+common = {"IPHONEOS_DEPLOYMENT_TARGET": "18.0", "SDKROOT": "iphoneos", "ALWAYS_SEARCH_USER_PATHS": "NO", "SWIFT_VERSION": "5.0",
           "CLANG_ENABLE_MODULES": "YES", "ENABLE_STRICT_OBJC_MSGSEND": "YES", "GCC_C_LANGUAGE_STANDARD": "gnu17"}
 proj_debug = dict(common, ONLY_ACTIVE_ARCH="YES", SWIFT_OPTIMIZATION_LEVEL='"-Onone"', SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG", GCC_OPTIMIZATION_LEVEL="0", DEBUG_INFORMATION_FORMAT="dwarf")
 proj_release = dict(common, SWIFT_COMPILATION_MODE="wholemodule", VALIDATE_PRODUCT="YES", DEBUG_INFORMATION_FORMAT='"dwarf-with-dsym"')
@@ -32,7 +34,7 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": '"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
-          "MARKETING_VERSION": "1.0", "CURRENT_PROJECT_VERSION": "75", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
+          "MARKETING_VERSION": "1.0", "CURRENT_PROJECT_VERSION": "76", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
           "CODE_SIGN_ENTITLEMENTS": "BOKKI.entitlements", "INFOPLIST_FILE": "Info-extra.plist",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 

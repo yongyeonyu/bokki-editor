@@ -33,8 +33,12 @@ final class ProStore {
     /// When the free trial began (nil until known).
     private(set) var trialStart: Date?
     private var debugTrialExpired = false
+    /// Debug only: `-trial-days=N` replaces the trial length, so the paywall can be reached (`0`) or pushed a month
+    /// away (`30`) without waiting a week. A Release build ignores it — the App Store trial is seven days, and the
+    /// store text, the site and the review notes all say seven.
+    @ObservationIgnored private var debugTrialLength: TimeInterval?
 
-    var trialEnd: Date? { trialStart.map { $0.addingTimeInterval(Self.trialLength) } }
+    var trialEnd: Date? { trialStart.map { $0.addingTimeInterval(debugTrialLength ?? Self.trialLength) } }
     var isTrialActive: Bool { !debugTrialExpired && (trialEnd.map { $0 > Date() } ?? true) }
     /// Whole days left in the trial (rounded up), 0 when it has ended.
     var trialDaysLeft: Int { guard let end = trialEnd, isTrialActive else { return 0 }; return max(1, Int((end.timeIntervalSinceNow / 86_400).rounded(.up))) }
@@ -51,6 +55,11 @@ final class ProStore {
         isPro = !CommandLine.arguments.contains("-free")
         if CommandLine.arguments.contains("-pro") { isPro = true }
         if CommandLine.arguments.contains("-trial-expired") { debugTrialExpired = true }
+        // `-trial-days=N` (0 = ended, 30 = a month of testing). `-trial-expired` is the blunt version of `-trial-days=0`.
+        if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("-trial-days=") }),
+           let days = Double(argument.dropFirst("-trial-days=".count)), days.isFinite, days >= 0 {
+            debugTrialLength = days * 24 * 3600
+        }
         #endif
         // A release build starts locked and unlocks on its own: `isTrialActive` is true while the trial runs (a fresh
         // install has no start date yet) and `refresh()` grants the purchase from StoreKit. The temporary "every build is

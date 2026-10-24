@@ -3,16 +3,28 @@ import PackageDescription
 
 let package = Package(
     name: "BOKKIEditor",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    // The .finalier format kit needs macOS 15 / iOS 18. The app itself already runs there, so this raises the
+    // package floor to the app's floor rather than the other way round.
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "BOKKICore", targets: ["BOKKICore"]),
         .library(name: "BOKKIVerifyKit", targets: ["BOKKIVerifyKit"]),
         .executable(name: "bokki-cli", targets: ["bokki-cli"]),
         .executable(name: "bokki-verify", targets: ["bokki-verify"]),
     ],
+    dependencies: [
+        // A sibling checkout rather than a versioned dependency: the two apps and the kit are edited together and
+        // the kit has no releases to resolve. A second external package here would mean a second source of truth
+        // for the format, which is exactly what the kit exists to prevent.
+        .package(path: "../finalier-kit"),
+    ],
     targets: [
         .target(
             name: "BOKKICore",
+            dependencies: [
+                .product(name: "FinalierProjectFormatKit", package: "finalier-kit"),
+                .product(name: "FinalierPackageIO", package: "finalier-kit"),
+            ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(
