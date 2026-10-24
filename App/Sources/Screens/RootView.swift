@@ -202,13 +202,10 @@ struct RootView: View {
     }
 
     private var busyCard: some View {
-        VStack(spacing: 14) {
-            ProgressView().controlSize(.large)
-            Text(tr("Preparing the video…", "영상을 준비하는 중…")).font(.footnote).foregroundStyle(.secondary)
-            // Loading from iCloud can take long; there must always be a way out.
-            Button(tr("Cancel", "취소")) { startGeneration += 1; busy = false }.buttonStyle(.bordered)
-        }
-        .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        // Loading from iCloud can take long; there must always be a way out.
+        BKProgressCard(title: tr("Preparing the video…", "영상을 준비하는 중…"),
+                       cancelTitle: tr("Cancel", "취소"),
+                       onCancel: { startGeneration += 1; busy = false })
     }
 
     /// Closes the album / projects / settings so something else can be shown over the home screen.
@@ -273,21 +270,23 @@ struct RootView: View {
 struct AccessView: View {
     let library: PhotoLibrary
 
+    private var denied: Bool { library.status == .denied || library.status == .restricted }
+
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "photo.badge.checkmark").font(.system(size: 56)).foregroundStyle(Color.accentColor)
-            Text(tr("Edit the videos in your library", "앨범의 영상을 편집합니다")).font(.title3).fontWeight(.semibold)
-            Text(tr("Your originals stay untouched. Only edit data is saved in the app, and exporting adds a new video to your library.", "원본은 그대로 두고, 편집 정보만 앱에 저장해요. 내보내면 새 영상으로 앨범에 추가됩니다."))
-                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 36)
-            if library.status == .denied || library.status == .restricted {
-                Button(tr("Allow photo access in Settings", "설정에서 사진 접근 허용")) {
+        BKEmptyState(
+            systemImage: "photo.badge.checkmark",
+            title: tr("Edit the videos in your library", "앨범의 영상을 편집합니다"),
+            message: tr("Your originals stay untouched. Only edit data is saved in the app, and exporting adds a new video to your library.",
+                        "원본은 그대로 두고, 편집 정보만 앱에 저장해요. 내보내면 새 영상으로 앨범에 추가됩니다."),
+            actionTitle: denied ? tr("Allow photo access in Settings", "설정에서 사진 접근 허용") : tr("Allow photo access", "사진 접근 허용"),
+            action: {
+                if denied {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                } else {
+                    Task { await library.requestAccess() }
                 }
-                .buttonStyle(.borderedProminent)
-            } else {
-                Button(tr("Allow photo access", "사진 접근 허용")) { Task { await library.requestAccess() } }.buttonStyle(.borderedProminent)
             }
-        }
+        )
     }
 }
 

@@ -129,10 +129,10 @@ struct AssetCell: View {
             .overlay(alignment: .topTrailing) {
                 if let order {
                     Text("\(order)").font(.caption.bold()).foregroundStyle(.white).frame(width: 24, height: 24)
-                        .background(Color.selectionGreen, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
+                        .background(BKColor.pick, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5)).padding(5)
                 }
             }
-            .overlay { if order != nil || skimming { Rectangle().strokeBorder(Color.selectionGreen, lineWidth: 3) } }   // inside the cell: a full 3 pt, not half of it clipped
+            .overlay { if order != nil || skimming { Rectangle().strokeBorder(BKColor.pick, lineWidth: 3) } }   // inside the cell: a full 3 pt, not half of it clipped
             .overlay { if dimmed { Color(.systemBackground).opacity(0.65) } }
             .clipped()
             .contentShape(Rectangle())
@@ -249,6 +249,9 @@ struct AddClipsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ProjectStore.self) private var store
     @State private var selection: [String] = []
+    @State private var showFiles = false
+    @State private var importing: String?
+    @State private var importError: String?
 
     var body: some View {
         NavigationStack {
@@ -257,6 +260,11 @@ struct AddClipsSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showFiles = true } label: { Image(systemName: "folder") }
+                            .accessibilityLabel(tr("Add from Files", "파일에서 추가"))
+                            .disabled(importing != nil)
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(tr("Add (\(selection.count))", "추가 (\(selection.count))")) {
                             onAdd(selection.compactMap { library.asset(id: $0) })
@@ -265,11 +273,37 @@ struct AddClipsSheet: View {
                         .disabled(selection.isEmpty)
                     }
                 }
+                .overlay {
+                    if let importing {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text(importing).font(.footnote).multilineTextAlignment(.center)
+                        }
+                        .padding(20)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+                .fileImporter(isPresented: $showFiles, allowedContentTypes: ExternalVideoImport.allowedContentTypes, allowsMultipleSelection: true) { result in
+                    guard case .success(let urls) = result, !urls.isEmpty else { return }
+                    Task {
+                        var assets: [PHAsset] = []
+                        for url in urls {
+                            importing = tr("Reading \(url.lastPathComponent)…", "\(url.lastPathComponent) 읽는 중…")
+                            do {
+                                let added = try await ExternalVideoImport.add(url, library: library) { importing = $0 }
+                                assets.append(added.asset)
+                            } catch {
+                                importError = error.localizedDescription
+                            }
+                        }
+                        importing = nil
+                        if !assets.isEmpty { onAdd(assets); dismiss() }
+                    }
+                }
+                .alert(tr("Couldn't add the video", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+                    Button(tr("OK", "확인"), role: .cancel) {}
+                } message: { Text(importError ?? "") }
         }
     }
 }
 
-extension Color {
-    /// The green of a selected video: saturated and dark enough to read on bright and dark thumbnails alike.
-    static let selectionGreen = Color(red: 0.0, green: 0.68, blue: 0.16)
-}

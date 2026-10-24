@@ -20,7 +20,8 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var deviceVolume = DeviceVolume()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showAddClips = false
+    @Environment(AppSettings.self) private var settings
+    @State private var showAddClips = CommandLine.arguments.contains("-home")   // `-home` opens the album straight away (screenshots)
     @State private var showAdjust = false
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
@@ -71,6 +72,9 @@ struct EditorView: View {
             if args.contains("-save") { _ = model.save() }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
+        // the timeline's "show deleted cuts" follows the setting (it can be changed here or in Settings while the editor is open)
+        .onAppear { model.setShowDeletedCuts(settings.showDeletedCuts) }
+        .onChange(of: settings.showDeletedCuts) { _, value in model.setShowDeletedCuts(value) }
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -204,70 +208,70 @@ struct EditorView: View {
 
     // MARK: - Pieces
 
-    /// Close on the left; on the right the frame chip (shape and size), More, and the blue Export pill.
+    /// Close on the left; on the right the frame chip (shape and size), the deleted-cuts eye, the grid, More,
+    /// and the blue Export pill. Everything here is a component from the design system.
     private var topBar: some View {
         let empty = model.project.clips.isEmpty
-        return HStack(spacing: 8) {
+        return HStack(spacing: BKSpacing.sm) {
             // every edit is saved by itself: closing keeps it and starts the next one empty
-            Button { model.autosaveNow(); onClose() } label: {
-                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+            BKIconButton(systemImage: "xmark", style: .plain, accessibilityLabel: tr("Close", "닫기")) {
+                model.autosaveNow(); onClose()
             }
-            .tint(.white)
-            .accessibilityLabel(tr("Close", "닫기"))
             if !empty {
-                Button { model.showStartCanvas = true } label: {
-                    HStack(spacing: 3) {
-                        Text(frameChipTitle).font(.system(size: 12, weight: .semibold))
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 30)
-                    .background(Color.white.opacity(0.12), in: Capsule())
-                }
-                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
+                BKChip(title: frameChipTitle, systemImage: "chevron.down", imagePlacement: .trailing) { model.showStartCanvas = true }
+                    .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
             }
             Spacer()
             if !empty {
-                // the grid over the preview: off, thirds, quarters, sixths, centre cross
-                Button { model.cycleGrid() } label: {
-                    Image(systemName: model.grid == .off ? "grid" : (model.grid == .cross ? "plus" : "grid"))
-                        .font(.system(size: 16, weight: .medium)).frame(width: 36, height: 36)
-                        .foregroundStyle(model.grid == .off ? Color.white.opacity(0.6) : Color.white)
-                        .overlay(alignment: .bottomTrailing) {
-                            if model.grid != .off {
-                                Text(gridLabel).font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
-                                    .padding(.horizontal, 3).background(Color.white, in: Capsule()).offset(x: 2, y: -4)
-                            }
-                        }
+                // the deleted cuts: shown dimmed in place, or closed up so the timeline is what plays
+                if model.project.cuts.contains(where: \.isDeleted) {
+                    BKIconButton(systemImage: model.showDeletedCuts ? "eye" : "eye.slash", size: BKHit.iconDense,
+                                 style: .plain, isActive: model.showDeletedCuts,
+                                 accessibilityLabel: tr("Show deleted cuts", "지운 클립 보기"),
+                                 accessibilityValue: model.showDeletedCuts ? tr("On", "켬") : tr("Off", "끔"),
+                                 accessibilityID: "toggleDeletedCuts") {
+                        settings.showDeletedCuts.toggle()
+                        model.flash(settings.showDeletedCuts ? tr("Deleted cuts are shown", "지운 클립을 표시합니다")
+                                                             : tr("Deleted cuts are hidden", "지운 클립을 숨겼습니다"))
+                    }
                 }
-                .accessibilityLabel(tr("Grid", "그리드"))
-                .accessibilityValue(gridLabel)
+                // the grid over the preview: off, thirds, quarters, sixths, centre cross
+                BKIconButton(systemImage: model.grid == .off ? "grid" : (model.grid == .cross ? "plus" : "grid"),
+                             size: BKHit.iconDense, style: .plain, isActive: model.grid != .off,
+                             accessibilityLabel: tr("Grid", "그리드"), accessibilityValue: gridLabel) {
+                    model.cycleGrid()
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if model.grid != .off {
+                        Text(gridLabel).font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
+                            .padding(.horizontal, 3).background(Color.white, in: Capsule()).offset(x: 2, y: -4)
+                    }
+                }
             }
             Menu {
                 Button { showAddClips = true } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                 if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
-                if !empty { Button { model.autosaveNow(); onClose() } label: { Label(tr("Start a new edit", "새 편집 시작"), systemImage: "square.and.pencil") } }
+                Divider()
                 if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                 if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
                 Divider()
                 Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
                     .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
             } label: {
-                Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 36, height: 36)
+                Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .medium))
+                    .frame(width: BKHit.iconDense, height: BKHit.iconDense)
             }
             .tint(.white)
             .accessibilityLabel(tr("More", "더 보기"))
             // Export is on the bar, not in the menu: it is what the edit is for
-            Button { Task { await model.openOutputOptions() } } label: {
-                Text(tr("Export", "내보내기")).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 32)
-                    .background(Color.accentColor, in: Capsule())
+            BKPrimaryButton(title: tr("Export", "내보내기"), size: .compact, fillsWidth: false,
+                            isEnabled: model.project.hasKeptCuts, accessibilityID: "exportVideo") {
+                Task { await model.openOutputOptions() }
             }
-            .opacity(model.project.hasKeptCuts ? 1 : 0.35).disabled(!model.project.hasKeptCuts)
-            .accessibilityIdentifier("exportVideo")
         }
-        .padding(.horizontal, 8)
-        .frame(height: 48)
+        .padding(.horizontal, BKSpacing.sm)
+        .frame(height: BKLayout.topBar)
     }
 
     private var gridLabel: String {
@@ -335,12 +339,8 @@ struct EditorView: View {
             if let toast = model.toast {
                 VStack {
                     Spacer()
-                    Label { Text(toast) } icon: { if model.toastIsError { Image(systemName: "exclamationmark.triangle.fill") } }
-                        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 7)
-                        .foregroundStyle(Color.white)
-                        .background(model.toastIsError ? AnyShapeStyle(Color.red.opacity(0.85)) : AnyShapeStyle(Color.white.opacity(0.18)), in: Capsule())
+                    BKToast(text: toast, isError: model.toastIsError)
                         .padding(.bottom, 10)
-                        .accessibilityIdentifier("toast")
                 }
                 .transition(.opacity)
             }
@@ -397,7 +397,7 @@ struct EditorView: View {
             Text(Self.clock(model.editDuration)).foregroundStyle(.white.opacity(0.6))
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.bold)).foregroundStyle(.red) }
         }
-        .font(.system(size: 12, weight: .medium, design: .monospaced))
+        .font(BKFont.mono)
         .accessibilityLabel(formatTime(model.time))
         .accessibilityIdentifier("timeBadge")
     }
@@ -411,43 +411,36 @@ struct EditorView: View {
     /// Under the preview: the time on the left, the transport in the middle (« ‹ ▶ › »: previous / next cut, one frame back /
     /// forward, play), undo, redo and full screen on the right.
     private var controlsRow: some View {
-        ZStack {
-            HStack {
-                if model.project.clips.isEmpty { infoLine } else { timeBadge }
-                Spacer()
-                HStack(spacing: 0) {
-                    Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 14, weight: .medium)).frame(width: 32, height: 44) }
-                        .disabled(!model.canUndo).opacity(model.canUndo ? 1 : 0.3)
-                        .accessibilityLabel(tr("Undo", "되돌리기"))
-                    Button { model.redo() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 14, weight: .medium)).frame(width: 32, height: 44) }
-                        .disabled(!model.canRedo).opacity(model.canRedo ? 1 : 0.3)
-                        .accessibilityLabel(tr("Redo", "다시 실행"))
-                    if !model.project.clips.isEmpty {
-                        Button { showFullScreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 44) }
-                            .accessibilityLabel(tr("Full screen", "전체 화면"))
-                            .accessibilityIdentifier("fullScreenButton")
-                    }
-                }
-            }
-            HStack(spacing: 0) {
-                Button { model.jumpCut(-1) } label: { Image(systemName: "backward.end.fill").font(.system(size: 12)).frame(width: 28, height: 44) }
-                    .accessibilityLabel(tr("Previous clip", "이전 클립")).accessibilityIdentifier("clipBack")
-                Button { model.stepFrame(-1) } label: { Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)).frame(width: 26, height: 44) }
-                    .accessibilityLabel(tr("Previous frame", "이전 프레임")).accessibilityIdentifier("frameBack")
-                Button { model.togglePlay() } label: {
-                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(model.isPlaying ? tr("Pause", "일시정지") : tr("Play", "재생"))
-                .accessibilityIdentifier("playPause")
-                Button { model.stepFrame(1) } label: { Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).frame(width: 26, height: 44) }
-                    .accessibilityLabel(tr("Next frame", "다음 프레임")).accessibilityIdentifier("frameForward")
-                Button { model.jumpCut(1) } label: { Image(systemName: "forward.end.fill").font(.system(size: 12)).frame(width: 28, height: 44) }
-                    .accessibilityLabel(tr("Next clip", "다음 클립")).accessibilityIdentifier("clipForward")
+        BKTransportRow(
+            isPlaying: model.isPlaying,
+            actions: BKTransportActions(previousCut: { model.jumpCut(-1) },
+                                        stepBack: { model.stepFrame(-1) },
+                                        togglePlay: { model.togglePlay() },
+                                        stepForward: { model.stepFrame(1) },
+                                        nextCut: { model.jumpCut(1) }),
+            leading: { if model.project.clips.isEmpty { infoLine } else { timeBadge } },
+            trailing: { editHistoryControls }
+        )
+    }
+
+    /// Undo, redo and full screen, at the right end of the transport row.
+    private var editHistoryControls: some View {
+        HStack(spacing: 0) {
+            BKTransportButton(systemImage: "arrow.uturn.backward",
+                              isEnabled: model.canUndo,
+                              accessibilityLabel: tr("Undo", "되돌리기"),
+                              action: model.undo)
+            BKTransportButton(systemImage: "arrow.uturn.forward",
+                              isEnabled: model.canRedo,
+                              accessibilityLabel: tr("Redo", "다시 실행"),
+                              action: model.redo)
+            if !model.project.clips.isEmpty {
+                BKTransportButton(systemImage: "arrow.up.left.and.arrow.down.right",
+                                  accessibilityLabel: tr("Full screen", "전체 화면"),
+                                  accessibilityID: "fullScreenButton",
+                                  action: { showFullScreen = true })
             }
         }
-        .tint(.white)
-        .padding(.horizontal, 12)
-        .frame(height: 44)
     }
 
     /// The timeline with a + at the end of the picture track, and under it the rows for sound and text that are still empty.
@@ -515,15 +508,14 @@ struct EditorView: View {
     /// its own row with a back arrow (Split, Speed/Volume, Delete, …).
     private var toolbar: some View {
         let empty = model.project.cuts.isEmpty
+        // the two rare clip tools share one menu, so the clip row keeps its spacing
+        let canOverlay = model.selectedCutID != nil && model.project.cuts.filter { !$0.isDeleted }.count >= 2
+        let canDetach = model.selectedCutID != nil && model.targetCut?.isMuted != true
         // every item gets the same share of the width, so the gaps between the items are equal
-        return HStack(spacing: 0) {
+        return BKToolRow {
                 if clipTools {
-                    Button { leaveClipTools() } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 56)
-                    }
-                    .tint(.white)
-                    .accessibilityLabel(tr("Back", "뒤로"))
-                    Rectangle().fill(Color.white.opacity(0.15)).frame(width: 1, height: 28)
+                    BKBackTool { leaveClipTools() }
+                    BKToolRowDivider()
                     if model.selectedSubtitleID != nil {
                         tool("textformat", tr("Subtitle", "자막"), disabled: false) { showSubtitleSheet = true }
                         tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedSubtitle() }
@@ -546,11 +538,25 @@ struct EditorView: View {
                         tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
                         tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                              model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                        if model.selectedCutID != nil, model.project.cuts.filter({ !$0.isDeleted }).count >= 2 {
-                            tool("arrow.up.square", tr("To overlay", "오버레이로"), disabled: false) { model.moveTargetCutToOverlay() }
-                        }
-                        if model.selectedCutID != nil, model.targetCut?.isMuted != true {
-                            tool("speaker.wave.2.circle", tr("Detach sound", "소리 분리"), disabled: false) { model.detachTargetCutSound() }
+                        // the two rare ones: send the cut to an overlay lane, or pull its sound out as its own layer
+                        if canOverlay || canDetach {
+                            Menu {
+                                if canOverlay {
+                                    Button { model.moveTargetCutToOverlay() } label: { Label(tr("To overlay", "오버레이로"), systemImage: "arrow.up.square") }
+                                }
+                                if canDetach {
+                                    Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound", "소리 분리"), systemImage: "speaker.wave.2.circle") }
+                                }
+                            } label: {
+                                VStack(spacing: BKSpacing.xs + 1) {
+                                    Image(systemName: "ellipsis").font(.system(size: 20))
+                                    Text(tr("More", "더 보기")).font(BKFont.micro).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity).frame(height: BKLayout.tool)
+                            }
+                            .tint(.white)
+                            .accessibilityLabel(tr("More clip tools", "컷 도구 더 보기"))
+                            .accessibilityIdentifier("cutMoreMenu")
                         }
                     }
                 } else {
@@ -560,23 +566,20 @@ struct EditorView: View {
                         Button { _ = model.addSubtitle() } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
                         Button { showSRTImport = true } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
                     } label: { toolLabel("textformat", tr("Text", "텍스트")) }
-                        .tint(.white).disabled(empty).opacity(empty ? 0.35 : 1)
+                        .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
                     Menu {
                         Button { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
                         Button { showImagePicker = true } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
                         Button { showImageFiles = true } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
                     } label: { toolLabel("square.on.square", tr("Overlay", "오버레이")) }
-                        .tint(.white).disabled(empty).opacity(empty ? 0.35 : 1)
+                        .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
                         .accessibilityIdentifier("insertMenu")
-                    tool("aspectratio", tr("Frame", "비율"), disabled: empty) { model.showStartCanvas = true }
+                    // the frame's shape and size have their own chip on the top bar, next to the name of the frame
                     tool("rectangle.dashed", tr("Space", "빈 구간"), disabled: empty) { showGapSheet = true }
                 }
             }
-            .padding(.horizontal, 6)
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
-        .frame(height: 64)
-        .background(Color.black)
     }
 
     private func leaveClipTools() {
@@ -586,19 +589,15 @@ struct EditorView: View {
     }
 
     private func toolLabel(_ symbol: String, _ title: String) -> some View {
-        VStack(spacing: 5) {
+        VStack(spacing: BKSpacing.xs + 1) {
             Image(systemName: symbol).font(.system(size: 20))
-            Text(title).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(BKFont.micro).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(maxWidth: .infinity).frame(height: 56)
+        .frame(maxWidth: .infinity).frame(height: BKLayout.tool)
     }
 
     private func tool(_ symbol: String, _ title: String, disabled: Bool, label: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) { toolLabel(symbol, title) }
-            .tint(.white)
-            .disabled(disabled)
-            .opacity(disabled ? 0.35 : 1)
-            .accessibilityLabel(label ?? title)
+        BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, action: action)
     }
 }
 
@@ -1487,110 +1486,84 @@ struct SubtitleSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button(tr("Cancel", "취소")) { cancel(); dismiss() }.foregroundStyle(.white.opacity(0.7))
-                Spacer()
-                Text(tr("Subtitle", "자막")).font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Button { push(); done(); dismiss() } label: {
-                    Text(tr("Done", "완료")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).frame(height: 32).background(Color.accentColor, in: Capsule())
-                }
-                .accessibilityIdentifier("applySubtitle")
-            }
-            .padding(.horizontal, 16).frame(height: 52)
+            BKSheetBar(title: tr("Subtitle", "자막"),
+                       doneID: "applySubtitle",
+                       onCancel: { cancel(); dismiss() },
+                       onDone: { push(); done(); dismiss() })
             ScrollView {
-                VStack(spacing: 14) {
-                    TextField(tr("Enter subtitle", "자막 입력"), text: $text, axis: .vertical)
-                        .font(.system(size: 20, weight: .medium))
-                        .lineLimit(2...6)
-                        .focused($editing)
-                        .padding(14)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityIdentifier("subtitleText")
-                    HStack(spacing: 14) {
+                VStack(spacing: BKSpacing.md) {
+                    BKStageField(placeholder: tr("Enter subtitle", "자막 입력"),
+                                 text: $text, focus: $editing,
+                                 accessibilityID: "subtitleText")
+                    HStack(spacing: BKSpacing.md) {
                         Button { text += "\n"; editing = true } label: {
-                            Label(tr("Line break", "줄바꿈"), systemImage: "return").font(.system(size: 14, weight: .medium))
-                                .padding(.horizontal, 12).frame(height: 36).background(Color.white.opacity(0.12), in: Capsule())
+                            BKStagePill(title: tr("Line break", "줄바꿈"), systemImage: "return")
                         }
-                        .tint(.white)
+                        .tint(BKColor.onMedia)
                         .accessibilityIdentifier("subtitleLineBreak")
-                        Image(systemName: "textformat.size.smaller").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
-                        Slider(value: $style.size, in: SubtitleStyle.sizeRange).tint(.white).accessibilityLabel(tr("Size", "크기"))
-                        Image(systemName: "textformat.size.larger").font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
+                        BKSliderRow(value: $style.size, range: SubtitleStyle.sizeRange,
+                                    leadingImage: "textformat.size.smaller",
+                                    trailingImage: "textformat.size.larger",
+                                    accessibilityLabel: tr("Size", "크기"))
                     }
                     // look
-                    HStack(spacing: 10) {
-                        chip(tr("Background", "배경"), on: style.background) { style.background.toggle() }
-                        chip(tr("Outline", "테두리"), on: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
-                        chip(tr("Bold", "진하게"), on: style.bold) { style.bold.toggle() }
+                    HStack(spacing: BKSpacing.sm) {
+                        BKChip(title: tr("Background", "배경"), style: .solid, isSelected: style.background) { style.background.toggle() }
+                        BKChip(title: tr("Outline", "테두리"), style: .solid, isSelected: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
+                        BKChip(title: tr("Bold", "진하게"), style: .solid, isSelected: style.bold) { style.bold.toggle() }
                         Spacer()
                     }
                     if style.outline > 0 {
-                        HStack(spacing: 10) {
-                            Text(tr("Outline width", "테두리 굵기")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
-                            Slider(value: $style.outline, in: 0.02...SubtitleStyle.outlineRange.upperBound).tint(.white)
-                        }
+                        BKSliderRow(value: $style.outline, range: 0.02...SubtitleStyle.outlineRange.upperBound,
+                                    title: tr("Outline width", "테두리 굵기"))
                     }
-                    HStack(spacing: 10) {
-                        Text(tr("Font", "폰트")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                    HStack(spacing: BKSpacing.sm) {
+                        Text(tr("Font", "폰트")).font(BKFont.subhead).foregroundStyle(BKColor.onMediaSecondary)
                         Menu {
                             Button(tr("System", "기본")) { style.font = nil }
                             ForEach(Self.fonts, id: \.self) { name in Button(name) { style.font = name } }
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(style.font ?? tr("System", "기본")).font(style.font.map { Font.custom($0, size: 14) } ?? .system(size: 14)).lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
-                            }
-                            .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                            BKStagePill(title: style.font ?? tr("System", "기본"),
+                                        trailingImage: "chevron.up.chevron.down",
+                                        textFont: style.font.map { Font.custom($0, size: 14) } ?? BKFont.callout)
                         }
                         Spacer()
                     }
                     // position: offsets from the centre of the picture, in percent
-                    HStack(spacing: 10) {
-                        Text(tr("Position", "위치")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+                    HStack(spacing: BKSpacing.sm) {
+                        Text(tr("Position", "위치")).foregroundStyle(BKColor.onMediaSecondary)
                         Stepper(value: Binding(get: { Int(((style.centerX - 0.5) * 100).rounded()) }, set: { style.centerX = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
-                            Text("X \(Int(((style.centerX - 0.5) * 100).rounded()))%").font(.system(size: 13, design: .monospaced))
+                            Text("X \(Int(((style.centerX - 0.5) * 100).rounded()))%").monospacedDigit()
                         }
                         Stepper(value: Binding(get: { Int(((style.centerY - 0.5) * 100).rounded()) }, set: { style.centerY = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
-                            Text("Y \(Int(((style.centerY - 0.5) * 100).rounded()))%").font(.system(size: 13, design: .monospaced))
+                            Text("Y \(Int(((style.centerY - 0.5) * 100).rounded()))%").monospacedDigit()
                         }
                     }
-                    .font(.system(size: 13))
+                    .font(BKFont.subhead)
                     Text(tr("Drag the subtitle on the preview to move it; pinch to size it.", "미리보기에서 자막을 끌어 옮기고, 두 손가락으로 크기를 바꿀 수 있습니다."))
-                        .font(.caption).foregroundStyle(.white.opacity(0.5)).frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 10) {
+                        .font(BKFont.caption).foregroundStyle(BKColor.onMediaTertiary).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: BKSpacing.sm) {
                         if let saveDefault {
                             Button { saveDefault(style) } label: {
-                                Label(tr("Save as default", "기본값으로 저장"), systemImage: "pin").font(.system(size: 13, weight: .medium))
-                                    .padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                                BKStagePill(title: tr("Save as default", "기본값으로 저장"), systemImage: "pin")
                             }
-                            .tint(.white)
+                            .tint(BKColor.onMedia)
                         }
                         Button { style = SubtitleStyle.default } label: {
-                            Label(tr("Reset", "기본값으로"), systemImage: "arrow.counterclockwise").font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 12).frame(height: 34).background(Color.white.opacity(0.12), in: Capsule())
+                            BKStagePill(title: tr("Reset", "기본값으로"), systemImage: "arrow.counterclockwise")
                         }
-                        .tint(.white)
+                        .tint(BKColor.onMedia)
                         Spacer()
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 16)
+                .padding(.horizontal, BKSpacing.lg).padding(.bottom, BKSpacing.lg)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(BKColor.stage.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .onAppear { editing = true }
         // the preview shows the text and look as they change
         .onChange(of: text) { _, _ in push() }
         .onChange(of: style) { _, _ in push() }
-    }
-
-    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? .black : .white)
-                .padding(.horizontal, 12).frame(height: 32).background(on ? Color.white : Color.white.opacity(0.12), in: Capsule())
-        }
     }
 
     private func push() { apply(text, style) }

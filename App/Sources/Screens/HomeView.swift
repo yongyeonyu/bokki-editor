@@ -34,6 +34,9 @@ struct HomeView: View {
         var revision: Int, group: GroupMode, filter: VideoFilter, shapes: Int, places: Int
     }
     @State private var sections: [AssetSection] = []
+    @State private var showFiles = false
+    @State private var importing: String?
+    @State private var importError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,6 +58,39 @@ struct HomeView: View {
             visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) }
         }
         .onChange(of: tab) { visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) } }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: ExternalVideoImport.allowedContentTypes, allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            Task { await importFiles(urls) }
+        }
+        .overlay {
+            if let importing {
+                BKProgressCard(title: importing, accessibilityID: "importProgress")
+            }
+        }
+        .alert(tr("Couldn't add the video", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+            Button(tr("OK", "확인"), role: .cancel) {}
+        } message: {
+            Text(importError ?? "")
+        }
+    }
+
+    /// Reads the picked files one by one, adds each to the library, and opens it when it is the only one.
+    /// Files AVFoundation cannot read are decoded by the FFmpeg bridge and re-encoded first, so the import
+    /// can take a while on a long video; the overlay says what it is doing.
+    private func importFiles(_ urls: [URL]) async {
+        var added: [PHAsset] = []
+        for url in urls {
+            importing = tr("Reading \(url.lastPathComponent)…", "\(url.lastPathComponent) 읽는 중…")
+            do {
+                added.append(try await ExternalVideoImport.add(url, library: library) { importing = $0 }.asset)
+            } catch {
+                importError = error.localizedDescription
+            }
+        }
+        importing = nil
+        guard !added.isEmpty else { return }
+        library.reload()
+        if added.count == 1, !isSelecting { onOpen(added[0]) }
     }
 
     /// Without grouping the whole library; with grouping only the selected tab's videos (the tab bar names them).
@@ -93,64 +129,56 @@ struct HomeView: View {
 
     /// Group menu and filter chips. Both only change what is listed; the selection and the merge order stay as they are.
     private var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: BKSpacing.sm) {
             Menu {
                 Picker(tr("Group", "묶기"), selection: $group) {
                     ForEach(GroupMode.allCases) { Text($0.title).tag($0) }
                 }
             } label: {
-                Label(group.title, systemImage: "rectangle.3.group").font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 7).background(.regularMaterial, in: Capsule())
+                Label(group.title, systemImage: "rectangle.3.group")
+                    .font(BKFont.subhead)
+                    .bkMaterialPill()
             }
             .tint(.primary)
             .accessibilityIdentifier("groupMenu")
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: BKSpacing.sm) {
                     ForEach(VideoFilter.allCases) { f in
-                        Button { filter = f } label: {
-                            Text(f.title).font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(filter == f ? Color(.systemBackground) : Color.primary)
-                                .background(filter == f ? Color.primary : Color(.secondarySystemFill), in: Capsule())
-                        }
-                        .accessibilityAddTraits(filter == f ? .isSelected : [])
+                        BKChip(title: f.title, style: .solid, isSelected: filter == f) { filter = f }
                     }
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, BKSpacing.md)
         .padding(.bottom, 6)
     }
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: BKSpacing.sm) {
             if addMode {
-                Button { onClose?() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .glass().accessibilityLabel(tr("Close", "닫기")).accessibilityIdentifier("closePicker")
+                BKIconButton(systemImage: "xmark", accessibilityLabel: tr("Close", "닫기"), accessibilityID: "closePicker") { onClose?() }
             } else {
-                Button(action: onProjects) { Image(systemName: "folder").frame(width: 44, height: 44) }
-                    .glass().accessibilityLabel(tr("Projects", "프로젝트")).accessibilityIdentifier("openProjects")
+                BKIconButton(systemImage: "folder", accessibilityLabel: tr("Projects", "프로젝트"), accessibilityID: "openProjects") { onProjects() }
+                BKIconButton(systemImage: "square.and.arrow.down", isEnabled: importing == nil,
+                             accessibilityLabel: tr("Import from Files", "파일에서 가져오기"), accessibilityID: "importFiles") { showFiles = true }
             }
             Spacer()
             if isSelecting {
-                Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(.subheadline).foregroundStyle(.secondary)
+                Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
             } else if pro.isTrialActive && !pro.isPro {
-                Button(action: onTrial) {
-                    Label(tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock").font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
-                }
-                .tint(.primary).background(.regularMaterial, in: Capsule())
+                BKChip(title: tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock") { onTrial() }
             }
             Spacer()
             if !addMode {
-                Button(isSelecting ? tr("Cancel", "취소") : tr("Select", "선택")) { isSelecting.toggle(); selection = [] }
-                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 9)
-                    .tint(.primary).background(.regularMaterial, in: Capsule())
-                    .accessibilityIdentifier("selectVideos")
-                Button(action: onSettings) { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                    .glass().accessibilityLabel(tr("Settings", "설정")).accessibilityIdentifier("openSettings")
+                BKChip(title: isSelecting ? tr("Cancel", "취소") : tr("Select", "선택"),
+                       isSelected: isSelecting, accessibilityID: "selectVideos") {
+                    isSelecting.toggle(); selection = []
+                }
+                BKIconButton(systemImage: "gearshape", accessibilityLabel: tr("Settings", "설정"), accessibilityID: "openSettings") { onSettings() }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, BKSpacing.lg)
+        .padding(.vertical, BKSpacing.sm)
     }
 
     /// The selected videos in merge order: press and drag a tile to move it; the merge plays them in this order.
@@ -167,26 +195,21 @@ struct HomeView: View {
                 }
                 .frame(height: 56)
                 Text(tr("Press and drag to change the order", "길게 눌러 끌면 순서를 바꿀 수 있어요"))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
             }
-            Button {
+            BKPrimaryButton(title: selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
+                              : addMode ? tr("Add \(selection.count) video\(selection.count == 1 ? "" : "s")", "영상 \(selection.count)개 추가")
+                              : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
+                              : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
+                            systemImage: addMode ? "plus" : selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus",
+                            isEnabled: !selection.isEmpty, accessibilityID: "mergeVideos") {
                 let assets = selection.compactMap { library.asset(id: $0) }
                 if assets.count == 1, !addMode { onOpen(assets[0]) } else { onMerge(assets) }
-            } label: {
-                Label(selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
-                      : addMode ? tr("Add \(selection.count) video\(selection.count == 1 ? "" : "s")", "영상 \(selection.count)개 추가")
-                      : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
-                      : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
-                      systemImage: addMode ? "plus" : selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus")
-                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(selection.isEmpty)
-            .padding(.horizontal, 16)
-            .accessibilityIdentifier("mergeVideos")
+            .padding(.horizontal, BKSpacing.lg)
         }
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.vertical, BKSpacing.sm)
+        .background(BKMaterial.bar)
     }
 
     private func strip(index: Int, id: String) -> some View {
@@ -197,19 +220,15 @@ struct HomeView: View {
         }
         .frame(width: 56, height: 56)
         .overlay(alignment: .topLeading) {
-            Text("\(index + 1)").font(.caption2.bold()).foregroundStyle(.white)
-                .frame(width: 18, height: 18).background(Color.selectionGreen, in: Circle()).padding(3)
+            Text("\(index + 1)").font(BKFont.nano).foregroundStyle(BKColor.onMedia)
+                .frame(width: 18, height: 18).background(BKColor.pick, in: Circle()).padding(3)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: BKRadius.sm + 1))
         .draggable(id)
         .dropDestination(for: String.self) { items, _ in
             guard let moving = items.first, let from = selection.firstIndex(of: moving), let to = selection.firstIndex(of: id), from != to else { return false }
-            withAnimation { selection.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
+            withAnimation(BKMotion.standard) { selection.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
             return true
         }
     }
-}
-
-private extension View {
-    func glass() -> some View { self.tint(.primary).background(.regularMaterial, in: Circle()) }
 }
