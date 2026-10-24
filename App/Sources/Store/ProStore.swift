@@ -51,11 +51,10 @@ final class ProStore {
         isPro = !CommandLine.arguments.contains("-free")
         if CommandLine.arguments.contains("-pro") { isPro = true }
         if CommandLine.arguments.contains("-trial-expired") { debugTrialExpired = true }
-        #else
-        // TEMPORARY (TestFlight phase): every build is Pro for now. Remove this line before the App Store submission,
-        // so the purchase is required again.
-        isPro = true
         #endif
+        // A release build starts locked and unlocks on its own: `isTrialActive` is true while the trial runs (a fresh
+        // install has no start date yet) and `refresh()` grants the purchase from StoreKit. The temporary "every build is
+        // Pro" line that shipped in builds 35–74 is gone — see docs/store/release-checklist.md.
         trialStart = TrialClock.keychainFirstLaunch()
         updates = Task { [weak self] in
             for await result in Transaction.updates { await self?.handle(result) }
