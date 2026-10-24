@@ -22,42 +22,54 @@ observed; anything marked ? needs a human in the ASC web UI.
   `test.md`, "오버레이 미리보기 실패"), so the shots use the subtitle and sound lanes only.
 - ✔ **The Pro unlock is gone.** `ProStore.init` no longer sets `isPro = true` in Release (commit
   `ec3e7ee`); build 75 is the first one that starts locked and unlocks through the trial and StoreKit.
+- ✔ **Build 75 is attached to version 1.0** (`PATCH …/relationships/build`). It had been pointing at
+  build **4** from 2026-10-17 — the release would have shipped that instead.
+- ✔ **Korean localization entered** (2026-10-24): `appStoreVersionLocalizations` for `ko` with the
+  description, keywords, promotional text and both URLs from `listing-ko.md`; `appInfoLocalizations`
+  for `ko` with the name and subtitle. The English subtitle was empty and is now filled too.
+- ✔ **Age rating answered** (2026-10-24): every content category `NONE`/false, no gambling, no
+  loot box, no unrestricted web access, no user-generated content sharing → **4+**.
+- ✔ **In-app purchase localized for Korean** ("BOKKI Editor 잠금 해제"). It already had an English
+  localization, a review screenshot (219 KB) and a manual USD price.
 
 ## Blocking, in the order they hurt
 
-1. **Korean localization missing.** The version has only `en-US`. `listing-ko.md` exists but was never
-   entered, so Korean users see English text.
-2. **The support and privacy URLs are dead.** `supportUrl` = `https://bokkiyaw.com/support/editor/`
+1. **The support and privacy URLs are dead.** `supportUrl` = `https://bokkiyaw.com/support/editor/`
    and `marketingUrl` = `https://bokkiyaw.com/products/editor/`; both return **404** today (the domain
-   root answers 200). `https://bokkiyaw.com/privacy/editor/` is also 404. Apple requires a working
-   support URL, and the privacy policy URL has to resolve. The pages exist in `docs/site/` — see
-   `docs/site/CODEX-PROMPT.md` for the deployment instruction. The support address in the policy and
-   in the site pages is `support@bokkiyaw.com`.
-3. **The build and the in-app purchase are not attached to version 1.0.** Build 75 is VALID and the
-   IAP is `READY_TO_SUBMIT`; both have to be selected on the version page.
-4. ? **Paid Applications agreement, EU trader status, age rating questionnaire, App Privacy answers** —
-   not exposed by the API. The agreement is an account-owner action in ASC → Business; without it IAP
-   review cannot proceed.
+   root answers 200). `https://bokkiyaw.com/privacy/editor/` is also 404, and so is
+   `/products/editor/opensource/`. Apple requires a working support URL, and the privacy policy URL
+   has to resolve. The pages exist in `docs/site/` — see `docs/site/CODEX-PROMPT.md` for the
+   deployment instruction. The support address in the policy and in the site pages is
+   `support@bokkiyaw.com`.
+2. **The two LGPL tarballs are built but not published.** See the last section.
+3. ? **Paid Applications agreement, EU trader status, App Privacy answers** — not exposed by the API
+   (`appDataUsages` is not a resource in the ASC API; the privacy questionnaire is web-only). The
+   agreement is an account-owner action in ASC → Business; without it IAP review cannot proceed.
+   Answer the privacy questionnaire with "Data Not Collected".
 
 ## Order of operations
 
-1. Deploy `docs/site/{support,privacy,products}/editor/index.html` to bokkiyaw.com, confirm all three
-   answer 200 (plus `/products/editor/opensource/` when the site project adds it).
+1. Deploy `docs/site/{support,privacy,products}/editor/index.html` and
+   `/products/editor/opensource/` to bokkiyaw.com, confirm all four answer 200.
 2. ~~Remove the temporary Pro line, bump the build, upload.~~ Done: commit `ec3e7ee`, build 75 VALID.
 3. ~~Take the screenshot set and upload it.~~ Done: six screenshots on version 1.0, all `COMPLETE`.
    To redo one, replace the PNG in `docs/store/shots/` and run `tools/asc.py shots` (it replaces the
    set it finds and waits for each picture to be `COMPLETE`); `--dry-run` shows the plan first.
-4. Paste `listing-ko.md` into the Korean localization.
-5. Attach build 75 and the IAP to version 1.0 → Submit for review.
+4. ~~Paste `listing-ko.md` into the Korean localization.~~ Done, including the subtitle.
+5. ~~Attach build 75 to version 1.0.~~ Done.
+6. Upload the two LGPL tarballs from `build/opensource/` to the opensource folder, then paste
+   `docs/store/review-notes.md` into App Review Information and submit.
 
-## Not a release blocker, but true
+## The LGPL side, as of 2026-10-24
 
-- The FFmpeg LGPL decode bridge is statically linked from build 72 on. `NOT-APPLICABLE-TO-BOKKI.md`
-  lists what a public release still owes: relinking materials per release and a stable URL for the
-  source bundle. **The stable URL is decided (2026-10-24): it lives on bokkiyaw.com**, under
-  `https://bokkiyaw.com/products/editor/opensource/`, one `…-Source.tar.xz` and one
-  `…-RelinkMaterials.tar.xz` per release, never renamed or deleted. The page and the folder are being
-  added by the site project (handed over via `docs/site/CODEX-PROMPT.md`); the files come from
-  `Vendor/OpenSourceCompliance/` once a build is final. TestFlight is not the App Store, but the
-  obligation follows the binary, not the channel — decide the relinking approach (dynamic framework
-  versus object files) before submitting rather than after.
+Static linking means LGPL 2.1 §6 applies. The approach is the offer plus object files (not a dynamic
+framework), and both halves are now built and self-checked:
+
+| Artefact | Script | Build 75 result |
+|---|---|---|
+| `BOKKIEditor-1.0-75-Source.tar.xz` (11.7 MB) | `Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh` | FFmpeg 8.1.1 tarball SHA-256 matches the pinned value; bridge source, recipe, flags and licence texts inside |
+| `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` (4.0 MB) | `…/bokki/prepare_relink_materials.sh` | 46 objects; its link command reproduced the shipped binary **byte for byte** (`9b7df23e…`) |
+
+Both land in `build/opensource/` and are not committed. The URLs they belong at are in
+`docs/site/CODEX-PROMPT.md`. `Vendor/OpenSourceCompliance/bokki/README.md` is the procedure to follow
+for 1.1.

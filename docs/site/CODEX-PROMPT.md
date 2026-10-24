@@ -31,8 +31,16 @@ Add a fourth page plus a folder that can hold release files:
     the link command, so the FFmpeg part can be replaced and relinked
 - Link the page from `/products/editor/` and `/support/editor/`, and add the page to `sitemap.xml`.
 
-The files are produced from `Vendor/OpenSourceCompliance/` in the app repository once a build is
-final, so the page can go up first with the offer text and the links appear when the files land. The
-`RelinkMaterials` half is only published after the relinking approach is settled (dynamic framework
-versus object files); the URL is reserved either way. Do not change these URLs afterwards — a dead
-offer link is the same as no offer.
+The files are produced from `Vendor/OpenSourceCompliance/bokki/` in the app repository once a build
+is final, so the page can go up first with the offer text and the links appear when the files land.
+For the first release (1.0, build 75) they are already built and waiting in `build/opensource/`:
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `BOKKIEditor-1.0-75-Source.tar.xz` | 11.7 MB | `8ebacb1d9dcf88b0e9dcd8703a8a20915932d619ed9a3ba72fcca1e7a7bb3d6b` |
+| `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` | 4.0 MB | `a72759057aac90927dc3b5aeb1854b4b85eb1aff6dd6028cceadd318c436cb65` |
+
+The relinking approach is settled: **object files plus the link command**, not a dynamic framework,
+so both halves go up together. List the SHA-256 next to each download on the page — that is how a
+reader can tell the file they got is the one this release was built from. Do not change these URLs
+afterwards: a dead offer link is the same as no offer.

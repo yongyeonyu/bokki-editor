@@ -31,16 +31,17 @@ folder from the BOKKI tree or keep it strictly as reference for Taption.
   `LGPL-3.0.txt`.
 - Provenance and the full flag list: `FFMPEG_LGPL_DECODE_BRIDGE_BUILD.txt`.
 
-## Still outstanding before a public release
+## What used to be outstanding, and where it stands (2026-10-24)
 
-1. Static linking means LGPL 2.1 §6 applies: ship (or offer) the complete
-   corresponding source **and** allow relinking. The source side exists; the
-   relinking side — the app's own object files plus the exact link command for
-   each release — is not archived yet.
-2. The written offer needs a stable URL that hosts the source bundle. The in-app
-   text currently points at the store page's support link, which only works if
-   that link actually answers.
-3. App Store distribution and LGPL §6 relinking are a known tension (DRM,
-   Apple's terms). Either ship FFmpeg as a dynamic framework inside the bundle,
-   which makes relinking practical, or have the offer + object files reviewed
-   before shipping. This is a release decision, not a code one.
+1. ~~LGPL 2.1 §6: ship (or offer) the complete corresponding source **and** allow relinking. The
+   source side exists; the relinking side is not archived yet.~~ **Done.** `bokki/prepare_source_bundle.sh`
+   and `bokki/prepare_relink_materials.sh` build both halves for one release, and the relink script
+   refuses to package unless its link command reproduces the shipped binary byte for byte. See
+   `bokki/README.md`.
+2. ~~The written offer needs a stable URL that hosts the source bundle.~~ **Decided:** one pair of
+   tarballs per release under `https://bokkiyaw.com/products/editor/opensource/`, never renamed or
+   deleted. Uploading them is a human step; the site side is specified in `docs/site/CODEX-PROMPT.md`.
+3. ~~Static linking versus relinking: dynamic framework, or offer plus objects?~~ **Decided: offer
+   plus objects.** The residual risk is real and is stated rather than hidden — a relinked unsigned
+   binary is not installable by an end user on a non-jailbroken device, so what the offer buys is
+   the legal ability to relink, not a working unsigned install path.
