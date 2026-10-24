@@ -1,4 +1,4 @@
-# 디자인 시스템 (2026-10-23)
+# 디자인 시스템 (2026-10-23, 확인 2026-10-24)
 
 기준 구현: `App/Sources/Design/BOKKIDesign.swift` (토큰), `App/Sources/Design/BOKKIComponents.swift` (컴포넌트),
 `App/Sources/Screens/DesignSystemView.swift` (앱 안의 레퍼런스).
@@ -85,6 +85,8 @@
 xcrun simctl launch <udid> com.bokki.editor -design-system components -lang ko
 ```
 섹션 이름: `intro` `palette` `type` `spacing` `radius` `components` `motion` `rules`.
+`components` 안에 트랜스포트(`transport`), 클립 스트립, 무대 시트(`stage-sheet`) 스펙시먼이 따로 붙어 있어
+`-design-system components`로 열고 스크롤하면 그 셋에 바로 닿습니다.
 
 컴포넌트의 히트 영역은 `accessibility-audit.md` 에 컴포넌트별로 계산해 두었습니다 —
 컴포넌트를 고칠 때 그 표의 해당 줄도 같이 고칩니다.

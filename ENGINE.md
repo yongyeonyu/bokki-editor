@@ -34,7 +34,7 @@
 ## 편집 모델과 타임라인 로직 (v0.3.0)
 - `EditProject.trim(cutID:edge:to:snap:)`: 컷 경계 조절. 같은 클립의 이어진 조각이면 공유 경계가 함께 움직여 클립을 빈틈없이 덮습니다.
 - `EditProject.moveCut(cutID:toIndex:)`, `insertClip(_:atTimeline:snap:)`(경계에 넣거나 재생헤드 아래 컷을 분할해 끼움).
-- `TimelineGeometry`(좌표↔시간), `EditProject.hitTest`(컷/경계 핸들 판정), `reorderDestination`, `TimelineInteraction`(스크럽·트림·길게 눌러 순서 이동·탭 상태 머신)은 UI와 분리된 순수 로직이라 `swift test`로 검증합니다.
+- `TimelineGeometry`(좌표↔시간), `EditProject.hitTest`(컷/경계 핸들 판정), `reorderDestination`, `TimelineInteraction`(스크럽·트림·길게 눌러 순서 이동·탭 상태 머신)은 UI와 분리된 순수 로직이라 엔진 테스트로 검증합니다. `swift test`는 이 저장소에서 매니페스트 단계에 막히므로 `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`를 씁니다(`test.md`).
 
 ## 호출 흐름 (UI 기준)
 1. 타임라인 위치 → `FrameGrid.load(url)` → `grid.nearest(t)`로 분할 위치를 프레임 경계로 스냅 (한 번 로드해서 캐시)
@@ -172,3 +172,12 @@ The magnet is ten screen points at any zoom, never under a tenth of a second, wi
 ## Design system (builds 59–71)
 
 The editor became "always dark" in build 59, laid out like a phone video editor, and that decision is now enforced by tokens rather than repeated by hand: `App/Sources/Design/BOKKIDesign.swift` holds the tokens, `BOKKIComponents.swift` the shared components, and a screen is not allowed to restyle what it uses. The two worlds are the rule that matters: the **stage** (editor) is always black with white text pinned via `BKColor.onMedia`, the **library** (album, projects, settings) follows system appearance. A stage component that reads `label`/`primary` renders black on black and disappears. Tokens, components and adoption: `docs/design/design-system.md`; hit-area audit: `docs/design/accessibility-audit.md`. The living guide is the app itself, launched with `-design-system [section]`.
+
+## Current state (2026-10-24, build 72)
+
+- Engine suite: **132 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (68 s). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
+- Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
+- Project format is version 6. A project saved by a newer version is refused with a message.
+- Build 72 is the current TestFlight build (VALID on App Store Connect, 2026-10-24). Build 72 changed no engine code: it is build 71 plus the design-system and timeline work described above, with the build number bumped because 71 had already been uploaded.
+- Every release build is Pro-unlocked by a deliberate temporary line in `ProStore.init` (`#else` branch). It must be removed before App Store submission — `docs/store/release-checklist.md` lists it among the blockers.
+

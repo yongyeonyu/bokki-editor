@@ -1,33 +1,72 @@
-# BOKKI Editor — 테스트 상태 (2026-10-19, 빌드 18)
+# BOKKI Editor — 테스트 현황 (2026-10-24, 빌드 72)
 
-| 테스트 | 결과 |
+## 지금 돌리는 명령
+
+```bash
+# 엔진·모델·타임라인 (132개, macOS)
+cd "/Users/u_mo_c/Documents/BOKKI Editor"
+xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
+  -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
+
+# 한 클래스만
+xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
+  -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
+  -only-testing:BOKKICoreTests/TimelineInteractionTests
+
+# 실제 터치 (시뮬레이터 또는 기기)
+cd App
+xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
+  -destination 'platform=iOS Simulator,id=<UDID>' \
+  -derivedDataPath ../build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
+  -only-testing:BOKKIUITests
+```
+
+- `swift test`는 이 저장소에서 **매니페스트 단계에 막힙니다**(샌드박스). `xcodebuild test`를 쓰세요.
+- `-scheme BOKKICore`는 저장소에 들어 있는 공유 스킴(`.swiftpm/xcode/xcshareddata/xcschemes/`)이 test 액션을 제공합니다. 그 파일이 없으면 "not configured for the test action"으로 죽습니다.
+- 종료 코드는 믿지 마세요. 샌드박스 stderr 때문에 성공해도 `failed`로 보입니다. `** TEST SUCCEEDED **` 줄이 유일한 신호입니다.
+
+## 최근 결과
+
+| 테스트 | 결과 | 언제 |
+|---|---|---|
+| 엔진 전체 (`-scheme BOKKICore`) | **132/132**, 0 failures, 68.3초 | 2026-10-24 |
+| `AllLayersRepro` (자막·PiP·음악 7조합 실제 내보내기) | 7/7, 65.4초 | 2026-10-24 |
+| `-scheme BOKKIEditor-Package` (같은 스위트) | 통과 | 2026-10-24 |
+| 편집기 UI 테스트 (iPhone 18) | 16/16 | 2026-10-21 (마지막 전체 기록) |
+| `TransportUITests` (프레임 이동·재생 토글) | 통과, 16.9초 | 2026-10-23 |
+| `bokki-verify` 검증 키트 (Mac) | 38/38 | 빌드 63 (마지막 기록) |
+| `bokki-verify` 검증 키트 (iPhone 18 Pro Max) | 38/38 | 빌드 63 (마지막 기록) |
+
+`AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
+
+## 기기 검증 (과거 기록, 빌드 18~35)
+
+| 항목 | 결과 |
 |---|---|
-| `swift test` (BOKKICore) | 78/78 (페이드, 출력 사양 OutputSpec 포함; 2026-10-19 빌드 18) |
-| UI 테스트 (iPhone 11 Pro, 실터치) | 13/13 (2026-10-18 최신 빌드; 홈 그리드·빠른 보기·셀렉트·묶기 탭·디졸브·속도 레인 포함). 전체 실행에서 가끔 탭이 씹혀 1개가 실패하면 단독 재실행으로 확인 |
-| UI 테스트 (시뮬레이터) | 환경 문제로 실패 — 시뮬레이터에 사진 권한·영상 없음. 실기기로 돌릴 것 |
-| bokki-verify (Mac, 바코드/톤 검증 + 음성 대조군) | 34/34 (2026-10-19 빌드 18) |
-| `-verifyrun` 실기기 3대 (빌드 18 코드) | iPhone 11 Pro · iPhone 18 Pro Max · iPad Pro 모두 34/34 (2026-10-19) |
-| CLI 5클립 합치기 (720×720, 720×1280 ×2, 4K, 1080p; 시뮬레이터 앨범 IMG_0007/0009/0010/0011/0012) | 54.098초 정확, CUT VERIFIED (재인코딩 2라운드) |
-| CLI 혼합 편집 (트림·2배속·볼륨 50%·페이드·9:16 채우기·720p, 같은 5클립) | 22.015초 정확, CUT VERIFIED (1라운드) |
-| 시뮬레이터: 5클립 합치기 미리보기 | 실패(AVPlayerItem -11800/-12784), Mac 합성은 정상 — 실기기 미확인 |
-| 슬로모 코퍼스 iPhone 11 Pro (`8ce3483`) | 76 PASS / 0 FAIL (2026-10-19 완주; 조인 `slomo-240` 실패 해결) |
-| 일반 코퍼스 iPad Pro (`8ce3483`) | 76 PASS / 0 FAIL (2026-10-18 완주; 슬로모 영상 없음) |
-| 슬로모 코퍼스 iPhone 18 Pro Max (`8ce3483`) | 미완주: 재실행 중 기기 연결 끊김 (직전 빌드 102 PASS / 0 FAIL, 거부 7은 정상 거부) |
-| `-verifyrun` (iPhone 11 Pro) | 34/34 (2026-10-19, 디졸브 미리보기 위치 수정 `458d966` 빌드) |
-| 디졸브 (Mac 검증 키트) | A1+A2 0.5초, 삭제 구간 위 0.3초: 정확히 0.500/0.300초, 주변 컷 프레임 232/244개 정확, 소리 버스트 정확 |
-| `-corpus` iPhone 11 Pro 실앨범 30클립 | 329 PASS / 0 FAIL (2026-10-18, 소리 형식·채널·길이 수정 후) |
-| `-corpus` iPhone 18 Pro Max | 미완주 (5 PASS 후 중단 — 구버전 기록) |
-| 슬로모 (생성 240fps, iPhone 11 Pro) | flatten 960프레임 정확, 컷·내보내기·앨범 리드백 통과 |
+| 슬로모 코퍼스 iPhone 11 Pro | 76 PASS / 0 FAIL |
+| 일반 코퍼스 iPad Pro | 76 PASS / 0 FAIL |
+| `-verifyrun` 3대 (iPhone 11 Pro · 18 Pro Max · iPad Pro) | 각 34/34 |
+| `-corpus` iPhone 11 Pro 실앨범 30클립 | 329 PASS / 0 FAIL |
+| 생성 240fps 슬로모 (flatten 960프레임) | 컷·내보내기·앨범 리드백 통과 |
 | 인앱 export 리드백 (Photos 저장본 분석) | 프레임 순서 정확 |
+| 5클립 합치기 CLI (720×720·720×1280×2·4K·1080p) | 54.098초 정확, CUT VERIFIED |
+| 혼합 편집 CLI (트림·2배속·볼륨·페이드·9:16·720p) | 22.015초 정확, CUT VERIFIED |
 
-## 실행 방법
-- Mac: `swift test`, `swift run bokki-verify build/verify [filter|controls]`
-- 기기: `xcodebuild build -destination id=<UDID>` → `devicectl install` → `devicectl ... launch com.bokki.editor -- -lang en -corpus|-verifyrun|-slomotest|-openslomo`
-- 결과: `devicectl device copy from ... --source Documents/{corpus,verify,slomo-test}.log`
-- UDID: iPhone 11 Pro 00008030-001628201AD2802E, iPhone 18 Pro Max 00008160-000E195A1140000A, 시뮬레이터 `.bokki_sim_udid`
+빌드 35 이후의 기기 기록은 커밋 메시지에 있습니다(예: 빌드 63 "iPhone 18 Pro Max, 17클립 + 자막 2개 = 146초, 검증됨").
 
-## 다음에 돌릴 것
-- iPhone 18 Pro Max 슬로모 코퍼스를 `8ce3483` 빌드로 완주 (기기 연결 필요).
-- 실카메라 슬로모(아이폰 18) 검증.
-- 알려진 제약: 1/2400 s 무비 틱 단위 한계로 총 길이·소리 정렬이 최대 1틱(0.42 ms) 어긋날 수 있음 (검증은 1틱까지 허용).
-- 기기에서 눈으로: 홈 묶기·필터·탭, 10초 미만 재생, 디졸브 미리보기, 속도 레인.
+## 아직 검증 안 된 것
+
+- **iPhone 11에서 "자막 넣고 출력 안 됨"** — 사용자 보고. 로그가 아직 없어 원인 미확정.
+- 무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패(iPhone 18에서 재현).
+- iPhone 18 Pro Max 슬로모 코퍼스 완주(기기 연결 끊김으로 중단된 기록).
+- 실카메라 슬로모(아이폰 18)로 `Flattener` 재검증 — 지금은 생성 240fps 클립으로만 확인.
+- 공간 오디오(`apac`) 실클립 검증 — `docs/design/spatial-audio-rendered-cuts.md`.
+- iPad·가로 모드, 5클립 프로파일링 UI 테스트(기기에서 21분).
+- `bkPill`/`BKProgressCard`의 VoiceOver 낭독.
+
+## 알려진 제약
+
+- 재인코딩 컷은 타임드 메타데이터·추가 오디오 트랙 미포함(앱이 안내 문구를 띄움).
+- 속도 변경 컷의 소리는 3~25 ms 앞섬(피치 보존 스트레처 특성).
+- 화질 게이트는 SSIM 평균 0.97 / 최악 프레임 0.94 (PSNR 42/38 dB는 폴백).
+- 1/2400 s 무비 틱 한계로 총 길이·소리 정렬이 최대 1틱(0.42 ms) 어긋날 수 있음(검증은 1틱 허용).

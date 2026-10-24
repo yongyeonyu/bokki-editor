@@ -11,14 +11,18 @@ BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encode
 • Frame-accurate cuts without quality loss — split at the playhead, delete what you don't want, undo and redo freely.
 • Checked against the original — before a result is saved, BOKKI Editor compares it with the source frame by frame and sample by sample. If anything doesn't match, nothing is saved.
 • Your originals stay untouched — the edit is saved as a new video in your library; your original is never changed or deleted.
-• Join videos — even clips with different size or frame rate (the later clips are matched to the first one).
-• Speed from 0.25× to 16× with pitch preserved, plus volume and mute for each part.
-• Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos.
+• Join videos — even clips with different size or frame rate, without asking (the highest-quality clip sets the frame and the rest are matched to it).
+• Speed from 0.25× to 16× with pitch preserved, plus volume, fades and mute for each part.
+• Subtitles — type them in or import an .srt file, burn them into the video, or export them as .srt.
+• Picture in picture — put a video or a photo over the film and drag or pinch it into place.
+• Music and sound — add music from Files, or detach a clip's own sound and place it where you want it.
+• Canvas 9:16, 1:1 or 16:9, a frame rate from 24 to 60, and fit or fill per clip.
+• Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage folds away, so the timeline is exactly what plays.
 • Private by design — no account, no ads, no tracking. Your videos never leave your device.
 
 Free for 7 days. After the trial, a single one-time purchase unlocks BOKKI Editor for good. No subscription.
 
-**Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,clip,mp4,mov
+**Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,clip,mp4,mov,subtitle,music
 
 **What's new (1.0):** First release.
 
