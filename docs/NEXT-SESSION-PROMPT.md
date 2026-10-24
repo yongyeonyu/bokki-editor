@@ -8,7 +8,7 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 완료(2026-10-24): **무음 레이어 내보내기** — `AudioMix.apply`가 `MixResult`를 돌려주고, 섞을 게 없으면 파일을 쓰지 않는다(`AudioMixTests` 3건, 옛 `throw`로 되돌리면 `섞을 수 있는 소리가 없습니다`로 실패). iPhone 18 Pro Max 실기기 확인: `-open 0 -layers=all -export`에서 앨범의 무음 클립(IMG_3563.MOV)이 레이어로 잡혀 "섞을 수 있는 소리가 없어 제외했습니다" 안내 후 **EXPORT OK verified=true**, `-open 2 -layers=music -export`에서는 "소리 섞기: 1개 레이어" + 검증 통과. `bokki-cli`도 무음 → `NOTHING TO MIX`(exit 0), 소리 있음 → `MIX VERIFIED`.
 
 바로 할 것(우선순위 순):
-1. 사용자가 iPhone 11에서 "자막 넣고 출력 안 됨"을 겪었다. 아이클라우드(tools/pull-icloud.sh Logs)에 iPhone 11 로그가 아직 없다 — 사용자에게 로그 업로드를 요청해 원인 확정. iPhone 11에서도 -layers 4회 실행.
+1. **출시 게이트**(`docs/store/release-checklist.md`): support·privacy·products URL 셋 다 404 — 페이지는 `docs/site/`에 완성돼 있고 배포만 남았다(ChatGPT 사이트 프로젝트 `bokkiyaw-company`, 지시문은 `docs/site/CODEX-PROMPT.md`). 그다음 제출용 빌드에서 `ProStore.init`의 임시 `isPro = true` 제거 → 빌드 번호 올려 업로드 → 스크린샷 6.9"/6.5"(현재 ASC 0장, 로컬 `docs/store/shots`는 빌드 65·69분이라 디자인 시스템 이전) → `listing-ko.md` 입력 → 빌드·IAP를 버전 1.0에 연결. FFmpeg LGPL 재링크 자료·소스 번들 URL도 제출 전에 정리.
 2. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림, 편집기 안에서 클립 스트립 스크린샷을 못 찍었다(사진 권한 대화상자가 화면을 덮음 — 가이드 화면과 UI 테스트로 대체).
 3. 남은 다듬기: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림, 편집기 안에서 클립 스트립 스크린샷을 못 찍었다(사진 권한 대화상자가 화면을 덮음 — 가이드 화면과 UI 테스트로 대체).
 

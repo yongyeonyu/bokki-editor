@@ -74,7 +74,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 ## 아직 검증 안 된 것
 
-- **iPhone 11에서 "자막 넣고 출력 안 됨"** — 사용자 보고. 로그가 아직 없어 원인 미확정.
+- ~~iPhone 11에서 "자막 넣고 출력 안 됨"~~ — **해결된 문제**(사용자 확인, 2026-10-24).
 - ~~무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패~~ — 고침(`AudioMix.MixResult`, `AudioMixTests` 3건). 앱 경로는 2026-10-21에 이미 `mixable()`로 막혀 있었고, 남아 있던 CLI·검증 키트 경로와 API 계약을 정리했습니다. **iPhone 18 Pro Max에서 `-layers=all`·`-layers=music` 재실행 완료** — 무음 레이어는 안내 후 제외, 소리 있는 레이어는 믹스·검증 통과(위 표).
 - iPhone 18 Pro Max 슬로모 코퍼스 완주(기기 연결 끊김으로 중단된 기록).
 - 실카메라 슬로모(아이폰 18)로 `Flattener` 재검증 — 지금은 생성 240fps 클립으로만 확인.
