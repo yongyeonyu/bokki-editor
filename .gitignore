@@ -7,3 +7,5 @@
 App/BOKKI.xcodeproj/xcuserdata/
 DerivedData/
 build/
+# agent session notes (memory, transcripts) — local only, not part of the product
+.workbuddy-ai/

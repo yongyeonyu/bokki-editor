@@ -7,24 +7,44 @@
 cd App
 python3 generate_xcodeproj.py                 # BOKKI.xcodeproj 생성 (Sources/ 폴더를 그대로 동기화)
 xcodebuild -project BOKKI.xcodeproj -scheme BOKKI \
-  -destination 'platform=iOS Simulator,id=<UDID>' -derivedDataPath <빌드폴더> build
-xcrun simctl install <UDID> <빌드폴더>/Build/Products/Debug-iphonesimulator/BOKKI.app
+  -destination 'platform=iOS Simulator,id=<UDID>' \
+  -derivedDataPath ../build/dd \
+  OTHER_SWIFT_FLAGS="-disable-sandbox" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  build
+xcrun simctl install <UDID> ../build/dd/Build/Products/Debug-iphonesimulator/BOKKI.app
 xcrun simctl privacy <UDID> grant photos com.bokki.editor
 xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영상 넣기
 ```
-엔진(`BOKKICore`)은 저장소 루트 패키지를 로컬 패키지(`..`)로 참조합니다. 엔진 단위 테스트는 루트에서 `swift test`.
+
+**이 세 플래그는 선택이 아니라 필수입니다.** `-derivedDataPath`를 주지 않으면 Xcode가 `~/Library/Developer/Xcode/DerivedData`에 쓰려다 샌드박스에 막혀 `Unable to write to info file`로 죽습니다. `OTHER_SWIFT_FLAGS="-disable-sandbox"`는 SwiftPM의 매니페스트 평가 단계가 막히는 것을 풀고, `ONLY_ACTIVE_ARCH=YES`는 arm64 시뮬레이터용만 빌드해 시간을 줄입니다.
+
+> 셸 종료 코드로 성공을 판단하지 마세요. 샌드박스가 stderr에 남기는 잡음 때문에 성공한 빌드도 `failed`로 보입니다. `** BUILD SUCCEEDED **` / `** TEST SUCCEEDED **` 줄을 읽는 것이 유일하게 믿을 수 있는 신호입니다.
+
+`generate_xcodeproj.py`는 `Sources/`·`UITests/`를 `PBXFileSystemSynchronizedRootGroup`으로 묶습니다. **파일을 추가할 때 프로젝트를 다시 만들 필요가 없습니다** — 폴더에 넣기만 하면 다음 빌드에 포함됩니다.
+
+엔진(`BOKKICore`)은 저장소 루트 패키지를 로컬 패키지(`..`)로 참조합니다.
 
 ## 구조
 | 폴더 | 내용 |
 |---|---|
-| `Sources/Photos` | 앨범 접근(`PhotoLibrary`), 편집 데이터 JSON 저장(`ProjectStore`) |
-| `Sources/Editor` | 편집 상태·재생·내보내기(`EditorModel`), 타임라인(`TimelineView`), 파형 |
-| `Sources/Screens` | 앨범 그리드, 프로젝트 탭, 편집 화면, 내보내기 시트 |
-| `Sources/Debug` | PhotoKit 스파이크(`-spike`) |
+| `Sources/Design` | 디자인 토큰(`BOKKIDesign.swift`)과 공용 컴포넌트(`BOKKIComponents.swift`). **화면은 스타일을 직접 쓰지 않고 여기서 가져다 씁니다.** |
+| `Sources/Photos` | 앨범 접근(`PhotoLibrary`), 편집 데이터 JSON 저장(`ProjectStore`), Files에서 가져오기(`FinalierImporter`) |
+| `Sources/Editor` | 편집 상태·재생·내보내기(`EditorModel`), 타임라인(`TimelineView`), 클립 스트립(`ClipStrip`), 파형(`Waveform`) |
+| `Sources/Screens` | 앨범 그리드, 프로젝트 탭, 편집 화면, 내보내기 시트, 전체 화면 미리보기, 설정, 스타일 가이드, 오픈소스 고지 |
+| `Sources/Codecs` | 외부 영상 가져오기와 정규화, FFmpeg 디코드 브리지(`FFmpegDecodeBridge`) |
+| `Sources/Store` | Pro 상태(`ProStore`), 페이월 |
+| `Sources/Support` | 로그, 방향, 설정, iCloud 폴더, 크래시 추적, 볼륨, 포맷, 조인 검사, 플레이어, 스틸 무비 |
+| `Sources/Debug` | 터치 없이 도는 검증 러너들 — PhotoKit 스파이크, 자산 진단, 코퍼스/포맷/느린영상 기록, 가져오기 프로브, 내보내기 검증 러너 |
+| `Sources/OpenSource` | FFmpeg LGPL 고지와 라이선스 원문 |
+| `UITests` | 실제 터치 테스트 (타임라인 제스처, 자막 그리드, 트랜스포트) |
 
 ## 디버그 실행 인자 (터치 없이 화면 상태를 재현)
-`-open N` N번째 영상으로 편집 시작 · `-demo` 분할 2번 + 가운데 컷 삭제 · `-playtest` 재생 건너뛰기 로그(`Documents/playtest.log`)
-`-export` 내보내기 실행(로그 `Documents/export.log`) · `-save` 편집 데이터 저장 · `-projects` 프로젝트 탭으로 시작 · `-spike` PhotoKit 왕복 검증
+**화면을 바로 띄우는 인자** — `-design-system [섹션]` 스타일 가이드(섹션을 주면 그 위치로 스크롤된 채 시작, 예: `components`), `-projects` 프로젝트 탭, `-settings` 설정, `-open N` N번째 영상으로 편집 시작
+**동작을 재현하는 인자** — `-demo` 분할 2번 + 가운데 컷 삭제, `-save` 편집 데이터 저장, `-export` 내보내기 실행(로그 `Documents/export.log`), `-playtest` 재생 건너뛰기 로그(`Documents/playtest.log`)
+**검증 러너** — `-spike` PhotoKit 왕복, `-diag` 자산 진단, `-import-probe <경로>` 외부 파일 가져오기, `-touchtest` 터치 이벤트를 같은 진입점으로 재생해 로그 출력
+**그 밖** — `-ui-test` 접근성 요소(`cutlist`) 노출, `-lang en|ko` 언어
+
+`-design-system`은 토큰 하나를 바꿨을 때 화면을 일일이 열어보지 않고 한 페이지에서 확인하는 용도입니다. 컴포넌트 섹션이 맨 앞에 있어 스크롤 스크린샷이 트랜스포트·클립 스트립·시트에 바로 떨어집니다.
 
 ## 동작 규칙
 - 원본은 수정·삭제하지 않습니다. 편집 정보는 `Application Support/BOKKI/Projects/<id>.json`.
@@ -32,8 +52,20 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 - 내보내기는 `CutVerifier`가 영상 바이트·표시 시각·오디오 PCM까지 계획과 일치함을 확인한 뒤에만 앨범에 저장합니다.
 - 서로 다른 설정의 영상도 묻지 않고 합칩니다: 검증된 구간은 복사하고, 안 되는 구간만 자동 재인코딩합니다. 내보내기 전 시트에서 화면 비율(9:16·1:1·16:9)과 크기(1080p·720p·작은 용량)를 고르면 전체를 재인코딩합니다(Pro).
 
+## 디자인 규칙
+화면은 두 세계로 나뉩니다. **스테이지**(편집 화면)는 항상 검은 배경에 흰 글자이고, **라이브러리**(앨범·프로젝트·설정)는 시스템 외관을 따릅니다. 스테이지 컴포넌트에서 `label`/`primary`를 읽으면 검은 배경에 검은 글자가 되어 사라집니다 — 스테이지는 `BKColor.onMedia` 계열만 씁니다.
+
+토큰·컴포넌트 목록과 채택 현황은 [`docs/design/design-system.md`](../docs/design/design-system.md), 히트 영역 감사 결과는 [`docs/design/accessibility-audit.md`](../docs/design/accessibility-audit.md)에 있습니다.
+
 ## 테스트
-- 엔진·모델·타임라인 로직: 저장소 루트에서 `swift test` (macOS) 또는 `xcodebuild test -scheme BOKKIEditor-Package -destination 'platform=iOS Simulator,id=<UDID>'`.
-- **실제 터치 테스트(XCUITest)**: `xcodebuild test -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'platform=iOS Simulator,id=<UDID>' -only-testing:BOKKIUITests`
-  드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장을 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고 `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다.
-- 추가 디버그 인자: `-touchtest`(터치 이벤트를 같은 진입점으로 재생해 로그 출력), `-lang en|ko`, `-settings`.
+- **엔진·모델·타임라인 로직**: 저장소 루트에서
+  ```bash
+  xcodebuild test -scheme BOKKIEditor-Package -destination 'platform=macOS' \
+    -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
+  ```
+  `swift test`는 이 저장소에서 매니페스트 단계에 막히므로 위 명령을 씁니다. 개별 테스트는 `-only-testing:BOKKICoreTests/<클래스>`로 좁힙니다.
+- **실제 터치 테스트(XCUITest)**: `xcodebuild test -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'platform=iOS Simulator,id=<UDID>' -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" -only-testing:BOKKIUITests`
+  드래그 스크럽, 경계 핸들 끌기, 길게 눌러 순서 이동, 핀치 줌, 재생헤드에 영상 끼우기, 프레임 저장, 자막 시트, 클립 스트립, 트랜스포트 버튼을 검증합니다. 시뮬레이터 앨범에 영상이 있어야 하고(일부 테스트는 영상 2개 이상 필요 — `xcrun simctl addmedia`) `xcrun simctl privacy <UDID> grant photos com.bokki.editor`가 필요합니다. 앱은 `-ui-test` 인자일 때만 정확한 상태를 담은 접근성 요소(`cutlist`)를 노출합니다.
+  테스트 케이스가 `passed`로 찍힌 뒤 번들 후처리에서 수 분간 멈추는 일이 있습니다. 통과 기록이 나왔으면 하네스 특성으로 보고 중단해도 됩니다.
+
+`AllLayersRepro`는 자막·오버레이·음악이 한꺼번에 얹힌 7가지 조합을 실제로 내보내 검증합니다. 필요한 클립(`--help/A1.mov`, `A2.mov`, `B.mov`)은 저장소에 들어 있고, 테스트가 `/tmp/bokki-full/`로 복사해 씁니다.

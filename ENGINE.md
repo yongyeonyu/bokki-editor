@@ -135,3 +135,40 @@ Tested on an iPhone 11 Pro with a generated 240 fps clip that Photos treats as s
 - Pictures are 60 s one-frame-per-second movies (`StillMovie`, HEVC with alpha when transparent) on an overlay lane.
 - Subtitles are anchored to footage; `EditPlan.subtitles` carries them at output times. Export either burns them in (`DissolvePlan.prepare(burnSubtitles:)`: each cue is a frame-sized transparent picture on overlay lane 3, so only the seconds a subtitle shows are re-encoded) or offers an .srt file. Kit scenario "subtitle" checks bottom band changes only inside the cue window.
 - Editor UI: helper rows (speed, dissolve) show only with a base cut selected; stats moved to the export sheet; transport row « ‹ ▶ › ».
+
+## Frames, canvas, rate (builds 43–45, 64)
+
+- **Frame rate choice** (`OutputSpec.frameRate`, build 44): 24 / 25 / 29.97 / 30 / 50 / 59.94 / 60, never above the source's own rate; the chosen rate goes into `ConformTarget` and is verified like any other output property. A new edit opens with a frame sheet (match the first video, or pick shape and size) rather than inheriting silently (build 43).
+- **Canvas in the preview** (build 45) and **fit or fill per clip** (`EditProject.clipFills`, `setClipFill(clipID:fill:)`, build 69): true = fill the chosen canvas (cropped), false = fit it (black bars), absent = the output's choice. The per-clip choice reaches the preview, the dissolves and the export, so a clip is not silently cropped by a global setting. A chosen frame (canvas or preset) no longer carries the source rotation — a portrait clip used to come out on its side (build 63).
+- Project format is **version 6** (`EditProject.currentVersion`): version 4 added fades, 5 subtitles, 6 tracks. A project saved by a newer version is refused with a message rather than half-read.
+
+## Re-encoded quality: SSIM, and the device traps behind it (builds 49–57, 63)
+
+Re-encoded cuts are gated on luma SSIM, not PSNR: `QualityVerifier.averageSSIMFloor = 0.97`, `minimumSSIMFloor = 0.94`; PSNR (42 / 38 dB) is kept only as a fallback when SSIM is unavailable, and still reported. The floors were calibrated with the export's own encoder on real iPhone 4K60 HLG footage (2× source bitrate → 0.996 / 0.992; 0.1× → 0.984 / 0.913, refused). The final verification measures the finished file again instead of trusting the render's figure.
+
+Four separate bugs had to be fixed before a long sped-up cut could verify at all, and each one is a trap worth remembering:
+
+1. **Timescale too coarse.** An iPhone file counts 600 ticks a second, so a 16× cut's frames fell 0.6 tick apart and iOS dropped three quarters of them (636 written, 157 in the file). The composition track and the writer input now use the source's scale times the speed (build 52), and retimed frames are read at their source times and re-stamped on a 1/90000 s scale rather than scaled on the composition (build 53).
+2. **The reader already applies the edit list.** A reader given a time range applies the edit list, so a camera file with a hidden lead-in failed with "frame not found". The range now opens two frames early and walks to the frame within half a frame of the grid time (build 55), and media times are mapped through the source's edit list before matching grid times (build 51).
+3. **The movie clock differs between devices.** A time-based lookup of source frames passed on the Mac and failed on a camera file on the phone. The check now compares against **48 reference luma grids captured while the cut renders** — the source is never decoded a second time and no clock has to be matched (build 56). The sample is taken only when a full comparison would decode more than 600 source frames, and the verification note says it was a sample.
+4. **The bitrate ladder's first rung was too low.** A 4×-or-faster cut now starts one rung up; on a 15-clip device project the failed first rung alone cost 58 s of a 180 s export (build 57).
+
+Parallel pieces (a long sped-up cut rendered as two pieces, each starting on a kept frame and stamped on the cut's own clock) exist but are **off by default** (`BOKKI_PIECES=2` turns them on): on an iPhone 18 Pro Max a 16× cut of 4K60 took 58 s with one piece and with two, because the decoder is the limit, not the encoder.
+
+When verification fails, the finished file is no longer thrown away: the export sheet offers "검증 없이 저장" and the library record is marked unverified with the check's findings (build 56). Subtitles burn over a retimed cut again after the composite's last instruction was made to run to the composition's end — the base piece's stretched sound was a tick longer than its picture, which made the video composition invalid (-11841) — and every sped-up cut's quality is checked against frames captured during its render (build 63).
+
+## Subtitles as a first-class layer (builds 38–40, 64)
+
+Anchored to footage, carried at output times in `EditPlan.subtitles`, either burned in or offered as `.srt`. Trim and move stop against their neighbours (build 40); a cue fits the free space and stays put (build 38); SRT import. Build 64 gave them their own style: size, position by centre coordinates, background, black outline and width, bold, device font, drag and pinch on the preview, a grid overlay chosen from the top bar, and a default style saved from the sheet for new cues. Subtitles are burned in by default when there are any (build 63). Burning only re-encodes the seconds a cue shows, because each cue is a frame-sized transparent picture on overlay lane 3.
+
+## Layers over deleted footage (build 60)
+
+A sound, overlay or subtitle laid across footage that was deleted is exported and previewed **in parts around it** — the removed footage takes its slice of the layer, the parts join up, and fades stay on the outer ends. On the lanes that stretch is drawn hatched, since the output skips it.
+
+## The magnet, the playhead, the ruler (builds 37, 41, 42, 47, 48)
+
+The magnet is ten screen points at any zoom, never under a tenth of a second, with a cut boundary beating the playhead beating a layer edge on ties; it buzzes once when it takes hold of a point, not on every move while it holds. The playhead sticks to segment ends and `«` `»` jump through every segment boundary (build 37). The ruler arrived in build 41, the playhead runs through every row and a nothing-selected mode only scrubs in build 42, scrubbing from lanes and pinch-anywhere zoom in build 47.
+
+## Design system (builds 59–71)
+
+The editor became "always dark" in build 59, laid out like a phone video editor, and that decision is now enforced by tokens rather than repeated by hand: `App/Sources/Design/BOKKIDesign.swift` holds the tokens, `BOKKIComponents.swift` the shared components, and a screen is not allowed to restyle what it uses. The two worlds are the rule that matters: the **stage** (editor) is always black with white text pinned via `BKColor.onMedia`, the **library** (album, projects, settings) follows system appearance. A stage component that reads `label`/`primary` renders black on black and disappears. Tokens, components and adoption: `docs/design/design-system.md`; hit-area audit: `docs/design/accessibility-audit.md`. The living guide is the app itself, launched with `-design-system [section]`.

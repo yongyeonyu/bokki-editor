@@ -1,5 +1,7 @@
 # BOKKI Editor — 남은 항목 (2026-10-17 기준)
 
+> 이 파일은 2026-10-17 스냅샷입니다. 그 뒤의 개발 상태·남은 작업은 `docs/NEXT-SESSION-PROMPT.md`, 엔진 변경 이력은 `ENGINE.md`, 디자인 규칙은 `docs/design/design-system.md`가 최신입니다. 여기 남은 항목은 대부분 **사용자가 ASC·웹에서 직접 해야 하는 것**이라 그대로 유효합니다.
+
 ## 사용자가 해야 하는 것 (제출 차단 요인)
 1. **스크린샷 업로드**: ASC 버전 1.0 → "앱 미리보기 및 스크린샷" → Dynamic Island iPhone 드롭 영역에 `docs/store/shots/69-*.png` 4장 드래그 → 저장. (브라우저 자동화로는 업로드 불가. 순서: 69-2-editor-2, 69-4-adjust, 69-3-album, 69-1-home) 홈 화면이 바뀌었으니 69-1-home 은 다시 찍는 것이 좋음.
 2. **유료 앱 계약(Paid Applications Schedule) 동의**: 계정 소유자, ASC Business 메뉴. 없으면 IAP 심사 불가.
