@@ -54,22 +54,23 @@ xcrun simctl addmedia <UDID> <영상.MOV>        # 시뮬레이터 앨범에 영
 
 ## TestFlight 업로드
 ```bash
-cd App
-python3 generate_xcodeproj.py                  # 빌드 번호를 바꿨다면 먼저 재생성
-xcodebuild archive -project BOKKI.xcodeproj -scheme BOKKI -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath ../build/BOKKI-<빌드>.xcarchive \
-  -derivedDataPath ../build/dd-archive -allowProvisioningUpdates OTHER_SWIFT_FLAGS="-disable-sandbox"
-xcodebuild -exportArchive -archivePath ../build/BOKKI-<빌드>.xcarchive \
-  -exportPath ../build/export-<빌드> -exportOptionsPlist ../build/ExportOptions-export.plist \
-  -allowProvisioningUpdates
-xcrun altool --upload-app -f ../build/export-<빌드>/BOKKI.ipa -t ios \
-  --apiKey AGB82JKGT3 --apiIssuer "$(cat ~/.appstoreconnect/issuer-id.txt)"
+tools/testflight.sh                 # 저장소 루트에서. 빌드 번호 계산 → 아카이브 → IPA → 업로드 → VALID 확인
+tools/testflight.sh --check         # 인증·툴만 확인하고 아무것도 빌드하지 않음
+tools/testflight.sh --allow-dirty   # 커밋 안 된 변경이 있어도 빌드(보고서에 변경 목록이 찍힘)
+tools/testflight.sh --push          # 빌드 번호 커밋까지 푸시
 ```
 
-- 빌드 번호는 `generate_xcodeproj.py`의 `CURRENT_PROJECT_VERSION` 하나뿐입니다. **이미 올린 번호는 409로 거부**됩니다(`The bundle version must be higher than the previously uploaded version`). 409가 나오면 번호를 올려 아카이브부터 다시 합니다.
-- Issuer ID는 팀 식별자이고 키와 짝을 이루므로 **저장소에 넣지 않습니다**. `~/.appstoreconnect/issuer-id.txt`(600)에 있고, 키는 같은 폴더의 `private_keys/AuthKey_AGB82JKGT3.p8`입니다.
-- 성공 판정은 `UPLOAD SUCCEEDED`와 Delivery UUID입니다. 그 뒤 App Store Connect에서 처리(processing → VALID)에 몇 분 걸립니다.
+스크립트가 하는 일을 손으로 하지 마세요. 순서와 이유는 이렇습니다.
+
+1. **인증 확인** — `tools/asc.py`가 openssl로 ES256 JWT를 직접 서명해 `/v1/apps`에 물어봅니다. 키·Issuer가 틀리면 여기서 멈춥니다.
+2. **빌드 번호** — App Store Connect에서 **아직 없는 번호**를 물어보고 그 값을 `generate_xcodeproj.py`에 씁니다. 이미 올린 번호는 409(`The bundle version must be higher than the previously uploaded version`)로 거부되므로, 아카이브 전에 결정합니다.
+3. **아카이브 → IPA → 업로드** — `** ARCHIVE SUCCEEDED **`, `** EXPORT SUCCEEDED **`, `UPLOAD SUCCEEDED` 마커로 판정합니다. 이 환경에서 종료 코드는 성공해도 `failed`로 보이기 때문입니다.
+4. **처리 확인** — 업로드만으로는 쓸 수 있는 빌드가 아닙니다. `processingState`가 `VALID`가 될 때까지 기다렸다가 마지막에 알려줍니다.
+
+- Issuer ID는 팀 식별자이고 키와 짝을 이루므로 **저장소에 넣지 않습니다**. `~/.appstoreconnect/issuer-id.txt`(600)에 있고, 키는 같은 폴더의 `private_keys/AuthKey_AGB82JKGT3.p8`입니다. `ASC_KEY_ID` / `ASC_ISSUER_ID` / `ASC_KEY_PATH` 환경변수로 덮어쓸 수 있습니다.
+- `destination: upload`로 바로 올리는 방법은 이 환경에서 동작하지 않습니다("App Store Connect access is required"). 로컬로 export한 뒤 `altool`로 올리는 것이 유일한 길입니다.
 - `altool`이 `CDUploads` plist에 쓸 수 없다는 오류를 뱉어도 업로드는 성공하는 경우가 있습니다 — 마지막 줄을 보세요.
+- 빌드 72부터 FFmpeg LGPL 브리지가 정적 링크됩니다. App Store 제출 전에는 `Vendor/OpenSourceCompliance/NOT-APPLICABLE-TO-BOKKI.md`의 재링크 자료 요구사항과 `ProStore.init`의 임시 Pro 해제를 함께 처리해야 합니다.
 
 ## 디자인 규칙
 화면은 두 세계로 나뉩니다. **스테이지**(편집 화면)는 항상 검은 배경에 흰 글자이고, **라이브러리**(앨범·프로젝트·설정)는 시스템 외관을 따릅니다. 스테이지 컴포넌트에서 `label`/`primary`를 읽으면 검은 배경에 검은 글자가 되어 사라집니다 — 스테이지는 `BKColor.onMedia` 계열만 씁니다.

@@ -14,5 +14,7 @@
 App/BOKKI.xcodeproj/xcuserdata/
 DerivedData/
 build/
-# agent session notes (memory, transcripts) — local only, not part of the product
-.workbuddy-ai/
+# agent session notes (memory, transcripts) — local only, not part of the product.
+# Skills are different: they are project tooling, so they are tracked.
+.workbuddy-ai/*
+!.workbuddy-ai/skills/
