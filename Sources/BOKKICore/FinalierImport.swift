@@ -138,6 +138,7 @@ public enum FinalierImport {
         struct Raw { var order: Int; var start: Int; var clip: TimelineClip }
         var raw: [Raw] = []
         var skipped = 0
+        var tombstones = 0
         for element in timeline["clips"]?.array ?? [] {
             guard let data = try? TaptionFinalierCodec.encode(element),
                   let clip = try? JSONDecoder().decode(TaptionFinalierTimelineClipRecord.self, from: data),
@@ -145,6 +146,12 @@ public enum FinalierImport {
                   let ref = clip.sourceRef.flatMap(UUID.init(uuidString:)), media[ref] != nil,
                   clip.sourceEndFrame > clip.sourceStartFrame,
                   clip.sourceFPS.numerator > 0, clip.sourceFPS.denominator > 0 else { skipped += 1; continue }
+            // A tombstone is not footage. FINALiER keeps a deleted clip in the
+            // file so the delete stays reversible; this editor has no restore, so
+            // importing the record would put back what the person removed — the
+            // opposite of what the flag means. Counted apart from `skipped`
+            // because "not video" would be a false explanation for it.
+            if clip.isDeleted { tombstones += 1; continue }
             raw.append(Raw(
                 order: clip.order,
                 start: clip.timelineStartFrame,
@@ -159,6 +166,9 @@ public enum FinalierImport {
             ))
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
+        if tombstones > 0 {
+            notes.append("\(tombstones) clips deleted in FINALiER were not imported; this editor cannot restore them.")
+        }
         guard !raw.isEmpty else { throw ImportError.noVideoClips }
         raw.sort { ($0.order, $0.start) < ($1.order, $1.start) }
         let name = url.deletingPathExtension().lastPathComponent

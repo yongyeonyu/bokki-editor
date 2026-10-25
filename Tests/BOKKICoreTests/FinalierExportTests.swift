@@ -1,4 +1,6 @@
 import CoreMedia
+import FinalierPackageIO
+import FinalierProjectFormatKit
 import XCTest
 @testable import BOKKICore
 
@@ -158,5 +160,55 @@ final class FinalierExportTests: XCTestCase {
         let right = FinalierImport.relink(package, files: [other, original])
         XCTAssertTrue(right.stillMissing.isEmpty)
         XCTAssertEqual(right.package.media[0].fileURL, original)
+    }
+
+    /// A clip the other app deleted must not come back as footage.
+    ///
+    /// FINALiER keeps a deleted clip in the file and marks it `is_deleted`, so a
+    /// delete stays reversible. This editor has no restore, so importing the
+    /// record would put back exactly what the person removed — the opposite of
+    /// what the flag says. The skip has to be reported too, because a silently
+    /// shorter film looks like a damaged file.
+    func testAClipDeletedInFinalierIsNotImportedAsFootage() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-tombstone-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Tombstone")
+        let a = clip("A", 4), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        let builder = try FinalierExport.Builder(parent: dir, name: "Tombstone")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 3, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let exported = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+        XCTAssertEqual(try FinalierImport.read(exported.packageURL).clips.count, 2)
+
+        // Republish the same document with the second clip marked deleted — the
+        // shape a FINALiER that keeps deleted clips writes. Publishing recomputes
+        // the ledger, so the package still validates; only the timeline differs.
+        let package = FinalierPackage(url: exported.packageURL)
+        var document = try package.open().head.document
+        document.timeline = Self.markingSecondClipDeleted(document.timeline)
+        _ = try package.publish(FinalierGenerationInput(document: document, appBuild: "bokki-test"))
+
+        let read = try FinalierImport.read(exported.packageURL)
+        XCTAssertEqual(read.clips.count, 1, "the deleted clip must not be imported as footage")
+        XCTAssertEqual(read.clips.first?.sourceEndFrame, 120, "the 4 s clip survives; the deleted 6 s one does not")
+        XCTAssertTrue(read.notes.contains { $0.contains("deleted in FINALiER") }, "the skip is reported, not silent")
+    }
+
+    private static func markingSecondClipDeleted(_ value: TaptionFinalierJSONValue) -> TaptionFinalierJSONValue {
+        guard case .object(var root) = value,
+              case .array(var clips)? = root["clips"], clips.count > 1,
+              case .object(var second) = clips[1] else { return value }
+        second["is_deleted"] = .bool(true)
+        clips[1] = .object(second)
+        root["clips"] = .array(clips)
+        return .object(root)
     }
 }
