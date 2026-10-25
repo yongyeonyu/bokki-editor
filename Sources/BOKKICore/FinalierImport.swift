@@ -130,17 +130,33 @@ public enum FinalierImport {
             )
         }
 
+        // Clips are typed by the kit now: the key set has one owner, so a rename
+        // in either app fails a build instead of silently dropping a clip here.
+        // Decoding stays element-wise so one unreadable record cannot take the
+        // whole timeline with it, and a record that cannot be read joins the
+        // clips this importer already skips.
         struct Raw { var order: Int; var start: Int; var clip: TimelineClip }
         var raw: [Raw] = []
         var skipped = 0
-        for clip in timeline["clips"]?.array ?? [] {
-            guard clip["kind"]?.string == "video" || clip["track_type"]?.string == "video",
-                  let ref = (clip["source_ref"]?.string).flatMap(UUID.init(uuidString:)), media[ref] != nil,
-                  let sourceStart = clip["source_start_frame"]?.int, let sourceEnd = clip["source_end_frame"]?.int, sourceEnd > sourceStart,
-                  let numerator = clip["source_fps"]?["numerator"]?.int, let denominator = clip["source_fps"]?["denominator"]?.int,
-                  numerator > 0, denominator > 0 else { skipped += 1; continue }
-            raw.append(Raw(order: clip["order"]?.int ?? 0, start: clip["timeline_start_frame"]?.int ?? 0,
-                           clip: TimelineClip(id: clip["id"]?.string ?? UUID().uuidString, mediaID: ref, sourceStartFrame: sourceStart, sourceEndFrame: sourceEnd, fpsNumerator: numerator, fpsDenominator: denominator)))
+        for element in timeline["clips"]?.array ?? [] {
+            guard let data = try? TaptionFinalierCodec.encode(element),
+                  let clip = try? JSONDecoder().decode(TaptionFinalierTimelineClipRecord.self, from: data),
+                  clip.kind == "video" || clip.trackType == "video",
+                  let ref = clip.sourceRef.flatMap(UUID.init(uuidString:)), media[ref] != nil,
+                  clip.sourceEndFrame > clip.sourceStartFrame,
+                  clip.sourceFPS.numerator > 0, clip.sourceFPS.denominator > 0 else { skipped += 1; continue }
+            raw.append(Raw(
+                order: clip.order,
+                start: clip.timelineStartFrame,
+                clip: TimelineClip(
+                    id: clip.id,
+                    mediaID: ref,
+                    sourceStartFrame: clip.sourceStartFrame,
+                    sourceEndFrame: clip.sourceEndFrame,
+                    fpsNumerator: clip.sourceFPS.numerator,
+                    fpsDenominator: clip.sourceFPS.denominator
+                )
+            ))
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
         guard !raw.isEmpty else { throw ImportError.noVideoClips }
