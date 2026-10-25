@@ -75,6 +75,10 @@ public enum FinalierImport {
         /// Files that have not downloaded yet (an iCloud folder). Retriable: nothing was changed.
         case incomplete([String])
         case noVideoClips
+        /// Every clip the project holds is a tombstone. Reported apart from
+        /// "no video clips" because that would blame the file for something the
+        /// person did on purpose in the other app.
+        case allClipsDeleted(Int)
         public var errorDescription: String? {
             switch self {
             case .notAPackage: "This is not a FINALiER project (package.json is missing)."
@@ -84,6 +88,10 @@ public enum FinalierImport {
             case .incomplete(let names):
                 "The project is still downloading. Try again once \(names.joined(separator: ", ")) is available."
             case .noVideoClips: "The project has no video clips."
+            case .allClipsDeleted(let count):
+                count == 1
+                    ? "The project's only clip was deleted in FINALiER, and this app cannot restore it."
+                    : "All \(count) of the project's clips were deleted in FINALiER, and this app cannot restore them."
             }
         }
     }
@@ -169,7 +177,13 @@ public enum FinalierImport {
         if tombstones > 0 {
             notes.append("\(tombstones) clips deleted in FINALiER were not imported; this editor cannot restore them.")
         }
-        guard !raw.isEmpty else { throw ImportError.noVideoClips }
+        guard !raw.isEmpty else {
+            // A project can legitimately hold nothing but tombstones. Saying
+            // "no video clips" there describes a damaged file, not a person who
+            // deleted everything.
+            if tombstones > 0 { throw ImportError.allClipsDeleted(tombstones) }
+            throw ImportError.noVideoClips
+        }
         raw.sort { ($0.order, $0.start) < ($1.order, $1.start) }
         let name = url.deletingPathExtension().lastPathComponent
         var subtitles: [Subtitle] = []

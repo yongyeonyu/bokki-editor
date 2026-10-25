@@ -202,12 +202,58 @@ final class FinalierExportTests: XCTestCase {
         XCTAssertTrue(read.notes.contains { $0.contains("deleted in FINALiER") }, "the skip is reported, not silent")
     }
 
+    /// A project whose clips were all deleted must say that, not claim the file
+    /// holds no video. The two read the same to a guard but not to a person: one
+    /// is a damaged file, the other is someone who deleted everything.
+    func testAProjectWhoseClipsWereAllDeletedSaysSo() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-allgone-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "All gone")
+        let a = clip("A", 4), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        let builder = try FinalierExport.Builder(parent: dir, name: "All gone")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 3, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let exported = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+
+        let package = FinalierPackage(url: exported.packageURL)
+        var document = try package.open().head.document
+        document.timeline = Self.markingAllClipsDeleted(document.timeline)
+        _ = try package.publish(FinalierGenerationInput(document: document, appBuild: "bokki-test"))
+
+        XCTAssertThrowsError(try FinalierImport.read(exported.packageURL)) { error in
+            guard case .allClipsDeleted(let count)? = error as? FinalierImport.ImportError else {
+                return XCTFail("expected allClipsDeleted, got \(error)")
+            }
+            XCTAssertEqual(count, 2)
+        }
+    }
+
     private static func markingSecondClipDeleted(_ value: TaptionFinalierJSONValue) -> TaptionFinalierJSONValue {
         guard case .object(var root) = value,
               case .array(var clips)? = root["clips"], clips.count > 1,
               case .object(var second) = clips[1] else { return value }
         second["is_deleted"] = .bool(true)
         clips[1] = .object(second)
+        root["clips"] = .array(clips)
+        return .object(root)
+    }
+
+    private static func markingAllClipsDeleted(_ value: TaptionFinalierJSONValue) -> TaptionFinalierJSONValue {
+        guard case .object(var root) = value,
+              case .array(var clips)? = root["clips"] else { return value }
+        for index in clips.indices {
+            guard case .object(var clip) = clips[index] else { continue }
+            clip["is_deleted"] = .bool(true)
+            clips[index] = .object(clip)
+        }
         root["clips"] = .array(clips)
         return .object(root)
     }
