@@ -13,7 +13,9 @@ final class FinalierExportTests: XCTestCase {
         XCTAssertEqual(FinalierExport.rational(fromFPS: 23.5).numerator, 23500)
     }
 
-    /// A project with two clips, a split and a deleted middle piece exports as one generation with the kept cuts as clips.
+    /// A project with two clips, a split and a deleted middle piece exports as one generation. The package describes the
+    /// timeline the editor holds: the deleted piece keeps its frames and says `is_deleted`, so the two kept cuts sit at
+    /// the frames they occupy in the edit rather than closing up over the hole.
     func testWritesAPackageWithKeptCutsAsFrames() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -34,24 +36,101 @@ final class FinalierExportTests: XCTestCase {
             sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1920, height: 1080))
         }
         let result = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
-        XCTAssertEqual(result.clipCount, 2)
-        XCTAssertEqual(result.totalFrames, 300, "4 s + 6 s at 30 fps")
+        XCTAssertEqual(result.clipCount, 2, "the film is two cuts; the deleted one is written but is not one of them")
+        XCTAssertEqual(result.totalFrames, 480, "4 s + 6 s + 6 s at 30 fps: the deleted cut keeps its frames")
+        XCTAssertTrue(result.notes.contains { $0.contains("deleted cut is kept") }, "the extra record is reported, not silent")
         XCTAssertEqual(result.packageURL.lastPathComponent, "Trip.finalier")
         let generations = try FileManager.default.contentsOfDirectory(atPath: result.packageURL.appendingPathComponent("Generations").path)
         XCTAssertEqual(generations.count, 1)
         let g = result.packageURL.appendingPathComponent("Generations/\(generations[0])")
         let timeline = try JSONSerialization.jsonObject(with: Data(contentsOf: g.appendingPathComponent("timeline.json"))) as! [String: Any]
+        XCTAssertEqual(timeline["schema"] as? String, "finalier.timeline.v2", "the version that defines is_deleted")
         let clips = timeline["clips"] as! [[String: Any]]
-        XCTAssertEqual(clips.map { $0["timeline_end_frame"] as! Int }, [120, 300])
-        XCTAssertEqual(clips.map { $0["source_start_frame"] as! Int }, [0, 0])
-        XCTAssertEqual(clips.map { $0["source_end_frame"] as! Int }, [120, 180])
+        XCTAssertEqual(clips.map { $0["timeline_start_frame"] as! Int }, [0, 120, 300])
+        XCTAssertEqual(clips.map { $0["timeline_end_frame"] as! Int }, [120, 300, 480])
+        XCTAssertEqual(clips.map { $0["source_start_frame"] as! Int }, [0, 120, 0])
+        XCTAssertEqual(clips.map { $0["source_end_frame"] as! Int }, [120, 300, 180])
+        XCTAssertEqual(clips.map { $0["is_deleted"] as? Bool ?? false }, [false, true, false], "only the deleted cut carries the flag")
         let media = try JSONSerialization.jsonObject(with: Data(contentsOf: g.appendingPathComponent("media.json"))) as! [String: Any]
-        XCTAssertEqual((media["records"] as! [[String: Any]]).count, 2)
+        XCTAssertEqual((media["records"] as! [[String: Any]]).count, 2, "the deleted cut is a piece of A, whose video is already listed")
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.hasSuffix(".partial") }, "no staging folder is left behind")
         // a second export of the same name does not overwrite the first
         let again = try FinalierExport.Builder(parent: dir, name: "Trip")
         for c in [a, b] { try Data(repeating: 7, count: 10).write(to: try again.mediaURL(clipID: c.id, fileName: c.filename)) }
         XCTAssertEqual(try again.finish(project: p, sources: sources, appBuild: "bokki-test").packageURL.lastPathComponent, "Trip 2.finalier")
+    }
+
+    /// A project with nothing deleted writes no `is_deleted` key at all, and its clips close up exactly as before.
+    ///
+    /// The flag is additive, not a rewrite: every package BOKKI already wrote must stay byte-for-byte the kind of file it
+    /// was, so only a delete can change the shape of a record.
+    func testAPackageWithNoDeletesCarriesNoTombstone() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-nodelete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Clean")
+        let a = clip("A", 4), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        let builder = try FinalierExport.Builder(parent: dir, name: "Clean")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 5, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let result = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+        XCTAssertEqual(result.totalFrames, 300, "4 s + 6 s at 30 fps, nothing added")
+        XCTAssertFalse(result.notes.contains { $0.contains("deleted") })
+        let generation = try FileManager.default.contentsOfDirectory(atPath: result.packageURL.appendingPathComponent("Generations").path)[0]
+        let timeline = try JSONSerialization.jsonObject(with: Data(contentsOf: result.packageURL.appendingPathComponent("Generations/\(generation)/timeline.json"))) as! [String: Any]
+        let clips = timeline["clips"] as! [[String: Any]]
+        XCTAssertEqual(clips.count, 2)
+        XCTAssertTrue(clips.allSatisfy { $0["is_deleted"] == nil }, "no key when nothing was deleted")
+    }
+
+    /// The delete a BOKKI user made survives the package: the sibling app gets the same film and can still undo it.
+    ///
+    /// This is the half that was missing. The export used to filter a deleted cut out, so the package described a shorter
+    /// film with nothing in it saying a cut had ever been there — the delete became unrecoverable the moment the edit left
+    /// this app. Reading it back here still yields the kept cuts, because this importer skips a tombstone on purpose.
+    func testADeletedCutTravelsWithThePackage() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-kept-tombstone-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Kept delete")
+        let a = clip("A", 4), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        try p.setDeleted(true, cutID: p.cuts[1].id)                        // the whole 6 s B cut
+        let builder = try FinalierExport.Builder(parent: dir, name: "Kept delete")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 4, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let result = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+        XCTAssertEqual(result.clipCount, 1)
+        XCTAssertEqual(result.totalFrames, 300, "the deleted cut keeps its 6 s")
+        let generation = try FileManager.default.contentsOfDirectory(atPath: result.packageURL.appendingPathComponent("Generations").path)[0]
+        let root = result.packageURL.appendingPathComponent("Generations/\(generation)")
+        let timeline = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("timeline.json"))) as! [String: Any]
+        let clips = timeline["clips"] as! [[String: Any]]
+        XCTAssertEqual(clips.count, 2, "the deleted cut is written, not filtered")
+        XCTAssertEqual(clips.map { $0["is_deleted"] as? Bool ?? false }, [false, true])
+        XCTAssertEqual(clips[1]["timeline_start_frame"] as? Int, 120)
+        XCTAssertEqual(clips[1]["timeline_end_frame"] as? Int, 300)
+        // its video has to be in the package too, or an importer that checks the reference would call it "not video"
+        let media = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("media.json"))) as! [String: Any]
+        XCTAssertEqual((media["records"] as! [[String: Any]]).count, 2, "a wholly deleted clip's video is still listed")
+
+        // and this editor reads it back as the one kept cut, reporting the skip rather than looking damaged
+        let read = try FinalierImport.read(result.packageURL)
+        XCTAssertEqual(read.clips.count, 1)
+        XCTAssertEqual(read.media.count, 2)
     }
 
     /// Export then import: the kept cuts come back as the same ranges, in order, and the package is checked against its ledger.
@@ -165,10 +244,17 @@ final class FinalierExportTests: XCTestCase {
     /// A clip the other app deleted must not come back as footage.
     ///
     /// FINALiER keeps a deleted clip in the file and marks it `is_deleted`, so a
-    /// delete stays reversible. This editor has no restore, so importing the
-    /// record would put back exactly what the person removed — the opposite of
-    /// what the flag says. The skip has to be reported too, because a silently
-    /// shorter film looks like a damaged file.
+    /// delete stays reversible. Importing the record as ordinary footage would put
+    /// back exactly what the person removed — the opposite of what the flag says —
+    /// so the record is skipped. The skip has to be reported too, because a
+    /// silently shorter film looks like a damaged file.
+    ///
+    /// What the reason for the skip is *not*: this editor does have a restore
+    /// (`EditorModel.toggleDeleteOfTarget` flips `isDeleted` back, and a deleted
+    /// cut is drawn and can be targeted). The skip is right because the imported
+    /// record carries no history to restore *to* — it is not "this editor cannot
+    /// undo a delete". That distinction matters if the flag is ever honoured on
+    /// import: the UI would already know what to do with a deleted cut.
     func testAClipDeletedInFinalierIsNotImportedAsFootage() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-tombstone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -199,7 +285,7 @@ final class FinalierExportTests: XCTestCase {
         let read = try FinalierImport.read(exported.packageURL)
         XCTAssertEqual(read.clips.count, 1, "the deleted clip must not be imported as footage")
         XCTAssertEqual(read.clips.first?.sourceEndFrame, 120, "the 4 s clip survives; the deleted 6 s one does not")
-        XCTAssertTrue(read.notes.contains { $0.contains("deleted in FINALiER") }, "the skip is reported, not silent")
+        XCTAssertTrue(read.notes.contains { $0.contains("deleted clips were not imported") }, "the skip is reported, not silent")
     }
 
     /// A project whose clips were all deleted must say that, not claim the file

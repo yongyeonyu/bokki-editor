@@ -175,7 +175,10 @@ public enum FinalierImport {
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
         if tombstones > 0 {
-            notes.append("\(tombstones) clips deleted in FINALiER were not imported; this editor cannot restore them.")
+            // Neither app is named: this editor writes the same flag now, so a
+            // package can be one it saved itself, and "deleted in FINALiER"
+            // would be a false account of who removed the cut.
+            notes.append("\(tombstones) deleted clips were not imported; this editor cannot restore them.")
         }
         guard !raw.isEmpty else {
             // A project can legitimately hold nothing but tombstones. Saying

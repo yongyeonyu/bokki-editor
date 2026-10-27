@@ -121,7 +121,8 @@ final class CloudFolder {
     }
 
     /// The edit as a FINALiER project package (`.finalier`) in iCloud Drive › BOKKI Editor › Projects, with the videos it uses copied in,
-    /// so FINALiER can open it. Only the kept cuts are exported, as frames (see `FinalierExport`).
+    /// so FINALiER can open it. The cuts are exported as frames, and a deleted cut travels with them marked `is_deleted`
+    /// so the sibling app can show the same film and still undo the delete (see `FinalierExport`).
     func exportFinalier(of project: EditProject, library: PhotoLibrary) async {
         guard !isWorking else { return }
         state = .working(tr("Preparing…", "준비하는 중…"))
@@ -132,9 +133,12 @@ final class CloudFolder {
             let builder = try FinalierExport.Builder(parent: parent, name: RootView.displayName(of: project))
             var failed = true
             defer { if failed { builder.cancel() } }
-            let usedIDs = Set(project.cuts.filter { !$0.isDeleted }.map(\.clipID))
+            // A deleted cut's video is copied too: the package keeps the cut so the delete can be undone, and a record
+            // whose video is absent would be read as a broken clip rather than as a deleted one. In the usual case the
+            // deleted cut is a piece of a video that is already being copied, so this adds no bytes.
+            guard project.cuts.contains(where: { !$0.isDeleted }) else { state = .failed(tr("No kept cuts to export.", "남아 있는 컷이 없습니다.")); return }
+            let usedIDs = Set(project.cuts.map(\.clipID))
             let used = project.clips.filter { usedIDs.contains($0.id) }
-            guard !used.isEmpty else { state = .failed(tr("No kept cuts to export.", "남아 있는 컷이 없습니다.")); return }
             var sources: [FinalierExport.Source] = []
             for (index, clip) in used.enumerated() {
                 state = .working(tr("Copying video \(index + 1) of \(used.count)…", "영상 \(index + 1)/\(used.count) 복사하는 중…"))

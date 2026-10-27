@@ -3,8 +3,10 @@ import Foundation
 
 /// Writes a BOKKI edit as a FINALiER `.finalier` project package (the layout and hashing of the format kit's
 /// `FinalierProjectFormatKit`: `package.json`, one immutable generation with `timeline/subtitles/settings/translations/media.json`,
-/// originals copied into `Media/<id>/`). Only the kept cuts become timeline clips, in order, in frames. What FINALiER's clip
-/// record cannot hold (speed, volume, fades, dissolves) is not exported and is listed in `Result.notes`.
+/// originals copied into `Media/<id>/`). Every cut becomes a timeline clip in order, in frames, and the package describes the
+/// timeline the editor holds: a deleted cut keeps its frames and is written with `is_deleted`, so the sibling app can show the
+/// same film and still undo the delete. What FINALiER's clip record cannot hold (speed, volume, fades) is not exported and is
+/// listed in `Result.notes`.
 ///
 /// The package mechanics — names, hashing, the generation ledger, the manifest — are the kit's, not this file's. What
 /// stays here is the edit model: which cuts are kept, what a clip record looks like, how subtitles land on the timeline.
@@ -29,7 +31,10 @@ public enum FinalierExport {
 
     public struct Result: Sendable {
         public var packageURL: URL
+        /// The cuts that make up the film. A deleted cut is written to the package but is not one of them, so a person
+        /// who deleted a cut still reads the count they can see.
         public var clipCount: Int
+        /// The `total_frames` written to the package — the timeline the file describes, which is the stored one.
         public var totalFrames: Int
         public var notes: [String]
     }
@@ -81,9 +86,24 @@ public enum FinalierExport {
             defer { try? FileManager.default.removeItem(at: staging) }     // after the rename this is a no-op
             let fm = FileManager.default
             let bySource = Dictionary(uniqueKeysWithValues: sources.map { ($0.clipID, $0) })
-            let kept = project.cuts.filter { !$0.isDeleted && bySource[$0.clipID] != nil }
+            // A deleted cut becomes a record too: it keeps its frames and says
+            // `is_deleted`. Both readers project the flag away — this app's
+            // import skips the record, FINALiER hides its frames — so the film
+            // reads the same in both, and the delete stays reversible. Dropping
+            // the record instead is what made a delete unrecoverable once the
+            // package left this app: the sibling editor was handed a shorter
+            // timeline with nothing in it saying a cut had ever been there.
+            let records = project.cuts.filter { bySource[$0.clipID] != nil }
+            let kept = records.filter { !$0.isDeleted }
+            // Nothing to export when nothing is kept: a package of nothing but
+            // tombstones opens as an empty film, which is not what "save my
+            // edit" means. The tombstones only travel beside kept footage.
             guard let first = kept.first, let reference = bySource[first.clipID] else { throw ExportError.nothingToExport }
             var notes: [String] = []
+            let deletedCount = records.count - kept.count
+            if deletedCount > 0 {
+                notes.append("\(deletedCount) deleted \(deletedCount == 1 ? "cut is" : "cuts are") kept in the file so the delete can be undone.")
+            }
             if kept.contains(where: { $0.speed != 1 }) { notes.append("Speed changes are not included (the cuts are exported at their normal speed).") }
             if !project.overlayList.isEmpty { notes.append("Overlay videos are not included (FINALiER has one video track).") }
             if !project.audioList.isEmpty { notes.append("The audio track (music, detached sound) is not included.") }
@@ -94,11 +114,13 @@ public enum FinalierExport {
 
             let projectID = project.id
             let fps = reference.fps
-            // timeline frames from cumulative source seconds, so rounding never accumulates drift
+            // timeline frames from cumulative source seconds, so rounding never accumulates drift. A deleted cut advances the
+            // cursor like any other, because it keeps its frames: that is what lets the sibling app hide a stretch instead of
+            // receiving a film with the stretch already cut out.
             var cumulative = 0.0
             var clips: [[String: Any]] = []
             var cursorFrame = 0
-            for (index, cut) in kept.enumerated() {
+            for (index, cut) in records.enumerated() {
                 let source = bySource[cut.clipID]!
                 let length = max(cut.duration.seconds, 0)
                 cumulative += length
@@ -107,7 +129,7 @@ public enum FinalierExport {
                 cursorFrame = endFrame
                 let sourceStart = min(max(Int((cut.start.seconds * source.fps).rounded()), 0), source.frameCount)
                 let sourceEnd = min(max(Int((cut.end.seconds * source.fps).rounded()), sourceStart + 1), max(source.frameCount, sourceStart + 1))
-                clips.append([
+                var record: [String: Any] = [
                     "id": cut.id.uuidString,
                     "track_id": "video_track_0", "track_type": "video", "track_order": 0, "order": index, "kind": "video",
                     "source_instance_id": cut.clipID.uuidString,
@@ -118,7 +140,10 @@ public enum FinalierExport {
                     "source_media_frame_count": source.frameCount,
                     "source_fps": ["numerator": source.fpsNumerator, "denominator": source.fpsDenominator],
                     "source_width": source.width, "source_height": source.height,
-                ])
+                ]
+                // Written only when true, so a project with no deletes produces the v1-shaped record it always did.
+                if cut.isDeleted { record["is_deleted"] = true }
+                clips.append(record)
             }
             let totalFrames = cursorFrame
             // dissolves between neighbouring kept cuts become FINALiER clip transitions (centred on the cut, length in timeline frames)
@@ -131,11 +156,14 @@ public enum FinalierExport {
                                         "audioMode": "equalPower", "durationFrames": frames])
                 }
             }
-            // subtitles on the output timeline, as frames of the timeline rate (empty segments are dropped)
+            // Subtitles on the timeline the package describes, in frames of the timeline rate (empty segments are dropped).
+            // These are full-timeline times, not "kept only" ones: the same rule the clips follow. The sibling app maps each
+            // endpoint through its own projection, so a row over a deleted stretch is shortened or dropped there exactly as
+            // this editor hides it — and the file keeps the information that made it possible.
             var subtitleRecords: [[String: Any]] = []
             for item in project.resolvedSubtitles() {
                 let segment = item.segment
-                let startFrame = Int((project.keptTime(forTimeline: item.start).seconds * fps).rounded()), endFrame = Int((project.keptTime(forTimeline: item.end).seconds * fps).rounded())
+                let startFrame = Int((item.start.seconds * fps).rounded()), endFrame = Int((item.end.seconds * fps).rounded())
                 guard endFrame > startFrame, startFrame >= 0 else { continue }
                 var record: [String: Any] = ["id": segment.id.uuidString, "index": subtitleRecords.count + 1, "start_frame": startFrame,
                                              "end_frame": endFrame, "text": segment.text, "is_gap": segment.isGap]
@@ -144,9 +172,12 @@ public enum FinalierExport {
             }
             let rate: [String: Any] = ["numerator": reference.fpsNumerator, "denominator": reference.fpsDenominator]
 
-            // media.json: every source is managed media (the original copied into the package)
-            var records: [TaptionFinalierMediaRecord] = []
-            for source in sources where kept.contains(where: { $0.clipID == source.clipID }) {
+            // media.json: every source is managed media (the original copied into the package). A deleted cut's video is
+            // listed too: without it the record would point at a media id nothing describes, and an importer that checks
+            // the reference would report the tombstone as "not video" — a false explanation for a clip someone removed.
+            let usedClipIDs = Set(records.map(\.clipID))
+            var mediaRecords: [TaptionFinalierMediaRecord] = []
+            for source in sources where usedClipIDs.contains(source.clipID) {
                 let relative = TaptionFinalierPackageLayout.managedMediaRelativePath(mediaID: source.clipID, fileName: source.fileName)
                 let file = staging.appendingPathComponent(relative)
                 guard fm.fileExists(atPath: file.path) else { throw ExportError.missingMedia(source.fileName) }
@@ -159,14 +190,14 @@ public enum FinalierExport {
                     width: source.width, height: source.height
                 )
                 try record.validate()
-                records.append(record)
+                mediaRecords.append(record)
             }
 
             // The five canonical documents. Timeline and subtitles are built as dictionaries because their shape is
             // BOKKI's to decide; they are then read back through the kit's JSON model so that every file in the package
             // is written by the format's own encoder. Settings has no such freedom — its key set is shared with
             // FINALiER — so it comes from `FinalierTemplates.settingsDocument()`.
-            let timelineDocument = ["schema": "finalier.timeline.v1", "fps": rate, "total_frames": totalFrames, "clips": clips,
+            let timelineDocument = ["schema": TaptionFinalierTimelineSchema.current, "fps": rate, "total_frames": totalFrames, "clips": clips,
                                     "cut_analysis_evidence": [Any](), "cut_analysis_total_frames": totalFrames, "markers": [Any]()]
                 .merging(transitions.isEmpty ? [:] : ["clip_transitions": transitions]) { a, _ in a }
             let files: [(TaptionFinalierCanonicalFile, Data)] = [
@@ -176,7 +207,7 @@ public enum FinalierExport {
                 (.settings, try TaptionFinalierCodec.encode(try FinalierTemplates.settingsDocument())),
                 // verbatim: the payload hash inside this file is compared byte for byte by the sibling app
                 (.translations, Data(FinalierTemplates.translations.utf8)),
-                (.media, try TaptionFinalierCodec.encode(TaptionFinalierMediaCatalog(records: records))),
+                (.media, try TaptionFinalierCodec.encode(TaptionFinalierMediaCatalog(records: mediaRecords))),
             ]
             let canonicalFiles = Dictionary(uniqueKeysWithValues: files)
 
@@ -207,7 +238,7 @@ public enum FinalierExport {
             var target = parent.appendingPathComponent("\(finalName).finalier", isDirectory: true), n = 2
             while fm.fileExists(atPath: target.path) { target = parent.appendingPathComponent("\(finalName) \(n).finalier", isDirectory: true); n += 1 }
             try fm.moveItem(at: staging, to: target)
-            return Result(packageURL: target, clipCount: clips.count, totalFrames: totalFrames, notes: notes)
+            return Result(packageURL: target, clipCount: kept.count, totalFrames: totalFrames, notes: notes)
         }
 
         /// Byte size plus the SHA-256 of the first and last megabyte — the kit's fingerprint, which is what `media.json`
