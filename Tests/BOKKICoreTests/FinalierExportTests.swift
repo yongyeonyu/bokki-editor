@@ -94,7 +94,7 @@ final class FinalierExportTests: XCTestCase {
     ///
     /// This is the half that was missing. The export used to filter a deleted cut out, so the package described a shorter
     /// film with nothing in it saying a cut had ever been there — the delete became unrecoverable the moment the edit left
-    /// this app. Reading it back here still yields the kept cuts, because this importer skips a tombstone on purpose.
+    /// this app. Reading it back here now yields both cuts, the second one marked deleted, so the round trip is closed.
     func testADeletedCutTravelsWithThePackage() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-kept-tombstone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -127,9 +127,10 @@ final class FinalierExportTests: XCTestCase {
         let media = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("media.json"))) as! [String: Any]
         XCTAssertEqual((media["records"] as! [[String: Any]]).count, 2, "a wholly deleted clip's video is still listed")
 
-        // and this editor reads it back as the one kept cut, reporting the skip rather than looking damaged
+        // and this editor reads it back as two cuts, the second one deleted, rather than as a film that lost a stretch
         let read = try FinalierImport.read(result.packageURL)
-        XCTAssertEqual(read.clips.count, 1)
+        XCTAssertEqual(read.clips.count, 2)
+        XCTAssertEqual(read.clips.map(\.isDeleted), [false, true])
         XCTAssertEqual(read.media.count, 2)
     }
 
@@ -160,15 +161,19 @@ final class FinalierExportTests: XCTestCase {
         XCTAssertEqual(package.subtitles.map(\.text), ["Hello"])
         XCTAssertEqual(package.subtitles.first.map { ($0.startFrame, $0.endFrame) }.map { [$0.0, $0.1] }, [30, 90])
         XCTAssertEqual(package.name, "Round trip")
-        XCTAssertEqual(package.clips.count, 2)
+        // three cuts: A[0-4], the deleted A[4-10], and B[0-6]. All three travel,
+        // because a deleted cut keeps its frames on both sides of the file.
+        XCTAssertEqual(package.clips.count, 3)
+        XCTAssertEqual(package.clips.map(\.isDeleted), [false, true, false])
         XCTAssertTrue(package.unavailable.isEmpty)
         XCTAssertEqual(package.media.count, 2)
         var refs: [UUID: ClipRef] = [:]
         for m in package.media { refs[m.mediaID] = m.mediaID == a.id ? a : b }
         let imported = FinalierImport.project(from: package, refs: refs)
-        XCTAssertEqual(imported.cuts.count, 2)
-        XCTAssertEqual(imported.cuts.map { $0.start.seconds }, [0, 0])
-        XCTAssertEqual(imported.cuts.map { $0.end.seconds }, [4, 6])
+        XCTAssertEqual(imported.cuts.count, 3)
+        XCTAssertEqual(imported.cuts.map { $0.start.seconds }, [0, 4, 0])
+        XCTAssertEqual(imported.cuts.map { $0.end.seconds }, [4, 10, 6])
+        XCTAssertEqual(imported.cuts.map(\.isDeleted), [false, true, false])
         XCTAssertEqual(imported.clips.count, 2)
         XCTAssertEqual(imported.subtitles?.first?.text, "Hello")
         XCTAssertEqual(imported.subtitles?.first?.start.seconds ?? 0, 1, accuracy: 1e-9)
@@ -241,21 +246,20 @@ final class FinalierExportTests: XCTestCase {
         XCTAssertEqual(right.package.media[0].fileURL, original)
     }
 
-    /// A clip the other app deleted must not come back as footage.
+    /// A clip the other app deleted arrives as a deleted cut — not as footage, and
+    /// not as nothing.
     ///
     /// FINALiER keeps a deleted clip in the file and marks it `is_deleted`, so a
-    /// delete stays reversible. Importing the record as ordinary footage would put
-    /// back exactly what the person removed — the opposite of what the flag says —
-    /// so the record is skipped. The skip has to be reported too, because a
-    /// silently shorter film looks like a damaged file.
+    /// delete stays reversible. This editor keeps a deleted cut the same way:
+    /// dimmed, skipped on playback and export, and restorable. The flag is
+    /// therefore honoured by importing the record as one.
     ///
-    /// What the reason for the skip is *not*: this editor does have a restore
-    /// (`EditorModel.toggleDeleteOfTarget` flips `isDeleted` back, and a deleted
-    /// cut is drawn and can be targeted). The skip is right because the imported
-    /// record carries no history to restore *to* — it is not "this editor cannot
-    /// undo a delete". That distinction matters if the flag is ever honoured on
-    /// import: the UI would already know what to do with a deleted cut.
-    func testAClipDeletedInFinalierIsNotImportedAsFootage() throws {
+    /// The two wrong answers this rules out are both real. Importing it as
+    /// ordinary footage would put back exactly what the person removed. Dropping
+    /// it — what this importer did until now — lost the delete for good, because
+    /// the export then had nothing left to write: a delete made in FINALiER died
+    /// on the way in, which is the round trip the flag exists to keep.
+    func testAClipDeletedInFinalierArrivesAsADeletedCut() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-tombstone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -283,14 +287,79 @@ final class FinalierExportTests: XCTestCase {
         _ = try package.publish(FinalierGenerationInput(document: document, appBuild: "bokki-test"))
 
         let read = try FinalierImport.read(exported.packageURL)
-        XCTAssertEqual(read.clips.count, 1, "the deleted clip must not be imported as footage")
-        XCTAssertEqual(read.clips.first?.sourceEndFrame, 120, "the 4 s clip survives; the deleted 6 s one does not")
-        XCTAssertTrue(read.notes.contains { $0.contains("deleted clips were not imported") }, "the skip is reported, not silent")
+        XCTAssertEqual(read.clips.count, 2, "the deleted clip travels with its frames")
+        XCTAssertEqual(read.clips.map(\.isDeleted), [false, true])
+        XCTAssertEqual(read.clips[1].sourceEndFrame, 180, "the deleted 6 s cut keeps its source range")
+        XCTAssertTrue(
+            read.notes.contains { $0.contains("shown as deleted cuts") },
+            "the person is told why part of the film is dimmed, not left to guess"
+        )
+
+        // and the cut it becomes is deleted, so both apps read the same film
+        var refs: [UUID: ClipRef] = [:]
+        for media in read.media {
+            refs[media.mediaID] = clip((media.fileName as NSString).deletingPathExtension, media.fileName == "A.mov" ? 4 : 6)
+        }
+        let project = FinalierImport.project(from: read, refs: refs)
+        XCTAssertEqual(project.cuts.count, 2)
+        XCTAssertEqual(project.cuts.map(\.isDeleted), [false, true])
+        XCTAssertEqual(project.keptTimelineRanges().count, 1, "only the 4 s cut plays")
+    }
+
+    /// The round trip the flag exists for: a delete made here survives a save and
+    /// a reopen, and the footage comes back when the cut is restored.
+    ///
+    /// End to end in one test, because each half can look right on its own while
+    /// the pair still loses the delete. Before the import honoured the flag the
+    /// middle step dropped the record, so there was nothing left to restore and the
+    /// delete became permanent the moment the package left this app.
+    func testADeleteSurvivesTheRoundTripAndCanBeUndone() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-roundtrip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func clip(_ name: String, _ seconds: Int64) -> ClipRef {
+            ClipRef(assetIdentifier: name, filename: "\(name).mov", creationDate: nil, pixelWidth: 1280, pixelHeight: 720, duration: RationalTime(value: seconds * 600, timescale: 600))
+        }
+        var p = EditProject(name: "Round trip")
+        let a = clip("A", 4), b = clip("B", 6)
+        p.addClip(a); p.addClip(b)
+        try p.setDeleted(true, cutID: p.cuts[1].id)
+        let builder = try FinalierExport.Builder(parent: dir, name: "Round trip")
+        var sources: [FinalierExport.Source] = []
+        for c in [a, b] {
+            try Data(repeating: 5, count: 1000).write(to: try builder.mediaURL(clipID: c.id, fileName: c.filename))
+            sources.append(.init(clipID: c.id, fileName: c.filename, fpsNumerator: 30, fpsDenominator: 1, frameCount: Int(c.duration.seconds * 30), width: 1280, height: 720))
+        }
+        let exported = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
+
+        let read = try FinalierImport.read(exported.packageURL)
+        var refs: [UUID: ClipRef] = [:]
+        for media in read.media {
+            refs[media.mediaID] = clip((media.fileName as NSString).deletingPathExtension, media.fileName == "A.mov" ? 4 : 6)
+        }
+        var reopened = FinalierImport.project(from: read, refs: refs)
+        XCTAssertEqual(reopened.cuts.map(\.isDeleted), [false, true], "the delete came back with the file")
+        XCTAssertEqual(
+            reopened.keptTimelineRanges().reduce(0) { $0 + $1.duration.seconds }, 4, accuracy: 0.001,
+            "and it is still deleted, so only the 4 s cut plays"
+        )
+
+        try reopened.setDeleted(false, cutID: reopened.cuts[1].id)
+        XCTAssertEqual(
+            reopened.keptTimelineRanges().reduce(0) { $0 + $1.duration.seconds }, 10, accuracy: 0.001,
+            "restoring it brings the footage back: 4 s + 6 s, the whole film"
+        )
     }
 
     /// A project whose clips were all deleted must say that, not claim the file
     /// holds no video. The two read the same to a guard but not to a person: one
     /// is a damaged file, the other is someone who deleted everything.
+    ///
+    /// It is still refused, now for a different and narrower reason: nothing in it
+    /// is playable. Importing it would open an editor with no footage and no
+    /// player item, which is a state this editor has never been asked to show. The
+    /// message names the way back instead of claiming a restore is impossible,
+    /// because it no longer is.
     func testAProjectWhoseClipsWereAllDeletedSaysSo() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finalier-allgone-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -319,6 +388,11 @@ final class FinalierExportTests: XCTestCase {
                 return XCTFail("expected allClipsDeleted, got \(error)")
             }
             XCTAssertEqual(count, 2)
+            XCTAssertFalse(
+                error.localizedDescription.contains("cannot restore"),
+                "a deleted cut can be restored now, so the message must not say otherwise"
+            )
+            XCTAssertTrue(error.localizedDescription.contains("FINALiER"), "the way back is named")
         }
     }
 

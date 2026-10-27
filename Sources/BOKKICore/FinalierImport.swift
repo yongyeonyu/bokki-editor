@@ -40,6 +40,11 @@ public enum FinalierImport {
         public var sourceEndFrame: Int
         public var fpsNumerator: Int
         public var fpsDenominator: Int
+        /// The clip is in the file but was deleted there. It keeps its frames,
+        /// exactly as a deleted cut does in this editor, so it is imported as one
+        /// instead of being dropped — dropping it is what made a delete made in
+        /// the sibling app unrecoverable here.
+        public var isDeleted: Bool
     }
 
     public struct Subtitle: Sendable {
@@ -89,9 +94,12 @@ public enum FinalierImport {
                 "The project is still downloading. Try again once \(names.joined(separator: ", ")) is available."
             case .noVideoClips: "The project has no video clips."
             case .allClipsDeleted(let count):
+                // "This app cannot restore them" would be false now that a deleted
+                // cut is imported as one. What is true is that nothing is left to
+                // play, and that the way back is in the app the delete was made in.
                 count == 1
-                    ? "The project's only clip was deleted in FINALiER, and this app cannot restore it."
-                    : "All \(count) of the project's clips were deleted in FINALiER, and this app cannot restore them."
+                    ? "The project's only clip was deleted. Restore it in FINALiER and save again."
+                    : "All \(count) of the project's clips were deleted. Restore one in FINALiER and save again."
             }
         }
     }
@@ -154,12 +162,13 @@ public enum FinalierImport {
                   let ref = clip.sourceRef.flatMap(UUID.init(uuidString:)), media[ref] != nil,
                   clip.sourceEndFrame > clip.sourceStartFrame,
                   clip.sourceFPS.numerator > 0, clip.sourceFPS.denominator > 0 else { skipped += 1; continue }
-            // A tombstone is not footage. FINALiER keeps a deleted clip in the
-            // file so the delete stays reversible; this editor has no restore, so
-            // importing the record would put back what the person removed — the
-            // opposite of what the flag means. Counted apart from `skipped`
-            // because "not video" would be a false explanation for it.
-            if clip.isDeleted { tombstones += 1; continue }
+            // A tombstone is a deleted cut, not a missing one. It keeps its frames
+            // in the file and this editor keeps a deleted cut in the same way —
+            // dimmed, skipped on playback, and restorable — so the flag is honoured
+            // rather than acted on. Dropping the record here is what lost the
+            // delete: by the time this app exported again there was nothing left to
+            // write, so a delete made in the sibling app died on the way in.
+            if clip.isDeleted { tombstones += 1 }
             raw.append(Raw(
                 order: clip.order,
                 start: clip.timelineStartFrame,
@@ -169,23 +178,27 @@ public enum FinalierImport {
                     sourceStartFrame: clip.sourceStartFrame,
                     sourceEndFrame: clip.sourceEndFrame,
                     fpsNumerator: clip.sourceFPS.numerator,
-                    fpsDenominator: clip.sourceFPS.denominator
+                    fpsDenominator: clip.sourceFPS.denominator,
+                    isDeleted: clip.isDeleted
                 )
             ))
         }
         if skipped > 0 { notes.append("\(skipped) clips that are not video were skipped.") }
         if tombstones > 0 {
-            // Neither app is named: this editor writes the same flag now, so a
-            // package can be one it saved itself, and "deleted in FINALiER"
-            // would be a false account of who removed the cut.
-            notes.append("\(tombstones) deleted clips were not imported; this editor cannot restore them.")
+            notes.append(
+                "\(tombstones) deleted \(tombstones == 1 ? "clip is" : "clips are") shown as deleted cuts; "
+                    + "restore one to bring it back."
+            )
         }
         guard !raw.isEmpty else {
-            // A project can legitimately hold nothing but tombstones. Saying
-            // "no video clips" there describes a damaged file, not a person who
-            // deleted everything.
-            if tombstones > 0 { throw ImportError.allClipsDeleted(tombstones) }
             throw ImportError.noVideoClips
+        }
+        // Every record is a tombstone: the file is intact and the deletes were
+        // deliberate, so "no video clips" would blame the file. Nothing is playable
+        // though, and a project with no playable cut is not a state this editor can
+        // open — so it is refused, and the way back is named instead of implied.
+        guard raw.contains(where: { !$0.clip.isDeleted }) else {
+            throw ImportError.allClipsDeleted(tombstones)
         }
         raw.sort { ($0.order, $0.start) < ($1.order, $1.start) }
         let name = url.deletingPathExtension().lastPathComponent
@@ -242,14 +255,26 @@ public enum FinalierImport {
             var end = RationalTime(value: Int64(clip.sourceEndFrame * clip.fpsDenominator), timescale: timescale)
             if end.seconds > limit { end = ref.duration }
             guard end > start else { continue }
-            let cut = Cut(clipID: ref.id, start: start, end: end)
+            // The flag travels into the cut rather than being acted on: this
+            // editor draws a deleted cut dimmed, skips it on playback and export,
+            // and can bring it back, which is the same thing the flag means in the
+            // file. Acting on it here is what made the delete one-way.
+            var cut = Cut(clipID: ref.id, start: start, end: end, isDeleted: clip.isDeleted)
             cutIDByRecord[clip.id] = cut.id
             project.cuts.append(cut)
         }
         // dissolves between neighbouring cuts (the same pair, left then right)
         for transition in package.transitions {
-            guard let left = cutIDByRecord[transition.leftClipID], let right = cutIDByRecord[transition.rightClipID],
-                  let i = project.cuts.firstIndex(where: { $0.id == left }), i + 1 < project.cuts.count, project.cuts[i + 1].id == right else { continue }
+            guard let left = cutIDByRecord[transition.leftClipID],
+                  let right = cutIDByRecord[transition.rightClipID],
+                  let i = project.cuts.firstIndex(where: { $0.id == left }) else { continue }
+            // A deleted cut between the two is the gap a dissolve bridges, so the
+            // right cut is the first *kept* cut after the left one, not necessarily
+            // the next record. Requiring immediate adjacency dropped every dissolve
+            // that had a tombstone in the middle — which is exactly the shape this
+            // editor's own export writes now that a delete keeps its frames.
+            guard let j = project.cuts[(i + 1)...].firstIndex(where: { !$0.isDeleted }),
+                  project.cuts[j].id == right else { continue }
             _ = try? project.setTransition(Double(transition.frames * package.fpsDenominator) / Double(package.fpsNumerator), afterCutID: left)
         }
         // subtitles: frames of the package's rate become times; each attaches to the footage under its start

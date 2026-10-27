@@ -51,7 +51,19 @@ enum FinalierImporter {
         let project = FinalierImport.project(from: package, refs: refs)
         guard store.save(project) else { throw ImportError.photos(tr("the project couldn't be saved", "프로젝트를 저장하지 못했습니다")) }
         AppLog.shared.log("finalier import: \(project.clips.count) videos, \(project.cuts.count) cuts from \(package.name)")
-        var notes = package.notes.map { tr($0, $0 == "Analysis and settings are not imported." ? "분석 정보와 설정은 가져오지 않았습니다." : $0) }
+        var notes = package.notes.map { note -> String in
+            // The deleted-cut note carries a count, so it cannot be a fixed pair
+            // like the one below. Rendering it here also keeps the number in the
+            // text true: it is the count of cuts that actually came back deleted.
+            if note.contains("shown as deleted cuts") {
+                let count = project.cuts.filter(\.isDeleted).count
+                return tr(
+                    "\(count) deleted \(count == 1 ? "clip is" : "clips are") shown as deleted cuts; restore one to bring it back.",
+                    "삭제된 컷 \(count)개를 삭제 상태로 가져왔습니다. 되살리려면 하나를 복원하세요."
+                )
+            }
+            return tr(note, note == "Analysis and settings are not imported." ? "분석 정보와 설정은 가져오지 않았습니다." : note)
+        }
         let subtitleCount = project.subtitles?.count ?? 0
         if subtitleCount > 0 { notes.insert(tr("\(subtitleCount) subtitles kept (no subtitle editing yet).", "자막 \(subtitleCount)개를 보존했습니다 (자막 편집은 아직 없습니다)."), at: 0) }
         return (project, notes)
