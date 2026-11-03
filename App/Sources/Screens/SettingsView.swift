@@ -80,7 +80,7 @@ struct SettingsView: View {
                 } header: {
                     Text("iCloud Drive")
                 } footer: {
-                    BKSectionFooter(text: tr("Copies logs, or the original videos of a project you pick, into the \"BOKKI Editor\" folder in iCloud Drive so they can be checked on a Mac. After an unexpected crash, the next launch uploads the log (and the edit projects, never videos) by itself. Otherwise nothing is uploaded unless you tap here.", "로그나, 고른 프로젝트의 원본 영상을 iCloud Drive의 'BOKKI Editor' 폴더에 복사해 Mac에서 확인할 수 있게 합니다. 앱이 비정상 종료되면 다음 실행 때 로그(와 편집 프로젝트 정보, 영상 제외)가 자동으로 올라갑니다. 그 밖에는 여기서 누르기 전에는 아무것도 올라가지 않습니다."))
+                    BKSectionFooter(text: tr("Copies logs, or the original videos of a project you pick, into the \"BOKKI Editor\" folder in iCloud Drive so they can be checked on a Mac. After an unexpected crash, the next launch asks whether to copy the logs and edit projects, never videos. Otherwise nothing is uploaded unless you tap here.", "로그나, 고른 프로젝트의 원본 영상을 iCloud Drive의 'BOKKI Editor' 폴더에 복사해 Mac에서 확인할 수 있게 합니다. 앱이 비정상 종료되면 다음 실행 때 로그와 편집 프로젝트(영상 제외)를 복사할지 묻습니다. 그 밖에는 여기서 누르기 전에는 아무것도 올라가지 않습니다."))
                 }
 
                 #if DEBUG

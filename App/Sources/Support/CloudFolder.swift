@@ -6,7 +6,7 @@ import Photos
 import UIKit
 
 /// Uploads logs (and, only when asked, the videos of a project) to the "BOKKI Editor" folder in iCloud Drive, so they can be
-/// pulled onto a Mac as exact originals (`tools/pull-icloud.sh`). Nothing is uploaded unless the person taps a button.
+/// pulled onto a Mac as exact originals (`tools/pull-icloud.sh`). Nothing is uploaded unless the person taps a button or agrees to the offer after a crash.
 /// Layout: Logs/<device>-<time>/…   Videos/<project>-<time>/…   each folder with a manifest.json (name, bytes, SHA-256).
 @MainActor @Observable
 final class CloudFolder {

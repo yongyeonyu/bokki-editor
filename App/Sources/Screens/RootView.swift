@@ -45,6 +45,7 @@ struct RootView: View {
     @State private var didAutoOpen = false
     @State private var didRestore = false
     @State private var didCorpus = false
+    @State private var offerCrashLogs = false
 
     var body: some View {
         Group {
@@ -87,6 +88,21 @@ struct RootView: View {
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(alertMessage ?? "") }
+        .alert(tr("Copy the crash logs?", "비정상 종료 로그를 복사할까요?"), isPresented: $offerCrashLogs) {
+            Button(tr("Copy", "복사")) { Task { await CloudFolder().uploadLogs() } }
+            Button(tr("Not Now", "나중에"), role: .cancel) {}
+        } message: {
+            Text(tr("The app ended unexpectedly last time. Copy its logs and edit projects to the BOKKI Editor folder in your iCloud Drive? Videos are not included.",
+                    "지난번에 앱이 비정상 종료됐습니다. 로그와 편집 프로젝트를 iCloud Drive의 BOKKI Editor 폴더에 복사할까요? 영상은 포함되지 않습니다."))
+        }
+        .task {
+            // after a crash the log (with the call stack and the projects) can go to iCloud Drive, but only if the person agrees.
+            // Not in UI tests: XCUITest ends the app by killing it, so every run looks like a crash to the next one.
+            guard AppLog.shared.previousSessionCrashed, !CommandLine.arguments.contains("-ui-test"),
+                  FileManager.default.ubiquityIdentityToken != nil else { return }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            offerCrashLogs = true
+        }
         .task(id: library.revision) {
             let args = CommandLine.arguments
             #if DEBUG

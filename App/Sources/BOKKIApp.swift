@@ -27,12 +27,6 @@ struct BOKKIApp: App {
                 DesignSystemView(initialSection: CommandLine.arguments.drop(while: { $0 != "-design-system" }).dropFirst().first)
             } else {
                 RootView(library: library, store: store)
-                    .task {
-                        // after a crash the log (with the call stack and the projects) goes to iCloud Drive by itself, once the app is up
-                        guard AppLog.shared.previousSessionCrashed else { return }
-                        try? await Task.sleep(nanoseconds: 5_000_000_000)
-                        await CloudFolder().uploadLogs()
-                    }
                     .environment(library)
                     .environment(store)
                     .environment(settings)
