@@ -61,6 +61,12 @@ final class ProStore {
             debugTrialLength = days * 24 * 3600
         }
         #endif
+        #if TESTFLIGHT_PRO
+        // Only `tools/testflight.sh --test-pro` defines this, for a TestFlight build that is never attached to a version.
+        // The script reads this log line back out of the IPA and refuses an ordinary build that carries it.
+        isPro = true
+        AppLog.shared.log("TESTFLIGHT_PRO: test-only build, Pro is on")
+        #endif
         // A release build starts locked and unlocks on its own: `isTrialActive` is true while the trial runs (a fresh
         // install has no start date yet) and `refresh()` grants the purchase from StoreKit. The temporary "every build is
         // Pro" line that shipped in builds 35–74 is gone — see docs/store/release-checklist.md.

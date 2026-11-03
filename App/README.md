@@ -59,6 +59,7 @@ tools/testflight.sh                 # 저장소 루트에서. 빌드 번호 계�
 tools/testflight.sh --check         # 인증·툴만 확인하고 아무것도 빌드하지 않음
 tools/testflight.sh --allow-dirty   # 커밋 안 된 변경이 있어도 빌드(보고서에 변경 목록이 찍힘)
 tools/testflight.sh --push          # 빌드 번호 커밋까지 푸시
+tools/testflight.sh --test-pro      # Pro가 켜진 테스트 전용 빌드. 시킬 때만 쓰고 어떤 버전에도 연결하지 않음
 ```
 
 스크립트가 하는 일을 손으로 하지 마세요. 순서와 이유는 이렇습니다.

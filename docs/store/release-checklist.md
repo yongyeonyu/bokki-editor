@@ -3,13 +3,15 @@
 Read from the App Store Connect API on 2026-10-24, not from memory. Anything below marked ✔ was
 observed; anything marked ? needs a human in the ASC web UI.
 
-Re-checked 2026-11-03: `tools/asc.py builds` still lists 76 as the newest build (VALID), and all four site
-URLs still answer 404. The version's attached build, the listing and the `?` items were not read again.
+Re-checked 2026-11-03, before build 77 was uploaded: `tools/asc.py builds` listed 76 as the newest build (VALID), and all four site
+URLs still answered 404. The version's attached build, the listing and the `?` items were not read again.
 
 ## Done
 
 - ✔ Bundle id `com.bokki.editor` registered, app record exists, iOS 1.0 created 2026-10-16.
-- ✔ Builds on App Store Connect, all VALID: **76** (2026-10-24, delivery `a8227b2c-8d0e-459a-81f2-14ad857a09a3`),
+- ✔ Builds on App Store Connect, all VALID: **78** (2026-11-03, delivery `7b075db1-7dac-4717-8915-9fe193ab6993`,
+  **test-only with Pro on, never attach it to a version**), **77** (2026-11-03, delivery `291eff3f-7c55-440e-97a1-215018df5f5c`,
+  source `66f7a64`, TestFlight only, not attached to version 1.0), **76** (2026-10-24, delivery `a8227b2c-8d0e-459a-81f2-14ad857a09a3`),
   75 (2026-10-24, first build with the Pro unlock removed), 72, 71, 70, 69, 68, 67.
 - ✔ **Minimum OS is now iOS 18.0** (2026-10-24). `BOKKICore` depends on the shared `.finalier` format kit at
   `../finalier-kit`, whose manifest floors at iOS 18 / macOS 15, so `Package.swift` and
@@ -70,11 +72,11 @@ URLs still answer 404. The version's attached build, the listing and the `?` ite
    (`appDataUsages` is not a resource in the ASC API; the privacy questionnaire is web-only). The
    agreement is an account-owner action in ASC → Business; without it IAP review cannot proceed.
    Answer the privacy questionnaire with "Data Not Collected".
-4. ? **Which build ships is undecided (2026-11-03).** Five commits after build 76 (`24ef90b`..`e9af4df`, the
-   FINALiER deleted-cut round trip) are in `main` only, and they change `FinalierExport`, `FinalierImport`,
-   `FinalierImporter` and `CloudFolder`. Shipping 76 leaves them for 1.1. Shipping them needs a new build, and
-   then the two LGPL tarballs, their SHA-256 values on the opensource page and the deploy zip must all be
-   rebuilt for that build, the new build attached to version 1.0, and the review notes re-read against it,
+4. ? **Which build ships is undecided (2026-11-03).** Build 77 is on TestFlight with five commits after build 76
+   (`24ef90b`..`e9af4df`, the FINALiER deleted-cut round trip, changing `FinalierExport`, `FinalierImport`,
+   `FinalierImporter` and `CloudFolder`), the ask-before-copy alert and the new LGPL notice. Shipping 76 leaves them
+   for 1.1. Shipping 77 means the two LGPL tarballs, their SHA-256 values on the opensource page and the deploy zip must all be
+   rebuilt for that build, 77 attached to version 1.0, and the review notes re-read against it,
    all before the site goes up.
 
 ## Order of operations
