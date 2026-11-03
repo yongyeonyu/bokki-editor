@@ -1,17 +1,15 @@
 # bokkiyaw.com pages for Bokki Editor
 
-Upload these four pages to the site root, next to the Encoder ones:
+The site's source is `~/Documents/bokkiyaw-site` (Cloudflare Pages project `bokkiyaw`, direct upload). Read its README first. Every upload replaces the whole site, so deploy only from there. The pages live at:
 
-- `support/editor/index.html`             -> https://bokkiyaw.com/support/editor/
-- `privacy/editor/index.html`             -> https://bokkiyaw.com/privacy/editor/
-- `products/editor/index.html`            -> https://bokkiyaw.com/products/editor/
-- `products/editor/opensource/index.html` -> https://bokkiyaw.com/products/editor/opensource/
+- `site/products/editor/index.html`            -> https://bokkiyaw.com/products/editor/
+- `site/support/editor/index.html`             -> https://bokkiyaw.com/support/editor/
+- `site/privacy/editor/index.html`             -> https://bokkiyaw.com/privacy/editor/
+- `site/products/editor/opensource/index.html` -> https://bokkiyaw.com/products/editor/opensource/
+- `site/assets/editor/`                        -> the icon and screenshots
 
-They use the site's own `/style.css`, `/family.css` and `/app.js`, and the same header/footer as the Encoder pages. Also add a "Bokki Editor" entry to the products list on the home page and to the privacy index (`/privacy/`) and the policy switcher of the other privacy pages.
+The files in this folder are copies for reading alongside the app code. Edit the site repository, then copy back here.
 
-The open-source page also needs the release files, uploaded next to it (not in the repository — they are build output):
+The LGPL pair for each distributed build is **not** published (owner's decision, 2026-11-03: the relink materials carry a local path). The open-source page makes a written offer and lists the SHA-256 values; requests go to support@bokkiyaw.com. Keep each pair from `build/opensource/` somewhere safe for as long as the offer runs. `build/` is not committed and not backed up by this repository.
 
-- `products/editor/opensource/BOKKIEditor-1.0-76-Source.tar.xz` (11.7 MB)
-- `products/editor/opensource/BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` (4.2 MB)
-
-They come from `build/opensource/` in the app repository, and the page already lists their SHA-256 values. Never rename or delete a published pair: the LGPL offer has to stay reachable for as long as the build is distributed.
+`bash scripts/deploy.sh` in the site repository uploads a preview. `--production` is run only by the main session, after the owner approves. The shared home page, header, menu, `sitemap.xml` and privacy index belong to the main session too.

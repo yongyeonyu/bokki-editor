@@ -1,9 +1,9 @@
-# BOKKI Editor — 테스트 현황 (2026-10-25, 빌드 76)
+# BOKKI Editor — 테스트 현황 (2026-11-03, 저장소 빌드 번호 76 + 이후 커밋 5개)
 
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (146개, macOS)
+# 엔진·모델·타임라인 (151개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
@@ -31,6 +31,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 |---|---|---|
 | 엔진 전체 (`-scheme BOKKICore`) | **146/146**, 0 failures, 216초 | 2026-10-24 (finalier-kit 연결 후) |
 | 엔진 전체 (`-scheme BOKKICore`, 코드 변경 없음) | **146/146**, 0 failures | 2026-10-25 01:17 (xcresult `passedTests:146`) |
+| 엔진 전체 (`-scheme BOKKICore`, FINALiER 삭제 컷 커밋 포함) | **151/151**, 0 failures, 0 skipped, 798초(다른 프로젝트 빌드로 부하 높음) | 2026-11-03 07:53 (xcresult `passedTests:151`) |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
 | `FinalierTemplatesTests` (settings.json 계약 5건) | **5/5** | 2026-10-24 |
@@ -48,6 +49,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | iPhone 18 Pro Max `-open 0 -layers=all -export` (무음 클립이 레이어로 잡힘) | **EXPORT OK verified=true** — "IMG_3563.MOV에는 섞을 수 있는 소리가 없어 제외했습니다" 안내 후 저장 | 2026-10-24 |
 | iPhone 18 Pro Max `-open 2 -layers=music -export` (소리 있는 레이어) | **verified=true** — "소리 섞기: 1개 레이어", 소리 검증 일치 | 2026-10-24 |
 | `bokki-cli` 무음 레이어 / 소리 있는 레이어 | `NOTHING TO MIX` exit 0 / `MIX VERIFIED` exit 0 | 2026-10-24 |
+| iPhone 11 Pro, 앱 강제 재실행 후 `-lang ko` (비정상 종료 후 복사 묻기, 미커밋 코드의 Debug 빌드) | **창 표시 확인** — "나중에"·"복사" 버튼. 두 버튼은 누르지 않았다 | 2026-11-03 |
 | iPhone 11 Pro `-lang ko -open 0 -layers=pip` (오버레이 미리보기) | **실패 없음** — `preview failed` 줄 0건, 기기 캡처에 오버레이 합성 확인 | 2026-10-25 |
 
 `AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
@@ -134,6 +136,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 - iPhone 18 Pro Max 슬로모 코퍼스 완주(기기 연결 끊김으로 중단된 기록).
 - 실카메라 슬로모(아이폰 18)로 `Flattener` 재검증 — 지금은 생성 240fps 클립으로만 확인.
 - 공간 오디오(`apac`) 실클립 검증 — `docs/design/spatial-audio-rendered-cuts.md`.
+- 삭제된 컷을 담은 `.finalier`(timeline v2)를 FINALiER 앱에서 직접 여는 것, 그리고 이 흐름의 실기기 실행 — 지금은 엔진 테스트로만 확인됐습니다(`FinalierExportTests`).
 - iPad·가로 모드, 5클립 프로파일링 UI 테스트(기기에서 21분).
 - `bkPill`/`BKProgressCard`의 VoiceOver 낭독.
 

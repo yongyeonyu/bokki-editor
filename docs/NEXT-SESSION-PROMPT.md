@@ -2,15 +2,16 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 
 먼저 이 문서와 `temp.md`(제품 남은 항목), `ENGINE.md`(맨 아래 "Current state"), `test.md`, `docs/store/release-checklist.md` 를 읽어라. 네 문서는 역할이 갈린다: 제품 방향 = temp.md, 엔진 = ENGINE.md, 테스트 = test.md, 제출 준비 = release-checklist, 개발 상태·다음 작업 = 이 문서.
 
-## 상태 (2026-10-25 01:20)
+## 상태 (2026-11-03)
 
-- `main` = `origin/main`, 워크트리 1개·브랜치 1개·클린. 오늘 커밋 2개: `43bacf2`(사이트 4번째 페이지·심사 노트), `e9a7816`(오버레이 미리보기 실기기 종결).
-- 저장소 빌드 **76**(`App/generate_xcodeproj.py` CURRENT_PROJECT_VERSION). **TestFlight에 VALID**(delivery `a8227b2c-8d0e-459a-81f2-14ad857a09a3`, 소스 커밋 `809d53f`)이고 **버전 1.0에 연결돼 있다**.
-- 엔진 테스트 **146/146, 0 failures** — 오늘 01:17 재실행으로 확인(xcresult `passedTests: 146`). 명령은 아래. `swift test`는 이 저장소에서 매니페스트 단계가 막혀 못 쓴다.
+- `main`은 `origin/main`보다 앞서 있고 **푸시되지 않았다**: FINALiER 삭제 컷 커밋 5개(`24ef90b`..`e9af4df`, 10월 25~28일).
+- **그 5개는 어떤 빌드에도 들어 있지 않다.** 앱 코드(`FinalierImporter`, `CloudFolder`)와 엔진(`FinalierExport`, `FinalierImport`)이 바뀌었고, 빌드 76은 여전히 삭제된 컷을 내보내기·가져오기에서 버린다. 내용은 `ENGINE.md`의 "Deleted cuts in a FINALiER package".
+- 저장소 빌드 **76**(`App/generate_xcodeproj.py` CURRENT_PROJECT_VERSION). **TestFlight에 VALID**(delivery `a8227b2c-8d0e-459a-81f2-14ad857a09a3`, 소스 커밋 `809d53f`, 2026-11-03에 `tools/asc.py builds`로 최신 빌드임을 확인)이고 **버전 1.0에 연결돼 있다**(2026-10-24 기록, 이후 다시 읽지 않음).
+- 엔진 테스트 **151/151, 0 failures** — 2026-11-03 재실행으로 확인(xcresult `passedTests: 151`). 이 숫자는 `e9af4df`까지 포함한 `main` 기준이고, 빌드 76의 소스 기준이 아니다. 명령은 아래. `swift test`는 이 저장소에서 매니페스트 단계가 막혀 못 쓴다.
 - **최소 OS는 iOS 18.0**. `BOKKICore`가 `../finalier-kit`(products `FinalierProjectFormatKit`·`FinalierPackageIO`)에 의존하고 그 킷 매니페스트가 iOS 18 / macOS 15이기 때문. 앱 자체는 iOS 17 API만 쓴다. 되돌리려면 킷 하한을 내리거나(다른 제품과 공유하는 저장소를 고치는 일), 킷을 저장소 안에 vendor.
 - **킷은 경로 의존이다.** `../finalier-kit`이 이 체크아웃 옆에 없으면 해석이 안 된다 — 신선한 클론도, 거기서 만든 아카이브도. 아카이브를 만들기 전에 `ls ../finalier-kit`을 먼저 확인한다.
 
-### 어제 밤~오늘 새벽에 끝난 것
+### 10월 25일까지 끝난 것
 
 - **LGPL §6 자료를 76 기준으로 다시 만들었다.** `build/opensource/BOKKIEditor-1.0-76-Source.tar.xz`(11.7MB, `ce949613…`)와 `…-RelinkMaterials.tar.xz`(4.2MB, `7d969389…`, 오브젝트 48개, `relinkedBinaryMatchesBuild=true`). 75용 쌍은 폐기 — 올리지 않는다. 스크립트는 `Vendor/OpenSourceCompliance/bokki/`, 절차는 그곳 README. **산출물은 커밋하지 않는다.**
 - **사이트 페이지 네 장이 완성됐다**(`docs/site/`): support·privacy·products·**opensource**(LGPL 서면 제안 페이지, 이번에 새로 씀). 올릴 트리는 `build/site-deploy/`, 묶은 것은 `build/bokki-editor-site-1.0-76.zip`(15MB, HTML 4장 + tar.xz 2개 + SHA256SUMS + README-DEPLOY.txt). support 페이지는 빌드 72 UI를 설명하고 있어 빌드 76에 맞게 고쳤다(앱은 빈 편집기에서 시작해 `+`로 앨범을 연다, Export는 상단 바 버튼, "Adjust"라는 도구는 없고 컷 줄의 Speed/Volume이다).
@@ -19,15 +20,20 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 
 ## 바로 할 것 (우선순위 순)
 
-1. **출시 게이트** — 남은 차단 항목은 **사이트 배포 하나**다. support·privacy·products·opensource 네 URL 모두 404(도메인 루트는 200). 배포는 ChatGPT 사이트 프로젝트 `bokkiyaw-company`에서만 된다(Cloudflare는 DNS·메일만). 지시문 `docs/site/CODEX-PROMPT.md`, 올릴 파일은 `build/bokki-editor-site-1.0-76.zip`. 배포 후 (a) tar.xz 두 개가 실제로 내려받히는지, (b) 네 URL이 200인지 확인하고, (c) 제출. ASC API로 안 되는 것: App Privacy 설문(리소스 자체가 없음), Paid Applications 계약, EU trader 신고.
-2. **다듬기**: 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림.
-3. **1.1에서**: 릴리스마다 LGPL 두 스크립트를 돌려 tar.xz 쌍을 올린다(`Vendor/OpenSourceCompliance/bokki/README.md`가 절차). 앱 안 고지문(`App/Sources/OpenSource/FFmpeg-LGPL-Decode-Bridge.txt`)은 아직 "지원 링크로 요청"이라고만 쓰여 있다 — 사이트가 열리면 `https://bokkiyaw.com/products/editor/opensource/`를 직접 명시한다. 앱 안 문구라 **새 빌드가 필요하다**(76은 그대로 출고).
+1. **어느 빌드로 출시할지 결정** — 사용자 결정 사항이다. 76으로 나가면 삭제 컷 커밋 5개는 1.1로 밀린다. 포함하면 새 빌드가 필요하고, 그 빌드 기준으로 LGPL tar.xz 쌍·opensource 페이지의 해시·배포 zip을 다시 만들고, 버전 1.0에 다시 연결하고, 심사 노트를 다시 대조해야 한다. 사이트 배포 전에 정한다. `docs/store/release-checklist.md`의 차단 항목 4번.
+2. **출시 게이트** — 저장소 밖에서 남은 차단 항목은 **사이트 배포**다. support·privacy·products·opensource 네 URL 모두 404(2026-11-03 재확인). 사이트 원본은 `~/Documents/bokkiyaw-site`이고 Cloudflare Pages `bokkiyaw`에 직접 올린다(그 저장소 README 필독, `docs/site/README.md` 참고). 미리보기는 `bash scripts/deploy.sh`, 실제 사이트는 대표 승인 후 메인 세션만 올린다. Editor 페이지 4장·이미지는 그 저장소에 있다. LGPL 쌍은 **공개하지 않는다**(메인 세션이 전한 대표 결정, 2026-11-03). opensource 페이지는 서면 제안이고, 요청은 support@bokkiyaw.com으로 받으며, 쌍은 `build/opensource/`에 보관한다. 서면 제안만으로 LGPL §6을 충족하는지는 미확인이다. 로컬 커밋 `f9bf01d`에는 tar.xz가 남아 있다. 이력은 다시 쓰지 않았고, 저장소를 GitHub에 올리기 전에 메인 세션이 대표와 처리한다. 그 파일을 담은 미리보기 `ef630716`, `e9e7bd90`은 대표 승인으로 삭제했다(2026-11-03). 다만 `preview.bokkiyaw.pages.dev`의 재링크 자료 주소는 Cloudflare 에지 캐시(`cf-cache-status: HIT`, `s-maxage=604800`)가 삭제 후에도 실제 파일을 내줬다. 캐시 수명은 최대 7일이고, 비우는 방법은 확인하지 못했다. 실제 사이트 반영, 공용 메뉴·sitemap·privacy 목록은 메인 세션 몫이고 아직 404다. 배포 후 (a) tar.xz 두 개가 실제로 내려받히는지, (b) 네 URL이 200인지 확인하고, (c) 제출. ASC API로 안 되는 것: App Privacy 설문(리소스 자체가 없음), Paid Applications 계약, EU trader 신고.
+3. **다듬기**: `FinalierExport`의 레코드 생성부 주석이 아직 "this app's import skips the record"라고 쓰여 있다(`e9af4df` 이후 틀린 설명, 동작과 무관). 겹치는 오버레이는 겹친 구간을 두 번 인코딩함(한 번에 합성하도록 개선), 오버레이 크롭 실제 렌더 검증·HDR(10비트) 자막 입히기 확인, 시작 시트 값이 프로젝트에 저장되지 않음, iPad/가로 모드 미확인, 5개 영상 프로파일링 UI 테스트가 기기에서 21분 걸림.
+4. **1.1에서**: 릴리스마다 LGPL 두 스크립트를 돌려 tar.xz 쌍을 만들어 보관한다(`Vendor/OpenSourceCompliance/bokki/README.md`가 절차). 앱 안 고지문(`App/Sources/OpenSource/FFmpeg-LGPL-Decode-Bridge.txt`)은 작업 트리에서 이메일·3년·사이트 주소로 고쳤다. 앱 안 문구라 **새 빌드부터 적용된다**. 빌드 76의 고지문은 "지원 링크로 요청"이고 3년 기간이 없다.
 
 ## 확인 못 한 것 (보고에 반드시 표시)
 
+- 빌드 76은 비정상 종료 다음 실행에서 로그와 편집 프로젝트를 사용자의 iCloud Drive로 묻지 않고 복사한다. 다음 빌드부터는 묻고 동의할 때만 복사하도록 `RootView`를 고쳤다(빌드 번호는 올리지 않았다). 사이트 개인정보 페이지와 `docs/store/privacy-policy.md`에는 둘 다 빌드 기준으로 적었다. 새 빌드가 나가면 76 문구를 정리한다. ASC에 올라간 설명(`listing-*.md`의 "Your videos never leave your device", "nothing is saved")과 `review-notes.md`의 "makes no network requests"는 아직 그대로이고, 사용자 결정이 필요하다.
+- 빌드 76 재링크 자료의 오브젝트 48개와 Swift 모듈에 로컬 경로(`/Users/u_mo_c/…`)가 들어 있다. 출고 바이너리에도 같은 경로가 있다. `relink-metadata.json`의 `minimumOS`는 스크립트 고정값 17.0이라 실제 18.0과 다르다. **다음 빌드에서 경로를 지울 것**(Release 빌드에 경로 치환을 넣고 재링크 바이트 일치를 다시 확인).
 - 심사 노트는 기기에서 눈으로 검증한 문장이 아니라 `EditorView.swift`·`RootView.swift`를 근거로 썼다. UI 테스트로 문장-화면 대응을 고정하지는 않았다.
 - opensource 페이지는 저장소 안에서만 검증했다(태그 짝 검사 통과). 실제 사이트의 `/style.css`를 못 받아 **최종 렌더는 배포 후에만** 확인 가능하다.
 - `-trial-days=30` / `-trial-days=0` 은 실기기에서 한 번씩 띄워 보는 것이 검증이다(아직 안 함).
+- 삭제된 컷을 담은 `.finalier`(timeline v2)를 FINALiER 앱에서 직접 열었다는 기록이 없고, 이 흐름을 실기기에서 돌린 적도 없다. 엔진 테스트로만 확인됐다.
+- ASC 웹 전용 항목(Paid Applications 계약, EU trader 신고, App Privacy 설문)의 완료 여부는 API로 읽을 수 없어 모른다.
 
 ## 반드시 지킬 것
 
@@ -44,7 +50,7 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 ```bash
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 
-# 엔진 테스트 (146개, ~2분). 성공 신호는 ** TEST SUCCEEDED ** 줄뿐
+# 엔진 테스트 (151개, 한가할 때 ~4분, 다른 프로젝트가 돌면 13분 이상). 성공 신호는 ** TEST SUCCEEDED ** 줄뿐
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
 

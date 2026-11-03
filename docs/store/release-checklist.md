@@ -3,6 +3,9 @@
 Read from the App Store Connect API on 2026-10-24, not from memory. Anything below marked ✔ was
 observed; anything marked ? needs a human in the ASC web UI.
 
+Re-checked 2026-11-03: `tools/asc.py builds` still lists 76 as the newest build (VALID), and all four site
+URLs still answer 404. The version's attached build, the listing and the `?` items were not read again.
+
 ## Done
 
 - ✔ Bundle id `com.bokki.editor` registered, app record exists, iOS 1.0 created 2026-10-16.
@@ -57,18 +60,22 @@ observed; anything marked ? needs a human in the ASC web UI.
    and `marketingUrl` = `https://bokkiyaw.com/products/editor/`; both return **404** today (the domain
    root answers 200). `https://bokkiyaw.com/privacy/editor/` is also 404, and so is
    `/products/editor/opensource/`. Apple requires a working support URL, and the privacy policy URL
-   has to resolve. All four pages are finished in `docs/site/`; the deployment instruction is
-   `docs/site/CODEX-PROMPT.md`, and `build/site-deploy/` (also zipped as
-   `build/bokki-editor-site-1.0-76.zip`, 15 MB) holds the exact tree to publish, tarballs included.
+   has to resolve. The source of the site is `~/Documents/bokkiyaw-site` (Cloudflare Pages `bokkiyaw`, see
+   `docs/site/README.md`); the four rewritten pages and images are committed there, and are not on production yet. `build/site-deploy/` and the zip are obsolete.
    The support address in the policy and in the site pages is `support@bokkiyaw.com`.
-2. **The two LGPL tarballs are built for 76 but not published.** They are in `build/opensource/` and
-   already copied into the deploy bundle under `products/editor/opensource/`, with a `SHA256SUMS`
-   beside them; the page that hosts them is `/products/editor/opensource/`, one of the four URLs in
-   item 1. See the last section.
+2. ? **The LGPL pair is not published (owner's decision relayed by the main session, 2026-11-03).** The open-source
+   page makes a written offer instead, and the pair stays in `build/opensource/`. Whether that meets LGPL 2.1 §6 has
+   not been reviewed. Build 76's in-app notice has no three-year term; the next build's does.
 3. ? **Paid Applications agreement, EU trader status, App Privacy answers** — not exposed by the API
    (`appDataUsages` is not a resource in the ASC API; the privacy questionnaire is web-only). The
    agreement is an account-owner action in ASC → Business; without it IAP review cannot proceed.
    Answer the privacy questionnaire with "Data Not Collected".
+4. ? **Which build ships is undecided (2026-11-03).** Five commits after build 76 (`24ef90b`..`e9af4df`, the
+   FINALiER deleted-cut round trip) are in `main` only, and they change `FinalierExport`, `FinalierImport`,
+   `FinalierImporter` and `CloudFolder`. Shipping 76 leaves them for 1.1. Shipping them needs a new build, and
+   then the two LGPL tarballs, their SHA-256 values on the opensource page and the deploy zip must all be
+   rebuilt for that build, the new build attached to version 1.0, and the review notes re-read against it,
+   all before the site goes up.
 
 ## Order of operations
 
@@ -80,8 +87,7 @@ observed; anything marked ? needs a human in the ASC web UI.
    set it finds and waits for each picture to be `COMPLETE`); `--dry-run` shows the plan first.
 4. ~~Paste `listing-ko.md` into the Korean localization.~~ Done, including the subtitle.
 5. ~~Attach a build to version 1.0.~~ Done twice: 75, then **76** (the one that ships).
-6. Upload the two LGPL tarballs from `build/opensource/` (the **76** pair — see the hashes above) to the
-   opensource folder, then submit. ~~Paste `docs/store/review-notes.md` into App Review Information~~
+6. Keep the two LGPL tarballs from `build/opensource/` (the **76** pair) for the written offer, then submit. ~~Paste `docs/store/review-notes.md` into App Review Information~~
    Done 2026-10-25 with `tools/asc.py review` (it converts the markdown to plain text, refuses anything
    over 4000 characters, and reads the field back to confirm).
 
@@ -95,9 +101,8 @@ framework), and both halves are now built and self-checked:
 | `BOKKIEditor-1.0-76-Source.tar.xz` (11.7 MB) | `Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh` | FFmpeg 8.1.1 tarball SHA-256 matches the pinned value; bridge source, recipe, flags and licence texts inside. `ce949613…` |
 | `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` (4.2 MB) | `…/bokki/prepare_relink_materials.sh` | **48 objects**; its link command reproduced the shipped binary **byte for byte** (`relinkedBinaryMatchesBuild=true`, UUID-normalised `2360c99c…`). `7d969389…` |
 
-Both land in `build/opensource/` and are not committed. These are the **build 76** artefacts, which is the build
-attached to version 1.0 — the 75 pair (`8ebacb1d…`, `a7275905…`) is superseded and must not be published. The
-URLs they belong at are in `docs/site/CODEX-PROMPT.md`. `Vendor/OpenSourceCompliance/bokki/README.md` is the
+Both land in `build/opensource/`, are not committed and are not posted on the site. These are the **build 76** artefacts, which is the build
+attached to version 1.0 — the 75 pair (`8ebacb1d…`, `a7275905…`) is superseded. `Vendor/OpenSourceCompliance/bokki/README.md` is the
 procedure to follow for 1.1.
 
 One thing the script cannot do for you: the Release build it needs fails inside this agent's sandbox at

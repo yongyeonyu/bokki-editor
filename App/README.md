@@ -71,7 +71,7 @@ tools/testflight.sh --push          # 빌드 번호 커밋까지 푸시
 - Issuer ID는 팀 식별자이고 키와 짝을 이루므로 **저장소에 넣지 않습니다**. `~/.appstoreconnect/issuer-id.txt`(600)에 있고, 키는 같은 폴더의 `private_keys/AuthKey_AGB82JKGT3.p8`입니다. `ASC_KEY_ID` / `ASC_ISSUER_ID` / `ASC_KEY_PATH` 환경변수로 덮어쓸 수 있습니다.
 - `destination: upload`로 바로 올리는 방법은 이 환경에서 동작하지 않습니다("App Store Connect access is required"). 로컬로 export한 뒤 `altool`로 올리는 것이 유일한 길입니다.
 - `altool`이 `CDUploads` plist에 쓸 수 없다는 오류를 뱉어도 업로드는 성공하는 경우가 있습니다 — 마지막 줄을 보세요.
-- 빌드 72부터 FFmpeg LGPL 브리지가 정적 링크됩니다. App Store 제출 전에는 `Vendor/OpenSourceCompliance/NOT-APPLICABLE-TO-BOKKI.md`의 재링크 자료 요구사항과 `ProStore.init`의 임시 Pro 해제를 함께 처리해야 합니다.
+- 빌드 72부터 FFmpeg LGPL 브리지가 정적 링크됩니다. 그래서 출고하는 빌드마다 재링크 자료를 그 빌드 기준으로 다시 만들어 올려야 합니다(`Vendor/OpenSourceCompliance/bokki/README.md`). `ProStore.init`의 임시 Pro 해제는 빌드 75에서 제거했고, 다시 넣으면 안 됩니다.
 
 ## 디자인 규칙
 화면은 두 세계로 나뉩니다. **스테이지**(편집 화면)는 항상 검은 배경에 흰 글자이고, **라이브러리**(앨범·프로젝트·설정)는 시스템 외관을 따릅니다. 스테이지 컴포넌트에서 `label`/`primary`를 읽으면 검은 배경에 검은 글자가 되어 사라집니다 — 스테이지는 `BKColor.onMedia` 계열만 씁니다.

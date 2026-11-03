@@ -27,15 +27,11 @@ Both write into `build/opensource/` (not committed — they are release artefact
 | `BOKKIEditor-1.0-75-Source.tar.xz` | 11.7 MB | FFmpeg 8.1.1 tarball (SHA-256 checked against the pinned value), the bridge source, the build script, the configure flags, the licence texts |
 | `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` | 4.0 MB | 46 object files in link order, `BOKKI.LinkFileList`, `BOKKI.swiftmodule`, the normalised link command, metadata |
 
-Upload both, unchanged and never renamed, to
-
-```
-https://bokkiyaw.com/products/editor/opensource/BOKKIEditor-<version>-<build>-Source.tar.xz
-https://bokkiyaw.com/products/editor/opensource/BOKKIEditor-<version>-<build>-RelinkMaterials.tar.xz
-```
-
-The names are fixed by that URL: the in-app notice and the site's offer page both point at the
-directory, and a dead link is the same as no offer at all. See `docs/site/CODEX-PROMPT.md`.
+Do not upload them (owner's decision, 2026-11-03). The relink materials carry a local path, so
+the site's page, `https://bokkiyaw.com/products/editor/opensource/`, makes a written offer and
+lists the SHA-256 values, and requests are answered from support@bokkiyaw.com. Keep each pair,
+unchanged and never renamed, for as long as the offer runs: `build/` is not committed. Whether a
+written offer alone meets LGPL 2.1 §6 has not been reviewed. See `docs/site/README.md`.
 
 ## What each script actually proves
 

@@ -1,6 +1,6 @@
 # BOKKI Editor — Privacy Policy
 
-Last updated: October 24, 2026
+Last updated: November 3, 2026
 
 BOKKI Editor does not collect, store on a server, share or sell any personal data.
 
@@ -8,7 +8,7 @@ BOKKI Editor does not collect, store on a server, share or sell any personal dat
 
 **Files you choose to import.** You can open a video from the Files app or another app. The app reads that one file, converts it on your device if it is a format the system cannot play, and keeps the converted copy in its own storage. It sends nothing anywhere.
 
-**iCloud Drive — only when you ask.** Settings › iCloud Drive has two buttons, "Upload logs" and "Upload a project's videos". Nothing is uploaded unless you tap one of them, and what is copied goes to **your own iCloud Drive** (this app's folder there), not to us: we have no server and no way to read it. The log contains app events and errors; the videos are the original clips of the project you picked. Whether anyone else can see your iCloud Drive is decided by your Apple account, not by this app.
+**Your iCloud Drive.** Copies go to the "BOKKI Editor" folder in **your own iCloud Drive**, not to us: we have no server and no way to read them. When you ask, Settings › iCloud Drive uploads the logs or the original videos of a project you pick, and Projects exports a FINALiER package with copies of its videos. After a crash, build 76 copies the logs and edit projects there by itself on the next launch, when iCloud Drive is available. **Starting with the first build after 76, the app asks first and copies them only if you agree.** Videos are never included. Logs contain app events and errors. Edit projects can contain subtitle text and references to your clips. Whether anyone else can see your iCloud Drive is decided by your Apple account, not by this app.
 
 **No accounts, no analytics, no advertising.** The app has no sign-in, includes no analytics or advertising software and does not track you.
 

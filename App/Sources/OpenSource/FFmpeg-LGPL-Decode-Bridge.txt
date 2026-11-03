@@ -50,9 +50,9 @@ The complete corresponding source of the FFmpeg parts used here is the release
 tarball named above, unmodified, together with the bridge source that calls it
 (TaptionFFmpegDecodeBridge.c/.h, module.modulemap) and the script that builds
 it (build_ffmpeg_lgpl_decode_bridge.sh), both of which ship alongside the app's
-source. Anyone who received this app may ask for that source through the
-support link on this app's store page; it is provided on the same terms as the
-licence requires.
+source. Anyone who received this app can ask for that source at
+support@bokkiyaw.com. This offer is valid for at least three years. See
+https://bokkiyaw.com/products/editor/opensource/
 
 Relinking
 ---------
@@ -60,8 +60,8 @@ Relinking
 The FFmpeg code is linked statically. To keep the freedom the LGPL requires, the
 app's own object code and the exact link command used for each release are
 archived together with the corresponding source, so the FFmpeg part can be
-replaced with a modified version and the app relinked. Those materials are
-available on the same request path as the source.
+replaced with a modified version and the app relinked. Ask for those materials
+at support@bokkiyaw.com, under the same offer.
 
 Changes
 -------

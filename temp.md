@@ -1,4 +1,4 @@
-# BOKKI Editor — 남은 항목 (2026-10-25 기준)
+# BOKKI Editor — 남은 항목 (2026-11-03 기준)
 
 이 파일은 **제품 방향과 제품 쪽 남은 것**만 담습니다. 개발 상태·다음 작업은 `docs/NEXT-SESSION-PROMPT.md`,
 엔진 변경 이력은 `ENGINE.md`, 테스트 현황은 `test.md`, 제출 준비물은 `docs/store/release-checklist.md`,
@@ -13,7 +13,8 @@
 
 ## 제품 쪽 남은 것
 
-- **아이콘**: 아직 초안(`App/Sources/Resources/Assets.xcassets`). 확정 필요 — 스크린샷보다 먼저.
+- **아이콘**: 초안(`App/Sources/Resources/Assets.xcassets`, 2026-10-16 이후 변경 없음)이 빌드 76에 그대로 들어가 있다. 이대로 출고할지 결정이 필요하다. 바꾸면 새 빌드가 필요하다.
+- **FINALiER 왕복 실제 확인**: 삭제된 컷을 담은 `.finalier`(timeline v2)를 FINALiER 앱에서 직접 열어 본 기록이 없다. 엔진 테스트로만 확인됐다(`ENGINE.md` "Deleted cuts in a FINALiER package").
 - **iCloud Drive 로그/영상 올리기 실기기 검증**: 설정 › iCloud Drive → `tools/pull-icloud.sh`로 받아
   매니페스트 SHA-256 일치 확인. 아직 실제 iCloud로 확인한 적 없음.
 - **실촬영 코퍼스 경로 표**: 1080p30 / 4K30 / 4K60 / 슬로모240 / HDR 켬·끔 각각이 복사·재인코딩·거부 중
