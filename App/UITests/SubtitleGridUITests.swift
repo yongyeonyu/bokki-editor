@@ -29,12 +29,9 @@ final class SubtitleGridUITests: XCTestCase {
 
     func testSubtitleSheetAcceptsTextAndLineBreakThenCloses() {
         waitForTimeline()
-        // add a subtitle from the Text menu; it becomes selected and its tool row offers the sheet
-        let text = app.buttons["Text"].firstMatch
-        XCTAssertTrue(text.waitForExistence(timeout: 10), "the Text menu is shown")
-        text.tap()
-        let add = app.buttons["Add subtitle"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 5), "the Text menu offers Add subtitle")
+        // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        let add = app.buttons["Text"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
         let tool = app.buttons["Subtitle"].firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), "the subtitle tool is shown")
@@ -52,9 +49,9 @@ final class SubtitleGridUITests: XCTestCase {
     /// A subtitle and an overlay video in one edit, exported with the subtitles burned in: the path that failed with -11841.
     func testExportWithSubtitleAndOverlayFinishesAndSaves() {
         waitForTimeline()
-        app.buttons["Text"].firstMatch.tap()
-        let add = app.buttons["Add subtitle"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        let add = app.buttons["Text"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
         let tool = app.buttons["Subtitle"].firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10))

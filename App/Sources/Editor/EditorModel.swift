@@ -49,7 +49,7 @@ final class EditorModel {
     var pointsPerSecond: Double = 80
     /// Whether the timeline keeps the deleted cuts in place (dimmed) instead of closing up over them. Off by
     /// default: the timeline is what plays. The editor keeps this in step with the setting of the same name.
-    var showDeletedCuts = false
+    var showDeletedCuts = true
     /// Set while the album picker is open for an empty segment: the picked video fills it (its length and where it starts).
     var pendingEmptySeconds: Double?
     var pendingEmptyStart: Double?
@@ -1164,6 +1164,18 @@ final class EditorModel {
     var outputCanvas: OutputSpec.Canvas = .original { didSet { outputChanged() } }
     var outputPreset: OutputSpec.Preset = .original { didSet { outputChanged() } }
     var outputFit: OutputSpec.Fit = .fit { didSet { outputChanged() } }
+    private static let containerKey = "BOKKI.outputContainer"
+    /// The file the export writes: MOV keeps everything the camera wrote; MP4 is the one a TV or another device plays.
+    /// The export itself writes that container, so the verification reads the very file that is saved. (Re-wrapping a
+    /// finished MOV as MP4 afterwards was tried first and moved a sound packet by 23 ms on a cut file — MP4OutputTests.)
+    /// The choice is the person's, not the project's, so it is remembered across edits.
+    var outputContainer = UserDefaults.standard.string(forKey: EditorModel.containerKey).flatMap(OutputContainer.init(rawValue:)) ?? .mov {
+        didSet { UserDefaults.standard.set(outputContainer.rawValue, forKey: Self.containerKey) }
+    }
+    /// How long the last finished export took, and the file it saved, for the done screen.
+    private(set) var exportElapsed: TimeInterval?
+    private(set) var exportedContainer: OutputContainer = .mov
+
     var showOutputOptions = false
     /// A new edit starts by asking for the frame (shape, size) or to match the first video.
     var showStartCanvas = false
@@ -1365,15 +1377,16 @@ final class EditorModel {
                 var saved = kept.url
                 var notes = kept.notes
                 if !kept.audio.isEmpty {
-                    let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
+                    let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).\(kept.url.pathExtension)")
                     mixedFiles.append(mixedURL)
-                    let mix = try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL)
+                    let mix = try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL, container: kept.url.pathExtension == "mp4" ? .mp4 : .mov)
                     notes += mix.notes
                     if mix.mixed { saved = mixedURL }
                 }
                 let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
                 let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
                 let id = try await library.saveVideo(at: saved, like: original)
+                exportElapsed = nil
                 project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: false)
                 save()
                 notes.append(tr("Saved without verification. What the check found:", "검증하지 않고 저장했습니다. 검증에서 발견한 것:") + "\n" + kept.failures.joined(separator: "\n"))
@@ -1411,7 +1424,9 @@ final class EditorModel {
         exportStartedAt = Date()
         beginExportCare()
         defer { endExportCare() }
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).mov")
+        let container = outputContainer
+        exportedContainer = container
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).\(container.fileExtension)")
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
@@ -1440,7 +1455,7 @@ final class EditorModel {
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
             // the cuts that verified stay exact copies.
             let (exportNotes, report, _) = try await CutExporter.exportVerified(
-                plan: plan, destination: temp, container: .mov, options: options,
+                plan: plan, destination: temp, container: container, options: options,
                 onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
                 progress: { [weak self] p in
                     Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
@@ -1454,7 +1469,7 @@ final class EditorModel {
             guard report.ok else {
                 canFallBack = !fallback
                 // the file stays (the export's own temp file is removed on the way out) so the user can save it unverified
-                let keep = FileManager.default.temporaryDirectory.appendingPathComponent("export-unverified-\(UUID().uuidString).mov")
+                let keep = FileManager.default.temporaryDirectory.appendingPathComponent("export-unverified-\(UUID().uuidString).\(container.fileExtension)")
                 try? FileManager.default.removeItem(at: keep)
                 if (try? FileManager.default.copyItem(at: temp, to: keep)) != nil {
                     unverifiedExport = UnverifiedExport(url: keep, notes: notes + report.notes, failures: report.failures, audio: await AudioMix.mixable(plan.audio).segments)
@@ -1469,9 +1484,9 @@ final class EditorModel {
             mixNotes = mixable.notes
             if !mixable.segments.isEmpty {
                 exportStage = .verifying(0)
-                let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).mov")
+                let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).\(container.fileExtension)")
                 mixedFiles.append(mixedURL)
-                let mix = try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL)
+                let mix = try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL, container: container)
                 mixNotes += mix.notes
                 if mix.mixed {
                     let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
@@ -1488,6 +1503,7 @@ final class EditorModel {
             let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
             let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
             let id = try await library.saveVideo(at: saved, like: original)
+            exportElapsed = exportStartedAt.map { Date().timeIntervalSince($0) }
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()
             notes += mixNotes
@@ -2187,8 +2203,9 @@ extension EditorModel {
         (laneItems(kind).map(\.lane).max() ?? -1) + 1
     }
 
-    /// The row of + that shows a kind's empty stretches: one once there is footage, none before.
-    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
+    /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Text and music are
+    /// what this editor is for, so their rows invite; an overlay is the rare case and gets a row only once there is one.
+    func emptyRowCount(_ kind: LaneKind) -> Int { kind == .overlay || project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
 
     var selectedLayer: (kind: LaneKind, id: UUID)? {
         if let id = selectedOverlayID { return (.overlay, id) }

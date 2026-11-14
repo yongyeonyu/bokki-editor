@@ -58,10 +58,9 @@ final class TimelineGestureUITests: XCTestCase {
 
     var width: Double { Double(timeline.frame.width) }
 
-    /// The cut tools (Split, Delete, Clip…) are a second row behind Edit; a tap on the timeline opens it too.
+    /// Split and Delete are on the main row and act on the cut under the playhead; a selected cut has them on its own row.
     func clipTools() {
-        if !app.buttons["Split"].exists { app.buttons["Edit"].tap() }
-        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 5), "the cut tools row is shown")
+        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 5), "the cut tools are shown")
     }
 
     func splitAtPlayhead() { clipTools(); app.buttons["Split"].tap() }
@@ -118,6 +117,8 @@ final class TimelineGestureUITests: XCTestCase {
         splitAtPlayhead()
         // speed the right (last) cut to 2x: select it, open Clip, pick 2x
         point(width * 0.8).tap()
+        // Split on the main row leaves the new piece selected, and a tap on a selected cut lets it go: tap again then.
+        if !app.buttons["Clip"].waitForExistence(timeout: 2) { point(width * 0.8).tap() }
         app.buttons["Clip"].tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
         app.buttons["speedPicker"].tap()

@@ -72,9 +72,6 @@ struct EditorView: View {
             if args.contains("-save") { _ = model.save() }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
-        // the timeline's "show deleted cuts" follows the setting (it can be changed here or in Settings while the editor is open)
-        .onAppear { model.setShowDeletedCuts(settings.showDeletedCuts) }
-        .onChange(of: settings.showDeletedCuts) { _, value in model.setShowDeletedCuts(value) }
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -208,7 +205,7 @@ struct EditorView: View {
 
     // MARK: - Pieces
 
-    /// Close on the left; on the right the frame chip (shape and size), the deleted-cuts eye, the grid, More,
+    /// Close on the left; on the right the frame chip (shape and size), the grid, More,
     /// and the blue Export pill. Everything here is a component from the design system.
     private var topBar: some View {
         let empty = model.project.clips.isEmpty
@@ -223,18 +220,6 @@ struct EditorView: View {
             }
             Spacer()
             if !empty {
-                // the deleted cuts: shown dimmed in place, or closed up so the timeline is what plays
-                if model.project.cuts.contains(where: \.isDeleted) {
-                    BKIconButton(systemImage: model.showDeletedCuts ? "eye" : "eye.slash", size: BKHit.iconDense,
-                                 style: .plain, isActive: model.showDeletedCuts,
-                                 accessibilityLabel: tr("Show deleted cuts", "지운 클립 보기"),
-                                 accessibilityValue: model.showDeletedCuts ? tr("On", "켬") : tr("Off", "끔"),
-                                 accessibilityID: "toggleDeletedCuts") {
-                        settings.showDeletedCuts.toggle()
-                        model.flash(settings.showDeletedCuts ? tr("Deleted cuts are shown", "지운 클립을 표시합니다")
-                                                             : tr("Deleted cuts are hidden", "지운 클립을 숨겼습니다"))
-                    }
-                }
                 // the grid over the preview: off, thirds, quarters, sixths, centre cross
                 BKIconButton(systemImage: model.grid == .off ? "grid" : (model.grid == .cross ? "plus" : "grid"),
                              size: BKHit.iconDense, style: .plain, isActive: model.grid != .off,
@@ -505,8 +490,8 @@ struct EditorView: View {
         model.fit(width: width - 64)
     }
 
-    /// Two levels, like a phone editor: the main row (Edit, Audio, Text, Overlay, Frame, Space) and, for a selected piece,
-    /// its own row with a back arrow (Split, Speed/Volume, Delete, …).
+    /// Two levels. The main row is what a first-time editor needs (Split, Delete, Text, Music) with the rest behind More;
+    /// a selected piece has its own row with a back arrow (Split, Join, Transition, Speed/Volume, Delete, …).
     private var toolbar: some View {
         let empty = model.project.cuts.isEmpty
         // the two rare clip tools share one menu, so the clip row keeps its spacing
@@ -530,7 +515,8 @@ struct EditorView: View {
                         tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedGap() }
                     } else {
                         tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-                        tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead) { model.joinAtPlayhead() }
+                        // the dissolve into the next cut: the same sheet the bow tie above the strip opens
+                        tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
                         if model.targetClipFills != nil {
                             tool(model.targetClipFills == true ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
                                  model.targetClipFills == true ? tr("Fill", "채움") : tr("Fit", "맞춤"), disabled: false) { model.toggleTargetClipFill() }
@@ -539,9 +525,11 @@ struct EditorView: View {
                         tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
                         tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                              model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                        // the two rare ones: send the cut to an overlay lane, or pull its sound out as its own layer
-                        if canOverlay || canDetach {
+                        // the rare ones: undo a split, send the cut to an overlay lane, or pull its sound out as its own layer
+                        Group {
                             Menu {
+                                Button { model.joinAtPlayhead() } label: { Label(tr("Join", "합치기"), systemImage: "arrow.triangle.merge") }
+                                    .disabled(!model.canJoinAtPlayhead)
                                 if canOverlay {
                                     Button { model.moveTargetCutToOverlay() } label: { Label(tr("To overlay", "오버레이로"), systemImage: "arrow.up.square") }
                                 }
@@ -561,25 +549,29 @@ struct EditorView: View {
                         }
                     }
                 } else {
-                    tool("scissors", tr("Edit", "편집"), disabled: empty) { model.selectCut(atTimeline: model.time) }
-                    tool("music.note", tr("Audio", "오디오"), disabled: empty) { addFlow { showAudioMenu = true } }
+                    // the cut under the playhead: split it, or delete it (it stays in place, dimmed) and bring it back
+                    tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
+                    tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
+                         model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+                    // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let
+                    // go first so a paywall that stops the add cannot leave two things selected.
+                    tool("textformat", tr("Text", "텍스트"), disabled: empty) { addFlow { _ = model.addSubtitle() } }
+                    tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
+                    // The rest: overlays, empty space, a subtitle file.
                     Menu {
                         // A menu cannot be hooked on open, so each item that leads to an add screen is a flow of its own.
-                        // "Add subtitle" is one too: the new cue takes the selection (EditorModel.insertSubtitle), and the
-                        // old piece is let go first so a paywall that stops the add cannot leave two things selected.
-                        Button { addFlow { _ = model.addSubtitle() } } label: { Label(tr("Add subtitle", "자막 추가"), systemImage: "captions.bubble") }
-                        Button { addFlow { showSRTImport = true } } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
-                    } label: { toolLabel("textformat", tr("Text", "텍스트")) }
-                        .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
-                    Menu {
-                        Button { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
-                        Button { addFlow { showImagePicker = true } } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
-                        Button { addFlow { showImageFiles = true } } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
-                    } label: { toolLabel("square.on.square", tr("Overlay", "오버레이")) }
+                        Section {
+                            Button { addFlow { showGapSheet = true } } label: { Label(tr("Add empty space", "빈 구간 추가"), systemImage: "rectangle.dashed") }
+                            Button { addFlow { showSRTImport = true } } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
+                        }
+                        Section {
+                            Button { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
+                            Button { addFlow { showImagePicker = true } } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
+                            Button { addFlow { showImageFiles = true } } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
+                        }
+                    } label: { toolLabel("ellipsis", tr("More", "더 보기")) }
                         .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
                         .accessibilityIdentifier("insertMenu")
-                    // the frame's shape and size have their own chip on the top bar, next to the name of the frame
-                    tool("rectangle.dashed", tr("Space", "빈 구간"), disabled: empty) { addFlow { showGapSheet = true } }
                 }
             }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
@@ -594,6 +586,12 @@ struct EditorView: View {
     private func addFlow(_ present: () -> Void) {
         model.clearSelection()
         present()
+    }
+
+    /// The boundary after the selected cut, when a dissolve can sit there.
+    private var targetDissolveSpot: EditorModel.DissolveSpot? {
+        guard let id = model.targetCut?.id else { return nil }
+        return model.dissolveSpots.first { $0.cutID == id }
     }
 
     private func leaveClipTools() {
@@ -785,6 +783,18 @@ struct OutputSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                Section(tr("File", "파일 형식")) {
+                    Picker(tr("File", "파일 형식"), selection: $model.outputContainer) {
+                        Text("MOV").tag(OutputContainer.mov)
+                        Text("MP4").tag(OutputContainer.mp4)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("outputContainer")
+                    Text(model.outputContainer == .mp4
+                         ? tr("MP4 plays on TVs and other devices. The picture and sound are the same, but some iPhone-only details such as the place it was filmed are left out.", "MP4는 TV나 다른 기기에서 재생하기 좋습니다. 화면과 소리는 같지만, 촬영 위치 같은 아이폰 전용 정보 일부는 담기지 않습니다.")
+                         : tr("MOV keeps everything the iPhone recorded. Choose MP4 to watch on a TV.", "MOV는 아이폰이 기록한 정보를 모두 유지합니다. TV에서 보려면 MP4를 고르세요."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section(tr("Length", "길이")) {
                     LabeledContent(tr("Total", "전체"), value: formatDuration(model.duration.seconds))
                     LabeledContent(tr("Kept", "남김"), value: formatDuration(model.project.keptDuration.seconds))
@@ -886,6 +896,15 @@ struct CanvasStartSheet: View {
                 } else {
                     Text(tr("The video keeps the first video's shape and size, and unchanged footage is copied exactly.", "첫 영상의 비율과 크기를 그대로 쓰고, 바뀌지 않는 영상은 그대로 복사합니다.")).font(.footnote).foregroundStyle(.secondary)
                 }
+                Section(tr("File", "파일 형식")) {
+                    Picker(tr("File", "파일 형식"), selection: $model.outputContainer) {
+                        Text("MOV").tag(OutputContainer.mov)
+                        Text("MP4").tag(OutputContainer.mp4)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(tr("MOV keeps everything the iPhone recorded. Choose MP4 to watch on a TV.", "MOV는 아이폰이 기록한 정보를 모두 유지합니다. TV에서 보려면 MP4를 고르세요."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .navigationTitle(tr("New edit", "새 편집"))
             .navigationBarTitleDisplayMode(.inline)
@@ -934,6 +953,10 @@ struct ExportSheet: View {
             case .done(let notes):
                 Image(systemName: "checkmark.seal.fill").font(.system(size: 54)).foregroundStyle(.green)
                 Text(tr("Saved to your library", "앨범에 저장했습니다")).font(.title3).fontWeight(.semibold)
+                if model.exportPreview?.isFullyLossless == true, model.project.lastExport?.verified == true {
+                    Text(tr("Lossless · every frame matches the original", "무손실 · 원본과 프레임 단위로 일치")).font(.subheadline).fontWeight(.semibold).foregroundStyle(.green)
+                }
+                Text(doneFacts).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("exportFacts")
                 if let preview = model.exportPreview { report(preview) }
                 ScrollView { VStack(spacing: 6) { ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) } } }
                     .frame(maxHeight: 110)
@@ -979,6 +1002,15 @@ struct ExportSheet: View {
     }
 
     /// "12.3 s exact copy, 1.0 s re-encoded"
+    /// The file that was saved and how long the export took.
+    private var doneFacts: String {
+        let file = model.exportedContainer == .mp4 ? "MP4" : "MOV"
+        guard let seconds = model.exportElapsed else { return file }
+        let took = seconds < 60 ? tr(String(format: "%.0f s", seconds), String(format: "%.0f초", seconds))
+                                : tr(String(format: "%d min %02d s", Int(seconds) / 60, Int(seconds) % 60), String(format: "%d분 %02d초", Int(seconds) / 60, Int(seconds) % 60))
+        return file + " · " + tr("took \(took)", "\(took) 걸림")
+    }
+
     private func report(_ preview: ExportPreview) -> some View {
         let video = preview.reencodedVideoSeconds, audio = preview.reencodedAudioSeconds
         let text: String

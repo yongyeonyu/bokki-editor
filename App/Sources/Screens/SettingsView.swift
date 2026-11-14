@@ -54,15 +54,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle(tr("Show deleted cuts", "지운 클립 보기"), isOn: $settings.showDeletedCuts)
-                        .accessibilityIdentifier("showDeletedCuts")
-                } header: {
-                    Text(tr("Timeline", "타임라인"))
-                } footer: {
-                    BKSectionFooter(text: tr("Off, the timeline closes up over what you cut away, so it shows exactly what plays. On, the deleted parts stay in place (dimmed) so you can pick them again. Either way they are only hidden, never thrown away — Undo and the Restore tool bring them back.", "끄면 지운 부분이 타임라인에서 빠져 재생되는 만큼만 보입니다. 켜면 지운 부분이 흐리게 그 자리에 남아 다시 고를 수 있습니다. 어느 쪽이든 영상이 지워지는 것은 아니고, 되돌리기와 '복원'으로 언제든 살릴 수 있습니다."))
-                }
-
-                Section {
                     Button(tr("Upload logs to iCloud Drive", "로그를 iCloud Drive에 올리기")) { Task { await cloud.uploadLogs() } }
                         .disabled(cloud.isWorking)
                     Menu(tr("Upload a project's videos…", "프로젝트 영상 올리기…")) {

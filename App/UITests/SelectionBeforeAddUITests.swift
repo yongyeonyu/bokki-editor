@@ -73,12 +73,12 @@ final class SelectionBeforeAddUITests: XCTestCase {
         waitForTimeline()
         point(width * 0.3).tap()                                   // tap the picture track: the cut under it is selected
         XCTAssertTrue(waitForSelection("cut"), "tapping the timeline selects the cut (sel=\(selection()))")
-        XCTAssertTrue(app.buttons["Split"].firstMatch.exists, "the clip tool row is up")
+        XCTAssertTrue(app.buttons["Transition"].firstMatch.exists, "the clip tool row is up")
 
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — nothing is selected any more")
         XCTAssertEqual(selection(), "none", "the selection stays cleared after the add flow")
     }
@@ -86,9 +86,9 @@ final class SelectionBeforeAddUITests: XCTestCase {
     /// A subtitle is selected (its own tool row: Subtitle, Delete), then the + is tapped.
     func testAddingVideosLetsGoOfTheSelectedSubtitleFirst() {
         waitForTimeline()
-        app.buttons["Text"].firstMatch.tap()
-        let add = app.buttons["Add subtitle"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 5), "the Text menu offers Add subtitle")
+        // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        let add = app.buttons["Text"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
         XCTAssertTrue(waitForSelection("subtitle"), "the new subtitle is selected (sel=\(selection()))")
         XCTAssertTrue(app.buttons["Subtitle"].firstMatch.exists, "the subtitle tool row is up")
@@ -96,7 +96,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["Text"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — the subtitle was let go")
         XCTAssertEqual(selection(), "none")
     }
@@ -104,9 +104,9 @@ final class SelectionBeforeAddUITests: XCTestCase {
     /// The overlay menu: a selected subtitle is let go as the album picker opens, and the picker still opens.
     func testAddOverlayLetsGoOfTheSelectedSubtitleFirst() {
         waitForTimeline()
-        app.buttons["Text"].firstMatch.tap()
-        let add = app.buttons["Add subtitle"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        let add = app.buttons["Text"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
         XCTAssertTrue(waitForSelection("subtitle"))
 
@@ -126,7 +126,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the overlay picker opens")
         closePicker()
-        XCTAssertTrue(app.buttons["Overlay"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10))
     }
 
     /// The main row's own tabs, pressed with nothing selected: the funnel must not swallow them. (With a piece selected
@@ -136,9 +136,9 @@ final class SelectionBeforeAddUITests: XCTestCase {
         waitForTimeline()
         XCTAssertEqual(selection(), "none", "nothing is selected at launch")
 
-        app.buttons["Audio"].firstMatch.tap()
+        app.buttons["Music"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Add music from Files…"].firstMatch.waitForExistence(timeout: 10),
-                      "the Audio tab opens its menu")
+                      "Music opens its menu")
         XCTAssertEqual(selection(), "none", "with nothing to release, the funnel leaves the state alone")
     }
 
@@ -148,7 +148,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     /// rather than at the tap. The release now happens inside `insertEmptySegment`, in the same turn as the tap.
     func testEmptyLanePillsLetGoOfTheSelectedCutFirst() {
         waitForTimeline()
-        for lane in ["audio", "overlay"] {
+        for lane in ["audio"] {                                             // an empty overlay row is not drawn any more
             point(width * 0.3).tap()                                        // select the cut under the playhead
             XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected (sel=\(selection()))")
 
@@ -160,7 +160,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
             let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
             XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the picker opens")
             closePicker()
-            XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10),
+            XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
                           "\(lane): the plain tool row is back")
         }
     }
