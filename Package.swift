@@ -17,6 +17,8 @@ let package = Package(
         // the kit has no releases to resolve. A second external package here would mean a second source of truth
         // for the format, which is exactly what the kit exists to prevent.
         .package(path: "../finalier-kit"),
+        // The encoder core shared with BOKKI Encoder and FINALiER, wired the same way and for the same reason.
+        .package(path: "../bokki-encoder-kit"),
     ],
     targets: [
         .target(
@@ -24,6 +26,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FinalierProjectFormatKit", package: "finalier-kit"),
                 .product(name: "FinalierPackageIO", package: "finalier-kit"),
+                .product(name: "BokkiEncoderCore", package: "bokki-encoder-kit"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

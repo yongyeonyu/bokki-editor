@@ -1,4 +1,5 @@
 import AVFoundation
+import BokkiEncoderCore
 import VideoToolbox
 
 /// Re-encodes a short video range with the SAME codec, size, frame rate, colour and bit depth as the source,
@@ -149,24 +150,17 @@ public enum Reencoder {
 }
 
 
-/// The hardware encoder's speed settings, taken as they are from BOKKI Studio's final-output encoder
-/// (`TaptionVideoOutputKit/HardwareVideoEncoder.swift`, "fast_hardware" mode; lineage yongyeonyu/taption-encoder
-/// `TaptionHEVCWriterPerformanceHints`). They only change how the re-encoded stretches are encoded; copied stretches
-/// never pass through an encoder. `BOKKI_ENCODE=quality` in the environment turns them off (A/B measurement).
+/// The hardware encoder's speed settings. They live in the encoder core shared with BOKKI Encoder and FINALiER
+/// (`BokkiEncoderCore.EncoderPerformanceHints`); this only decides whether to use them. They change how the re-encoded
+/// stretches are encoded; copied stretches never pass through an encoder. `BOKKI_ENCODE=quality` in the environment
+/// turns them off (A/B measurement).
 enum EncoderEngineHints {
     static var fast: Bool { ProcessInfo.processInfo.environment["BOKKI_ENCODE"] != "quality" }
 
     /// Adds the hints to an `AVVideoCompressionPropertiesKey` dictionary (the writer hands VideoToolbox keys through).
     static func apply(to compression: inout [String: Any], sourceFrameCount: Int?) {
         guard fast else { return }
-        compression[kVTCompressionPropertyKey_RealTime as String] = false                   // offline: the encoder may look ahead and batch
-        compression[kVTCompressionPropertyKey_MaximizePowerEfficiency as String] = false   // full speed over battery
-        if let sourceFrameCount, sourceFrameCount > 0 {
-            compression[kVTCompressionPropertyKey_SourceFrameCount as String] = sourceFrameCount
-        }
-        #if !targetEnvironment(simulator)
-        compression[kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String] = true
-        #endif
+        EncoderPerformanceHints.apply(to: &compression, sourceFrameCount: sourceFrameCount)
     }
 }
 
@@ -198,7 +192,7 @@ struct VideoEncoderConfig {
         func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
         let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
         let transfer = ext(kCMFormatDescriptionExtension_TransferFunction) ?? ""
-        let tenBit = codec == .hevc && (bits >= 10 || transfer.contains("HLG") || transfer.contains("2084"))
+        let tenBit = codec == .hevc && EncoderProfile.needsTenBit(bitsPerComponent: bits, transferFunction: transfer)
 
         // a chosen canvas or preset sets the bitrate by picture size: bits per pixel per frame, or the reference's rate scaled with the pixels
         var bitrate = max(Double(sourceRate), 8_000_000)
@@ -216,9 +210,7 @@ struct VideoEncoderConfig {
         ]
         if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
         EncoderEngineHints.apply(to: &compression, sourceFrameCount: sourceFrameCount)
-        compression[AVVideoProfileLevelKey] = codec == .hevc
-            ? (tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel) as String
-            : kVTProfileLevel_H264_High_AutoLevel as String
+        compression[AVVideoProfileLevelKey] = EncoderProfile.profileLevel(codec: codec == .hevc ? .hevc : .h264, tenBit: tenBit)
         var settings: [String: Any] = [
             AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
             AVVideoCompressionPropertiesKey: compression,

@@ -1,4 +1,5 @@
 import AVFoundation
+import BokkiEncoderCore
 
 public enum OutputContainer: String, CaseIterable, Identifiable, Sendable {
     case mov
@@ -36,112 +37,27 @@ public enum Remuxer {
         }
 
         let asset = AVURLAsset(url: source)
-        let tracks: [AVAssetTrack]
         do {
-            tracks = try await asset.load(.tracks)
+            _ = try await asset.load(.tracks)
         } catch {
             throw CoreError(tr("Not a readable video file: \(source.lastPathComponent)", "영상 파일로 인식할 수 없습니다: \(source.lastPathComponent)"))
         }
-        let assetDuration = try await asset.load(.duration)
-        let duration = assetDuration.seconds
+        let duration = try await asset.load(.duration).seconds
 
-        let reader = try AVAssetReader(asset: asset)
-        let writer = try AVAssetWriter(outputURL: destination, fileType: container.fileType)
-        writer.shouldOptimizeForNetworkUse = false
-        // Keep the movie-level timescale so edit-list offsets (A/V start offsets) are not rounded.
-        if assetDuration.timescale > 0 { writer.movieTimeScale = assetDuration.timescale }
-
-        // QuickTime metadata (creation date, location, make/model...) is only valid in MOV.
-        if container == .mov {
-            writer.metadata = try await asset.load(.metadata)
-        }
-
-        var pipes: [Pipe] = []
-        for track in tracks {
-            let type = track.mediaType
-            guard type == .video || type == .audio || (type == .metadata && container == .mov) else { continue }
-
-            let formats = try await track.load(.formatDescriptions)
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { continue }
-
-            let input = AVAssetWriterInput(mediaType: type, outputSettings: nil, sourceFormatHint: formats.first)
-            input.expectsMediaDataInRealTime = false
-            // The writer defaults to a 600 timescale for video, which rounds frame times like
-            // 1001/30000 s. Reuse the source timescale so every timestamp stays exact. (Audio
-            // inputs reject a custom value and already run at the sample rate.)
-            if type == .video {
-                let timescale = try await track.load(.naturalTimeScale)
-                if timescale > 0 { input.mediaTimeScale = timescale }
-            }
-            if type == .video {
-                input.transform = try await track.load(.preferredTransform)
-            }
-            if let tag = try? await track.load(.extendedLanguageTag) {
-                input.extendedLanguageTag = tag
-            }
-            guard writer.canAdd(input) else { continue }
-
-            reader.add(output)
-            writer.add(input)
-            pipes.append(Pipe(output: output, input: input, isVideo: type == .video))
-        }
-        guard !pipes.isEmpty else { throw CoreError(tr("There are no video or audio tracks to copy.", "복사할 수 있는 영상/오디오 트랙이 없습니다.")) }
-
-        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Can't read the source.", "원본을 읽을 수 없습니다.")) }
-        guard writer.startWriting() else {
-            reader.cancelReading()
-            throw writer.error ?? CoreError(tr("Can't create the output file.", "출력 파일을 만들 수 없습니다."))
-        }
-        writer.startSession(atSourceTime: .zero)
-
+        // The copy itself is the encoder core's, shared with BOKKI Encoder and FINALiER. What stays here is this app's
+        // side of it: the checks above, the wording of a failure, the progress throttle and the file dates.
         let throttle = ProgressThrottle(total: duration, report: progress)
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let group = DispatchGroup()
-                for pipe in pipes {
-                    group.enter()
-                    let queue = DispatchQueue(label: "bokki.remux.\(pipe.input.mediaType.rawValue)")
-                    pipe.input.requestMediaDataWhenReady(on: queue) {
-                        while pipe.input.isReadyForMoreMediaData {
-                            guard let sample = pipe.output.copyNextSampleBuffer() else {
-                                pipe.input.markAsFinished()
-                                group.leave()
-                                return
-                            }
-                            if pipe.isVideo {
-                                throttle.update(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
-                            }
-                            if !pipe.input.append(sample) {
-                                pipe.input.markAsFinished()
-                                group.leave()
-                                return
-                            }
-                        }
-                    }
-                }
-                group.notify(queue: .global()) { done.resume() }
+        do {
+            try await LosslessCopy.copy(source: source, destination: destination, fileType: container.fileType,
+                                        options: .init(copiesMetadataTracks: container == .mov)) { throttle.update($0) }
+        } catch let failure as LosslessCopy.Failure {
+            switch failure {
+            case .nothingToCopy: throw CoreError(tr("There are no video or audio tracks to copy.", "복사할 수 있는 영상/오디오 트랙이 없습니다."))
+            case .cannotStartReading(let why): throw CoreError(why ?? tr("Can't read the source.", "원본을 읽을 수 없습니다."))
+            case .cannotStartWriting(let why): throw CoreError(why ?? tr("Can't create the output file.", "출력 파일을 만들 수 없습니다."))
+            case .readFailed(let why): throw CoreError(why ?? tr("An error occurred while reading the source.", "원본을 읽는 중 오류가 발생했습니다."))
+            case .writeFailed(let why): throw CoreError(why ?? tr("Couldn't finish the output file.", "출력 파일을 완성하지 못했습니다."))
             }
-        } onCancel: {
-            reader.cancelReading()
-        }
-
-        if reader.status == .cancelled || Task.isCancelled {
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: destination)
-            throw CancellationError()
-        }
-        if reader.status == .failed {
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: destination)
-            throw reader.error ?? CoreError(tr("An error occurred while reading the source.", "원본을 읽는 중 오류가 발생했습니다."))
-        }
-
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            try? FileManager.default.removeItem(at: destination)
-            throw writer.error ?? CoreError(tr("Couldn't finish the output file.", "출력 파일을 완성하지 못했습니다."))
         }
 
         // Keep Finder's created/modified dates identical to the original capture.
@@ -152,12 +68,6 @@ public enum Remuxer {
             try? FileManager.default.setAttributes(copied, ofItemAtPath: destination.path)
         }
         progress(1)
-    }
-
-    private struct Pipe: @unchecked Sendable {
-        let output: AVAssetReaderTrackOutput
-        let input: AVAssetWriterInput
-        let isVideo: Bool
     }
 }
 
