@@ -20,6 +20,8 @@ final class SubtitleGridUITests: XCTestCase {
         waitForTimeline()
         let grid = app.buttons["Grid"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 10), "the grid button is in the top bar")
+        // The grid is remembered between launches, so a run that stopped half way leaves it on: step round to Off first.
+        for _ in 0..<5 where app.buttons["Grid"].firstMatch.value as? String != "Off" { app.buttons["Grid"].firstMatch.tap() }
         XCTAssertEqual(grid.value as? String, "Off")
         grid.tap()
         XCTAssertEqual(app.buttons["Grid"].firstMatch.value as? String, "3×3")

@@ -39,7 +39,8 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | BOKKI Encoder `encoder-core-kit` 브랜치 `./scripts/verify.sh` (킷 연결 후, 시뮬레이터) | **487건, 실패 0, 건너뜀 7** | 2026-11-15 |
 | FINALiER `encoder-core-kit` 브랜치 `TaptionVideoOutputKit` 패키지 테스트 (빌드 잠금, macOS) | XCTest 11건·Swift Testing 19건, 실패 0. **앱 타깃은 빌드하지 않음** | 2026-11-15 |
 | UI 테스트 2묶음, 도구 줄 **1차안** (iPhone 11 Pro) | 15건 실행 중 **14 통과, 1 실패**(`testDissolveCanBeSetOnASpedUpCut`, 테스트 쪽 선택 순서 문제로 수정). 중간에 중단함 | 2026-11-14 |
-| UI 테스트, **최종 코드** (iPhone 11 Pro) | **실행 안 됨** — 기기 잠금으로 `Timed out while enabling automation mode` (2회) | 2026-11-15 |
+| UI 테스트 3묶음, **최종 코드** `0a5b566` (iPhone 11 Pro, 그룹·프로파일링 테스트 제외) | 17건 실행 중 **15 통과, 2 실패**, 그 뒤 `testPreviewFiveVideosAtOnceForProfiling`에서 기기 통신이 끊겨 중단. 실패 2건(`testGridButtonCyclesTheOverlayKinds`: 남아 있던 그리드 설정, `testDissolveCanBeSetOnASpedUpCut`: 시트를 닫으면 선택이 풀려 디졸브 표시가 사라짐)은 테스트를 고쳤으나 **고친 뒤 재실행은 못 함** | 2026-11-15 00:50 |
+| UI 테스트가 시작도 못 한 경우 | `Timed out while enabling automation mode` 4회(11-14 1회, 11-15 3회). 폰이 잠겨 있지 않아도 났고, 폰에서 암호를 입력한 직후의 실행만 돌았다. 실행마다 폰의 자동화 허용 암호 입력이 필요한 것으로 보인다(추정) | 2026-11-15 |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
 | `FinalierTemplatesTests` (settings.json 계약 5건) | **5/5** | 2026-10-24 |

@@ -125,6 +125,8 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))
         app.buttons["2×"].tap()
         app.buttons["Done"].tap()
+        // Done lets the cut go, and the bow ties are only drawn while a cut is selected: pick the sped-up cut again.
+        if !app.buttons["dissolveSpot"].firstMatch.waitForExistence(timeout: 3) { point(width * 0.8).tap() }
         let spot = app.buttons["dissolveSpot"].firstMatch
         XCTAssertTrue(spot.waitForExistence(timeout: 10), "the boundary before a sped-up cut has a dissolve bow tie")
         spot.tap()
