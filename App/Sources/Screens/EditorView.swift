@@ -571,6 +571,8 @@ struct EditorView: View {
                         }
                     } label: { toolLabel("ellipsis", tr("More", "더 보기")) }
                         .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
+                        // the top bar has a More of its own (projects, settings): this one says what it holds
+                        .accessibilityLabel(tr("More tools", "도구 더 보기"))
                         .accessibilityIdentifier("insertMenu")
                 }
             }

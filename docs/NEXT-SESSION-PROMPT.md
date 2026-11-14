@@ -14,7 +14,7 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 - 다른 두 저장소는 `encoder-core-kit` 브랜치의 worktree에만 있다(병합·푸시 안 함): `~/Documents/taption_encoder-encoder-core-kit`, `~/Documents/taption studio-encoder-core-kit`(커밋 `1bcdb733f`). 상태는 `temp.md`.
 
 확인하지 못한 것(보고에 표시):
-- **UI 테스트를 최종 코드로 돌리지 못했다.** iPhone 11 Pro가 잠겨 있어 자동화 모드가 켜지지 않았다. 도구 줄 1차안으로는 15건 중 14건 통과(1건은 테스트 쪽 문제로 수정). 새 화면을 눈으로 본 사람이 없다.
+- UI 테스트는 iPhone 11 Pro에서 세 묶음 24건이 각각 마지막 실행에서 통과했다(그룹 탭·프로파일링 2건 제외, `test.md`). 한 번에 전부 통과시킨 실행은 없다. 실행이 `Timed out while enabling automation mode`로 자주 멈추는데, 폰에 뜨는 자동화 허용 암호를 입력한 직후에만 돌았다. **새 "화면" 시트와 MP4 선택에는 UI 테스트가 없고, 눈으로 본 사람도 없다.**
 - MP4를 TV에서 재생해 본 적이 없다. Dolby Vision·공간 음향 트랙이 든 영상의 TV 호환성도 모른다.
 - 회전·반전·자르기 내보내기에서 픽셀이 실제로 어느 쪽을 향하는지는 테스트하지 않았다(배치 계산과 검증 통과만 확인).
 - 한계: 프레임은 첫 클립의 것이라, 가로 영상 하나를 세로로 돌리면 가로 프레임 안에 맞춰진다(세로 프레임을 고르면 해결).

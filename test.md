@@ -40,6 +40,9 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | FINALiER `encoder-core-kit` 브랜치 `TaptionVideoOutputKit` 패키지 테스트 (빌드 잠금, macOS) | XCTest 11건·Swift Testing 19건, 실패 0. **앱 타깃은 빌드하지 않음** | 2026-11-15 |
 | UI 테스트 2묶음, 도구 줄 **1차안** (iPhone 11 Pro) | 15건 실행 중 **14 통과, 1 실패**(`testDissolveCanBeSetOnASpedUpCut`, 테스트 쪽 선택 순서 문제로 수정). 중간에 중단함 | 2026-11-14 |
 | UI 테스트 3묶음, **최종 코드** `0a5b566` (iPhone 11 Pro, 그룹·프로파일링 테스트 제외) | 17건 실행 중 **15 통과, 2 실패**, 그 뒤 `testPreviewFiveVideosAtOnceForProfiling`에서 기기 통신이 끊겨 중단. 실패 2건(`testGridButtonCyclesTheOverlayKinds`: 남아 있던 그리드 설정, `testDissolveCanBeSetOnASpedUpCut`: 시트를 닫으면 선택이 풀려 디졸브 표시가 사라짐)은 테스트를 고쳤으나 **고친 뒤 재실행은 못 함** | 2026-11-15 00:50 |
+| UI 테스트, 테스트 2건 수정 후 (`TimelineGestureUITests` 14건 + 그리드 1건, iPhone 11 Pro) | 15건 중 **13 통과, 2 실패**. 고친 2건은 통과. 새 실패 2건(`testSaveCurrentFrameShowsConfirmation`, `testStartIsTheEditorAndPlusOpensTheAlbumPicker`)은 "More" 버튼이 상단과 하단에 하나씩 생겨 이름이 겹친 **앱 쪽 문제** | 2026-11-15 01:25 |
+| UI 테스트, 하단 More의 접근성 이름을 "More tools"로 바꾼 뒤 | 위 2건 + `testAudioTabStillOpensItsMenuWithNothingSelected` **3/3 통과** | 2026-11-15 01:40 |
+| UI 테스트 종합 (최종 코드, 세 묶음) | 그룹 탭·프로파일링 2건을 뺀 **24건이 각각 마지막 실행에서 통과**. 한 번의 실행으로 전부 통과시킨 적은 없고, More 이름 변경 뒤에는 3건만 다시 돌렸다. `TransportUITests`는 돌리지 않음 | 2026-11-15 |
 | UI 테스트가 시작도 못 한 경우 | `Timed out while enabling automation mode` 4회(11-14 1회, 11-15 3회). 폰이 잠겨 있지 않아도 났고, 폰에서 암호를 입력한 직후의 실행만 돌았다. 실행마다 폰의 자동화 허용 암호 입력이 필요한 것으로 보인다(추정) | 2026-11-15 |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
