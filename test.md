@@ -1,9 +1,9 @@
-# BOKKI Editor — 테스트 현황 (2026-11-03, 저장소 빌드 번호 78, 78은 Pro가 켜진 테스트 전용)
+# BOKKI Editor — 테스트 현황 (2026-11-15, 저장소 빌드 번호 78. 78은 옛 테스트 전용 빌드이고 11-14 이후 커밋은 어떤 빌드에도 없음)
 
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (151개, macOS)
+# 엔진·모델·타임라인 (163개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
@@ -32,6 +32,14 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | 엔진 전체 (`-scheme BOKKICore`) | **146/146**, 0 failures, 216초 | 2026-10-24 (finalier-kit 연결 후) |
 | 엔진 전체 (`-scheme BOKKICore`, 코드 변경 없음) | **146/146**, 0 failures | 2026-10-25 01:17 (xcresult `passedTests:146`) |
 | 엔진 전체 (`-scheme BOKKICore`, FINALiER 삭제 컷 커밋 포함) | **151/151**, 0 failures, 0 skipped, 798초(다른 프로젝트 빌드로 부하 높음) | 2026-11-03 07:53 (xcresult `passedTests:151`) |
+| 엔진 전체 (MP4·회전/자르기·공용 인코더 코어 포함, `main` `8ca0935`) | **163/163**, 0 failures, 69초 | 2026-11-15 |
+| `MP4OutputTests` (컷·이어붙이기를 MP4로 내보내 검증, 통째 remux) | **3/3** | 2026-11-15 |
+| `ClipAdjustTests` (배치 계산 8건 + 돌리고 자른 클립 내보내기 검증 1건) | **9/9**. 픽셀 방향은 보지 않음 | 2026-11-15 |
+| `bokki-encoder-kit` 자체 테스트 (`-scheme BokkiEncoderKit`, macOS) | **6/6** | 2026-11-15 |
+| BOKKI Encoder `encoder-core-kit` 브랜치 `./scripts/verify.sh` (킷 연결 후, 시뮬레이터) | **487건, 실패 0, 건너뜀 7** | 2026-11-15 |
+| FINALiER `encoder-core-kit` 브랜치 `TaptionVideoOutputKit` 패키지 테스트 (빌드 잠금, macOS) | XCTest 11건·Swift Testing 19건, 실패 0. **앱 타깃은 빌드하지 않음** | 2026-11-15 |
+| UI 테스트 2묶음, 도구 줄 **1차안** (iPhone 11 Pro) | 15건 실행 중 **14 통과, 1 실패**(`testDissolveCanBeSetOnASpedUpCut`, 테스트 쪽 선택 순서 문제로 수정). 중간에 중단함 | 2026-11-14 |
+| UI 테스트, **최종 코드** (iPhone 11 Pro) | **실행 안 됨** — 기기 잠금으로 `Timed out while enabling automation mode` (2회) | 2026-11-15 |
 | `EditProjectTests` (컷 편집 규칙 50건) | **50/50**, 16초 | 2026-10-24 |
 | `AudioMixTests` (무음 레이어 3건) | **3/3**, 7초 | 2026-10-24 |
 | `FinalierTemplatesTests` (settings.json 계약 5건) | **5/5** | 2026-10-24 |

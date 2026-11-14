@@ -259,6 +259,31 @@ Tests (`FinalierExportTests`): `testAPackageWithNoDeletesCarriesNoTombstone`, `t
 
 Not verified: no such package has been recorded as opened in the FINALiER app itself, and the flow has not been run on a device.
 
+## MP4 output (2026-11-15)
+
+The export can write MP4 as well as MOV. The export writes that container itself (`CutExporter.exportVerified(container:)`,
+`AudioMix.apply(container:)`), so `CutVerifier` reads the file that is saved. Re-wrapping a finished MOV with `Remuxer`
+was tried first and is wrong for a cut file: on a passthrough cut (a file with an edit list) the sound track's edit list
+did not carry over and a packet landed 23 ms off. `Remuxer` is exact for a whole camera file, and that is all it is for.
+`MP4OutputTests` holds both facts. Not known: how a TV treats Dolby Vision or a second (spatial) audio track in the MP4.
+
+## Turn, mirror, crop (2026-11-15)
+
+`ClipAdjust` (quarter turns clockwise, left-right mirror, a crop per side) is said as the picture is seen: crop, then
+mirror, then turn. `JoinLayout.transform(…adjust:)` folds it into the clip's own rotation and fits the result, and
+`JoinLayout.cropRectangle(…adjust:)` gives the kept part in stored pixels for the layer instruction. The renderer, the
+dissolve, the overlay render and the app's preview all go through those two. `SourceRef.adjust` carries it (like `fill`,
+it is not in the plan's JSON), and an adjusted source is added to the conformed set in `CutExporter.export` and
+`conformedSources`, so it is re-encoded and verified as a conformed segment (frame count and times, not picture content).
+The frame stays the reference clip's. `EditProject.clipAdjusts` is optional, so older projects load unchanged.
+
+## The shared encoder core (2026-11-15)
+
+`BOKKICore` depends on `../bokki-encoder-kit` (`BokkiEncoderCore` 01.00.00) for three things it used to hold as copies of
+BOKKI Encoder's and FINALiER's code: the offline hardware-encode hints (`EncoderEngineHints` now only decides whether to
+use them), the profile rule, and the stream copy inside `Remuxer`. Nothing an export produces changed. Bitrate, keyframe
+interval and frame reordering are still this engine's own, and differ from the other two apps.
+
 ## Current state (2026-11-03, build 76)
 
 - Engine suite: **151 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (last run 2026-11-03, `passedTests: 151`, 0 failures, 0 skipped; 798 s with other projects loading the Mac, 216 s on a quiet one). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.

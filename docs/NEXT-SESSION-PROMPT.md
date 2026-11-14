@@ -2,6 +2,24 @@ BOKKI Editor(iOS, /Users/u_mo_c/Documents/BOKKI Editor, GitHub yongyeonyu/bokki-
 
 먼저 이 문서와 `temp.md`(제품 남은 항목), `ENGINE.md`(맨 아래 "Current state"), `test.md`, `docs/store/release-checklist.md` 를 읽어라. 네 문서는 역할이 갈린다: 제품 방향 = temp.md, 엔진 = ENGINE.md, 테스트 = test.md, 제출 준비 = release-checklist, 개발 상태·다음 작업 = 이 문서.
 
+## 상태 (2026-11-15) — 이 절이 최신이다. 아래 11-03 절과 어긋나면 이 절이 맞다
+
+제품이 다시 정의됐다(대표, 2026-11-14, `temp.md` 맨 위): **완전 초보를 위한, 영상 컷 편집만 하는 툴.** 그에 따라 `main`에 커밋 5개가 더 있다(모두 미푸시, 어떤 빌드에도 없음).
+
+- `287b4e2` 지운 컷은 항상 그 자리에 흐리게(숨김 설정 삭제). 하단 도구는 분할 · 삭제/복원 · 텍스트 · 음악 · 더 보기. 컷 줄에 전환(디졸브 시트). 빈 오버레이 줄은 그리지 않는다. **MP4 내보내기**(MOV 기본, 선택은 기억). 완료 화면에 파일 형식·걸린 시간·무손실 표시.
+- `df05de4` **유료 앱 전환(코드만)**: `ProStore`·결제 화면·7일 체험·모든 `isPro` 게이트 삭제, `TESTFLIGHT_PRO`와 `testflight.sh --test-pro`도 삭제. App Store Connect는 건드리지 않았다(`docs/store/release-checklist.md`의 "Paid app at $0.99" 절에 사람이 할 일).
+- `4c9cfb2` **회전·좌우 반전·자르기**(`ClipAdjust`, 컷 줄의 "화면" 시트). 바꾼 클립만 재인코딩된다.
+- `8ca0935` **공용 인코더 코어**: `~/Documents/bokki-encoder-kit`(`BokkiEncoderCore` 01.00.00, 새 저장소, 커밋 `d07b3e2`, 태그 `01.00.00`)에서 속도 힌트·프로파일 규칙·무손실 복사를 가져온다. `finalier-kit`처럼 **옆에 없으면 패키지가 해석되지 않는다.**
+- 엔진 테스트 **163/163**(2026-11-15, 위 커밋 포함). MP4와 `ClipAdjust` 테스트가 새로 들어갔다.
+- 다른 두 저장소는 `encoder-core-kit` 브랜치의 worktree에만 있다(병합·푸시 안 함): `~/Documents/taption_encoder-encoder-core-kit`, `~/Documents/taption studio-encoder-core-kit`(커밋 `1bcdb733f`). 상태는 `temp.md`.
+
+확인하지 못한 것(보고에 표시):
+- **UI 테스트를 최종 코드로 돌리지 못했다.** iPhone 11 Pro가 잠겨 있어 자동화 모드가 켜지지 않았다. 도구 줄 1차안으로는 15건 중 14건 통과(1건은 테스트 쪽 문제로 수정). 새 화면을 눈으로 본 사람이 없다.
+- MP4를 TV에서 재생해 본 적이 없다. Dolby Vision·공간 음향 트랙이 든 영상의 TV 호환성도 모른다.
+- 회전·반전·자르기 내보내기에서 픽셀이 실제로 어느 쪽을 향하는지는 테스트하지 않았다(배치 계산과 검증 통과만 확인).
+- 한계: 프레임은 첫 클립의 것이라, 가로 영상 하나를 세로로 돌리면 가로 프레임 안에 맞춰진다(세로 프레임을 고르면 해결).
+- LGPL 소스 묶음 스크립트는 `bokki-encoder-kit`을 아직 포함하지 않는다. `docs/site/` 사본은 유료 앱 문구로 고쳤지만 실제 사이트 저장소는 그대로다.
+
 ## 상태 (2026-11-03)
 
 - `main`은 `origin/main`보다 앞서 있고 **푸시되지 않았다**: FINALiER 삭제 컷 커밋 5개(`24ef90b`..`e9af4df`, 10월 25~28일)와 이후 커밋들.
