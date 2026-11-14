@@ -8,6 +8,8 @@ public struct SourceRef: Hashable, Sendable, Codable {
     public var url: URL?
     /// How this clip's picture fills a chosen canvas: true = fill (cropped), false = fit (black bars), nil = the output's choice.
     public var fill: Bool? = nil
+    /// This clip's turn, mirror and crop, nil when it is shown as filmed. A source with one is always re-encoded.
+    public var adjust: ClipAdjust? = nil
 
     public init(id: String, url: URL? = nil) {
         self.id = id
@@ -73,4 +75,8 @@ actor SourceAssets {
         cache[source] = asset
         return asset
     }
+}
+
+extension SourceRef {
+    var isAdjusted: Bool { adjust.map { !$0.isIdentity } ?? false }
 }

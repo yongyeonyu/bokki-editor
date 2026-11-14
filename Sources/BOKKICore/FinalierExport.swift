@@ -106,6 +106,7 @@ public enum FinalierExport {
             }
             if kept.contains(where: { $0.speed != 1 }) { notes.append("Speed changes are not included (the cuts are exported at their normal speed).") }
             if !project.overlayList.isEmpty { notes.append("Overlay videos are not included (FINALiER has one video track).") }
+            if kept.contains(where: { project.clipAdjusts?[$0.clipID] != nil }) { notes.append("Turned, mirrored or cropped pictures are not included (the videos are sent as filmed).") }
             if !project.audioList.isEmpty { notes.append("The audio track (music, detached sound) is not included.") }
             if kept.contains(where: { $0.volume != 1 || $0.isMuted || $0.fadeIn > 0 || $0.fadeOut > 0 }) { notes.append("Volume, mute and fades are not included.") }
             if Set(kept.compactMap { bySource[$0.clipID].map { "\($0.fpsNumerator)/\($0.fpsDenominator)" } }).count > 1 {

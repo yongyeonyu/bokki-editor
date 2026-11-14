@@ -58,8 +58,8 @@ struct ConformTarget {
 
     /// Where a source's stored pixels must go so that, shown with the first clip's rotation, the picture fits
     /// the first clip's display size (scaled to fit, centred, black bars where the shapes differ).
-    func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform, clipFill: Bool? = nil) -> CGAffineTransform {
-        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform, fill: clipFill ?? (output?.fit == .fill))
+    func layerTransform(forSource natural: CGSize, transform sourceTransform: CGAffineTransform, clipFill: Bool? = nil, adjust: ClipAdjust? = nil) -> CGAffineTransform {
+        JoinLayout.transform(naturalSize: natural, preferredTransform: sourceTransform, targetNaturalSize: storedSize, targetTransform: transform, fill: clipFill ?? (output?.fit == .fill), adjust: adjust)
     }
 }
 
@@ -69,8 +69,10 @@ public enum JoinLayout {
     /// The layer transform for a clip's stored pixels: shown with the first clip's rotation, scaled to fit its
     /// display size and centred, with black bars where the shapes differ.
     public static func transform(naturalSize natural: CGSize, preferredTransform sourceTransform: CGAffineTransform,
-                                 targetNaturalSize storedSize: CGSize, targetTransform transform: CGAffineTransform, fill: Bool = false) -> CGAffineTransform {
-        let sourceRect = CGRect(origin: .zero, size: natural).applying(sourceTransform)
+                                 targetNaturalSize storedSize: CGSize, targetTransform transform: CGAffineTransform, fill: Bool = false,
+                                 adjust: ClipAdjust? = nil) -> CGAffineTransform {
+        // a turned, mirrored or cropped clip is placed as the picture it becomes (ClipAdjust.swift)
+        let (sourceTransform, sourceRect) = adjusted(naturalSize: natural, preferredTransform: sourceTransform, adjust: adjust)
         let targetRect = CGRect(origin: .zero, size: storedSize).applying(transform)
         let ratios = (targetRect.width / sourceRect.width, targetRect.height / sourceRect.height)
         let scale = fill ? max(ratios.0, ratios.1) : min(ratios.0, ratios.1)
@@ -210,7 +212,8 @@ public enum Renderer {
             // The video composition resamples to the first clip's frame rate and places the picture in its frame.
             let natural = try await video.load(.naturalSize), sourceTransform = try await video.load(.preferredTransform)
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: cv)
-            layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform, clipFill: segment.source.fill), at: .zero)
+            layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform, clipFill: segment.source.fill, adjust: segment.source.adjust), at: .zero)
+            if let crop = JoinLayout.cropRectangle(naturalSize: natural, preferredTransform: sourceTransform, adjust: segment.source.adjust) { layer.setCropRectangle(crop, at: .zero) }
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
             instruction.backgroundColor = CGColor(gray: 0, alpha: 1)

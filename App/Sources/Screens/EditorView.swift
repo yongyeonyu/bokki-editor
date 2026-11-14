@@ -23,6 +23,7 @@ struct EditorView: View {
     @Environment(AppSettings.self) private var settings
     @State private var showAddClips = CommandLine.arguments.contains("-home")   // `-home` opens the album straight away (screenshots)
     @State private var showAdjust = false
+    @State private var showPicture = false
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
     @State private var showOverlaySheet = false
@@ -167,6 +168,9 @@ struct EditorView: View {
         .sheet(isPresented: $showGapSheet) {
             GapSheet { seconds in model.addGap(seconds: seconds) }
                 .presentationDetents([.height(250)])
+        }
+        .sheet(isPresented: $showPicture) {
+            PictureSheet(model: model).presentationDetents([.height(380)])
         }
         .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let cut = model.targetCut {
@@ -516,10 +520,8 @@ struct EditorView: View {
                         tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
                         // the dissolve into the next cut: the same sheet the bow tie above the strip opens
                         tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
-                        if model.targetClipFills != nil {
-                            tool(model.targetClipFills == true ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                                 model.targetClipFills == true ? tr("Fill", "채움") : tr("Fit", "맞춤"), disabled: false) { model.toggleTargetClipFill() }
-                        }
+                        // how the clip's picture sits in the frame: fit or fill, turn, mirror, crop
+                        tool("crop.rotate", tr("Picture", "화면"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showPicture = true }
                         // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
                         tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
                         tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
@@ -692,6 +694,68 @@ struct AdjustSheet: View {
     private func push() { apply(speed, volume, muted, fadeIn, fadeOut) }
 
     private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }
+}
+
+// MARK: - Picture (fit or fill, turn, mirror, crop)
+
+/// How the selected clip's picture sits in the frame. Each change shows in the preview at once and is one undo step.
+struct PictureSheet: View {
+    @Bindable var model: EditorModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var adjust: ClipAdjust { model.targetClipAdjust }
+
+    private func crop(_ title: String, _ id: String, _ value: Double, _ set: @escaping (Double) -> ClipAdjust) -> some View {
+        HStack {
+            Text(title).font(.subheadline).frame(width: 64, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: { model.setTargetClipAdjust(set(($0 * 100).rounded() / 100)) }), in: 0...0.45)
+                .accessibilityLabel(title).accessibilityIdentifier(id)
+            Text("\(Int((value * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: BKSpacing.lg) {
+                        Button { model.setTargetClipAdjust(adjust.turned(clockwise: false)) } label: { Label(tr("Turn left", "왼쪽으로"), systemImage: "rotate.left") }
+                            .accessibilityIdentifier("turnLeft")
+                        Button { model.setTargetClipAdjust(adjust.turned(clockwise: true)) } label: { Label(tr("Turn right", "오른쪽으로"), systemImage: "rotate.right") }
+                            .accessibilityIdentifier("turnRight")
+                        Button {
+                            var next = adjust; next.isFlipped.toggle(); model.setTargetClipAdjust(next)
+                        } label: { Label(tr("Mirror", "좌우 반전"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                            .accessibilityIdentifier("mirror")
+                    }
+                    .buttonStyle(.bordered).labelStyle(.titleAndIcon).font(.footnote)
+                    if model.outputSpec != nil, let fills = model.targetClipFills {
+                        Picker(tr("Picture", "화면 채우기"), selection: Binding(get: { fills }, set: { _ in model.toggleTargetClipFill() })) {
+                            Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(false)
+                            Text(tr("Fill (crop)", "채우기 (잘라냄)")).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                Section(tr("Crop", "자르기")) {
+                    crop(tr("Left", "왼쪽"), "cropLeft", adjust.cropLeft) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: $0, cropRight: adjust.cropRight, cropTop: adjust.cropTop, cropBottom: adjust.cropBottom) }
+                    crop(tr("Right", "오른쪽"), "cropRight", adjust.cropRight) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: $0, cropTop: adjust.cropTop, cropBottom: adjust.cropBottom) }
+                    crop(tr("Top", "위"), "cropTop", adjust.cropTop) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: adjust.cropRight, cropTop: $0, cropBottom: adjust.cropBottom) }
+                    crop(tr("Bottom", "아래"), "cropBottom", adjust.cropBottom) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: adjust.cropRight, cropTop: adjust.cropTop, cropBottom: $0) }
+                }
+                if !adjust.isIdentity {
+                    Section {
+                        Text(tr("This video is re-encoded on export because its picture changed. Videos you leave as filmed are still copied exactly.", "화면을 바꾼 영상은 내보낼 때 재인코딩합니다. 그대로 둔 영상은 계속 원본 그대로 복사됩니다."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button(tr("Reset", "초기화"), role: .destructive) { model.setTargetClipAdjust(ClipAdjust()) }.accessibilityIdentifier("resetPicture")
+                    }
+                }
+            }
+            .navigationTitle(tr("Picture", "화면"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { dismiss() }.fontWeight(.semibold) } }
+        }
+    }
 }
 
 // MARK: - Dissolve

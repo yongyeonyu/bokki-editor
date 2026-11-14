@@ -105,7 +105,7 @@ public enum DissolvePlan {
             let info = try await Renderer.renderDissolve(
                 a: sideA.asset, aStart: sideA.start,
                 b: sideB.asset, bStart: sideB.start,
-                fillA: a.source.fill, fillB: b.source.fill,
+                fillA: a.source.fill, fillB: b.source.fill, adjustA: a.source.adjust, adjustB: b.source.adjust,
                 frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
             guard info.frames == n else {
                 throw CoreError(tr("A dissolve came out with \(info.frames) frames instead of \(n).", "디졸브가 \(n)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))
@@ -176,7 +176,7 @@ extension Renderer {
     /// `aStart` into the footage of `b` starting at `bStart`, with the sound cross-faded. One movie starting at time zero,
     /// in the target's codec, colour, size and sound format.
     static func renderDissolve(
-        a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, fillA: Bool? = nil, fillB: Bool? = nil, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
+        a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, fillA: Bool? = nil, fillB: Bool? = nil, adjustA: ClipAdjust? = nil, adjustB: ClipAdjust? = nil, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
     ) async throws -> Info {
         guard let videoA = try await a.loadTracks(withMediaType: .video).first, let videoB = try await b.loadTracks(withMediaType: .video).first else {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
@@ -218,10 +218,12 @@ extension Renderer {
         let naturalA = try await videoA.load(.naturalSize), transformA = try await videoA.load(.preferredTransform)
         let naturalB = try await videoB.load(.naturalSize), transformB = try await videoB.load(.preferredTransform)
         let layerA = AVMutableVideoCompositionLayerInstruction(assetTrack: cvA)
-        layerA.setTransform(target.layerTransform(forSource: naturalA, transform: transformA, clipFill: fillA), at: .zero)
+        layerA.setTransform(target.layerTransform(forSource: naturalA, transform: transformA, clipFill: fillA, adjust: adjustA), at: .zero)
+        if let crop = JoinLayout.cropRectangle(naturalSize: naturalA, preferredTransform: transformA, adjust: adjustA) { layerA.setCropRectangle(crop, at: .zero) }
         layerA.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: CMTimeRange(start: .zero, duration: total))
         let layerB = AVMutableVideoCompositionLayerInstruction(assetTrack: cvB)
-        layerB.setTransform(target.layerTransform(forSource: naturalB, transform: transformB, clipFill: fillB), at: .zero)
+        layerB.setTransform(target.layerTransform(forSource: naturalB, transform: transformB, clipFill: fillB, adjust: adjustB), at: .zero)
+        if let crop = JoinLayout.cropRectangle(naturalSize: naturalB, preferredTransform: transformB, adjust: adjustB) { layerB.setCropRectangle(crop, at: .zero) }
         let instruction = AVMutableVideoCompositionInstruction()
         instruction.timeRange = CMTimeRange(start: .zero, duration: total)
         instruction.backgroundColor = CGColor(gray: 0, alpha: 1)

@@ -211,6 +211,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var overlays: [OverlayClip]?
     /// Per clip: true = fill the chosen canvas (cropped), false = fit it (black bars). Absent = the output's choice.
     public var clipFills: [UUID: Bool]?
+    /// Per clip: its turn, mirror and crop. Absent = shown as filmed.
+    public var clipAdjusts: [UUID: ClipAdjust]?
     /// Sound on the audio track (music, a video's sound), absent when there is none.
     public var audioClips: [AudioClip]?
     /// How subtitles look (size and top/bottom), the same for all of them; nil means the default.
@@ -408,6 +410,14 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         cuts.replaceSubrange(loc.index...loc.index, with: [left, right])
         touch()
         return (left.id, right.id)
+    }
+
+    /// Sets one clip's turn, mirror and crop (nil or an adjustment that changes nothing = as filmed again).
+    public mutating func setClipAdjust(clipID: UUID, adjust: ClipAdjust?) {
+        var all = clipAdjusts ?? [:]
+        all[clipID] = adjust.flatMap { $0.isIdentity ? nil : $0 }
+        clipAdjusts = all.isEmpty ? nil : all
+        touch()
     }
 
     /// Sets how one clip fills a chosen canvas (nil = the output's choice again).
@@ -766,6 +776,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             }
             var ref = source(clip)
             ref.fill = clipFills?[clip.id]
+            ref.adjust = clipAdjusts?[clip.id]
             // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
             let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,

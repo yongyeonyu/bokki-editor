@@ -472,12 +472,19 @@ final class EditorModel {
         var layoutSize = refSize, layoutTransform = refTransform
         if let spec = outputSpec { layoutSize = spec.size; layoutTransform = .identity }
         let outputFills = outputSpec?.fit == .fill
-        guard differs || outputSpec != nil || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
+        let adjusts = project.clipAdjusts ?? [:]
+        let adjusted = shown.contains { adjusts[$0.clipID] != nil }
+        guard differs || adjusted || outputSpec != nil || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
         func placement(_ clipID: UUID) -> CGAffineTransform? {
             guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
             let fill = project.clipFills?[clipID] ?? outputFills
-            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill).concatenating(layoutTransform)
+            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill, adjust: adjusts[clipID]).concatenating(layoutTransform)
+        }
+        // a cropped clip shows only its kept part, in the preview as in the export
+        func crop(_ clipID: UUID) -> CGRect? {
+            guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
+            return JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, adjust: adjusts[clipID])
         }
         var cursor = CMTime.zero
         var instructions: [AVVideoCompositionInstructionProtocol] = []
@@ -503,10 +510,12 @@ final class EditorModel {
                 guard let part, CMTimeCompare(part.duration, .zero) > 0 else { continue }
                 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
                 if let t = placement(cut.clipID) { layer.setTransform(t, at: part.start) }
+                if let kept = crop(cut.clipID) { layer.setCropRectangle(kept, at: part.start) }
                 var layers: [AVVideoCompositionLayerInstruction] = [layer]
                 if blended, let overlay, let next = shown.dropFirst(index + 1).first(where: { !$0.isDeleted }) {
                     let top = AVMutableVideoCompositionLayerInstruction(assetTrack: overlay)
                     if let t = placement(next.clipID) { top.setTransform(t, at: part.start) }
+                    if let kept = crop(next.clipID) { top.setCropRectangle(kept, at: part.start) }
                     top.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1, timeRange: part)
                     layers = [top, layer]                                           // the next cut fades in on top
                 }
@@ -755,6 +764,18 @@ final class EditorModel {
     func toggleTargetClipFill() {
         guard let clipID = targetCut?.clipID, let current = targetClipFills else { return }
         perform { $0.setClipFill(clipID: clipID, fill: !current) }
+    }
+
+    /// The turn, mirror and crop of the selected cut's clip (the same for every cut of that clip).
+    var targetClipAdjust: ClipAdjust {
+        guard let clipID = targetCut?.clipID else { return ClipAdjust() }
+        return project.clipAdjusts?[clipID] ?? ClipAdjust()
+    }
+
+    /// Sets the selected cut's clip adjustment (undoable). The clip is re-encoded on export from then on.
+    func setTargetClipAdjust(_ adjust: ClipAdjust) {
+        guard let clipID = targetCut?.clipID, adjust != targetClipAdjust else { return }
+        perform { $0.setClipAdjust(clipID: clipID, adjust: adjust) }
     }
 
     /// Whether the cut boundary at the playhead can be joined (both sides are the same file, in one run).

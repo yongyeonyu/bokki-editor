@@ -46,6 +46,7 @@ public enum CutExporter {
             }
             conform = Set(issues.map(\.source))
         }
+        conform.formUnion(plan.sources.filter(\.isAdjusted))     // a turned, mirrored or cropped clip cannot stay a stream copy
         let grids = try await loadGrids(plan, assets: assets)
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
@@ -340,10 +341,11 @@ public enum CutExporter {
     /// The sources that must be re-encoded to the reference clip's format for this plan (empty unless `conformJoins`).
     public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
         if options.output != nil { return Set(plan.sources) }
-        guard options.conformJoins else { return [] }
+        let adjusted = Set(plan.sources.filter(\.isAdjusted))
+        guard options.conformJoins else { return adjusted }
         let issues = try await Compatibility.issues(for: plan.originalSources, weights: plan.sourceWeights, provider: provider)
-        guard issues.allSatisfy(\.isConformable) else { return [] }
-        return Set(issues.map(\.source))
+        guard issues.allSatisfy(\.isConformable) else { return adjusted }
+        return adjusted.union(issues.map(\.source))
     }
 
     /// Runs the export once. iOS 18 and later use the throwing `export(to:as:)`; the older completion-handler API is

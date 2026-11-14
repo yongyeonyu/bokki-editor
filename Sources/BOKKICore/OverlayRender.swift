@@ -135,7 +135,7 @@ extension Renderer {
         }
 
         // base: every piece in turn; a retimed piece is stretched in place
-        struct Slot { var range: CMTimeRange; var natural: CGSize; var transform: CGAffineTransform; var fill: Bool? }
+        struct Slot { var range: CMTimeRange; var natural: CGSize; var transform: CGAffineTransform; var fill: Bool?; var adjust: ClipAdjust? }
         var slots: [Slot] = []
         var cursor = CMTime.zero
         var baseAudio: AVMutableCompositionTrack?
@@ -144,7 +144,7 @@ extension Renderer {
             guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다.")) }
             try cvBase.insertTimeRange(segment.range, of: video, at: cursor)
             if segment.speed != 1 { cvBase.scaleTimeRange(CMTimeRange(start: cursor, duration: segment.sourceDuration), toDuration: segment.duration) }
-            slots.append(Slot(range: CMTimeRange(start: cursor, duration: segment.duration), natural: try await video.load(.naturalSize), transform: try await video.load(.preferredTransform), fill: segment.source.fill))
+            slots.append(Slot(range: CMTimeRange(start: cursor, duration: segment.duration), natural: try await video.load(.naturalSize), transform: try await video.load(.preferredTransform), fill: segment.source.fill, adjust: segment.source.adjust))
             if let sound = try await decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) {
                 var usable = segment.range
                 if let soundRange = try await FrameGrid.soundRange(of: asset) { usable = segment.range.intersection(soundRange) }
@@ -195,7 +195,8 @@ extension Renderer {
             }
             for (range, withOverlay) in parts {
                 let baseLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: cvBase)
-                baseLayer.setTransform(target.layerTransform(forSource: slot.natural, transform: slot.transform, clipFill: slot.fill), at: range.start)
+                baseLayer.setTransform(target.layerTransform(forSource: slot.natural, transform: slot.transform, clipFill: slot.fill, adjust: slot.adjust), at: range.start)
+                if let crop = JoinLayout.cropRectangle(naturalSize: slot.natural, preferredTransform: slot.transform, adjust: slot.adjust) { baseLayer.setCropRectangle(crop, at: range.start) }
                 var layers: [AVVideoCompositionLayerInstruction] = [baseLayer]
                 if withOverlay {
                     let top = AVMutableVideoCompositionLayerInstruction(assetTrack: cvTop)
