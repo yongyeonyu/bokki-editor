@@ -61,8 +61,9 @@ URLs still answered 404. The version's attached build, the listing and the `?` i
 The in-app purchase, the 7-day trial, the paywall and the Keychain trial date are gone from the code
 (`ProStore`, `PaywallSheet`, `ProStore.storekit`, every `isPro` gate, the `TESTFLIGHT_PRO` flag and
 `tools/testflight.sh --test-pro`). Every feature is on from the first launch. The listing, review notes,
-privacy policy and the `docs/site/` copies say so. **None of this is in a build yet**, and builds 76–78 still
-carry the purchase. Still to do, by a person, before a paid build is submitted:
+privacy policy and the `docs/site/` copies say so. **Build 79** (2026-11-15, VALID, delivery
+`71fab8af-6f5d-4676-8292-bf597a62524d`, source `de16a32`, TestFlight only) is the first build without the purchase;
+builds 76–78 still carry it, and 76 is still the one attached to version 1.0. Still to do, by a person, before a paid build is submitted:
 
 1. App Store Connect → Pricing: set the app price to $0.99 (tier and territories).
 2. Remove the in-app purchase `com.bokki.editor.pro` from the version (it is `READY_TO_SUBMIT`; it must not be
