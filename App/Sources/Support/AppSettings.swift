@@ -21,8 +21,8 @@ final class AppSettings {
     }
 
     /// Deleted footage never stays hidden before a cut (privacy cut is always on; it is not a user choice).
-    /// `pro` unlocks re-encoded joins; without it such joins are refused by the engine as well.
-    func exportOptions(pro: Bool) -> ExportOptions { ExportOptions(privacyCut: true, conformJoins: pro, joinFade: smoothJoins ? 0.008 : 0) }
+    /// Videos of different formats are joined by re-encoding only the ones that differ.
+    func exportOptions() -> ExportOptions { ExportOptions(privacyCut: true, conformJoins: true, joinFade: smoothJoins ? 0.008 : 0) }
 
     private static let smoothKey = "BOKKI.smoothJoins"
     /// Very short sound fades at cut joins against clicks (re-encodes the sound at those joins), off by default.

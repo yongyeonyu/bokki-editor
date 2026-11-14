@@ -5,7 +5,6 @@ import SwiftUI
 /// The first screen: the videos of the library as a grid, newest first. Tap one to edit it; hold one to skim it.
 /// Select picks several videos to merge. Projects and settings open from the top bar and can be closed again.
 struct HomeView: View {
-    @Environment(ProStore.self) private var pro
     let library: PhotoLibrary
     let store: ProjectStore
     @Binding var isSelecting: Bool
@@ -14,7 +13,6 @@ struct HomeView: View {
     let onMerge: ([PHAsset]) -> Void
     let onProjects: () -> Void
     let onSettings: () -> Void
-    let onTrial: () -> Void
     let shapes: ShapeCache
     @Binding var group: GroupMode
     @Binding var filter: VideoFilter
@@ -165,8 +163,6 @@ struct HomeView: View {
             Spacer()
             if isSelecting {
                 Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
-            } else if pro.isTrialActive && !pro.isPro {
-                BKChip(title: tr("Trial · \(pro.trialDaysLeft)d left", "체험 · \(pro.trialDaysLeft)일 남음"), systemImage: "clock") { onTrial() }
             }
             Spacer()
             if !addMode {

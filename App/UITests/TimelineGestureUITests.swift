@@ -172,15 +172,6 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
-    func testExpiredTrialShowsThePaywallInsteadOfTheEditor() {
-        app.terminate()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-free", "-trial-expired"]      // trial over, nothing bought (a debug build is Pro unless -free)
-        app.launch()
-        XCTAssertTrue(app.buttons["buyPro"].waitForExistence(timeout: 60), "after the trial the user is offered the purchase")
-        XCTAssertFalse(timeline.isHittable, "the editor is not usable behind the paywall")
-        app.buttons["Not now"].tap()
-    }
-
     func testStartIsTheEditorAndPlusOpensTheAlbumPicker() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: the app starts in the empty editor

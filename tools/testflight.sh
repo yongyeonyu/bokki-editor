@@ -5,7 +5,6 @@
 #   tools/testflight.sh --check      credentials + tooling only, nothing is built
 #   tools/testflight.sh --build 80   force a build number
 #   tools/testflight.sh --allow-dirty    build with uncommitted changes (they are named in the report)
-#   tools/testflight.sh --test-pro   a test-only build with Pro on; never attach it to a version
 #
 # Why this script exists instead of four commands in a doc: the build number has to be the one
 # App Store Connect does not have yet (a reused number is a 409), the archive step reports failure
@@ -24,21 +23,19 @@ ALLOW_DIRTY=0
 DO_COMMIT=1
 DO_PUSH=0
 SKIP_WAIT=0
-TEST_PRO=0
 FORCED_BUILD=""
 WAIT_TIMEOUT=900
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
-    --test-pro) TEST_PRO=1 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --no-commit) DO_COMMIT=0 ;;
     --push) DO_PUSH=1 ;;
     --skip-wait) SKIP_WAIT=1 ;;
     --build) shift; FORCED_BUILD="${1:-}" ;;
     --timeout) shift; WAIT_TIMEOUT="${1:-900}" ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 64 ;;
   esac
   shift
@@ -158,9 +155,6 @@ if ! grep -q "CURRENT_PROJECT_VERSION = $BUILD;" "$APP_DIR/BOKKI.xcodeproj/proje
 fi
 ok "project regenerated, CURRENT_PROJECT_VERSION = $BUILD"
 
-SWIFT_FLAGS="-disable-sandbox"
-[ "$TEST_PRO" = 1 ] && SWIFT_FLAGS="$SWIFT_FLAGS -DTESTFLIGHT_PRO"
-
 step "4/7  archive ($BUILD)"
 ARCHIVE="$ROOT/build/BOKKI-$BUILD.xcarchive"
 rm -rf "$ARCHIVE"
@@ -168,7 +162,7 @@ run_marked "** ARCHIVE SUCCEEDED **" "$LOGS/archive.log" \
   xcodebuild archive -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
     -derivedDataPath "$ROOT/build/dd-archive" -allowProvisioningUpdates \
-    OTHER_SWIFT_FLAGS="$SWIFT_FLAGS" \
+    OTHER_SWIFT_FLAGS="-disable-sandbox" \
   || fail "archive failed (log: $LOGS/archive.log)"
 
 step "5/7  export IPA"
@@ -200,12 +194,6 @@ unzip -p "$IPA" Payload/BOKKI.app/Info.plist > "$LOGS/ipa-info.plist" 2>/dev/nul
 IPA_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$LOGS/ipa-info.plist" 2>/dev/null)
 [ "$IPA_VERSION" = "$BUILD" ] || fail "the IPA says CFBundleVersion '$IPA_VERSION' but this run is build $BUILD — not uploading it"
 ok "$(basename "$IPA") $(du -h "$IPA" | cut -f1), CFBundleVersion $IPA_VERSION"
-# The test-only unlock must be in a --test-pro build and in no other. Read the shipped binary, not our intentions.
-unzip -p "$IPA" Payload/BOKKI.app/BOKKI > "$LOGS/ipa-binary" 2>/dev/null || fail "could not read the IPA's binary"
-if grep -aqF "TESTFLIGHT_PRO:" "$LOGS/ipa-binary"; then PRO_IN_IPA=1; else PRO_IN_IPA=0; fi
-rm -f "$LOGS/ipa-binary"
-[ "$PRO_IN_IPA" = "$TEST_PRO" ] || fail "test-only Pro in the IPA: $PRO_IN_IPA, asked for: $TEST_PRO — not uploading it"
-if [ "$TEST_PRO" = 1 ]; then ok "test-only Pro is in this IPA"; else ok "no test-only Pro in this IPA"; fi
 
 step "6/7  upload"
 # altool needs the key id and the issuer id; both come from the same place asc.py reads.
@@ -238,9 +226,7 @@ if [ "$DO_COMMIT" = 1 ] && [ "$BUILD" != "$CURRENT" ]; then
   if git diff --quiet -- "$GEN"; then
     ok "no version change to commit"
   else
-    MESSAGE="Build $BUILD"
-    [ "$TEST_PRO" = 1 ] && MESSAGE="Build $BUILD (test-only Pro, never attach to a version)"
-    git add "$GEN" && git commit -q -m "$MESSAGE" \
+    git add "$GEN" && git commit -q -m "Build $BUILD" \
       && ok "committed the build number bump" || fail "could not commit the bump"
     if [ "$DO_PUSH" = 1 ]; then
       git push origin HEAD >/dev/null 2>&1 && ok "pushed" || fail "push failed"
@@ -250,7 +236,6 @@ fi
 
 step "done"
 say "build     $BUILD  (marketing version from generate_xcodeproj.py)"
-[ "$TEST_PRO" = 1 ] && say "WARNING   test-only build with Pro on: never attach it to a version"
 say "source    $HEAD_SHA"
 say "ipa       $IPA"
 say "archive   $ARCHIVE"

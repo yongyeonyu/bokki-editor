@@ -16,8 +16,6 @@ struct RootView: View {
     let library: PhotoLibrary
     let store: ProjectStore
     @Environment(AppSettings.self) private var settings
-    @Environment(ProStore.self) private var pro
-    @State private var paywall: ProStore.Feature?
 
     @State private var launch: EditorLaunch?
     /// The editor the app starts in (and returns to when an edit is closed): no videos yet, the + adds them.
@@ -56,8 +54,7 @@ struct RootView: View {
                     let item = launch ?? emptyLaunch
                     EditorView(
                         model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                                    exportOptions: { [settings, pro] in settings.exportOptions(pro: pro.hasAccess) },
-                                    isPro: { [pro] in pro.hasAccess }),
+                                    exportOptions: { [settings] in settings.exportOptions() }),
                         library: library,
                         onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil,
                         onProjects: { showProjects = true },
@@ -66,7 +63,7 @@ struct RootView: View {
                             AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                              onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
                                              onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
-                                             onProjects: {}, onSettings: {}, onTrial: { paywall = .trialEnded }, shapes: shapes,
+                                             onProjects: {}, onSettings: {}, shapes: shapes,
                                              group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
                                              addMode: true, excluded: exclude,
                                              onClose: { isSelecting = false; selection = []; close() }))
@@ -76,7 +73,7 @@ struct RootView: View {
                 }
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
-                            if pro.hasAccess { Task { await open(project: project) } } else { Task { await closePresented(); paywall = .trialEnded } }
+                            Task { await open(project: project) }
                         }, onClose: { showProjects = false })
                     }
                     .sheet(isPresented: $showSettings) { SettingsView(library: library, onClose: { showSettings = false }) }
@@ -84,7 +81,6 @@ struct RootView: View {
                 AccessView(library: library)
             }
         }
-        .sheet(item: $paywall) { PaywallSheet(feature: $0) }
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(alertMessage ?? "") }
@@ -234,7 +230,6 @@ struct RootView: View {
 
     /// Opens the editor; first closes the album or the projects sheet so the editor can come up.
     private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:], albumPaging: Bool = false) async {
-        guard pro.hasAccess else { await closePresented(); paywall = .trialEnded; return }
         await closePresented()
         isSelecting = false; selection = []          // the home grid starts clean when the editor is closed again
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
@@ -260,7 +255,6 @@ struct RootView: View {
     }
 
     private func start(with assets: [PHAsset]) async {
-        if !pro.hasAccess { await closePresented(); paywall = .trialEnded; return }
         startGeneration += 1
         let generation = startGeneration
         busy = true

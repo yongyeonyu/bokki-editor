@@ -92,7 +92,6 @@ struct EditorView: View {
                 AddClipsSheet(library: library, exclude: exclude, onAdd: add)
             }
         }
-        .sheet(item: Binding(get: { model.paywall }, set: { model.paywall = $0 })) { PaywallSheet(feature: $0) }
         .sheet(item: $dissolveSpot) { spot in
             DissolveSheet(current: spot.active) { seconds in model.setDissolve(seconds, afterCutID: spot.cutID) }
                 .presentationDetents([.height(260)])
@@ -553,8 +552,7 @@ struct EditorView: View {
                     tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
                     tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                          model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                    // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let
-                    // go first so a paywall that stops the add cannot leave two things selected.
+                    // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
                     tool("textformat", tr("Text", "텍스트"), disabled: empty) { addFlow { _ = model.addSubtitle() } }
                     tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
                     // The rest: overlays, empty space, a subtitle file.
@@ -966,7 +964,6 @@ struct ExportSheet: View {
                 Text(tr("Export failed", "내보내지 못했습니다")).font(.title3).fontWeight(.semibold)
                 ScrollView { Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }.frame(maxHeight: 130)
                 if model.canFallBack {
-                    // TODO(M7): Pro feature — free users see the paywall here instead.
                     Text(tr("A re-encode at the original quality settings can be tried instead. It is verified the same way, but it is not a lossless copy.", "원본과 같은 화질 설정의 재인코딩으로 다시 시도할 수 있습니다. 같은 방식으로 검증하지만 무손실 복사는 아닙니다."))
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(tr("Re-encode instead", "재인코딩으로 다시 시도")) { model.startExport(fallback: true) }.buttonStyle(.borderedProminent)

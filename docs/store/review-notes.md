@@ -27,10 +27,8 @@ record them) before testing — joining and the overlay lane both need at least 
 
 ## Purchase model
 
-Every feature is free for **7 days from first launch** (the date is kept in the keychain). After that a
-single non-consumable in-app purchase, **"BOKKI Editor Unlock"** (`com.bokki.editor.pro`), unlocks the
-app permanently. "Restore purchase" is in Settings and on the purchase sheet. There is no subscription
-and no account.
+The app is paid up front ($0.99). Every feature is available from the first launch. There is no trial, no
+in-app purchase, no subscription and no account.
 
 ## What is in the app, in case it matters for review
 
@@ -46,4 +44,4 @@ and no account.
 ## Privacy
 
 The app makes no network requests. The only network use is iOS downloading an iCloud-only video from
-Photos when you open it, and the App Store purchase APIs. Nothing is collected.
+Photos when you open it. Nothing is collected.

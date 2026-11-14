@@ -6,7 +6,6 @@ struct BOKKIApp: App {
     @State private var settings = AppSettings()
     @State private var library = PhotoLibrary()
     @State private var store = ProjectStore()
-    @State private var pro = ProStore()
     @State private var spikeLog = SpikeLog()
     @State private var diagnostic = AssetDiagnostic()
     @State private var importProbe = ImportProbeRunner()
@@ -30,7 +29,6 @@ struct BOKKIApp: App {
                     .environment(library)
                     .environment(store)
                     .environment(settings)
-                    .environment(pro)
                     .environment(\.locale, settings.language.locale)
                     .id(settings.language)
             }

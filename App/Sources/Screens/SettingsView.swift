@@ -5,8 +5,6 @@ struct SettingsView: View {
     let library: PhotoLibrary
     var onClose: (() -> Void)?
     @Environment(AppSettings.self) private var settings
-    @Environment(ProStore.self) private var pro
-    @State private var showPaywall = false
     @State private var diagnostic = AssetDiagnostic()
     @State private var showDiagnostic = false
     @Environment(ProjectStore.self) private var store
@@ -17,22 +15,6 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
-                Section {
-                    if pro.isPro {
-                        Label(tr("Unlocked. Thank you!", "잠금 해제됨. 감사합니다!"), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-                    } else if pro.isTrialActive {
-                        Label(tr("Free trial: \(pro.trialDaysLeft) day\(pro.trialDaysLeft == 1 ? "" : "s") left", "무료체험: \(pro.trialDaysLeft)일 남음"), systemImage: "clock")
-                        Button(tr("Unlock now", "지금 잠금 해제")) { showPaywall = true }
-                    } else {
-                        Button(tr("Unlock", "잠금 해제")) { showPaywall = true }
-                    }
-                    Button(tr("Restore purchase", "구매 복원")) { Task { await pro.restore() } }.disabled(pro.isWorking)
-                } header: {
-                    Text("BOKKI Editor Pro")
-                } footer: {
-                    BKSectionFooter(text: tr("Every feature is free for 7 days. After that, one purchase unlocks BOKKI Editor for good.", "7일 동안 모든 기능이 무료입니다. 이후에는 한 번만 결제하면 계속 사용할 수 있습니다."))
-                }
-
                 Section {
                     Picker(tr("Language", "언어"), selection: $settings.languageChoice) {
                         Text(tr("Automatic (device language)", "자동 (기기 언어)")).tag(AppSettings.LanguageChoice.system)
@@ -105,7 +87,6 @@ struct SettingsView: View {
             .toolbar {
                 if let onClose { ToolbarItem(placement: .topBarTrailing) { Button(tr("Done", "완료"), action: onClose).fontWeight(.semibold).accessibilityIdentifier("closeSettings") } }
             }
-            .sheet(isPresented: $showPaywall) { PaywallSheet(feature: .trialEnded) }
             .task { await cloud.refreshAvailability() }
             .confirmationDialog(tr("Upload the original videos of this project to iCloud Drive?", "이 프로젝트의 원본 영상을 iCloud Drive에 올릴까요?"),
                                 isPresented: Binding(get: { chosenProject != nil }, set: { if !$0 { chosenProject = nil } }), titleVisibility: .visible) {

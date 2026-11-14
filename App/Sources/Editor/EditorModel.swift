@@ -138,16 +138,11 @@ final class EditorModel {
     func noteLongPress(_ armed: Bool) { longPressArmed = armed; logTouch(armed ? "LP" : "LPend") }
     private func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
     @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
-    @ObservationIgnored private let isPro: @MainActor () -> Bool
-    /// Set when a Pro feature was used without Pro; the editor shows the paywall for it.
-    var paywall: ProStore.Feature?
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
-         exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() },
-         isPro: @escaping @MainActor () -> Bool = { true }) {
+         exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() }) {
         self.project = project
         self.exportOptions = exportOptions
-        self.isPro = isPro
         self.isNewProject = isNew
         self.library = library
         self.store = store
@@ -824,8 +819,6 @@ final class EditorModel {
     /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
     func adjustTarget(speed: Double, volume: Double, muted: Bool, fadeIn: Double? = nil, fadeOut: Double? = nil) {
         guard let id = targetCut?.id else { return }
-        let fades = (fadeIn ?? targetCut?.fadeIn ?? 0) > 0 || (fadeOut ?? targetCut?.fadeOut ?? 0) > 0
-        if (speed != 1 || volume != 1 || muted || fades) && !isPro() { paywall = .speedVolume; return }
         liveEdit { p in
             try p.setSpeed(speed, cutID: id)
             try p.setVolume(volume, cutID: id)
@@ -854,7 +847,6 @@ final class EditorModel {
         guard let loc = project.location(atTimeline: t.clamped(.zero, duration)) else { return }
         let cut = project.cuts[loc.index]
         guard !cut.isDeleted else { return }
-        if !isPro() { paywall = .speedVolume; return }
         if isPlaying { pause() }
         selectedCutID = cut.id
         let step = Self.speedSteps.firstIndex(of: cut.speed) ?? Self.speedSteps.indices.min { abs(Self.speedSteps[$0] - cut.speed) < abs(Self.speedSteps[$1] - cut.speed) }!
@@ -885,7 +877,6 @@ final class EditorModel {
 
     /// Sets or removes (nil) the dissolve after a cut.
     func setDissolve(_ seconds: Double?, afterCutID id: UUID) {
-        if seconds != nil, !isPro() { paywall = .reencode; return }
         perform { try $0.setTransition(seconds, afterCutID: id) }
     }
 
@@ -964,7 +955,6 @@ final class EditorModel {
 
     /// Adds an empty stretch (black, silent) of `seconds` at the playhead; what follows moves later. Pro (timeline editing).
     func addGap(seconds: Double) {
-        guard isPro() else { paywall = .multitrack; return }
         let length = CMTime(seconds: seconds, preferredTimescale: 600)
         var newID: UUID?
         perform { p in newID = try p.insertGap(atTimeline: time, length: length, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t }) }
@@ -981,7 +971,6 @@ final class EditorModel {
 
     /// Moves a whole video (all its cuts) before another video, or to the end.
     func moveClip(_ clipID: UUID, before target: UUID?) {
-        guard isPro() else { paywall = .multitrack; return }
         perform { try $0.moveClipCuts(clipID: clipID, before: target) }
     }
 
@@ -1329,8 +1318,6 @@ final class EditorModel {
     /// and in the report at the end, not as a question first.
     func requestExport() async {
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
-        if let locked = lockedFeatureInProject() { paywall = locked; return }
-        if !isOutputOriginal && !isPro() { paywall = .reencode; return }
         if isPlaying { pause() }
         do {
             let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
@@ -1404,19 +1391,7 @@ final class EditorModel {
         }
     }
 
-    /// A Pro feature that is in the project but not unlocked (for example a project made with Pro on another device).
-    private func lockedFeatureInProject() -> ProStore.Feature? {
-        guard !isPro() else { return nil }
-        if Set(project.cuts.filter { !$0.isDeleted }.map(\.clipID)).count > 1 { return .joins }
-        if project.cuts.contains(where: { !$0.isDeleted && $0.needsRender }) { return .speedVolume }
-        if project.cuts.indices.contains(where: { project.cuts[$0].transitionOut != nil && project.canDissolve(afterCutAt: $0) }) { return .reencode }
-        return nil
-    }
-
     func export(fallback: Bool = false) async {
-        if fallback && !isPro() { exportStage = .idle; paywall = .reencode; return }
-        if let locked = lockedFeatureInProject() { paywall = locked; return }
-        if !isOutputOriginal && !isPro() { paywall = .reencode; return }
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
@@ -1603,7 +1578,6 @@ extension EditorModel {
     }
 
     func addClips(_ assets: [PHAsset]) async {
-        guard isPro() else { paywall = .joins; return }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -1661,7 +1635,6 @@ extension EditorModel {
 
     /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
     func addMusic(from url: URL) async {
-        guard isPro() else { paywall = .multitrack; return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -1688,7 +1661,6 @@ extension EditorModel {
 
     /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
     func addVideoSounds(_ assets: [PHAsset]) async {
-        guard isPro() else { paywall = .multitrack; return }
         defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
@@ -1720,7 +1692,6 @@ extension EditorModel {
 
     /// Takes the sound off the selected (or playhead's) cut and puts it on the audio track.
     func detachTargetCutSound() {
-        guard isPro() else { paywall = .multitrack; return }
         guard let id = targetCut?.id else { return }
         var newID: UUID?
         perform { newID = try $0.detachSound(cutID: id) }
@@ -1752,7 +1723,6 @@ extension EditorModel {
 
     /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
     func addOverlays(_ assets: [PHAsset]) async {
-        guard isPro() else { paywall = .multitrack; return }
         defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
@@ -1784,7 +1754,6 @@ extension EditorModel {
 
     /// Moves the selected (or playhead's) base cut to the overlay track where it is on the timeline.
     func moveTargetCutToOverlay() {
-        guard isPro() else { paywall = .multitrack; return }
         guard let id = targetCut?.id else { return }
         var newID: UUID?
         perform { newID = try $0.moveCutToOverlay(cutID: id) }
@@ -2030,7 +1999,6 @@ extension EditorModel {
         guard atPlayhead else { await addClips(assets); return }
         // the first video of an empty project is plain editing (the app starts empty), more videos are a join
         let firstOnly = project.clips.isEmpty && assets.count == 1
-        guard isPro() else { paywall = firstOnly ? .trialEnded : .joins; return }
         do {
             var added: [(ClipRef, AVURLAsset)] = []
             for asset in assets { added.append(try await library.makeClip(for: asset)) }
@@ -2444,7 +2412,6 @@ extension EditorModel {
 extension EditorModel {
     /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
     func addImageOverlay(data: Data, name: String) async {
-        guard isPro() else { paywall = .multitrack; return }
         do {
             guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
             let file = try await StillMovie.make(from: image)
@@ -2521,7 +2488,6 @@ extension EditorModel {
             if id != nil { propertiesRequest = .subtitle }
             return id
         case .overlay, .audio:
-            guard isPro() else { paywall = .multitrack; return nil }
             pendingEmptySeconds = gap.length
             pendingEmptyStart = gap.start
             showAlbumForEmpty = kind
@@ -2535,7 +2501,6 @@ extension EditorModel {
 
     /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.
     private func insertSubtitle(maxLength: Double, at seconds: Double) -> UUID? {
-        guard isPro() else { paywall = .multitrack; return nil }
         var newID: UUID?
         let at = CMTime(seconds: seconds, preferredTimescale: 600)
         let saved = Self.savedSubtitleDefault
@@ -2548,7 +2513,6 @@ extension EditorModel {
     }
 
     func importSRT(from url: URL) {
-        guard isPro() else { paywall = .multitrack; return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }

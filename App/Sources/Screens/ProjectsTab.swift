@@ -8,8 +8,6 @@ struct ProjectsTab: View {
     let onOpen: (EditProject) -> Void
     var onClose: (() -> Void)?
     @State private var cloud = CloudFolder()
-    @Environment(ProStore.self) private var pro
-    @State private var paywall: ProStore.Feature?
     @State private var exportingProject: EditProject?
     @State private var showImporter = false
     @State private var pendingImport: URL?
@@ -47,10 +45,10 @@ struct ProjectsTab: View {
                             Button { onOpen(project) } label: { ProjectRow(library: library, project: project) }
                                 .tint(.primary)
                                 .contextMenu {
-                                    Button { if pro.hasAccess { exportingProject = project } else { paywall = .finalier } } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
+                                    Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
                                 }
                                 .swipeActions(edge: .leading) {
-                                    Button { if pro.hasAccess { exportingProject = project } else { paywall = .finalier } } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
+                                    Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
                                 }
                         }
                         .onDelete { offsets in offsets.map { store.projects[$0].id }.forEach(store.delete) }
@@ -96,11 +94,10 @@ struct ProjectsTab: View {
                         .onTapGesture { if !importing { self.importMessage = nil } }
                 }
             }
-            .sheet(item: $paywall) { PaywallSheet(feature: $0) }
             .navigationTitle(tr("Projects", "프로젝트"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { if pro.hasAccess { showImporter = true } else { paywall = .finalier } } label: { Label(tr("Open FINALiER project", "FINALiER 프로젝트 열기"), systemImage: "square.and.arrow.down") }
+                    Button { showImporter = true } label: { Label(tr("Open FINALiER project", "FINALiER 프로젝트 열기"), systemImage: "square.and.arrow.down") }
                         .disabled(importing)
                         .accessibilityIdentifier("openFinalier")
                 }

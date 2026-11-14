@@ -12,7 +12,7 @@ BOKKI Editor does not collect, store on a server, share or sell any personal dat
 
 **No accounts, no analytics, no advertising.** The app has no sign-in, includes no analytics or advertising software and does not track you.
 
-**Purchases.** The one-time unlock is handled entirely by Apple (App Store). We do not receive your payment details or Apple ID.
+**Purchases.** The app is bought once on the App Store, and Apple handles that purchase. We do not receive your payment details or Apple ID. The app itself has no in-app purchases and does not contact the App Store.
 
 **Open-source components.** The app includes an FFmpeg decoder (LGPL) used only to read video formats the system cannot open. It runs on your device, and the build disables FFmpeg's networking entirely.
 

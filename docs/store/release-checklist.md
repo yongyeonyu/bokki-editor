@@ -56,6 +56,25 @@ URLs still answered 404. The version's attached build, the listing and the `?` i
   the build-76 UI at the same time (the app opens in an empty editor with a +; Export is a button on
   the top bar, not a ••• menu item; there is no "Adjust" — it is Speed/Volume in the cut row).
 
+## Paid app at $0.99 (owner's decision 2026-11-14; code done 2026-11-15, App Store Connect not touched)
+
+The in-app purchase, the 7-day trial, the paywall and the Keychain trial date are gone from the code
+(`ProStore`, `PaywallSheet`, `ProStore.storekit`, every `isPro` gate, the `TESTFLIGHT_PRO` flag and
+`tools/testflight.sh --test-pro`). Every feature is on from the first launch. The listing, review notes,
+privacy policy and the `docs/site/` copies say so. **None of this is in a build yet**, and builds 76–78 still
+carry the purchase. Still to do, by a person, before a paid build is submitted:
+
+1. App Store Connect → Pricing: set the app price to $0.99 (tier and territories).
+2. Remove the in-app purchase `com.bokki.editor.pro` from the version (it is `READY_TO_SUBMIT`; it must not be
+   submitted with a build that has no StoreKit code).
+3. Upload a new build, attach it to version 1.0, and push the new review notes (`tools/asc.py review`) and the
+   EN/KO descriptions from `listing-*.md`.
+4. Bring `~/Documents/bokkiyaw-site` in line with the `docs/site/` copies (trial and purchase wording), then
+   deploy. That repo and its production deploy belong to the main session.
+5. The Paid Applications agreement is still required for a paid app.
+
+Lines below that describe the trial or the in-app purchase are the record of 2026-10-24 and no longer the plan.
+
 ## Blocking, in the order they hurt
 
 1. **The support and privacy URLs are dead.** `supportUrl` = `https://bokkiyaw.com/support/editor/`

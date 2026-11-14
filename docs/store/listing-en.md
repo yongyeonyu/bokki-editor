@@ -20,10 +20,10 @@ BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encode
 • Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage folds away, so the timeline is exactly what plays.
 • Private by design — no account, no ads, no tracking. Your videos never leave your device.
 
-Free for 7 days. After the trial, a single one-time purchase unlocks BOKKI Editor for good. No subscription.
+Buy it once and every feature is yours. No subscription and no in-app purchases.
 
 **Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,clip,mp4,mov,subtitle,music
 
 **What's new (1.0):** First release.
 
-**Category:** Photo & Video · **Age rating:** 4+ · **Price:** Free, with a 7-day trial and a one-time unlock ($4.99)
+**Category:** Photo & Video · **Age rating:** 4+ · **Price:** $0.99, paid once (no trial, no in-app purchase)
