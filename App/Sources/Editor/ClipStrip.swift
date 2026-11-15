@@ -8,19 +8,26 @@ import SwiftUI
 /// The tiles themselves are `BKClipTile` / `BKAddTile` / `BKRemoveBadge`; what stays here is the scrolling and
 /// the dragging that reorders the videos, which is this strip's behaviour and no one else's.
 ///
-/// Moving a video is what this editor is for, so a tile follows the finger at once: while every tile fits on the
-/// screen there is nothing to scroll, and a sideways drag can only mean "move this one". (The system drag-and-drop
-/// was here first and made the finger wait about a second for the tile to lift, with nothing happening meanwhile.)
-/// Only when there are more tiles than fit does a swipe scroll the strip; then a tile is moved the system way,
-/// press and hold, because that one scrolls the strip under a tile held at its edge.
+/// Moving a video is what this editor is for, so a tile follows the finger at once, however many there are. (The
+/// system drag-and-drop was here first and made the finger wait about a second for the tile to lift, with nothing
+/// happening meanwhile.) A drag that starts on a tile is that tile's; when there are more tiles than fit, the strip
+/// scrolls by itself while the dragged tile is held near either edge, and otherwise follows the playhead (the
+/// video under it is kept in the middle). A drag that starts in the gaps between the tiles still scrolls the strip.
 struct ClipStrip: View {
     let model: EditorModel
     /// The "+" tile at the end opens the album to add more videos.
     var onAdd: (() -> Void)?
 
-    /// The tile under the finger: where it started in the order and how far it has been dragged.
-    @State private var drag: (id: UUID, from: Int, dx: CGFloat)?
-    @State private var stripWidth: CGFloat = 0
+    /// The tile under the finger: where it started in the order, how far the finger has gone (`dx`), where the strip
+    /// was scrolled when it started (`scroll0`) and where the finger is on the screen.
+    @State private var drag: (id: UUID, from: Int, dx: CGFloat, scroll0: CGFloat, fingerX: CGFloat)?
+    @State private var stripFrame: CGRect = .zero
+    @State private var position = ScrollPosition(idType: UUID.self)
+    /// How far the strip is scrolled, and how far it can be.
+    @State private var scrollX: CGFloat = 0
+    @State private var maxScroll: CGFloat = 0
+    /// Scrolls the strip while a dragged tile is held at an edge.
+    @State private var edgeScroll: Task<Void, Never>?
 
     /// From one tile to the next.
     private static let step = BKLayout.clipTile + BKSpacing.sm
@@ -28,7 +35,7 @@ struct ClipStrip: View {
     /// Every tile is on screen, so the strip has nothing to scroll.
     private func fits(_ count: Int) -> Bool {
         let tiles = CGFloat(count) * Self.step - BKSpacing.sm + (onAdd == nil ? 0 : BKSpacing.sm + BKLayout.clipTileAdd)
-        return stripWidth > 0 && tiles + 2 * BKSpacing.md <= stripWidth
+        return stripFrame.width > 0 && tiles + 2 * BKSpacing.md <= stripFrame.width
     }
 
     /// Where a tile dragged `dx` from place `from` would land.
@@ -36,13 +43,43 @@ struct ClipStrip: View {
         min(max(from + Int((dx / step).rounded()), 0), count - 1)
     }
 
+    /// How far the dragged tile has travelled along the strip: the finger, plus what the strip scrolled under it.
+    private func travelled(_ d: (id: UUID, from: Int, dx: CGFloat, scroll0: CGFloat, fingerX: CGFloat)) -> CGFloat {
+        d.dx + scrollX - d.scroll0
+    }
+
     /// How far the tile at `index` steps aside for the one being dragged.
     private func aside(_ index: Int, count: Int) -> CGFloat {
         guard let drag, index != drag.from else { return 0 }
-        let to = Self.landing(from: drag.from, dx: drag.dx, count: count)
+        let to = Self.landing(from: drag.from, dx: travelled(drag), count: count)
         if drag.from < to, index > drag.from, index <= to { return -Self.step }
         if to < drag.from, index >= to, index < drag.from { return Self.step }
         return 0
+    }
+
+    /// Points per frame the strip scrolls for a finger at `x` on the screen: none away from the edges, faster the
+    /// closer it is.
+    private func edgeSpeed(_ x: CGFloat) -> CGFloat {
+        let zone: CGFloat = 56
+        let left = x - stripFrame.minX, right = stripFrame.maxX - x
+        if left < zone, scrollX > 0 { return -8 * (1 - max(left, 0) / zone) - 1 }
+        if right < zone, scrollX < maxScroll { return 8 * (1 - max(right, 0) / zone) + 1 }
+        return 0
+    }
+
+    private func startEdgeScrollIfNeeded() {
+        guard edgeScroll == nil, let drag, edgeSpeed(drag.fingerX) != 0 else { return }
+        edgeScroll = Task { @MainActor in
+            while !Task.isCancelled, let finger = self.drag?.fingerX {
+                let speed = edgeSpeed(finger)
+                if speed == 0 { break }
+                let next = min(max(scrollX + speed, 0), maxScroll)
+                position.scrollTo(x: next)
+                scrollX = next                       // the geometry callback lags a frame; the tile must not jump
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            edgeScroll = nil
+        }
     }
 
     var body: some View {
@@ -51,48 +88,48 @@ struct ClipStrip: View {
         let current = model.cutAtPlayhead?.clipID
         if order.count > 1 || onAdd != nil {
             let fits = fits(order.count)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: BKSpacing.sm) {
-                        ForEach(Array(order.enumerated()), id: \.element) { index, id in
-                            tile(index: index, id: id, project: project, isCurrent: id == current, order: order, fits: fits)
-                                .id(id)
-                        }
-                        if let onAdd {
-                            BKAddTile(accessibilityID: "addVideosTile", action: onAdd)
-                                .dropDestination(for: String.self) { items, _ in
-                                    guard let text = items.first, let moved = UUID(uuidString: text) else { return false }
-                                    model.moveClip(moved, before: nil)
-                                    return true
-                                }
-                                .id("addTile")
-                        }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: BKSpacing.sm) {
+                    ForEach(Array(order.enumerated()), id: \.element) { index, id in
+                        tile(index: index, id: id, project: project, isCurrent: id == current, order: order)
+                            .id(id)
                     }
-                    .padding(.horizontal, BKSpacing.md)
+                    if let onAdd {
+                        BKAddTile(accessibilityID: "addVideosTile", action: onAdd)
+                    }
                 }
-                .scrollDisabled(fits)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
-                .onChange(of: model.lastAddedClipID) { _, id in
-                    guard let id else { return }
-                    withAnimation { proxy.scrollTo(id, anchor: .center) }
-                }
-                // the video under the playhead stays in the middle: when it changes (the playhead crosses into another video)
-                // or when the strip appears, the strip moves it to the centre
-                .onChange(of: current) { _, id in
-                    guard let id else { return }
-                    withAnimation(BKMotion.standard) { proxy.scrollTo(id, anchor: .center) }
-                }
-                .onAppear {
-                    guard let current else { return }
-                    proxy.scrollTo(current, anchor: .center)
-                }
+                .scrollTargetLayout()
+                .padding(.horizontal, BKSpacing.md)
+            }
+            .scrollDisabled(fits)
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: [CGFloat].self) { geometry in
+                [geometry.contentOffset.x, max(geometry.contentSize.width - geometry.containerSize.width, 0)]
+            } action: { _, now in
+                if edgeScroll == nil { scrollX = now[0] }
+                maxScroll = now[1]
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stripFrame = $0 }
+            .onChange(of: model.lastAddedClipID) { _, id in
+                guard let id else { return }
+                withAnimation { position.scrollTo(id: id, anchor: .center) }
+            }
+            // the video under the playhead stays in the middle: when it changes (the playhead crosses into another video)
+            // or when the strip appears, the strip moves it to the centre; not while a tile is being dragged
+            .onChange(of: current) { _, id in
+                guard let id, drag == nil else { return }
+                withAnimation(BKMotion.standard) { position.scrollTo(id: id, anchor: .center) }
+            }
+            .onAppear {
+                guard let current else { return }
+                position.scrollTo(id: current, anchor: .center)
             }
             .frame(height: BKLayout.clipStrip)
             .accessibilityIdentifier("clipStrip")
         }
     }
 
-    private func tile(index: Int, id: UUID, project: EditProject, isCurrent: Bool, order: [UUID], fits: Bool) -> some View {
+    private func tile(index: Int, id: UUID, project: EditProject, isCurrent: Bool, order: [UUID]) -> some View {
         let clip = project.clip(id)
         let allDeleted = project.cuts.filter { $0.clipID == id }.allSatisfy(\.isDeleted)
         let fresh = model.lastAddedClipID == id
@@ -105,24 +142,29 @@ struct ClipStrip: View {
             }
         }
         .buttonStyle(.plain)
-        .modifier(MoveByDrag(id: id, immediate: fits,
-                             changed: { dx in
-                                 if drag?.id != id { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                                 let before = drag.map { Self.landing(from: $0.from, dx: $0.dx, count: order.count) }
-                                 drag = (id, drag?.id == id ? drag!.from : index, dx)
-                                 let now = Self.landing(from: drag!.from, dx: dx, count: order.count)
-                                 if let before, before != now { UISelectionFeedbackGenerator().selectionChanged() }
+        .modifier(MoveByDrag(changed: { dx, fingerX in
+                                 if drag?.id != id {
+                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                     drag = (id, index, dx, scrollX, fingerX)
+                                 }
+                                 guard let held = drag else { return }
+                                 let before = Self.landing(from: held.from, dx: travelled(held), count: order.count)
+                                 drag = (id, held.from, dx, held.scroll0, fingerX)
+                                 let now = Self.landing(from: held.from, dx: travelled(drag!), count: order.count)
+                                 if before != now { UISelectionFeedbackGenerator().selectionChanged() }
+                                 startEdgeScrollIfNeeded()
                              },
                              ended: {
+                                 edgeScroll?.cancel()
+                                 edgeScroll = nil
                                  guard let done = drag, done.id == id else { return }
-                                 let to = Self.landing(from: done.from, dx: done.dx, count: order.count)
+                                 let to = Self.landing(from: done.from, dx: travelled(done), count: order.count)
                                  let others = order.filter { $0 != id }
                                  withAnimation(BKMotion.spring) {
                                      if to != done.from { model.moveClip(id, before: to < others.count ? others[to] : nil) }
                                      drag = nil
                                  }
-                             },
-                             dropped: { moved in model.moveClip(moved, before: id) }))
+                             }))
         .accessibilityLabel(tr("Video \(index + 1), \(duration)", "영상 \(index + 1), \(duration)"))
         // moving a video without a drag: VoiceOver's actions on the tile
         .accessibilityAction(named: tr("Move earlier", "앞으로 옮기기")) { if index > 0 { model.moveClip(id, before: order[index - 1]) } }
@@ -137,7 +179,7 @@ struct ClipStrip: View {
             }
         }
         // the tile under the finger rides above the others; they step aside to show where it would land
-        .offset(x: drag?.id == id ? drag!.dx : aside(index, count: order.count))
+        .offset(x: drag?.id == id ? travelled(drag!) : aside(index, count: order.count))
         .scaleEffect(drag?.id == id ? 1.08 : 1)
         .zIndex(drag?.id == id ? 1 : 0)
         .animation(BKMotion.quick, value: aside(index, count: order.count))
@@ -145,36 +187,23 @@ struct ClipStrip: View {
     }
 }
 
-/// How a tile is picked up. With every tile on screen a sideways drag moves it at once (a tap still reaches the tile:
-/// the drag needs the finger to travel first). With more tiles than fit, a swipe belongs to the scrolling strip and
-/// the tile is moved by the system's press-and-hold drag instead.
+/// How a tile is picked up: a drag that starts on it moves it at once. A tap still reaches the tile, since the drag
+/// needs the finger to travel first.
 private struct MoveByDrag: ViewModifier {
-    let id: UUID
-    let immediate: Bool
-    let changed: (CGFloat) -> Void
+    /// How far the finger has gone sideways, and where it is on the screen.
+    let changed: (CGFloat, CGFloat) -> Void
     let ended: () -> Void
-    let dropped: (UUID) -> Void
     /// True while the finger is down: a drag the system takes away never reports an end, and the tile must not stay lifted.
     @GestureState private var active = false
 
     func body(content: Content) -> some View {
-        if immediate {
-            content.highPriorityGesture(
-                // measured on the screen, not on the tile: the tile itself moves with the finger
-                DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                    .updating($active) { _, state, _ in state = true }
-                    .onChanged { changed($0.translation.width) }
-                    .onEnded { _ in ended() }
-            )
-            .onChange(of: active) { _, down in if !down { ended() } }
-        } else {
-            content
-                .draggable(id.uuidString)
-                .dropDestination(for: String.self) { items, _ in
-                    guard let text = items.first, let moved = UUID(uuidString: text), moved != id else { return false }
-                    dropped(moved)
-                    return true
-                }
-        }
+        content.highPriorityGesture(
+            // measured on the screen, not on the tile: the tile itself moves with the finger
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .updating($active) { _, state, _ in state = true }
+                .onChanged { changed($0.translation.width, $0.location.x) }
+                .onEnded { _ in ended() }
+        )
+        .onChange(of: active) { _, down in if !down { ended() } }
     }
 }
