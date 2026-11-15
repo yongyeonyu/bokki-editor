@@ -155,10 +155,13 @@ final class SelectionBeforeAddUITests: XCTestCase {
             let pill = app.buttons["emptySegment-\(lane)"].firstMatch
             XCTAssertTrue(pill.waitForExistence(timeout: 10), "\(lane): the empty lane offers its +")
             pill.tap()
-            XCTAssertTrue(waitForSelection("none", timeout: 3),
-                          "\(lane): the cut is let go before the picker (sel=\(selection()))")
+            // the tap that leaves the cut only moves the selection to the stretch: no picker over a cut that was being edited
+            XCTAssertTrue(waitForSelection("empty", timeout: 3),
+                          "\(lane): the first tap lets go of the cut and selects the stretch (sel=\(selection()))")
             let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-            XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the picker opens")
+            XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "\(lane): nothing opens on the first tap")
+            pill.tap()
+            XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the second tap opens the picker")
             closePicker()
             XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
                           "\(lane): the plain tool row is back")
@@ -174,7 +177,10 @@ final class SelectionBeforeAddUITests: XCTestCase {
         let pill = app.buttons["emptySegment-subtitle"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the empty subtitle lane offers its +")
         pill.tap()
-        XCTAssertTrue(waitForSelection("subtitle"), "the new cue takes the selection (sel=\(selection()))")
+        XCTAssertTrue(waitForSelection("empty"), "the first tap lets go of the cut and selects the stretch (sel=\(selection()))")
+        XCTAssertFalse(app.descendants(matching: .any)["subtitleText"].firstMatch.waitForExistence(timeout: 2), "and opens nothing")
+        pill.tap()
+        XCTAssertTrue(waitForSelection("subtitle"), "the second tap adds a cue that takes the selection (sel=\(selection()))")
         XCTAssertTrue(app.descendants(matching: .any)["subtitleText"].firstMatch.waitForExistence(timeout: 10),
                       "and its text editor opens")
     }

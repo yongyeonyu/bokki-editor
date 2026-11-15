@@ -70,7 +70,31 @@ final class TimelineGestureUITests: XCTestCase {
         XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)], timeout: 2) == .completed
     }
 
+    /// What the touch handlers saw, as name -> seconds on the app's clock (the first of each name).
+    func touchTimes() -> [String: Double] {
+        var times: [String: Double] = [:]
+        for part in cutlist.label.split(separator: ";") where part.hasPrefix("touches=") {
+            for entry in part.dropFirst("touches=".count).split(separator: " ") {
+                let pair = entry.split(separator: "@")
+                guard pair.count == 2, let name = pair[0].first.map(String.init), let at = Double(pair[1]), times[name] == nil else { continue }
+                times[name] = at
+            }
+        }
+        return times
+    }
+
     // MARK: tests
+
+    /// A swipe moves the film at once. D is the finger landing (read under every gesture), S the first scrub. The finger
+    /// rests 0.05 s and then has 10 points to travel before the touch counts as a drag, so a quarter of a second is ample;
+    /// a gesture that waits for another one to give up would show here as most of a second.
+    func testASwipeMovesTheTimelineWithoutWaiting() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.3), withVelocity: .fast, thenHoldForDuration: 0.2)
+        let times = touchTimes()
+        guard let down = times["D"], let scrub = times["S"] else { return XCTFail("no touch was logged: \(times)") }
+        XCTAssertLessThan(scrub - down, 0.25, "the timeline waited \(scrub - down) s before it followed the finger")
+    }
 
     func testScrubSplitDeleteAndUndo() {
         waitForTimeline()
@@ -368,6 +392,16 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(app.buttons["removeClip2"].exists, "a single video left has no X")
         app.buttons["Undo"].tap()
         XCTAssertEqual(state().cuts.count, 3, "undo brings the removed video back")
+        // a tile moves with the finger at once, no press and hold: the second video dragged onto the first comes first
+        let inOrder = state()
+        let tile = { (n: Int) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Video \(n),")).firstMatch }
+        tile(2).press(forDuration: 0.05, thenDragTo: tile(1))
+        let reordered = state()
+        XCTAssertEqual(reordered.cuts.count, 3)
+        XCTAssertEqual(reordered.cuts[0].1 - reordered.cuts[0].0, inOrder.cuts[1].1 - inOrder.cuts[1].0, accuracy: 1e-6, "the inserted video now leads the timeline")
+        XCTAssertEqual(reordered.cuts[2].1, inOrder.cuts[2].1, accuracy: 1e-6, "nothing was lost in the move")
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(state().cuts[0].1, inOrder.cuts[0].1, accuracy: 1e-6, "undo puts the videos back in their order")
         app.buttons["Undo"].tap()
         XCTAssertEqual(state().cuts.count, 1, "one more undo removes the insertion")
     }

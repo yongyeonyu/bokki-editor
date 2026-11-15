@@ -1,6 +1,8 @@
 import BOKKICore
 import CoreMedia
 import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// Where the drawing puts things. The timeline can be drawn whole (deleted cuts dimmed in place) or closed up
 /// over the deleted stretches; every x in the timeline goes through here, so both come out of the same code.
@@ -88,7 +90,7 @@ struct TimelineView: View {
 
             }
             .contentShape(Rectangle())
-            .onAppear { model.viewportWidth = Double(geo.size.width) }
+            .onAppear { model.viewportWidth = Double(geo.size.width); RawTouchProbe.install { model.touchLog.removeAll(); model.touchLogMark("D") } }
             .onChange(of: geo.size.width) { _, width in model.viewportWidth = Double(width) }
             .gesture(
                 // One drag gesture feeds the touch state machine: scrub, trim a boundary, long-press to reorder, tap to select.
@@ -237,6 +239,7 @@ struct TimelineView: View {
         }
         return ZStack(alignment: .topLeading) {
             ForEach(model.emptyGaps(kind)) { gap in
+                let chosen = model.selectedEmpty.map { $0.kind == kind && abs($0.start - gap.start) < 0.0005 } ?? false
                 let x0 = p.x(gap.start)
                 let w = p.span(gap.start, to: gap.start + gap.length)
                 if x0 + w >= 0, x0 <= p.width, w >= 6 {
@@ -244,11 +247,13 @@ struct TimelineView: View {
                         Image(systemName: "plus").font(.system(size: 10, weight: .bold))
                         if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
                     }
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(chosen ? 1 : 0.8))
                     .padding(.leading, 6)
                     .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .background(Color.white.opacity(chosen ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 5))
+                    // yellow is the selection everywhere on the timeline: a stretch tapped once wears it, and the next tap adds to it
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(chosen ? Color.yellow : Color.white.opacity(0.35),
+                                                                            style: StrokeStyle(lineWidth: chosen ? 2 : 1, dash: chosen ? [] : [4, 3])))
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -262,7 +267,7 @@ struct TimelineView: View {
                             }
                             .onEnded { value in
                                 if emptyMoving { model.touchEnded(x: Double(x0 + value.location.x)) }
-                                else { model.insertEmptySegment(kind, gap: gap) }
+                                else { model.tapEmptySegment(kind, gap: gap) }
                                 emptyMoving = false
                             }
                     )
@@ -272,8 +277,9 @@ struct TimelineView: View {
                     // shape — no label, no activation — so both VoiceOver and the UI tests were blind to it.)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(name)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { _ = model.insertEmptySegment(kind, gap: gap) }
+                    .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityHint(chosen ? "" : tr("Tap again to add", "한 번 더 탭하면 추가합니다"))
+                    .accessibilityAction { model.tapEmptySegment(kind, gap: gap) }
                     .accessibilityIdentifier("emptySegment-\(kind)")
                 }
             }
@@ -701,5 +707,31 @@ struct BowTie: Shape {
         p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.midY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY)); p.closeSubpath()
         p.move(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.midY)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY)); p.closeSubpath()
         return p
+    }
+}
+
+/// UI tests only: notes the moment a finger lands anywhere on the screen, before any gesture has made up its mind, so a
+/// test can tell how long the timeline took to answer a touch. It never recognizes and takes nothing from the views.
+final class RawTouchProbe: UIGestureRecognizer {
+    private var onDown: (() -> Void)?
+
+    @MainActor static func install(_ onDown: @escaping () -> Void) {
+        guard CommandLine.arguments.contains("-ui-test") else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        for window in windows {
+            let old = window.gestureRecognizers?.compactMap { $0 as? RawTouchProbe } ?? []
+            old.forEach(window.removeGestureRecognizer)
+            let probe = RawTouchProbe(target: nil, action: nil)
+            probe.onDown = onDown
+            probe.cancelsTouchesInView = false
+            probe.delaysTouchesBegan = false
+            probe.delaysTouchesEnded = false
+            window.addGestureRecognizer(probe)
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onDown?()
+        state = .failed
     }
 }

@@ -89,13 +89,17 @@ final class SubtitleGridUITests: XCTestCase {
                       "the export with an overlay and subtitles finishes and saves")
     }
 
-    /// The + of the subtitle lane's empty segment adds a subtitle at once and opens its text sheet.
+    /// The + of the subtitle lane's empty segment: the first tap only selects the stretch, the second adds a subtitle
+    /// and opens its text sheet.
     func testEmptySubtitleSegmentInsertsAndOpensTheSheet() {
         waitForTimeline()
         let plus = app.buttons["emptySegment-subtitle"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 10), "the subtitle lane shows an empty segment")
         plus.tap()
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "the + adds a subtitle and opens its text sheet")
+        XCTAssertFalse(field.waitForExistence(timeout: 2), "one tap selects the stretch and opens nothing")
+        XCTAssertTrue(plus.isSelected, "the stretch shows as selected")
+        plus.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the second tap adds a subtitle and opens its text sheet")
     }
 }

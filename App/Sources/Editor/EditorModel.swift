@@ -129,6 +129,13 @@ final class EditorModel {
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
     var longPressArmed = false
+    /// The empty stretch of a lane that was tapped once (its + pill): the next tap on it opens the picker or the text sheet.
+    /// It only counts while nothing else is selected (`selectedEmpty`), so every other selection replaces it without
+    /// having to know about it.
+    private var tappedEmpty: (kind: LaneKind, start: Double)?
+    var selectedEmpty: (kind: LaneKind, start: Double)? {
+        selectedCutID == nil && selectedGapCutID == nil && selectedLayer == nil ? tappedEmpty : nil
+    }
     /// The most recently added video, so the clip strip can bring it into view.
     var lastAddedClipID: UUID?
     /// What the timeline touch handlers saw, for UI tests only.
@@ -954,6 +961,7 @@ final class EditorModel {
     }
 
     func selectCut(atTimeline t: CMTime) {
+        tappedEmpty = nil
         selectedOverlayID = nil
         selectedAudioID = nil
         selectedSubtitleID = nil
@@ -1976,7 +1984,7 @@ extension EditorModel {
 
     func touchMoved(x: Double) {
         if touchLog.last?.hasPrefix("M") != true { logTouch("M\(Int(x))") }
-        if touch.update(x: x) { holdTask?.cancel() }
+        if touch.update(x: x) { holdTask?.cancel(); logTouch("S\(Int(x))") }
         guard touch.moved || { if case .reorder = touch.mode { return true }; return false }() else { return }
         switch touch.mode {
         case .scrub:
@@ -2149,6 +2157,7 @@ extension EditorModel {
         if selectedOverlayID != nil { return "overlay" }
         if selectedAudioID != nil { return "audio" }
         if selectedSubtitleID != nil { return "subtitle" }
+        if selectedEmpty != nil { return "empty" }
         return "none"
     }
 
@@ -2213,13 +2222,14 @@ extension EditorModel {
         selectedOverlayID = nil
         selectedAudioID = nil
         selectedSubtitleID = nil
+        tappedEmpty = nil
     }
 
     func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
         selectedOverlayID = kind == .overlay ? id : nil
         selectedAudioID = kind == .audio ? id : nil
         selectedSubtitleID = kind == .subtitle ? id : nil
-        if kind != nil { selectedCutID = nil; selectedGapCutID = nil }
+        if kind != nil { selectedCutID = nil; selectedGapCutID = nil; tappedEmpty = nil }
     }
 
     func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
@@ -2499,6 +2509,20 @@ extension EditorModel {
     /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
     /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
     @discardableResult
+    /// A tap on an empty stretch's + pill. The first tap only selects the stretch — whatever was selected is let go, and
+    /// nothing opens, so a tap that was meant to move on from a cut does not land in the album. A tap on the stretch
+    /// that is already selected is the one that adds to it.
+    func tapEmptySegment(_ kind: LaneKind, gap: EmptyGap) {
+        if let chosen = selectedEmpty, chosen.kind == kind, abs(chosen.start - gap.start) < 0.0005 {
+            _ = insertEmptySegment(kind, gap: gap)
+            return
+        }
+        if isPlaying { pause() }
+        clearSelection()
+        tappedEmpty = (kind, gap.start)
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
     func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
         clearSelection()
         switch kind {
