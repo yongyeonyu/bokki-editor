@@ -2050,6 +2050,9 @@ extension EditorModel {
                     if let i = p.cuts.firstIndex(where: { $0.id == id }) { at = p.timelineStart(ofCutAt: i) + p.cuts[i].timelineDuration }
                 }
             }
+            // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): the first videos
+            // put in here must fit it again, as `addClips` does, or the timeline opens on a tenth of a second
+            refitIfNotZoomed()
             for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
             await updateDissolveFrame()
             lastAddedClipID = added.last?.0.id

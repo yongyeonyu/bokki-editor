@@ -22,6 +22,8 @@ struct EditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppSettings.self) private var settings
     @State private var showAddClips = CommandLine.arguments.contains("-home")   // `-home` opens the album straight away (screenshots)
+    /// Adding the bundled sample videos (they go into Photos first, which takes a moment).
+    @State private var addingSamples = false
     @State private var showAdjust = false
     @State private var showPicture = false
     @State private var showGapSheet = false
@@ -308,17 +310,33 @@ struct EditorView: View {
         ZStack {
             Color.black
             if model.project.clips.isEmpty {
-                // nothing added yet: the + adds videos (the app starts here)
-                Button { addFlow { showAddClips = true } } label: {
-                    VStack(spacing: 10) {
-                        Image(systemName: "plus").font(.system(size: 44, weight: .light))
-                        Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
+                // nothing added yet: the + adds videos (the app starts here); without videos of your own, the samples
+                VStack(spacing: 18) {
+                    Button { addFlow { showAddClips = true } } label: {
+                        VStack(spacing: 10) {
+                            Image(systemName: "plus").font(.system(size: 44, weight: .light))
+                            Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 170, height: 170)
+                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 26))
                     }
-                    .foregroundStyle(.white)
-                    .frame(width: 170, height: 170)
-                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 26))
+                    .accessibilityIdentifier("addFirstVideos")
+                    Button { addFlow { trySamples() } } label: {
+                        HStack(spacing: 6) {
+                            if addingSamples { ProgressView().tint(.white) } else { Image(systemName: "sparkles") }
+                            Text(tr("Try with sample videos", "샘플 영상으로 해 보기"))
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .disabled(addingSamples)
+                    .accessibilityHint(tr("Adds six short sample videos to a BOKKI Samples album in Photos and opens them here.",
+                                          "샘플 영상 6개를 사진 앱의 BOKKI Samples 앨범에 넣고 여기서 엽니다."))
+                    .accessibilityIdentifier("trySamples")
                 }
-                .accessibilityIdentifier("addFirstVideos")
             } else {
                 PlayerView(player: model.player)
                 SubtitleOverlay(model: model)
@@ -371,8 +389,9 @@ struct EditorView: View {
         )
         .accessibilityAction(named: tr("Next video", "다음 영상")) { model.stepClip(1) }
         .accessibilityAction(named: tr("Previous video", "이전 영상")) { model.stepClip(-1) }
-        // the empty preview collapses into its + button for accessibility: keep that button's name, not the preview's
-        .accessibilityIdentifier(model.project.clips.isEmpty ? "addFirstVideos" : "preview")
+        // empty, the preview holds two buttons (the + and the samples), each with its own identifier: the preview's
+        // own must not be laid over theirs
+        .accessibilityIdentifier(model.project.clips.isEmpty ? "emptyPreview" : "preview")
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 
@@ -585,6 +604,22 @@ struct EditorView: View {
     /// of a `clearSelection()` per call site, because a missing call is invisible until someone sees another segment's
     /// tool row behind a picker. (The empty stretch's + is the one flow that starts in the model: `insertEmptySegment`
     /// clears there, in the same turn as the tap, before it asks for the picker.)
+    /// The bundled samples: into Photos (once), then joined here like videos picked in the album.
+    private func trySamples() {
+        addingSamples = true
+        Task {
+            defer { addingSamples = false }
+            if !library.hasAccess { await library.requestAccess() }
+            guard library.hasAccess else { return }
+            do {
+                let assets = try await SampleVideos.assets(library: library)
+                await model.insertClips(assets, atPlayhead: true)
+            } catch {
+                model.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func addFlow(_ present: () -> Void) {
         model.clearSelection()
         present()
@@ -1022,8 +1057,15 @@ struct ExportSheet: View {
                 }
                 Text(doneFacts).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("exportFacts")
                 if let preview = model.exportPreview { report(preview) }
-                ScrollView { VStack(spacing: 6) { ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) } } }
-                    .frame(maxHeight: 110)
+                // the technical notes (what the file format leaves out, how the tracks were put together) are for
+                // whoever asks: folded away under "Details", so the done screen says only what a beginner needs
+                if !notes.isEmpty {
+                    DisclosureGroup(tr("Details", "자세히")) {
+                        ScrollView { VStack(spacing: 6) { ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) } } }
+                            .frame(maxHeight: 110)
+                    }
+                    .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("exportNotes")
+                }
                 Button(tr("OK", "확인")) { model.exportStage = .idle }.buttonStyle(.borderedProminent)
             case .failed(let message):
                 Image(systemName: "xmark.octagon.fill").font(.system(size: 48)).foregroundStyle(.red)
