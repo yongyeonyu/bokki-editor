@@ -143,6 +143,14 @@ final class EditorModel {
     @ObservationIgnored private let touchClock = Date()
     func touchLogMark(_ s: String) { logTouch(s) }
     func noteLongPress(_ armed: Bool) { longPressArmed = armed; logTouch(armed ? "LP" : "LPend") }
+    /// A finger has just landed (anywhere). A long press belongs to the touch it fired in: a press that ended without
+    /// moving never reaches `touchEnded` (on a device the strip's drag starts only with movement), and a quick swipe can
+    /// end its own long-press recognizer before it reports a new press, so the old arm stayed and the next swipe picked
+    /// the selected cut up (drawn blue) instead of moving the film.
+    func fingerDown() {
+        longPressArmed = false
+        if CommandLine.arguments.contains("-ui-test") { touchLog.removeAll(); touchLogMark("D") }
+    }
     func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
     @ObservationIgnored let exportOptions: @MainActor () -> ExportOptions
 

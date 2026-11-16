@@ -177,6 +177,21 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(after.cuts[1].0, before.cuts[0].0, accuracy: 1e-6)
     }
 
+    /// A long press that lifts a cut and lets go without moving, then a quick swipe: the swipe moves the film. Before, the
+    /// long press stayed armed into the next touch, and the swipe picked the cut up again (drawn blue) and moved it instead.
+    func testASwipeAfterALongPressMovesTheFilmAndNotTheCut() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
+        splitAtPlayhead()
+        point(width * 0.3).press(forDuration: 0.8)                     // lift the left cut and put it back down
+        let before = state()
+        XCTAssertEqual(before.cuts.count, 2)
+        point(width * 0.85).press(forDuration: 0.05, thenDragTo: point(width * 0.1), withVelocity: .fast, thenHoldForDuration: 0.2)
+        let after = state()
+        XCTAssertEqual(after.cuts[0].0, before.cuts[0].0, accuracy: 1e-6, "the cuts keep their order: \(cutlist.label)")
+        XCTAssertGreaterThan(after.playhead, before.playhead + 0.5, "the swipe moved the film: \(cutlist.label)")
+    }
+
     func testSpeedAdjustShortensTheTimelineAndUndoRestoresIt() {
         waitForTimeline()
         point(width * 0.3).tap()                         // select the cut

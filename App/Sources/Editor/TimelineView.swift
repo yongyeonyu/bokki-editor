@@ -94,7 +94,7 @@ struct TimelineView: View {
 
             }
             .contentShape(Rectangle())
-            .onAppear { model.viewportWidth = Double(geo.size.width); RawTouchProbe.install { model.touchLog.removeAll(); model.touchLogMark("D") } }
+            .onAppear { model.viewportWidth = Double(geo.size.width); RawTouchProbe.install { [weak model] in model?.fingerDown() } }
             .onChange(of: geo.size.width) { _, width in model.viewportWidth = Double(width) }
             .gesture(
                 // One drag gesture feeds the touch state machine: scrub, trim a boundary, long-press to reorder, tap to select.
@@ -728,13 +728,13 @@ struct BowTie: Shape {
     }
 }
 
-/// UI tests only: notes the moment a finger lands anywhere on the screen, before any gesture has made up its mind, so a
-/// test can tell how long the timeline took to answer a touch. It never recognizes and takes nothing from the views.
+/// Notes the moment a finger lands anywhere on the screen, before any gesture has made up its mind. The editor uses it
+/// to start every touch fresh (a long press from the touch before must not pick up a cut on this one), and UI tests to
+/// tell how long the timeline took to answer a touch. It never recognizes and takes nothing from the views.
 final class RawTouchProbe: UIGestureRecognizer {
     private var onDown: (() -> Void)?
 
     @MainActor static func install(_ onDown: @escaping () -> Void) {
-        guard CommandLine.arguments.contains("-ui-test") else { return }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for window in windows {
             let old = window.gestureRecognizers?.compactMap { $0 as? RawTouchProbe } ?? []

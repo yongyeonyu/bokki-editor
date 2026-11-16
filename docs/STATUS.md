@@ -58,18 +58,23 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 3. **LGPL**: the relink materials were made for build 76. Each shipped build needs its own pair
    (`Vendor/OpenSourceCompliance/bokki/README.md`). The relink script now reads `minimumOS` from the link command (it was
    hard-coded to 17); it does not include `bokki-encoder-kit` yet. Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.
-4. **Engine, still open from the review**: fades lost under overlays and burned-in subtitles; the mix check holds
-   full-length arrays (memory on long films); cancelling doesn't stop the GCD pumps; temporary files left when a
-   render throws; reference-frame memory; fallback escalation deletes the previous round's file and can't re-encode
-   ProRes; the free-space estimate; a decode check across a B-frame join.
-5. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
+4. **Engine, still open from the review**: reference-frame memory; ProRes can't be re-encoded (a failing fallback round
+   now keeps the earlier file); the free-space estimate; a decode check across a B-frame join; fades inside a dissolve.
+   Fixed on 2026-11-16 (second round, `docs/ENGINE.md`): cancel, temporary files, fades under overlays, the mix check's
+   memory, the fallback round. Not checked on a device.
+5. **Timeline drag picked the cut up (owner's recording, build 82, 2026-11-16)**: a long press stayed armed into the next
+   touch, so a quick swipe lifted the selected cut (blue) instead of moving the film. Every finger-down now clears it
+   (`EditorModel.fingerDown`, via `RawTouchProbe`, which now runs outside UI tests too). The new UI test
+   `testASwipeAfterALongPressMovesTheFilmAndNotTheCut` passed once; it was not run on the old build, and the reorder
+   and swipe tests could not start (the Mac's load average was 50 to 125). **Not checked on a device.**
+6. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
    no progress while videos are being inserted, the transport row on an iPhone SE and with long labels, fixed-height
    sheets without scrolling at large text sizes, a language switch rebuilds the root view, deleting the project that
    is open.
-6. **Not checked on a device**: the new picture (turn/crop) sheet and MP4 choice, MP4 on a TV, iPad and landscape,
+7. **Not checked on a device**: the new picture (turn/crop) sheet and MP4 choice, MP4 on a TV, iPad and landscape,
    the sample flow on a real library.
-7. Store screenshots show an older UI; regenerate with `StoreShotsUITests` and `tools/store_frames.py`.
-8. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
+8. Store screenshots show an older UI; regenerate with `StoreShotsUITests` and `tools/store_frames.py`.
+9. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
    this round's build and in the build before it alike. `testSpeedAdjust…` and `testAddingVideosLetsGoOfTheSelectedCutFirst`
    fail on it every time, `testEmptyLanePills…` now and then (`docs/TESTING.md`, 2026-11-16). Find out whether the tap
    lands before the clip starts (the playhead is in the middle) or the selection really is lost.
@@ -80,7 +85,7 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor
 
-# engine (163 tests); only ** TEST SUCCEEDED ** counts
+# engine (166 tests); only ** TEST SUCCEEDED ** counts
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
 
 # app UI tests on a simulator
