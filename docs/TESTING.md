@@ -1,4 +1,4 @@
-# BOKKI Editor — 테스트 현황 (2026-11-15, 저장소 빌드 번호 81. 79가 11-14 이후 변경을 담은 첫 빌드, 80은 영상 타일 끌기와 + 칸 탭 수정(iPhone 11 Pro UI 테스트 23건 통과), 81은 타일이 넘쳐도 바로 끌기(TouchScenarioUITests 6건과 타일 테스트 2건 통과). 엔진 테스트는 다시 돌리지 않음)
+# BOKKI Editor — 테스트 현황 (2026-11-16 갱신. 아래 괄호는 11-15 기록: 2026-11-15, 저장소 빌드 번호 81. 79가 11-14 이후 변경을 담은 첫 빌드, 80은 영상 타일 끌기와 + 칸 탭 수정(iPhone 11 Pro UI 테스트 23건 통과), 81은 타일이 넘쳐도 바로 끌기(TouchScenarioUITests 6건과 타일 테스트 2건 통과). 엔진 테스트는 다시 돌리지 않음)
 
 ## 지금 돌리는 명령
 
@@ -6,18 +6,18 @@
 # 엔진·모델·타임라인 (163개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
-  -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
+  -derivedDataPath /Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
 
 # 한 클래스만
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
-  -derivedDataPath build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
+  -derivedDataPath /Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
   -only-testing:BOKKICoreTests/TimelineInteractionTests
 
 # 실제 터치 (시뮬레이터 또는 기기)
 cd App
 xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
   -destination 'platform=iOS Simulator,id=<UDID>' \
-  -derivedDataPath ../build/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
+  -derivedDataPath ..//Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
   -only-testing:BOKKIUITests
 ```
 
@@ -29,6 +29,10 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 엔진 전체, 2026-11-16 리뷰 수정 포함 | **163/163**, 0 failures, 1474초(다른 세션 빌드 4개와 동시) | 2026-11-16 |
+| `SampleVideosUITests` (iPhone 17 Pro 시뮬레이터, iOS 27, 빈 앨범과 테스트 클립 3개 앨범 각각) | **통과** 2회 | 2026-11-16 |
+| `TimelineGestureUITests` 15건, 같은 시뮬레이터, 앨범은 `Tests/Fixtures/clips` 3개 | 첫 실행 10 통과 · 5 실패. 실패 중 3건(`testASwipe…`, `testDissolveCanBeAddedAtTheBoundary…`, `testTrimDragging…`)은 재실행에서 **통과**(첫 실행은 "editor never appeared" — 맥 부하). `testSpeedAdjust…`는 **변경 전 HEAD 빌드에서도 같은 실패**(탭으로 컷이 선택되지 않음). `testPreviewFiveVideosAtOnceForProfiling`은 영상 5개가 필요해 러너가 범위 오류로 멈춤(환경) | 2026-11-16 |
+| `SelectionBeforeAddUITests` 6건, 같은 시뮬레이터 | 4 통과. `testAddingVideosLetsGoOfTheSelectedCutFirst`는 **HEAD 빌드에서도 실패**(같은 탭 선택 문제). `testEmptyLanePills…`는 3회 중 1회 통과(HEAD에서는 1회 통과) — 시뮬레이터에서 `width*0.3` 탭 선택이 불안정함 | 2026-11-16 |
 | 엔진 전체 (`-scheme BOKKICore`) | **146/146**, 0 failures, 216초 | 2026-10-24 (finalier-kit 연결 후) |
 | 엔진 전체 (`-scheme BOKKICore`, 코드 변경 없음) | **146/146**, 0 failures | 2026-10-25 01:17 (xcresult `passedTests:146`) |
 | 엔진 전체 (`-scheme BOKKICore`, FINALiER 삭제 컷 커밋 포함) | **151/151**, 0 failures, 0 skipped, 798초(다른 프로젝트 빌드로 부하 높음) | 2026-11-03 07:53 (xcresult `passedTests:151`) |
@@ -158,3 +162,23 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 - 속도 변경 컷의 소리는 3~25 ms 앞섬(피치 보존 스트레처 특성).
 - 화질 게이트는 SSIM 평균 0.97 / 최악 프레임 0.94 (PSNR 42/38 dB는 폴백).
 - 1/2400 s 무비 틱 한계로 총 길이·소리 정렬이 최대 1틱(0.42 ms) 어긋날 수 있음(검증은 1틱 허용).
+
+## 실기기 명령
+
+기기는 다른 세션과 공유한다. 쓰기 전에 `/tmp/device-queue.md`를 확인하고 자기 줄을 적는다.
+
+```bash
+X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor
+xcodebuild build -project App/BOKKI.xcodeproj -scheme BOKKI -destination 'generic/platform=iOS' \
+  -derivedDataPath $X/dd-device -allowProvisioningUpdates
+xcrun devicectl device install app --device 00008030-001628201AD2802E $X/dd-device/Build/Products/Debug-iphoneos/BOKKI.app
+xcrun devicectl device process launch --device 00008030-001628201AD2802E \
+  --terminate-existing com.bokki.editor -- -lang ko -open 0 -layers=pip
+xcrun devicectl device copy from --device 00008030-001628201AD2802E \
+  --domain-type appDataContainer --domain-identifier com.bokki.editor \
+  --source Documents/Logs/app.log --destination $X/device-log/app.log
+xcrun devicectl device capture screenshot --device 00008030-001628201AD2802E --destination $X/device-log/shot.png
+```
+
+시뮬레이터 앨범에 영상이 필요하면 빈 편집기의 "샘플 영상으로 해 보기"를 누르거나
+`xcrun simctl addmedia <UDID> Tests/Fixtures/clips/A1.mov …`를 쓴다.

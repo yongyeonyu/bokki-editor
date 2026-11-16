@@ -3,27 +3,25 @@
 BOKKI Editor edits videos from the Photos library and saves the result as a **new** video in the
 library. Originals are never modified. No account, no network requests of its own, no tracking.
 
-## How to try it (build 76)
+## How to try it
 
-1. Allow Photos access. The start screen is an empty editor with a **+**; tap it and pick one or two
-   videos from the album grid.
-2. The editor is a single dark screen. Top bar: **×** (close) on the left; on the right the frame chip
-   (e.g. 1080P), the grid button, a **⋯** button (More: add videos, save frame, projects, settings,
-   revert) and the blue **Export**.
-3. Under the preview there is a row with the time (mm:ss / total), the transport
-   (**«  ‹  ▶  ›  »** — jump to cut edges, step one frame, play, step one frame, next cut), undo,
-   redo and full screen.
-4. The timeline has a ruler; overlay lanes above the picture strip; the picture strip with the **+**
-   at its end; sound lanes and a subtitle lane below.
-5. Tap a cut to select it. The tool row switches to the cut tools: **Split**, **Join**, **Fit/Fill**,
-   **Speed/Volume**, **Delete**, and under **More** the pair **To overlay** and **Detach sound**.
-   Drag a cut's edge to trim; drag its middle to move it.
-6. **Export** opens a sheet with the canvas (9:16 / 1:1 / 16:9), the size and the frame rate, then
-   exports. The result is verified against the sources frame by frame before it is saved; if
-   verification fails the app offers to save anyway and marks the file unverified.
+The app opens on an empty editor. **The quickest way in is the "Try with sample videos" button** under
+the **+**: it adds six short sample videos (a day at the sea, bundled in the app) to Photos once, in an
+album called "BOKKI Samples" when full access is given, and opens them joined in the editor. Nothing
+else is added to the library, and only when that button is tapped.
 
-The device library of the review account may be empty. Please add two videos from the Photos app (or
-record them) before testing — joining and the overlay lane both need at least two.
+1. Allow Photos access when asked (full or limited access both work).
+2. Tap **Try with sample videos**, or tap **+** and pick your own videos from the album grid.
+3. Under the preview are the time, the transport (jump to a cut edge, step one frame, play, step one
+   frame, next cut), undo and redo. Swipe the preview left or right to move between videos.
+4. The timeline shows the picture strip with thumbnails, with lanes for overlays above it and for sound
+   and subtitles below it. Drag a cut's edge to trim it; long-press and drag a tile to move it.
+5. The bottom tool row: **Split**, **Delete**, **Text**, **Music** and **More** (overlay, gap,
+   subtitles from `.srt`). Selecting a cut shows its own tools (speed and volume, fit or fill,
+   dissolve, delete).
+6. **Export** (top right) asks for the frame shape and size, then exports. The result is checked
+   against the sources frame by frame before it is saved as a new video; if the check finds a
+   difference, the app says what it found and offers to save anyway, marked as unverified.
 
 ## Purchase model
 

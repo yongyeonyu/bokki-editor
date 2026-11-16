@@ -9,7 +9,7 @@
 BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encoded unless it has to be.
 
 • Frame-accurate cuts without quality loss — split at the playhead, delete what you don't want, undo and redo freely.
-• Checked against the original — before a result is saved, BOKKI Editor compares it with the source frame by frame and sample by sample. If anything doesn't match, nothing is saved.
+• Checked against the original — before a result is saved, BOKKI Editor compares it with the source frame by frame and sample by sample. If anything doesn't match, it tells you what and lets you decide.
 • Your originals stay untouched — the edit is saved as a new video in your library; your original is never changed or deleted.
 • Join videos — even clips with different size or frame rate, without asking (the highest-quality clip sets the frame and the rest are matched to it).
 • Speed from 0.25× to 16× with pitch preserved, plus volume, fades and mute for each part.
@@ -18,7 +18,7 @@ BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encode
 • Music and sound — add music from Files, or detach a clip's own sound and place it where you want it.
 • Canvas 9:16, 1:1 or 16:9, a frame rate from 24 to 60, and fit or fill per clip.
 • Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage folds away, so the timeline is exactly what plays.
-• Private by design — no account, no ads, no tracking. Your videos never leave your device.
+• Private by design — no account, no ads, no tracking. BOKKI Editor never uploads your videos; editing happens on your iPhone.
 
 Buy it once and every feature is yours. No subscription and no in-app purchases.
 

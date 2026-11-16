@@ -5,7 +5,7 @@ gets several tracks. The lossless-first principle stays: only what must change i
 
 **Status: every stage below is done.** The app now has 3 overlay lanes (video or still pictures), 2 sound lanes and 1 subtitle
 lane; the engine model is `EditProject` with `overlays`, `audioClips`, `subtitles` and `gapBefore`, all described in
-`ENGINE.md`. What is left is not in this document's scope — see `docs/NEXT-SESSION-PROMPT.md`.
+`ENGINE.md`. What is left is not in this document's scope — see `docs/STATUS.md`.
 
 ## Where it started (2026-10-20)
 

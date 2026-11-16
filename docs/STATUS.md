@@ -1,0 +1,95 @@
+# BOKKI Editor — status (2026-11-16)
+
+This is the one current-state document. It replaces `docs/NEXT-SESSION-PROMPT.md` and `temp.md`. Engine history is in
+`docs/ENGINE.md`, test records in `docs/TESTING.md`, what the store submission still needs in
+`docs/store/release-checklist.md`, working rules in `CLAUDE.md`.
+
+## What the product is (owner's decision, 2026-11-14)
+
+**A cut-only video editor for complete beginners.** Someone who can't edit joins the videos they shot into one file
+and watches it on a TV. Five things, nothing more: join videos, cut out what isn't wanted (split, reorder and move
+easily), a transition (dissolve), simple text, music. Exports are fast, and iPhone clips shot with the same settings
+join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BOKKI Filter → **BOKKI Editor** → FINALiER.
+
+- Deleted cuts stay where they were, dimmed (never hidden).
+- "Dimming" meant the dissolve; there is no separate fade-to-black transition.
+- MOV by default, MP4 as a choice. Turn, mirror and crop per clip.
+- Paid app, **$0.99**, every feature from the first launch.
+- No pro features and no automatic subtitles.
+- The encoder core is shared with BOKKI Encoder and FINALiER through `../bokki-encoder-kit` (`BokkiEncoderCore`
+  01.00.00). The Encoder and FINALiER sides sit on `encoder-core-kit` branches in their own worktrees, not merged.
+
+## Builds
+
+| Build | Source | State |
+|---|---|---|
+| 76 | `809d53f` | Attached to version 1.0. Still has the in-app purchase. **Must be replaced before submitting.** |
+| 79 | `de16a32` | First build without purchase or trial. TestFlight only. |
+| 80, 81 | `4119d0a`, `67dd11e` | Tile dragging. TestFlight only. |
+| 82 | this round (see the commit log) | Review fixes, sample videos, refactors. TestFlight only. |
+
+## This round (2026-11-16)
+
+- **Sample videos**: the empty editor offers "Try with sample videos". Six bundled clips go into Photos once (an
+  album "BOKKI Samples" with full access; only added with limited access) and open joined. A sample deleted from Photos is
+  added again on its own. Access denied says so instead of doing nothing.
+- **Review fixes, editor**: edits that throw no longer leave a half-applied state, selections of deleted pieces are
+  cleared, playback pauses before an edit, an export can't be started twice or cancelled while saving to Photos,
+  closing the editor stops its export, "Save without verifying" can't save twice, the end-of-playback observer only
+  reacts to the current item, drags cancelled by the system end the touch, the preview's accessibility element no
+  longer swallows the empty editor's buttons, the full-screen preview has a VoiceOver escape, the seconds unit is
+  localized, the design-system page is Debug-only.
+- **Review fixes, engine**: listed in `docs/ENGINE.md`, "Review fixes (2026-11-16)".
+- **Refactors**: `EditorView.swift` split into `EditorSheets.swift`, `ExportViews.swift`, `PreviewOverlays.swift`;
+  `EditorModel.swift` split into `EditorModel+Layers.swift`, `+Touches.swift`, `+Debug.swift`. No behaviour change.
+- **Release copy**: the listings no longer promise "nothing is saved" or "videos never leave your device"; the review
+  notes lead with the sample button; paywall remnants removed from the README and comments.
+- **Store creatives**: iOS 27 header and search-result images are on App Store Connect (EN and KO, made with
+  `tools/store_creatives.py`).
+- Test clips moved from `--help/` to `Tests/Fixtures/clips/`.
+
+## Open, in order
+
+1. **Owner, App Store Connect**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, attach a
+   current build (82 or later) to version 1.0, push the review notes (`tools/asc.py review`) and the listing text,
+   answer the App Privacy questionnaire ("Data Not Collected"), Paid Applications agreement.
+2. **Owner, site**: support, privacy, product and open-source pages still answer 404. The source is
+   `~/Documents/bokkiyaw-site`; production deploys belong to the main session after the owner says so.
+3. **LGPL**: the relink materials were made for build 76. Each shipped build needs its own pair
+   (`Vendor/OpenSourceCompliance/bokki/README.md`). The relink script now reads `minimumOS` from the link command (it was
+   hard-coded to 17); it does not include `bokki-encoder-kit` yet. Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.
+4. **Engine, still open from the review**: fades lost under overlays and burned-in subtitles; the mix check holds
+   full-length arrays (memory on long films); cancelling doesn't stop the GCD pumps; temporary files left when a
+   render throws; reference-frame memory; fallback escalation deletes the previous round's file and can't re-encode
+   ProRes; the free-space estimate; a decode check across a B-frame join.
+5. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
+   no progress while videos are being inserted, the transport row on an iPhone SE and with long labels, fixed-height
+   sheets without scrolling at large text sizes, a language switch rebuilds the root view, deleting the project that
+   is open.
+6. **Not checked on a device**: the new picture (turn/crop) sheet and MP4 choice, MP4 on a TV, iPad and landscape,
+   the sample flow on a real library.
+7. Store screenshots show an older UI; regenerate with `StoreShotsUITests` and `tools/store_frames.py`.
+8. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
+   this round's build and in the build before it alike. `testSpeedAdjust…` and `testAddingVideosLetsGoOfTheSelectedCutFirst`
+   fail on it every time, `testEmptyLanePills…` now and then (`docs/TESTING.md`, 2026-11-16). Find out whether the tap
+   lands before the clip starts (the playhead is in the middle) or the selection really is lost.
+
+## Commands
+
+```bash
+cd "/Users/u_mo_c/Documents/BOKKI Editor"
+X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor
+
+# engine (163 tests); only ** TEST SUCCEEDED ** counts
+xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
+
+# app UI tests on a simulator
+xcodebuild build-for-testing -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=<UDID> -derivedDataPath $X/dd
+xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=<UDID> \
+  -derivedDataPath $X/dd -only-testing:BOKKIUITests/SampleVideosUITests
+
+# TestFlight (only when the owner says so)
+tools/testflight.sh
+```
+
+Device commands (install, launch with arguments, pull logs, screenshots) are in `docs/TESTING.md`.

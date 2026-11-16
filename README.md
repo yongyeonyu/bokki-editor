@@ -1,0 +1,31 @@
+# BOKKI Editor
+
+A cut-only video editor for iPhone: join the videos you shot, cut out what you don't want, add a dissolve, a line of
+text and music, and export one file to watch on a TV. Cuts are copied without re-encoding wherever possible, and every
+export is checked against its sources frame by frame before it reaches the photo library. Paid app, $0.99.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `App/` | The iOS app (SwiftUI). `App/README.md` covers structure, launch arguments and the TestFlight script. |
+| `Sources/BOKKICore/` | The engine: planning, lossless copy, re-encoding, dissolves, overlays, sound mix, verification. |
+| `Sources/BOKKIVerifyKit/`, `Sources/bokki-verify/`, `Sources/bokki-cli/` | Verification scenarios and the command-line tools that run them. |
+| `Tests/BOKKICoreTests/` | Engine, model and timeline tests. `Tests/Fixtures/clips/` holds the test clips. |
+| `tools/` | TestFlight upload, App Store Connect helper, store screenshot and creative tools. |
+| `Vendor/` | FFmpeg decode bridge and the LGPL compliance scripts. |
+
+## Documents
+
+| Document | Read it for |
+|---|---|
+| `CLAUDE.md` | Working rules: what needs the owner's word, disk and device rules, build and test commands. |
+| `docs/STATUS.md` | **Current state**: what the product is, builds, this round, what is open. Start here. |
+| `docs/ENGINE.md` | How the engine works and why, with dated sections for each change. |
+| `docs/TESTING.md` | Test commands, results by date, device commands. |
+| `docs/store/` | Listing text (EN/KO), review notes, privacy policy, release checklist, screenshots. |
+| `docs/design/` | Design system, accessibility audit, design notes. |
+| `docs/site/` | Copies of the website pages (the real site is a separate repository). |
+| `docs/archive/` | Superseded documents kept for reference. |
+
+The engine depends on `../finalier-kit` and `../bokki-encoder-kit`; both must be checked out next to this repository.

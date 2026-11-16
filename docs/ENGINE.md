@@ -34,7 +34,7 @@
 ## 편집 모델과 타임라인 로직 (v0.3.0)
 - `EditProject.trim(cutID:edge:to:snap:)`: 컷 경계 조절. 같은 클립의 이어진 조각이면 공유 경계가 함께 움직여 클립을 빈틈없이 덮습니다.
 - `EditProject.moveCut(cutID:toIndex:)`, `insertClip(_:atTimeline:snap:)`(경계에 넣거나 재생헤드 아래 컷을 분할해 끼움).
-- `TimelineGeometry`(좌표↔시간), `EditProject.hitTest`(컷/경계 핸들 판정), `reorderDestination`, `TimelineInteraction`(스크럽·트림·길게 눌러 순서 이동·탭 상태 머신)은 UI와 분리된 순수 로직이라 엔진 테스트로 검증합니다. `swift test`는 이 저장소에서 매니페스트 단계에 막히므로 `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`를 씁니다(`test.md`).
+- `TimelineGeometry`(좌표↔시간), `EditProject.hitTest`(컷/경계 핸들 판정), `reorderDestination`, `TimelineInteraction`(스크럽·트림·길게 눌러 순서 이동·탭 상태 머신)은 UI와 분리된 순수 로직이라 엔진 테스트로 검증합니다. `swift test`는 이 저장소에서 매니페스트 단계에 막히므로 `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`를 씁니다(`docs/TESTING.md`).
 
 ## 호출 흐름 (UI 기준)
 1. 타임라인 위치 → `FrameGrid.load(url)` → `grid.nearest(t)`로 분할 위치를 프레임 경계로 스냅 (한 번 로드해서 캐시)
@@ -193,7 +193,7 @@ A video added as a sound layer may have no audio track at all — a silent clip,
 
 An empty `audio` list is not an error either (it returns `mixed: false` with no notes: nothing was asked for). The two callers that could still hit this — `bokki-cli` and the verify kit — now check `mixed` and report "nothing to mix" instead of failing; `bokki-cli` exits with the verification result, the kit treats an empty mix of the *tone* fixtures as a fixture problem. The app already filtered with `AudioMix.mixable()` before mixing (2026-10-21), so it never reached the throw; the contract is now safe for every caller instead of only the one that remembered to filter.
 
-Tests: `AudioMixTests` (3) — a silent layer is a note and writes nothing; a silent layer next to a loud one is dropped while the mix still verifies; no layers at all is not a failure. The silent fixture is made at test time from `--help/B.mov` by copying only its video track, so the test does not depend on a committed silent clip. Putting the old `throw` back makes the first test fail with exactly the reported error (`섞을 수 있는 소리가 없습니다`).
+Tests: `AudioMixTests` (3) — a silent layer is a note and writes nothing; a silent layer next to a loud one is dropped while the mix still verifies; no layers at all is not a failure. The silent fixture is made at test time from `Tests/Fixtures/clips/B.mov` by copying only its video track, so the test does not depend on a committed silent clip. Putting the old `throw` back makes the first test fail with exactly the reported error (`섞을 수 있는 소리가 없습니다`).
 
 ## The FINALiER settings document (2026-10-24)
 
@@ -284,16 +284,38 @@ BOKKI Encoder's and FINALiER's code: the offline hardware-encode hints (`Encoder
 use them), the profile rule, and the stream copy inside `Remuxer`. Nothing an export produces changed. Bitrate, keyframe
 interval and frame reordering are still this engine's own, and differ from the other two apps.
 
-## Current state (2026-11-03, build 76)
+## Review fixes (2026-11-16)
 
-- Engine suite: **151 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'` (last run 2026-11-03, `passedTests: 151`, 0 failures, 0 skipped; 798 s with other projects loading the Mac, 216 s on a quiet one). `swift test` does not work in this repo — the manifest stage is blocked by the sandbox. `App/README.md` has the full command.
-- Verification kit `bokki-verify`: 38 scenarios as of build 63 (the per-build counts quoted above — 35/35, 36/36, 37/37 — are the totals at those builds, not today's).
+A worst-case review of the engine found these and they were fixed in the same round:
+
+- **A forced fallback no longer hides real failures.** When a cut is re-encoded because its copy failed, only an
+  edge difference is softened to a note: one frame more or fewer than the source grid, or display times off by less
+  than a frame. More than that, hidden footage and the quality floor fail as before (`RenderedVerifier.checkRenderedVideo(edgeFail:)`).
+- **A writer that fails no longer hangs the export.** A failed `append` finishes the input and resumes the pump
+  (`Renderer.pump`, `Reencoder.render`, `Reencoder.renderOnGrid`); the caller then reads the writer's error. Before,
+  the writer never asked for data again and the export spinner never ended (an encoder lost in the background).
+- **Clean key frames in linear time.** `FrameGrid.load` finds the key frames without leading pictures in one
+  backward pass. All-intra footage (ProRes, every frame a key frame) made the old pairwise scan quadratic.
+- **A slow-motion head shorter than one grid frame gets one frame,** and the verifier fails a re-encoded start with
+  no picture, instead of expecting zero frames and passing a black gap.
+- **Dissolves keep each cut's volume and mute.** A muted cut stayed audible through its dissolve, and a quieter cut
+  jumped to full volume. A muted side stays in the piece at zero gain, so the piece keeps a sound track.
+- **The sound mix says when it drops tracks.** The mix writes one sound track; extra ones (an iPhone's spatial audio)
+  can't carry the added sound and are left out, now with a note in the report.
+- **The mix refuses to overwrite its own source** (`AudioMix.apply` with `destination == exported`).
+
+Not fixed, still open (`docs/STATUS.md`): fades lost under overlays and burned-in subtitles, the mix check's memory on
+long films, cancellation not reaching the GCD pumps, temporary files left when a render throws, reference-frame memory,
+fallback escalation deleting the previous round's file, the free-space estimate, the B-frame join decode check.
+
+## Current state (2026-11-16)
+
+- Engine suite: **163 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`. `swift test` does not
+  work in this repo (the manifest stage is blocked by the sandbox). Judge only by the `** TEST SUCCEEDED **` line.
+- Test clips live in `Tests/Fixtures/clips/` (`A1.mov`, `A2.mov`, `B.mov`); the tests copy them where they need them.
 - Project format is version 6. A project saved by a newer version is refused with a message.
-- **Minimum OS is iOS 18.0**, set in `App/generate_xcodeproj.py`. The floor comes from `../finalier-kit`, not from anything the app uses; raising it was the alternative to vendoring the kit.
-- Build 76 is the current TestFlight build (`tools/asc.py builds`, 2026-11-03); 75 was the first one without the temporary Pro unlock. `main` is ahead of it by the FINALiER deleted-cut commits above.
-- Release builds start locked: `isTrialActive` covers the seven-day trial and `refresh()` grants the purchase from StoreKit. `ProStore.init` must not set `isPro = true` again — see `docs/store/release-checklist.md`.
-- Debug-only trial controls (`-free`, `-pro`, `-trial-expired`, `-trial-days=N`) exist so the paywall can be reached without waiting a week. Release builds ignore all of them; the store text says seven days.
-- **Overlay preview works on a device.** `-11800` ("the preview couldn't be built") only happens in the simulator, with any overlay layer present; the export path is unaffected. Verified on an iPhone 11 Pro with build 76 (`-lang ko -open 0 -layers=pip`): no `preview failed` line in `app.log`, and a device screenshot shows the overlay composited in the preview stage. No code change — see `test.md`, "오버레이 미리보기 실패".
-- **The site pages are written but not deployed** (checked 2026-11-03). `docs/site/` holds four finished pages, including the open-source page the LGPL §6 offer needs; the four URLs still answer 404, so the release is blocked there until the pages are published from `~/Documents/bokkiyaw-site` (Cloudflare Pages `bokkiyaw`).
-- **App Review Information is current** as of 2026-10-25: `tools/asc.py review` pushes `docs/store/review-notes.md` as plain text (2715 characters, describing the build-76 UI).
-
+- **Minimum OS is iOS 18.0** (`App/generate_xcodeproj.py`). The floor comes from `../finalier-kit`; the engine also
+  needs `../bokki-encoder-kit` next to this checkout.
+- The app is a paid app ($0.99). There is no purchase, trial or `isPro` code any more.
+- **Overlay preview works on a device.** `-11800` only happens in the simulator with an overlay layer present; the
+  export path is unaffected (`docs/TESTING.md`, "오버레이 미리보기 실패").
