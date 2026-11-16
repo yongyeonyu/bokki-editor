@@ -47,6 +47,10 @@ public enum AudioMix {
         provider: SourceAssetProvider = FileSourceProvider(), progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> MixResult {
         guard !audio.isEmpty else { return MixResult(mixed: false) }
+        // the destination is replaced; it must never be the export it is made from
+        guard exported.standardizedFileURL != destination.standardizedFileURL else {
+            throw CoreError(tr("The mixed file can't replace the export it is made from.", "섞은 파일로 원본 내보내기를 덮어쓸 수 없습니다."))
+        }
         let src = AVURLAsset(url: exported)
         let assets = SourceAssets(provider: provider)
         let duration = try await src.load(.duration)
@@ -160,6 +164,13 @@ public enum AudioMix {
         if container == .mov { session.metadata = try await src.load(.metadata) }
         try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
         notes.append(String(format: tr("Sound mixed in: %d layer(s); the picture is unchanged.", "소리 섞기: %d개 레이어. 영상은 그대로입니다."), layers.count))
+        // The mix replaces the file's sound with one track. Extra sound tracks (an iPhone's spatial audio) would play
+        // without the music, so they are left out, and the report says so instead of dropping them silently.
+        let extra = try await src.loadTracks(withMediaType: .audio).count - 1
+        if extra > 0 {
+            notes.append(String(format: tr("%d extra sound track(s), such as spatial audio, were left out: they can't carry the added sound.",
+                                           "추가 오디오 트랙 %d개(공간 오디오 등)는 더한 소리를 담을 수 없어 뺐습니다."), extra))
+        }
         return MixResult(mixed: true, notes: notes, layers: layers.count)
     }
 

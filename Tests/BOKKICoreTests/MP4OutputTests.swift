@@ -11,7 +11,7 @@ final class MP4OutputTests: XCTestCase {
         // …/Tests/BOKKICoreTests/MP4OutputTests.swift → the repo root
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appendingPathComponent("--help").appendingPathComponent(name)
+        let url = root.appendingPathComponent("Tests/Fixtures/clips").appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw XCTSkip("missing clip \(url.path) — this test needs A1.mov and A2.mov")
         }

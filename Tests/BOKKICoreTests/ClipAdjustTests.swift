@@ -87,7 +87,7 @@ final class ClipAdjustTests: XCTestCase {
 
     private func fixture(_ name: String) throws -> URL {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appendingPathComponent("--help").appendingPathComponent(name)
+        let url = root.appendingPathComponent("Tests/Fixtures/clips").appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("missing clip \(url.path)") }
         return url
     }

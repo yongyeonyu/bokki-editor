@@ -15,8 +15,12 @@ extension CutVerifier {
     static func checkRenderedVideo(
         src: AVAsset, sourceTrack: AVAssetTrack, output: AVAsset, outputTrack: AVAssetTrack,
         segment: CutSegment, grid: FrameGrid, outRange: CMTimeRange, label: String, references: [QualityVerifier.Reference]? = nil,
-        ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
+        ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void,
+        edgeFail: ((String) -> Void)? = nil
     ) async throws {
+        // `edgeFail` (a cut the fallback re-encoded on purpose) softens only an edge frame: one frame more or fewer than
+        // the source's grid, or display times off by a hair. Hidden footage and the quality floor always fail.
+        func edgeProblem(_ text: String) { if let edgeFail { edgeFail(text) } else { fail(text) } }
         let range = segment.range
         let inRange = grid.times.filter { CMTimeCompare($0, range.start) >= 0 && CMTimeCompare($0, range.end) < 0 }
         var kept = Array(inRange.indices)
@@ -29,15 +33,20 @@ extension CutVerifier {
         let expected = kept.map { CMTimeSubtract(inRange[$0], range.start).seconds / effective }
         let mapping = try await outputTrack.load(.segments)
         let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
-        guard read.shown.count == expected.count else {
-            fail("\(label): " + tr("re-encoded cut has \(read.shown.count) frames, expected \(expected.count)", "재인코딩한 컷의 프레임이 \(read.shown.count)개입니다 (예상 \(expected.count)개)"))
-            return
-        }
         var worst = 0.0
-        for (want, frame) in zip(expected, read.shown) { worst = max(worst, abs(frame.time.seconds - want)) }
-        guard worst <= renderedTimeTolerance else {
-            fail("\(label): " + String(format: tr("re-encoded frame display time is off by up to %.3f ms", "재인코딩한 프레임 표시 시각이 최대 %.3fms 어긋남"), worst * 1000))
-            return
+        if read.shown.count != expected.count {
+            let message = "\(label): " + tr("re-encoded cut has \(read.shown.count) frames, expected \(expected.count)", "재인코딩한 컷의 프레임이 \(read.shown.count)개입니다 (예상 \(expected.count)개)")
+            guard abs(read.shown.count - expected.count) <= 1 else { fail(message); return }
+            edgeProblem(message)
+        } else {
+            for (want, frame) in zip(expected, read.shown) { worst = max(worst, abs(frame.time.seconds - want)) }
+            if worst > renderedTimeTolerance {
+                let message = "\(label): " + String(format: tr("re-encoded frame display time is off by up to %.3f ms", "재인코딩한 프레임 표시 시각이 최대 %.3fms 어긋남"), worst * 1000)
+                // more than a frame off is a wrong picture, not an edge
+                let frame = expected.count > 1 ? (expected[expected.count - 1] - expected[0]) / Double(expected.count - 1) : 1.0 / 30
+                guard worst <= frame else { fail(message); return }
+                edgeProblem(message)
+            }
         }
         guard read.hiddenHashes.isEmpty else {
             fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))

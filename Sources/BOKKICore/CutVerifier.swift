@@ -79,9 +79,10 @@ public enum CutVerifier {
                 } else if item.renderAll {
                     // A cut the fallback re-encoded on purpose (its copy failed verification) is a plain re-encode: a frame count or
                     // display time that differs from the source's frame grid by an edge frame is reported, not a reason to refuse.
-                    let softFail: (String) -> Void = item.forcedFallback ? { note($0 + " (" + tr("re-encoded instead of copied", "복사 대신 재인코딩") + ")") } : fail
+                    let edgeNote: ((String) -> Void)? = item.forcedFallback ? { note($0 + " (" + tr("re-encoded instead of copied", "복사 대신 재인코딩") + ")") } : nil
                     try await checkRenderedVideo(src: src, sourceTrack: sv, output: outAsset, outputTrack: ov, segment: segment,
-                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, references: references[i], ok: ok, note: note, fail: softFail)
+                                                 grid: grids[segment.source]!, outRange: outRange, label: videoLabel, references: references[i], ok: ok, note: note, fail: fail,
+                                                 edgeFail: edgeNote)
                 }
 
                 // The copied part must be byte-identical and appear at exactly the same times.
@@ -108,12 +109,14 @@ public enum CutVerifier {
                     // are the grid times from the start of the head, not the source's own frame times.
                     if grids[segment.source]!.isVariableRate, let v = try await src.loadTracks(withMediaType: .video).first {
                         let rate = Double(try await v.load(.nominalFrameRate))
-                        let count = Int((head.duration.seconds * rate + 1e-6).rounded(.down))
+                        let count = max(1, Int((head.duration.seconds * rate + 1e-6).rounded(.down)))
                         // the expected grid times are exact to 1/90000 s: a coarser grid would add its own rounding to the comparison
                         expected = (0..<count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 90000) }
                     }
                     let b = try await videoFrames(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
-                    if b.shown.count != expected.count {
+                    if b.shown.isEmpty {
+                        fail("\(videoLabel): " + tr("the re-encoded start has no picture", "재인코딩한 시작 부분에 영상이 없습니다"))
+                    } else if b.shown.count != expected.count {
                         fail("\(videoLabel): " + tr("re-encoded start has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 시작 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
                     } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1.time).seconds) > renderedTimeTolerance }) {
                         fail("\(videoLabel): " + String(format: tr("re-encoded frame %d display time is off by %+.4f ms", "재인코딩한 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))

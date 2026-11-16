@@ -51,7 +51,10 @@ public enum Reencoder {
                     if timing.decodeTimeStamp.isValid { timing.decodeTimeStamp = CMTimeSubtract(timing.decodeTimeStamp, range.start) }
                     var shifted: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &shifted)
-                    if let shifted, input.append(shifted) { frames.increment() }
+                    guard let shifted else { continue }
+                    // a failed append means the writer failed and will not ask again: stop here (its error is read below)
+                    guard input.append(shifted) else { input.markAsFinished(); done.resume(); return }
+                    frames.increment()
                 }
             }
         }
@@ -121,7 +124,10 @@ public enum Reencoder {
                     var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: CMTime(value: startTick, timescale: CMTimeScale(ticks)), decodeTimeStamp: .invalid)
                     var copy: CMSampleBuffer?
                     CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
-                    if let copy, input.append(copy) { written += 1; onFrame?() }
+                    if let copy {
+                        guard input.append(copy) else { input.markAsFinished(); done.resume(); return }
+                        written += 1; onFrame?()
+                    }
                     k += 1
                 }
             }

@@ -605,7 +605,9 @@ public enum CutExporter {
             var gridFrames: Int? = nil
             if let gridRate {
                 // on the frame grid: whole frames per piece, so the pieces add up to exactly the grid's frame count
-                let total = Int((head.duration.seconds * gridRate + 1e-6).rounded(.down))
+                // at least one frame: a head shorter than one grid frame (a few 240 fps frames regridded at 30) would
+                // otherwise render nothing and leave black in the film
+                let total = max(1, Int((head.duration.seconds * gridRate + 1e-6).rounded(.down)))
                 let done = Int(((CMTimeSubtract(start, head.start)).seconds * gridRate + 1e-6).rounded())
                 let left = total - done
                 if left <= 0 { break }

@@ -87,11 +87,13 @@ public struct FrameGrid: Sendable {
                 }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
-            // a key frame is clean when no frame displayed before it is decoded after it (no leading pictures)
+            // a key frame is clean when no frame displayed before it is decoded after it (no leading pictures): one pass
+            // from the end, keeping the earliest display time decoded later (all-intra footage made this quadratic)
             var clean: [CMTime] = []
-            for (i, frame) in decodeOrder.enumerated() where frame.sync {
-                let hasLeading = decodeOrder[(i + 1)...].contains { CMTimeCompare($0.pts, frame.pts) < 0 }
-                if !hasLeading { clean.append(frame.pts) }
+            var earliestLater = CMTime.positiveInfinity
+            for frame in decodeOrder.reversed() {
+                if frame.sync, CMTimeCompare(earliestLater, frame.pts) >= 0 { clean.append(frame.pts) }
+                if CMTimeCompare(frame.pts, earliestLater) < 0 { earliestLater = frame.pts }
             }
             let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
             return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), cleanSyncTimes: clean.sorted(by: order),

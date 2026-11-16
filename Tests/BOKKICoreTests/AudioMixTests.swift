@@ -17,7 +17,7 @@ final class AudioMixTests: XCTestCase {
         // …/Tests/BOKKICoreTests/AudioMixTests.swift → the repo root
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let from = root.appendingPathComponent("--help").appendingPathComponent(name)
+        let from = root.appendingPathComponent("Tests/Fixtures/clips").appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: from.path) else {
             throw XCTSkip("missing clip \(from.path) — this test needs A1.mov, A2.mov and B.mov")
         }

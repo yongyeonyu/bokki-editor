@@ -4,7 +4,7 @@ import CoreMedia
 
 /// The app's export path with every kind of layer at once: a burned-in subtitle, an overlay (PiP) and a music track.
 final class AllLayersRepro: XCTestCase {
-    /// The three clips the repro needs are tracked in the repo (`--help/`); this puts them where the
+    /// The three clips the repro needs are tracked in the repo (`Tests/Fixtures/clips/`); this puts them where the
     /// test expects them, so a clean checkout runs it instead of failing on a missing file.
     private func fixtureDir() throws -> String {
         let d = "/tmp/bokki-full/"
@@ -16,7 +16,7 @@ final class AllLayersRepro: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
         for name in needed where !fm.fileExists(atPath: d + name) {
-            let from = root.appendingPathComponent("--help").appendingPathComponent(name)
+            let from = root.appendingPathComponent("Tests/Fixtures/clips").appendingPathComponent(name)
             guard fm.fileExists(atPath: from.path) else {
                 throw XCTSkip("missing clip \(from.path) — the repro needs A1.mov, A2.mov and B.mov")
             }

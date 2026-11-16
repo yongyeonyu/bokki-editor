@@ -106,7 +106,7 @@ public enum DissolvePlan {
                 a: sideA.asset, aStart: sideA.start,
                 b: sideB.asset, bStart: sideB.start,
                 fillA: a.source.fill, fillB: b.source.fill, adjustA: a.source.adjust, adjustB: b.source.adjust,
-                frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
+                volumeA: a.volume, volumeB: b.volume, frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
             guard info.frames == n else {
                 throw CoreError(tr("A dissolve came out with \(info.frames) frames instead of \(n).", "디졸브가 \(n)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))
             }
@@ -176,7 +176,8 @@ extension Renderer {
     /// `aStart` into the footage of `b` starting at `bStart`, with the sound cross-faded. One movie starting at time zero,
     /// in the target's codec, colour, size and sound format.
     static func renderDissolve(
-        a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, fillA: Bool? = nil, fillB: Bool? = nil, adjustA: ClipAdjust? = nil, adjustB: ClipAdjust? = nil, frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
+        a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, fillA: Bool? = nil, fillB: Bool? = nil, adjustA: ClipAdjust? = nil, adjustB: ClipAdjust? = nil, volumeA: Double = 1, volumeB: Double = 1,
+        frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
     ) async throws -> Info {
         guard let videoA = try await a.loadTracks(withMediaType: .video).first, let videoB = try await b.loadTracks(withMediaType: .video).first else {
             throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다."))
@@ -196,8 +197,10 @@ extension Renderer {
         try cvB.insertTimeRange(CMTimeRange(start: bStart, duration: bLength), of: videoB, at: .zero)
 
         // sound: whichever side has some is cross-faded (A fades out, B fades in)
-        var voices: [(track: AVMutableCompositionTrack, source: AVAssetTrack, fadesOut: Bool)] = []
-        for (asset, start, span, fadesOut) in [(a, aStart, aLength, true), (b, bStart, bLength, false)] {
+        // each side keeps its cut's volume (a muted cut stays silent through the dissolve; its
+        // voice is kept at zero so the piece still has a sound track like the cuts around it)
+        var voices: [(track: AVMutableCompositionTrack, source: AVAssetTrack, fadesOut: Bool, volume: Float)] = []
+        for (asset, start, span, fadesOut, volume) in [(a, aStart, aLength, true, volumeA), (b, bStart, bLength, false, volumeB)] {
             guard let source = try await decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) else { continue }
             let wanted = CMTimeRange(start: start, duration: span)
             if let sound = try await FrameGrid.soundRange(of: asset) {
@@ -206,7 +209,7 @@ extension Renderer {
             }
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             try track.insertTimeRange(wanted, of: source, at: .zero)
-            voices.append((track, source, fadesOut))
+            voices.append((track, source, fadesOut, Float(volume)))
         }
         // exactly `frames` frames: anything the sources add beyond that is cut off
         if CMTimeCompare(composition.duration, length) > 0 {
@@ -256,7 +259,7 @@ extension Renderer {
             var parameters: [AVMutableAudioMixInputParameters] = []
             for voice in voices {
                 // a stereo voice folded into a mono target: (L + R) / 2, not the mixer's (L + R) / sqrt 2 (see renderSegment)
-                let gain: Float = target.audioChannels < (try await channelCount(of: voice.source)) ? Float(0.5.squareRoot()) : 1
+                let gain: Float = (target.audioChannels < (try await channelCount(of: voice.source)) ? Float(0.5.squareRoot()) : 1) * voice.volume
                 let p = AVMutableAudioMixInputParameters(track: voice.track)
                 p.setVolumeRamp(fromStartVolume: voice.fadesOut ? gain : 0, toEndVolume: voice.fadesOut ? 0 : gain, timeRange: CMTimeRange(start: .zero, duration: total))
                 parameters.append(p)

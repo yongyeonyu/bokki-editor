@@ -560,11 +560,15 @@ public enum Renderer {
                 var audioEnd = CMTime.invalid
                 var audioFormat: CMFormatDescription?
                 let isVideo = input === videoInput
+                // A failed append means the writer has failed: it never asks for more data again, so this input is
+                // finished here, or the pump would wait forever. The caller reads the writer's error.
+                var finished = false
+                func finish() { guard !finished else { return }; finished = true; input.markAsFinished(); group.leave() }
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.\(input.mediaType.rawValue)")) {
-                    while input.isReadyForMoreMediaData {
+                    while !finished, input.isReadyForMoreMediaData {
                         if ended {   // the held last frame was waiting for room
                             if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
-                            held = nil; input.markAsFinished(); group.leave(); return
+                            held = nil; finish(); return
                         }
                         guard let raw = output.copyNextSampleBuffer() else {
                             if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
@@ -575,7 +579,7 @@ public enum Renderer {
                                let pad = silence(from: audioEnd, to: end, format: format) {
                                 _ = input.append(pad)
                             }
-                            input.markAsFinished(); group.leave(); return
+                            finish(); return
                         }
                         guard CMSampleBufferGetNumSamples(raw) > 0 else { continue }
                         var sample = raw
@@ -602,9 +606,15 @@ public enum Renderer {
                             sample = stamped
                         }
                         if isVideo, holdLastVideoFrameUntil != nil {
-                            if let previous = held, input.append(previous) { counter.increment() }
+                            if let previous = held {
+                                guard input.append(previous) else { finish(); return }
+                                counter.increment()
+                            }
                             held = sample
-                        } else if input.append(sample), isVideo { counter.increment() }
+                        } else {
+                            guard input.append(sample) else { finish(); return }
+                            if isVideo { counter.increment() }
+                        }
                     }
                 }
             }

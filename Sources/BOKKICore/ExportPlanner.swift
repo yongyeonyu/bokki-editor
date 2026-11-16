@@ -12,7 +12,7 @@ public struct ExportOptions: Sendable, Equatable {
     public var skipPrivacy: Set<Int>
     /// Allow joining clips whose size, frame rate, codec settings or rotation differ: every clip that differs from
     /// the reference clip (the format with the most kept footage) is re-encoded to that clip's format (scaled to fit, frame rate converted, sound resampled).
-    /// Without this such joins are refused. (A Pro feature in the app.)
+    /// Without this such joins are refused (the app always sets it).
     public var conformJoins: Bool
     /// Seconds of sound fade out / in at every cut that jumps (the footage on either side is not continuous), so the join
     /// does not click. 0 keeps the sound of such cuts an exact copy. The editor builds the plan with it (`editPlanWithMap`).
