@@ -379,10 +379,12 @@ struct BKTransportRow<Leading: View, Trailing: View>: View {
 
     var body: some View {
         ZStack {
-            HStack {
-                leading
-                Spacer()
-                trailing
+            // each side gets the room beside the transport and no more, so a long label shrinks or is cut short
+            // instead of running under the buttons (iPhone SE, long file names, large text)
+            HStack(spacing: BKSpacing.xs) {
+                leading.frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: Self.transportWidth)
+                trailing.frame(maxWidth: .infinity, alignment: .trailing)
             }
             HStack(spacing: 0) {
                 BKTransportButton(systemImage: "backward.end.fill", kind: .jump,
@@ -406,6 +408,9 @@ struct BKTransportRow<Leading: View, Trailing: View>: View {
         .padding(.horizontal, BKSpacing.md)
         .frame(height: BKHit.icon)
     }
+
+    /// The five controls side by side (jump, step, play, step, jump).
+    static var transportWidth: CGFloat { 28 + 26 + 44 + 26 + 28 }
 }
 
 // MARK: Clip strip
@@ -553,9 +558,11 @@ struct BKStageField: View {
     var lineLimit: ClosedRange<Int> = 2...6
     var autoFocus = true
     var accessibilityID: String?
+    /// Where the typing cursor is (for the split at the cursor); nil when the caller does not need it.
+    var selection: Binding<TextSelection?>? = nil
 
     var body: some View {
-        TextField(placeholder, text: $text, axis: .vertical)
+        field
             .font(BKFont.input)
             .lineLimit(lineLimit)
             .focused(focus)
@@ -563,6 +570,14 @@ struct BKStageField: View {
             .background(BKColor.stageField, in: RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
             .accessibilityIdentifier(accessibilityID ?? "")
             .onAppear { if autoFocus { focus.wrappedValue = true } }
+    }
+
+    @ViewBuilder private var field: some View {
+        if let selection {
+            TextField(placeholder, text: $text, selection: selection, axis: .vertical)
+        } else {
+            TextField(placeholder, text: $text, axis: .vertical)
+        }
     }
 }
 
@@ -745,4 +760,27 @@ struct BKSectionFooter: View {
     var body: some View {
         Text(text).font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
     }
+}
+
+/// A sheet that is short on purpose (the preview stays in view above it), at any text size: the fixed height at the
+/// usual sizes; taller, and pullable to full height, at larger sizes; full height with its content scrolling at the
+/// accessibility sizes, so nothing is cut off.
+struct BKSheetHeight: ViewModifier {
+    let height: CGFloat
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        if size.isAccessibilitySize {
+            ScrollView { content }.presentationDetents([.large])
+        } else if size > .large {
+            let grow: CGFloat = size >= .xxxLarge ? 1.3 : (size >= .xxLarge ? 1.2 : 1.1)
+            content.presentationDetents([.height(height * grow), .large])
+        } else {
+            content.presentationDetents([.height(height)])
+        }
+    }
+}
+
+extension View {
+    func bkSheetHeight(_ height: CGFloat) -> some View { modifier(BKSheetHeight(height: height)) }
 }

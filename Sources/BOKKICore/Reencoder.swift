@@ -196,15 +196,21 @@ struct VideoEncoderConfig {
         let timescale = try await video.load(.naturalTimeScale)
 
         let subtype = CMFormatDescriptionGetMediaSubType(format)
-        let codec: AVVideoCodecType
-        switch fourCC(subtype) {
-        case "hvc1", "hev1": codec = .hevc
-        case "avc1": codec = .h264
-        default: throw CoreError(tr("Re-encoding \(fourCC(subtype)) video isn't supported.", "\(fourCC(subtype)) 영상의 재인코딩은 지원하지 않습니다."))
-        }
+        let codec = try encoderCodec(for: subtype)
         func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
         let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
         let transfer = ext(kCMFormatDescriptionExtension_TransferFunction) ?? ""
+        if let proRes = proResPixelFormat(codec) {
+            // ProRes is re-encoded as ProRes of the same flavour: every frame is a key frame and the codec has no bitrate
+            // setting (AVFoundation refuses the H.264/HEVC compression keys for it), and the pictures pass through as 10-bit
+            // 4:2:2 (4:4:4 for 4444) so the colour resolution is not halved
+            var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)]
+            if let p = ext(kCMFormatDescriptionExtension_ColorPrimaries), let t = ext(kCMFormatDescriptionExtension_TransferFunction), let m = ext(kCMFormatDescriptionExtension_YCbCrMatrix) {
+                settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: p, AVVideoTransferFunctionKey: t, AVVideoYCbCrMatrixKey: m]
+            }
+            try requireEncoder(settings, codec: codec)
+            return VideoEncoderConfig(settings: settings, pixelFormat: proRes, transform: transform, timescale: timescale, tenBit: true)
+        }
         let tenBit = codec == .hevc && EncoderProfile.needsTenBit(bitsPerComponent: bits, transferFunction: transfer)
 
         // a chosen canvas or preset sets the bitrate by picture size: bits per pixel per frame, or the reference's rate scaled with the pixels
@@ -231,11 +237,58 @@ struct VideoEncoderConfig {
         if let p = ext(kCMFormatDescriptionExtension_ColorPrimaries), let t = ext(kCMFormatDescriptionExtension_TransferFunction), let m = ext(kCMFormatDescriptionExtension_YCbCrMatrix) {
             settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: p, AVVideoTransferFunctionKey: t, AVVideoYCbCrMatrixKey: m]
         }
+        try requireEncoder(settings, codec: codec)
         return VideoEncoderConfig(
             settings: settings,
             pixelFormat: tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             transform: transform, timescale: timescale, tenBit: tenBit
         )
+    }
+
+    /// The codec a source's picture is re-encoded with: its own. Anything else is refused here, before a render starts.
+    static func encoderCodec(for subtype: FourCharCode) throws -> AVVideoCodecType {
+        switch fourCC(subtype) {
+        case "hvc1", "hev1": return .hevc
+        case "avc1": return .h264
+        case "apco": return .proRes422Proxy
+        case "apcs": return .proRes422LT
+        case "apcn": return .proRes422
+        case "apch": return .proRes422HQ
+        case "ap4h": return .proRes4444
+        case "ap4x": return AVVideoCodecType(rawValue: "ap4x")      // ProRes 4444 XQ: only where an encoder for it exists
+        default:
+            throw CoreError(tr("Parts of this edit need re-encoding (a speed change, a dissolve, a canvas or a fallback), and \(fourCC(subtype)) video can't be re-encoded. Nothing was exported.",
+                               "이 편집에는 재인코딩할 부분(속도 변경·디졸브·캔버스·대체 경로)이 있는데, \(fourCC(subtype)) 영상은 재인코딩할 수 없습니다. 내보내지 않았습니다."))
+        }
+    }
+
+    /// The decoded picture format a ProRes flavour is fed with (nil: not ProRes).
+    static func proResPixelFormat(_ codec: AVVideoCodecType) -> OSType? {
+        switch codec {
+        case .proRes422Proxy, .proRes422LT, .proRes422, .proRes422HQ: return kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
+        case .proRes4444, AVVideoCodecType(rawValue: "ap4x"): return kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange
+        default: return nil
+        }
+    }
+
+    static func isProRes(_ codec: AVVideoCodecType) -> Bool { proResPixelFormat(codec) != nil }
+
+    /// Throws a clear error when this device has no encoder for `settings` (an iPhone without a ProRes encoder, for one). An
+    /// asset writer input made from settings it can't apply raises an Objective-C exception, which would end the app.
+    static func requireEncoder(_ settings: [String: Any], codec: AVVideoCodecType) throws {
+        let key = "\(codec.rawValue) \(settings[AVVideoWidthKey] ?? 0)x\(settings[AVVideoHeightKey] ?? 0) \(settings[AVVideoCompressionPropertiesKey] != nil)"
+        if let known = EncoderSupport.shared.answer(key) {
+            if known { return }
+        } else {
+            // the writer is never started, so no file is made
+            let probe = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-probe-\(UUID().uuidString).mov")
+            let ok = (try? AVAssetWriter(outputURL: probe, fileType: .mov))?.canApply(outputSettings: settings, forMediaType: .video) ?? false
+            EncoderSupport.shared.remember(key, ok)
+            if ok { return }
+        }
+        let name = isProRes(codec) ? "ProRes (\(codec.rawValue))" : codec.rawValue
+        throw CoreError(tr("This device can't encode \(name) video, which the re-encoded parts of this edit (a speed change, a dissolve, a canvas or a fallback) need. Nothing was exported.",
+                           "이 기기는 \(name) 영상을 인코딩할 수 없어, 이 편집의 재인코딩 부분(속도 변경·디졸브·캔버스·대체 경로)을 만들 수 없습니다. 내보내지 않았습니다."))
     }
 
     /// - Parameter timescale: the media timescale to write with (the source's by default; a sped-up render needs a finer one).
@@ -257,4 +310,13 @@ struct VideoEncoderConfig {
         let factor = Int32(min(max(speed.rounded(.up), 2), 64))
         return min(max(timescale, 600) * factor, 1_000_000)
     }
+}
+
+/// Which encoder settings this device's writer accepts (asked once per codec and size).
+final class EncoderSupport: @unchecked Sendable {
+    static let shared = EncoderSupport()
+    private let lock = NSLock()
+    private var answers: [String: Bool] = [:]
+    func answer(_ key: String) -> Bool? { lock.lock(); defer { lock.unlock() }; return answers[key] }
+    func remember(_ key: String, _ value: Bool) { lock.lock(); answers[key] = value; lock.unlock() }
 }

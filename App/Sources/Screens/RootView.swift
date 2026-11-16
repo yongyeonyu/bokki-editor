@@ -59,6 +59,9 @@ struct RootView: View {
                         onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil,
                         onProjects: { showProjects = true },
                         onSettings: { showSettings = true },
+                        // autosaved edits come back here: the newest first, the one being opened left out
+                        recentProjects: Array(store.projects.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
+                        onOpenProject: { project in Task { await open(project: project) } },
                         picker: { exclude, add, close in
                             AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                              onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
@@ -74,7 +77,8 @@ struct RootView: View {
                     .sheet(isPresented: $showProjects) {
                         ProjectsTab(library: library, store: store, onOpen: { project in
                             Task { await open(project: project) }
-                        }, onClose: { showProjects = false })
+                        }, onClose: { showProjects = false },
+                           openProjectID: (launch ?? emptyLaunch).project.id, onDeletedOpen: { resetEditor() })
                     }
                     .sheet(isPresented: $showSettings) { SettingsView(library: library, onClose: { showSettings = false }) }
             } else {

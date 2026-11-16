@@ -5,6 +5,8 @@ import Foundation
 @MainActor @Observable
 final class ProjectStore {
     private(set) var projects: [EditProject] = []
+    /// Projects deleted in this run: an editor that still has one open never writes it back.
+    private var deleted: Set<UUID> = []
     let directory: URL
 
     init(directory: URL? = nil) {
@@ -26,6 +28,7 @@ final class ProjectStore {
 
     @discardableResult
     func save(_ project: EditProject) -> Bool {
+        guard !deleted.contains(project.id) else { return false }
         do {
             try project.jsonData().write(to: url(for: project.id), options: .atomic)
         } catch {
@@ -39,6 +42,7 @@ final class ProjectStore {
     func delete(_ id: UUID) {
         try? FileManager.default.removeItem(at: url(for: id))
         projects.removeAll { $0.id == id }
+        deleted.insert(id)
     }
 
     func projects(containingAsset id: String) -> [EditProject] {

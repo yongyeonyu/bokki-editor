@@ -37,6 +37,8 @@ public enum DissolvePlan {
         }
         let target = try await ConformTarget.make(asset: try await assets.asset(for: join.reference), output: output)
         let frame = target.frameDuration
+        // dissolves, gaps and overlays are all encoded in the target's format: refuse now if this device has no encoder for it
+        _ = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: Reencoder.bitrateLadder[0], output: target.output)
 
         var result: [CutSegment] = []
         var files: [URL] = []
@@ -47,6 +49,8 @@ public enum DissolvePlan {
         var rendered = 0.0
         var skipped = 0
         var current = plan.segments[0]
+        // where `current` starts inside its cut (output seconds): a dissolve before it took the cut's first part
+        var currentOffset = 0.0
         for i in plan.segments.indices {
             try Task.checkCancellation()
             var a = current
@@ -54,12 +58,15 @@ public enum DissolvePlan {
             a.transitionOut = nil
             guard i + 1 < plan.segments.count, let wanted else {
                 result.append(a)
-                if i + 1 < plan.segments.count { current = plan.segments[i + 1] }
+                if i + 1 < plan.segments.count { current = plan.segments[i + 1]; currentOffset = 0 }
                 continue
             }
             let b = plan.segments[i + 1]
+            // the cuts' whole fades: a fade that reaches into the dissolve goes on inside it (see `FadeEnvelope`)
+            let fadesA = FadeEnvelope.points(of: plan.segments[i]), fadesB = FadeEnvelope.points(of: b)
+            let offsetA = currentOffset
 
-            func skip() { skipped += 1; result.append(a); current = b }
+            func skip() { skipped += 1; result.append(a); current = b; currentOffset = 0 }
             guard let ga = grids[a.source], let gb = grids[b.source] else { skip(); continue }
 
             // at most half of either side, a whole number of output frames, and at least two
@@ -84,6 +91,10 @@ public enum DissolvePlan {
             tailStart = ga.nearest(CMTimeSubtract(a.end.cmTime, CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: a.speed)))
             headEnd = gb.nearest(CMTimeAdd(b.start.cmTime, CMTimeMultiplyByFloat64(CMTimeMultiply(frame, multiplier: Int32(n)), multiplier: b.speed)))
             guard CMTimeCompare(tailStart, a.start.cmTime) > 0, CMTimeCompare(headEnd, b.end.cmTime) < 0 else { skip(); continue }
+
+            // where the dissolve's window sits in each cut, in output seconds: A's tail starts this far into `a`, B's head is this long
+            let tailOffset = CMTimeSubtract(tailStart, a.start.cmTime).seconds / a.speed
+            let headLength = CMTimeSubtract(headEnd, b.start.cmTime).seconds / b.speed
 
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-dissolve-\(UUID().uuidString).mov")
             files.append(url)
@@ -110,7 +121,10 @@ public enum DissolvePlan {
                 a: sideA.asset, aStart: sideA.start,
                 b: sideB.asset, bStart: sideB.start,
                 fillA: a.source.fill, fillB: b.source.fill, adjustA: a.source.adjust, adjustB: b.source.adjust,
-                volumeA: a.volume, volumeB: b.volume, frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
+                volumeA: a.volume, volumeB: b.volume,
+                fadesA: plan.segments[i].hasFade ? FadeEnvelope.slice(fadesA, from: offsetA + tailOffset, to: offsetA + a.duration.seconds) : nil,
+                fadesB: b.hasFade ? FadeEnvelope.slice(fadesB, from: 0, to: headLength) : nil,
+                style: a.transitionStyle ?? .dissolve, frames: n, target: target, to: url, bitrateScale: Reencoder.bitrateLadder[0])
             guard info.frames == n else {
                 throw CoreError(tr("A dissolve came out with \(info.frames) frames instead of \(n).", "디졸브가 \(n)프레임이 아니라 \(info.frames)프레임으로 만들어졌습니다."))
             }
@@ -119,11 +133,15 @@ public enum DissolvePlan {
             rendered += clipGrid.end.seconds
 
             a.end = RationalTime(tailStart)
+            // each shortened side plays its share of its cut's fades: a fade out runs on into the dissolve, a fade in began in it
+            if plan.segments[i].hasFade { a = FadeEnvelope.piece(a, of: fadesA, from: offsetA, to: offsetA + tailOffset) }
             result.append(a)
             result.append(dissolve)
             var rest = b
             rest.start = RationalTime(headEnd)
+            if b.hasFade { rest = FadeEnvelope.piece(rest, of: fadesB, from: headLength, to: b.duration.seconds) }
             current = rest
+            currentOffset = headLength
         }
         // gaps: black picture and silence, rendered once in the join's format like a dissolve
         var gapSeconds = 0.0
@@ -182,6 +200,7 @@ extension Renderer {
     /// in the target's codec, colour, size and sound format.
     static func renderDissolve(
         a: AVAsset, aStart: CMTime, b: AVAsset, bStart: CMTime, fillA: Bool? = nil, fillB: Bool? = nil, adjustA: ClipAdjust? = nil, adjustB: ClipAdjust? = nil, volumeA: Double = 1, volumeB: Double = 1,
+        fadesA: [FadePoint]? = nil, fadesB: [FadePoint]? = nil, style: TransitionStyle = .dissolve,
         frames: Int, target: ConformTarget, to url: URL, bitrateScale: Double
     ) async throws -> Info {
         guard let videoA = try await a.loadTracks(withMediaType: .video).first, let videoB = try await b.loadTracks(withMediaType: .video).first else {
@@ -204,8 +223,9 @@ extension Renderer {
         // sound: whichever side has some is cross-faded (A fades out, B fades in)
         // each side keeps its cut's volume (a muted cut stays silent through the dissolve; its
         // voice is kept at zero so the piece still has a sound track like the cuts around it)
-        var voices: [(track: AVMutableCompositionTrack, source: AVAssetTrack, fadesOut: Bool, volume: Float)] = []
-        for (asset, start, span, fadesOut, volume) in [(a, aStart, aLength, true, volumeA), (b, bStart, bLength, false, volumeB)] {
+        // and each side's own fades over the window (a cut's fade out that runs into the dissolve, a fade in that starts in it)
+        var voices: [(track: AVMutableCompositionTrack, source: AVAssetTrack, fadesOut: Bool, volume: Float, fades: [FadePoint]?)] = []
+        for (asset, start, span, fadesOut, volume, fades) in [(a, aStart, aLength, true, volumeA, fadesA), (b, bStart, bLength, false, volumeB, fadesB)] {
             guard let source = try await decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) else { continue }
             let wanted = CMTimeRange(start: start, duration: span)
             if let sound = try await FrameGrid.soundRange(of: asset) {
@@ -214,7 +234,7 @@ extension Renderer {
             }
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             try track.insertTimeRange(wanted, of: source, at: .zero)
-            voices.append((track, source, fadesOut, Float(volume)))
+            voices.append((track, source, fadesOut, Float(volume), fades))
         }
         // exactly `frames` frames: anything the sources add beyond that is cut off
         if CMTimeCompare(composition.duration, length) > 0 {
@@ -226,15 +246,20 @@ extension Renderer {
         let naturalA = try await videoA.load(.naturalSize), transformA = try await videoA.load(.preferredTransform)
         let naturalB = try await videoB.load(.naturalSize), transformB = try await videoB.load(.preferredTransform)
         let layerA = AVMutableVideoCompositionLayerInstruction(assetTrack: cvA)
-        layerA.setTransform(target.layerTransform(forSource: naturalA, transform: transformA, clipFill: fillA, adjust: adjustA), at: .zero)
-        if let crop = JoinLayout.cropRectangle(naturalSize: naturalA, preferredTransform: transformA, adjust: adjustA) { layerA.setCropRectangle(crop, at: .zero) }
-        layerA.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: CMTimeRange(start: .zero, duration: total))
+        let placeA = target.layerTransform(forSource: naturalA, transform: transformA, clipFill: fillA, adjust: adjustA)
+        let cropA = JoinLayout.cropRectangle(naturalSize: naturalA, preferredTransform: transformA, adjust: adjustA)
+        layerA.setTransform(placeA, at: .zero)
+        if let cropA { layerA.setCropRectangle(cropA, at: .zero) }
         let layerB = AVMutableVideoCompositionLayerInstruction(assetTrack: cvB)
-        layerB.setTransform(target.layerTransform(forSource: naturalB, transform: transformB, clipFill: fillB, adjust: adjustB), at: .zero)
+        let placeB = target.layerTransform(forSource: naturalB, transform: transformB, clipFill: fillB, adjust: adjustB)
+        layerB.setTransform(placeB, at: .zero)
         if let crop = JoinLayout.cropRectangle(naturalSize: naturalB, preferredTransform: transformB, adjust: adjustB) { layerB.setCropRectangle(crop, at: .zero) }
+        let whole = CMTimeRange(start: .zero, duration: total)
+        TransitionRender.apply(style, a: layerA, b: layerB, placeA: placeA, placeB: placeB, cropA: cropA, naturalA: naturalA,
+                               size: target.storedSize, whole: whole)
         let instruction = AVMutableVideoCompositionInstruction()
         instruction.timeRange = CMTimeRange(start: .zero, duration: total)
-        instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+        instruction.backgroundColor = (style == .fadeWhite ? CGColor(red: 1, green: 1, blue: 1, alpha: 1) : CGColor(gray: 0, alpha: 1))
         instruction.layerInstructions = [layerA, layerB]            // the first layer is on top: A fades away over B
         let vc = AVMutableVideoComposition()
         vc.renderSize = target.storedSize
@@ -266,7 +291,13 @@ extension Renderer {
                 // a stereo voice folded into a mono target: (L + R) / 2, not the mixer's (L + R) / sqrt 2 (see renderSegment)
                 let gain: Float = (target.audioChannels < (try await channelCount(of: voice.source)) ? Float(0.5.squareRoot()) : 1) * voice.volume
                 let p = AVMutableAudioMixInputParameters(track: voice.track)
-                p.setVolumeRamp(fromStartVolume: voice.fadesOut ? gain : 0, toEndVolume: voice.fadesOut ? 0 : gain, timeRange: CMTimeRange(start: .zero, duration: total))
+                if let fades = voice.fades {
+                    // the cross-fade times the cut's own fade, followed in short steps (the product of two ramps is a curve)
+                    let seconds = total.seconds, fadesOut = voice.fadesOut
+                    FadeEnvelope.apply(fades, volume: gain, to: p, at: .zero, length: seconds, extra: { t in fadesOut ? 1 - t / seconds : t / seconds })
+                } else {
+                    p.setVolumeRamp(fromStartVolume: voice.fadesOut ? gain : 0, toEndVolume: voice.fadesOut ? 0 : gain, timeRange: CMTimeRange(start: .zero, duration: total))
+                }
                 parameters.append(p)
             }
             mix.inputParameters = parameters
@@ -296,6 +327,52 @@ extension Renderer {
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
         return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: 0)
+    }
+}
+
+public enum TransitionRender {
+    /// The picture side of a transition over `whole` (composition time): A is the top layer, B under it, each already
+    /// placed with `placeA` / `placeB` in a frame of `size`. Every style ends on B alone. The export and the preview share it.
+    public static func apply(_ style: TransitionStyle, a: AVMutableVideoCompositionLayerInstruction, b: AVMutableVideoCompositionLayerInstruction,
+                             placeA: CGAffineTransform, placeB: CGAffineTransform, cropA: CGRect?, naturalA: CGSize,
+                             size: CGSize, whole: CMTimeRange) {
+        let w = size.width, h = size.height
+        let half = CMTimeAdd(whole.start, CMTimeMultiplyByRatio(whole.duration, multiplier: 1, divisor: 2))
+        func zoom(_ scale: CGFloat) -> CGAffineTransform {
+            CGAffineTransform(translationX: -w / 2, y: -h / 2).concatenating(CGAffineTransform(scaleX: scale, y: scale)).concatenating(CGAffineTransform(translationX: w / 2, y: h / 2))
+        }
+        switch style {
+        case .dissolve:
+            a.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: whole)
+        case .fadeBlack, .fadeWhite:
+            // A goes to black (white) in the first half, B comes out of it in the second
+            a.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: CMTimeRange(start: whole.start, end: half))
+            a.setOpacity(0, at: half)
+            b.setOpacity(0, at: whole.start)
+            b.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1, timeRange: CMTimeRange(start: half, end: whole.end))
+        case .slideLeft, .slideRight:
+            // B pushes A out of the frame
+            let dx: CGFloat = style == .slideLeft ? -w : w
+            a.setTransformRamp(fromStart: placeA, toEnd: placeA.concatenating(CGAffineTransform(translationX: dx, y: 0)), timeRange: whole)
+            b.setTransformRamp(fromStart: placeB.concatenating(CGAffineTransform(translationX: -dx, y: 0)), toEnd: placeB, timeRange: whole)
+        case .zoomIn:
+            a.setTransformRamp(fromStart: placeA, toEnd: placeA.concatenating(zoom(1.6)), timeRange: whole)
+            a.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: whole)
+        case .zoomOut:
+            a.setTransformRamp(fromStart: placeA, toEnd: placeA.concatenating(zoom(0.5)), timeRange: whole)
+            a.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: whole)
+        case .wipe:
+            // A is cut away from the left edge of the frame to the right, uncovering B. The crop is in A's own pixels,
+            // so the frame's rectangles go back through A's placement (a turned video wipes the same way on screen).
+            guard abs(placeA.a * placeA.d - placeA.b * placeA.c) > 1e-9 else { a.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: whole); return }
+            let inverse = placeA.inverted()
+            let natural = CGRect(origin: .zero, size: naturalA)
+            let base = cropA ?? natural
+            let from = CGRect(x: 0, y: 0, width: w, height: h).applying(inverse).intersection(base)
+            var to = CGRect(x: w - 0.5, y: 0, width: 0.5, height: h).applying(inverse).intersection(base)
+            if to.isNull { to = CGRect(x: base.maxX, y: base.minY, width: 0, height: base.height) }
+            a.setCropRectangleRamp(fromStartCropRectangle: from.isNull ? base : from, toEndCropRectangle: to, timeRange: whole)
+        }
     }
 }
 
@@ -386,11 +463,13 @@ extension Renderer {
     private static func fillBlack(_ buffer: CVPixelBuffer) -> Bool {
         let format = CVPixelBufferGetPixelFormatType(buffer)
         let eightBit: Set<OSType> = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
-        let tenBit: Set<OSType> = [kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange]
+        // 10-bit 4:2:0, and the 4:2:2 / 4:4:4 a ProRes target is written from (the same two planes of 16-bit words)
+        let tenBit = QualityVerifier.sixteenBitLuma
         guard eightBit.contains(format) || tenBit.contains(format), CVPixelBufferGetPlaneCount(buffer) == 2 else { return false }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        let full = [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+                    kCVPixelFormatType_422YpCbCr10BiPlanarFullRange, kCVPixelFormatType_444YpCbCr10BiPlanarFullRange].contains(format)
         for plane in 0..<2 {
             guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { return false }
             let rows = CVPixelBufferGetHeightOfPlane(buffer, plane), stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)

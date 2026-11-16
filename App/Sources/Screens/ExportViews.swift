@@ -248,7 +248,7 @@ struct ExportSheet: View {
             }
         }
         .padding(28)
-        .presentationDetents([.height(380)])
+        .bkSheetHeight(380)
     }
 
     /// "About 85 MB · about 2 min left" (the time is the elapsed time scaled by the progress, shown once there is enough to go on).

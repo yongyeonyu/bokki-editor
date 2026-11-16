@@ -11,6 +11,10 @@ and watches it on a TV. Five things, nothing more: join videos, cut out what isn
 easily), a transition (dissolve), simple text, music. Exports are fast, and iPhone clips shot with the same settings
 join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BOKKI Filter → **BOKKI Editor** → FINALiER.
 
+Owner, 2026-11-16 (after build 85): model the UI on the commercial editors (Meta Edits, CapCut, VLLO) but keep only what a
+beginner needs. The core is **fast, comfortable cut editing**, and **the footage that was cut stays visible** (hatched),
+because seeing it is what makes re-editing easy. Put the effort into the cut-editing UI/UX.
+
 - Deleted cuts stay where they were, dimmed (never hidden).
 - "Dimming" meant the dissolve; there is no separate fade-to-black transition.
 - MOV by default, MP4 as a choice. Turn, mirror and crop per clip.
@@ -30,6 +34,49 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 | 83 | `068dd8a` | Engine review round 2 (cancel, temp files, fades under overlays, mix check memory, fallback round), a long press no longer carries into the next swipe. TestFlight only, VALID. |
 | 84 | `096ee14` | Handle tap-select trims at once; bottom bar scrolls sideways, More menus gone, undo/redo at its right end. TestFlight only, VALID. |
 | 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
+
+## After build 85 (2026-11-16, `docs/PLAN-cut-editor.md` phases 1–5)
+
+The owner's direction: a beginner cut editor like Edits / CapCut / VLLO, essentials only, cut footage kept visible.
+Decisions are in the plan ("대표 결정").
+
+- **Phase 1, cut editing**: frame lines under the ruler when zoomed in (the fps of the clip under the playhead; the
+  playhead and trims already snapped to frames); one + at a time (behind the last cut while the film's end is on
+  screen, otherwise at the right); the fixed 30 % taps in the UI tests replaced by a point inside the film (`cutPoint()`);
+  the main row in VLLO order (분할, 삭제, 미디어 ▸ 영상·사진·이미지 파일·빈 구간, 음악, 자막, SRT, 자막 목록, 오버레이).
+- **Phase 2, panels**: the clip panel (`ClipPanel.swift`) is a bottom panel with tabs Speed / Volume / Fade, the preview
+  in view. Speed: constant (log slider and chips) or **curve** (seven presets and point dragging), kept as a run of
+  constant-speed pieces sharing `speedGroup` (`SpeedCurve.swift`; older builds read them as plain cuts). Transitions:
+  dissolve, fade through black / white, push left / right, zoom in / out, wipe, with length and "apply to all"
+  (`Transition.swift`, `TransitionRender` shared by export and preview). Crop and turn moved onto the preview
+  (`PreviewPicture.swift`): a crop box with handles, 90° turn, mirror, fit/fill, reset; two fingers turn (snapping to
+  0/±90/±180) and zoom the selected clip (`ClipAdjust.angle`, `zoom`). The "화면" sheet is gone.
+- **Phase 3, subtitles**: a time popup (start, end, length, ±0.1 s, "재생 위치", "뒤 자막도 같이 밀기") from the list's
+  time tag and the subtitle row's 시간 tool (`setSubtitleTime`); split at the typing cursor from the text sheet
+  ("커서에서 나누기") and the list (scissors on the line being typed in) (`subtitleSplitTime(id:textAt:)`).
+- **Phase 4, projects**: the empty first screen lists the last edited projects ("최근 프로젝트", "모두 보기"); autosave
+  was already there.
+- **Phase 5, editor leftovers**: adding videos shows "영상 넣는 중 n/m" with the iCloud download percentage and a cancel
+  that cancels the Photos request; opening an edit shows the download percentage; an iCloud-only video that can't be
+  downloaded says so; short sheets grow and scroll at large text sizes (`bkSheetHeight`); the transport row's labels
+  stay beside the buttons on narrow screens; a language switch saves the open edit first; deleting the open project
+  closes the editor and it is never written back.
+- **Phase 5, engine leftovers** (`docs/ENGINE.md`, "Review items closed, third round"; tests in `EngineOpenItemsTests`):
+  reference-frame grids of one export capped at 64 MB; ProRes re-encoded as ProRes of the same flavour, and every
+  encoder setting checked with `canApply` before anything is rendered (an unsupported codec fails at once, naming the
+  clip); the free-space estimate follows what is actually written; frames beside a B-frame join are decoded and
+  compared; a cut's fades run on inside a dissolve (`FadeEnvelope`), in the export and now in the preview too.
+  Found on the way and fixed on the owner's word: a mid-GOP cut of B-frame footage with the privacy cut on left one
+  deleted frame in the file.
+- Owner's decisions, night of 2026-11-16: build when the engine suite and the app compile pass, UI-test failures that are
+  only the Mac's load are reported, not blocking; the preview's dissolve fades and the B-frame privacy cut fixed before
+  this build; store screenshots made again from the sample videos.
+- Tests: engine `SpeedCurveTests`, `TransitionStyleTests`, `SubtitleTimeTests`, `EngineOpenItemsTests`; UI `testZoomedInRulerShowsFrameLines`,
+  `testMediaOpensItsOwnRow`, `testTimePopupChangesTheLength`, `testSplitAtTheCursorMakesTwoSubtitles`,
+  `RecentProjectsUITests`. Results are in `docs/TESTING.md`.
+- Site: the BOKKI Editor product, support and privacy pages on bokkiyaw.com now say "paid once, no trial, no in-app
+  purchase" and list the new features (site commit `fbfe6a9`, owner's word, 2026-11-16).
+- Still open: the store screenshots; owner item 1 below.
 
 ## This round (2026-11-16)
 
@@ -56,8 +103,8 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 1. **Owner, App Store Connect**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, attach a
    current build (82 or later) to version 1.0, push the review notes (`tools/asc.py review`) and the listing text,
    answer the App Privacy questionnaire ("Data Not Collected"), Paid Applications agreement.
-2. **Owner, site**: support, privacy, product and open-source pages still answer 404. The source is
-   `~/Documents/bokkiyaw-site`; production deploys belong to the main session after the owner says so.
+2. **Site**: the product, support, privacy and open-source pages answer 200 (checked 2026-11-16). The open-source page
+   still lists build 76's hashes; update it with the next relink pair.
 3. **LGPL**: the relink materials were made for build 76. Each shipped build needs its own pair
    (`Vendor/OpenSourceCompliance/bokki/README.md`). The relink script now reads `minimumOS` from the link command (it was
    hard-coded to 17); it does not include `bokki-encoder-kit` yet. Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.

@@ -337,3 +337,28 @@ re-encoding, fades inside a dissolve.
 - The app is a paid app ($0.99). There is no purchase, trial or `isPro` code any more.
 - **Overlay preview works on a device.** `-11800` only happens in the simulator with an overlay layer present; the
   export path is unaffected (`docs/TESTING.md`, "오버레이 미리보기 실패").
+
+## Review items closed (2026-11-16, third round, `EngineOpenItemsTests`)
+
+- **Reference-frame memory.** The luma grids a sped-up cut keeps for the check after the export (48 of about 1 MB per 4K
+  cut) are now budgeted for the whole export: `QualityVerifier.referencePlan` keeps 64 MB in all, with fewer samples and
+  then a coarser grid when there are many sped-up cuts (twenty 4K cuts held about 1 GB before). `compare` finds the
+  stride again from the grid's width.
+- **ProRes is re-encoded as ProRes** (same flavour, from 10-bit 4:2:2, 4:4:4 for 4444; `VideoEncoderConfig.encoderCodec`).
+  Every encoder setting is checked with `AVAssetWriter.canApply` before an input is made, and `CutExporter.requireReencodable`
+  / `DissolvePlan.prepare` ask before the first render, so a codec that can't be re-encoded, or ProRes on a device without
+  a ProRes encoder, fails at once with the clip's name. Checked on the Mac only; not on an iPhone or with iPhone ProRes footage.
+- **Free space** is estimated from what the export writes (`CutExporter.spaceNeeded`): a copied stretch's share of its
+  source by data rate (works for Photos assets without a file), a re-encoded stretch at the re-encoder's bitrate, counted
+  twice (intermediate file and result). Before, every source's whole file size was asked for.
+- **Decode check across a B-frame join.** For footage with frame reordering, `CutVerifier.checkJoinDecodes` decodes the
+  8 frames on each side of every join of a copy in the output and in the source and fails the segment (so the fallback
+  re-encodes it) when a picture is missing or differs. Tested on a B-frame H.264 clip made on the Mac, not on iPhone HEVC.
+- **Fades inside a dissolve.** A cut's fades are an envelope over its whole timeline length (`FadeEnvelope`); a cut that
+  a dissolve shortens, or an overlay splits, plays its slice of it (`CutSegment.fadeShape`), and the dissolve multiplies
+  its cross-fade by both sides' fades. Before, the fade out finished at the start of the dissolve and the sound came back
+  inside it.
+- **A cut that ends inside a B-frame reorder group leaves nothing deleted behind.** Frames shown just before such an end
+  refer to a P-frame shown after it, which the copy kept as a hidden frame. `FrameGrid.cleanEndTimes` lists the ends where
+  everything shown before is decoded before everything after; with the privacy cut on, `ExportPlanner.withCleanEnd` stops the
+  copy at the last clean end and re-encodes the rest as a tail (`ResolvedSegment.tail`, placed and verified like a head).

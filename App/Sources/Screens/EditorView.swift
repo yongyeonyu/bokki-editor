@@ -13,6 +13,9 @@ struct EditorView: View {
     /// Projects and settings open from the More menu (the app starts in the editor, there is no home screen).
     var onProjects: (() -> Void)? = nil
     var onSettings: (() -> Void)? = nil
+    /// The last edited projects, shown on the empty first screen under the + (open one with a tap).
+    var recentProjects: [EditProject] = []
+    var onOpenProject: ((EditProject) -> Void)? = nil
     /// The album the + opens (exclude, add, close). Without one the plain add-videos sheet is used.
     var picker: ((_ exclude: Set<String>, _ add: @escaping ([PHAsset]) -> Void, _ close: @escaping () -> Void) -> AnyView)? = nil
     let onClose: () -> Void
@@ -25,7 +28,6 @@ struct EditorView: View {
     /// Adding the bundled sample videos (they go into Photos first, which takes a moment).
     @State private var addingSamples = false
     @State private var showAdjust = false
-    @State private var showPicture = false
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
     @State private var showOverlaySheet = false
@@ -36,6 +38,13 @@ struct EditorView: View {
     @State private var pickedImage: PhotosPickerItem?
     @State private var showImageFiles = false
     @State private var showSubtitleSheet = false
+    /// The subtitle list (every line, edited one by one) and FINALiER's split popup.
+    @State private var showSubtitleList = false
+    @State private var subtitleSplit: SubtitleSplitRequest?
+    @State private var subtitleTime: SubtitleTimeRequest?
+    struct SubtitleSplitRequest: Identifiable { let id = UUID(); let text: String; let at: Double; let start: Double; let end: Double }
+    /// Which half of the subtitle sheet opens: the words, or the look.
+    @State private var subtitleSheetPart: SubtitleSheet.Part = .text
     @State private var showSRTImport = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
@@ -49,6 +58,9 @@ struct EditorView: View {
             case .loading:
                 VStack(spacing: 20) {
                     ProgressView(tr("Loading video…", "영상을 불러오는 중…"))
+                    if let p = model.loadProgress, let detail = Self.progressDetail(p) {
+                        Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).accessibilityIdentifier("loadProgress")
+                    }
                     Button(tr("Cancel", "취소"), action: onClose).buttonStyle(.bordered)
                 }
             case .failed(let message):
@@ -77,6 +89,7 @@ struct EditorView: View {
             if args.contains("-save") { _ = model.save() }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
+        .onReceive(NotificationCenter.default.publisher(for: .bokkiWillSwitchLanguage)) { _ in model.autosaveNow() }
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -99,7 +112,7 @@ struct EditorView: View {
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $showAddClips) {
             let exclude = Set(model.project.clips.map(\.assetIdentifier))
-            let add: ([PHAsset]) -> Void = { assets in Task { await model.insertClips(assets, atPlayhead: true) } }
+            let add: ([PHAsset]) -> Void = { assets in model.startAdding(assets, atPlayhead: true) }
             if let picker {
                 picker(exclude, add, { showAddClips = false })
             } else {
@@ -107,8 +120,12 @@ struct EditorView: View {
             }
         }
         .sheet(item: $dissolveSpot) { spot in
-            DissolveSheet(current: spot.active) { seconds in model.setDissolve(seconds, afterCutID: spot.cutID) }
-                .presentationDetents([.height(260)])
+            DissolveSheet(current: spot.active, style: spot.style) { style, seconds, everywhere in
+                model.setTransition(style, seconds: seconds, afterCutID: spot.cutID, everywhere: everywhere)
+            }
+            .bkSheetHeight(330)
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(330)))
+            .presentationBackground(Color(white: 0.11))
         }
         .sheet(isPresented: $showAddOverlay) {
             let add: ([PHAsset]) -> Void = { assets in Task { await model.addOverlays(assets) } }
@@ -139,16 +156,42 @@ struct EditorView: View {
         }
         .sheet(isPresented: $showSubtitleSheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             if let subtitle = model.selectedSubtitle {
-                SubtitleSheet(text: subtitle.text, style: model.subtitleStyle(for: subtitle), apply: { text, style in model.applySubtitle(text: text, style: style) },
+                SubtitleSheet(part: subtitleSheetPart, text: subtitle.text, style: model.subtitleStyle(for: subtitle), apply: { text, style in model.applySubtitle(text: text, style: style) },
                               saveDefault: { model.saveSubtitleDefault($0) },
-                              cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
+                              cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) },
+                              splitAt: { at in let id = subtitle.id; DispatchQueue.main.async { model.splitSubtitleAtCursor(id: id, textAt: at) } })
                     .onAppear { model.beginSheetEdit() }
-                    .presentationDetents([.height(420), .large])
+                    // small, so the preview stays in view above it; with the style sheet open the subtitle can still be
+                    // dragged and pinched on the preview
+                    .bkSheetHeight(subtitleSheetPart == .text ? 170 : 330)
+                    .presentationBackgroundInteraction(.enabled(upThrough: .height(330)))
             }
+        }
+        .sheet(isPresented: $showSubtitleList, onDismiss: { model.endSheetEdit(keep: true) }) {
+            SubtitleListSheet(model: model,
+                              onAdd: { _ = model.addSubtitle() },
+                              onImportSRT: { showSubtitleList = false; showSRTImport = true },
+                              onClose: { showSubtitleList = false })
+                .onAppear { model.beginSheetEdit() }
+                // low enough that the preview and the playhead stay in view; tapping a line moves the playhead there
+                .presentationDetents([.fraction(0.45), .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
+        }
+        .sheet(item: $subtitleTime) { request in
+            SubtitleTimeSheet(request: request, playhead: model.time.seconds,
+                              onApply: { start, end, push in model.setSubtitleTime(id: request.id, start: start, end: end, push: push); subtitleTime = nil },
+                              onCancel: { subtitleTime = nil })
+                .bkSheetHeight(360)
+        }
+        .sheet(item: $subtitleSplit) { request in
+            SubtitleSplitSheet(text: request.text, at: request.at, start: request.start, end: request.end,
+                               onSplit: { cut in model.splitSelectedSubtitle(at: CMTime(seconds: request.at, preferredTimescale: 600), textAt: cut); subtitleSplit = nil },
+                               onCancel: { subtitleSplit = nil })
+                .bkSheetHeight(300)
         }
         .onChange(of: model.propertiesRequest) { _, kind in
             guard let kind else { return }
-            switch kind { case .subtitle: showSubtitleSheet = true; case .audio: showAudioSheet = true; case .overlay: showOverlaySheet = true }
+            switch kind { case .subtitle: subtitleSheetPart = .text; showSubtitleSheet = true; case .audio: showAudioSheet = true; case .overlay: showOverlaySheet = true }
             model.propertiesRequest = nil
         }
         .sheet(isPresented: $showAddVideoSound) {
@@ -167,7 +210,7 @@ struct EditorView: View {
                 AudioSheet(clip: clip, apply: { volume, fadeIn, fadeOut in model.applyAudioLook(volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) },
                            cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
-                    .presentationDetents([.height(330)])
+                    .bkSheetHeight(330)
             }
         }
         .sheet(isPresented: $showOverlaySheet, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
@@ -175,21 +218,26 @@ struct EditorView: View {
                 OverlaySheet(overlay: overlay, apply: { style, muted, volume in model.applyOverlaySettings(style, muted: muted, volume: volume) },
                              cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
-                    .presentationDetents([.height(460)])
+                    .bkSheetHeight(460)
             }
         }
         .sheet(isPresented: $showGapSheet) {
             GapSheet { seconds in model.addGap(seconds: seconds) }
-                .presentationDetents([.height(250)])
-        }
-        .sheet(isPresented: $showPicture) {
-            PictureSheet(model: model).presentationDetents([.height(380)])
+                .bkSheetHeight(250)
         }
         .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
-            if let cut = model.targetCut {
-                AdjustSheet(cut: cut, apply: { speed, volume, muted, fadeIn, fadeOut in model.adjustTarget(speed: speed, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut) },
-                            cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
+            // the clip panel sits low, like the editors' bottom panel: the preview stays in view and keeps playing changes
+            if let cut = model.targetCut, let run = model.project.speedGroupRange(ofCut: cut.id) {
+                ClipPanel(cut: cut, curve: model.targetSpeedCurve,
+                          fadeIn: model.project.cuts[run.lowerBound].fadeIn, fadeOut: model.project.cuts[run.upperBound].fadeOut,
+                          apply: { speed, curve, volume, muted, fadeIn, fadeOut in
+                              model.adjustTarget(speed: speed, curve: curve, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut)
+                          },
+                          cancel: { model.endSheetEdit(keep: false) }, done: { model.endSheetEdit(keep: true) })
                     .onAppear { model.beginSheetEdit() }
+                    .bkSheetHeight(400)
+                    .presentationBackgroundInteraction(.enabled(upThrough: .height(400)))
+                    .presentationBackground(Color(white: 0.11))
             }
         }
         .sheet(isPresented: $model.showStartCanvas) { CanvasStartSheet(model: model) }
@@ -309,7 +357,7 @@ struct EditorView: View {
                 Text(tr("Add a video to start", "영상을 추가해 시작하세요"))
             }
         }
-        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1).truncationMode(.middle)
         .accessibilityIdentifier("videoInfo")
     }
 
@@ -323,14 +371,14 @@ struct EditorView: View {
             Color.black
             if model.project.clips.isEmpty {
                 // nothing added yet: the + adds videos (the app starts here); without videos of your own, the samples
-                VStack(spacing: 18) {
+                VStack(spacing: recentProjects.isEmpty ? 18 : 12) {
                     Button { addFlow { showAddClips = true } } label: {
                         VStack(spacing: 10) {
                             Image(systemName: "plus").font(.system(size: 44, weight: .light))
                             Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
                         }
                         .foregroundStyle(.white)
-                        .frame(width: 170, height: 170)
+                        .frame(width: recentProjects.isEmpty ? 170 : 130, height: recentProjects.isEmpty ? 170 : 110)
                         .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 26))
                     }
                     .accessibilityIdentifier("addFirstVideos")
@@ -348,11 +396,21 @@ struct EditorView: View {
                     .accessibilityHint(tr("Adds six short sample videos to Photos and opens them here.",
                                           "샘플 영상 6개를 사진 앱에 넣고 여기서 엽니다."))
                     .accessibilityIdentifier("trySamples")
+                    if !recentProjects.isEmpty, let onOpenProject {
+                        RecentProjectsStrip(library: library, projects: recentProjects, onOpen: onOpenProject, onAll: onProjects)
+                    }
                 }
             } else {
                 PlayerView(player: model.player)
+                    .modifier(PictureTwoFingerGesture(model: model))
                 SubtitleOverlay(model: model)
                 OverlayHandles(model: model)
+                PictureCropOverlay(model: model)
+            }
+            if let p = model.addProgress {
+                BKProgressCard(title: tr("Adding videos \(min(p.done + 1, p.total))/\(p.total)", "영상 넣는 중 \(min(p.done + 1, p.total))/\(p.total)"),
+                               detail: Self.progressDetail(p), cancelTitle: tr("Cancel", "취소"),
+                               onCancel: { model.cancelAdding() }, accessibilityID: "addProgress")
             }
             if let toast = model.toast {
                 VStack {
@@ -416,6 +474,7 @@ struct EditorView: View {
             if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.bold)).foregroundStyle(.red) }
         }
         .font(BKFont.mono)
+        .lineLimit(1).minimumScaleFactor(0.6)
         .accessibilityLabel(formatTime(model.time))
         .accessibilityIdentifier("timeBadge")
     }
@@ -459,15 +518,17 @@ struct EditorView: View {
             HStack(alignment: .top, spacing: 0) {
                 TimelineView(model: model, onDissolve: { dissolveSpot = $0 })
                     .overlay(alignment: .topLeading) { uiTestProbe }
-                // the + that adds more videos to the project, at the end of the picture track (also on the empty rows below)
-                Button { addFlow { showAddClips = true } } label: {
-                    Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black)
-                        .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: 6))
-                        .frame(width: 52, height: 44).contentShape(Rectangle())
-                }
-                .padding(.top, addTileTop)
-                .accessibilityLabel(tr("Add videos", "영상 추가"))
-                .accessibilityIdentifier("addVideosTile")
+                    .overlay(alignment: .topLeading) {
+                        // while the end of the film is on screen, the + rides right behind the last cut (owner, after build 85)
+                        if let x = endPlusX { addVideosButton.offset(x: x, y: addTileTop) }
+                    }
+                // the + that adds more videos to the project, at the end of the picture track: only while the end of
+                // the film is off screen, so there is one + at a time. It keeps its place so the timeline width stays put.
+                addVideosButton
+                    .padding(.top, addTileTop)
+                    .opacity(endPlusX == nil ? 1 : 0)
+                    .allowsHitTesting(endPlusX == nil)
+                    .accessibilityHidden(endPlusX != nil)
             }
         }
         .padding(.leading, 12)
@@ -492,6 +553,26 @@ struct EditorView: View {
     }
 
     @State private var showAudioMenu = false
+    /// The media submenu of the main row (videos, photo, image file, empty space), VLLO-style.
+    @State private var mediaMenu = false
+
+    /// The + that adds videos. Both places use it, and only one of them shows at a time, so they share the identifier.
+    private var addVideosButton: some View {
+        Button { addFlow { showAddClips = true } } label: {
+            Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black)
+                .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+                .frame(width: 52, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(tr("Add videos", "영상 추가"))
+        .accessibilityIdentifier("addVideosTile")
+    }
+
+    /// Left edge of the + behind the last cut, in timeline points, or nil while the end of the film is off screen.
+    private var endPlusX: Double? {
+        guard !model.project.cuts.isEmpty, model.viewportWidth > 0 else { return nil }
+        let x = model.geometry.x(forSeconds: model.project.timelineDuration.seconds) + 2
+        return x >= 0 && x + 52 <= model.viewportWidth ? x : nil
+    }
 
     /// Where the + sits: level with the picture track (under the ruler and the helper rows the timeline keeps space for).
     private var addTileTop: CGFloat {
@@ -524,20 +605,31 @@ struct EditorView: View {
         let canDetach = model.selectedCutID != nil && model.targetCut?.isMuted != true
         // the tools scroll sideways (no More menus); the way back and undo / redo stay put at the ends
         return BKScrollingToolRow {
-            if clipTools {
-                BKBackTool { leaveClipTools() }.frame(width: 40)
+            if clipTools || mediaMenu {
+                BKBackTool { if clipTools { leaveClipTools() } else { mediaMenu = false } }.frame(width: 40)
                 BKToolRowDivider()
             }
         } tools: {
             if clipTools {
+                // a selected subtitle, sound or overlay gets a row of its own kind: edit it, split it at the playhead,
+                // add another of the same kind (for subtitles also from an SRT file), delete it
                 if model.selectedSubtitleID != nil {
-                    tool("textformat", tr("Subtitle", "자막"), disabled: false) { showSubtitleSheet = true }
+                    tool("character.cursor.ibeam", tr("Text", "텍스트"), disabled: false, label: tr("Subtitle", "자막")) { subtitleSheetPart = .text; showSubtitleSheet = true }
+                    tool("paintbrush", tr("Style", "스타일"), disabled: false, label: tr("Subtitle style", "자막 스타일"), id: "subtitleStyleTool") { subtitleSheetPart = .style; showSubtitleSheet = true }
+                    tool("clock", tr("Time", "시간"), disabled: false, label: tr("Subtitle time", "자막 시간"), id: "subtitleTimeTool") { openSubtitleTime() }
+                    tool("scissors", tr("Split", "분할"), disabled: model.subtitleSplitTime() == nil) { openSubtitleSplit() }
+                    tool("list.bullet.rectangle", tr("List", "목록"), disabled: false, label: tr("Subtitle list", "자막 목록"), id: "subtitleListTool") { showSubtitleList = true }
+                    tool("plus.bubble", tr("New", "새 자막"), disabled: false, label: tr("New subtitle", "새 자막"), id: "newSubtitleTool") { addFlow { _ = model.addSubtitle() } }
+                    tool("captions.bubble", "SRT", disabled: false, label: tr("Import SRT subtitles", "SRT 자막 불러오기"), id: "importSRTTool") { addFlow { showSRTImport = true } }
                     tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedSubtitle() }
                 } else if model.selectedAudioID != nil {
-                    tool("slider.horizontal.3", tr("Sound", "소리"), disabled: false) { showAudioSheet = true }
+                    tool("slider.horizontal.3", tr("Volume·Fade", "볼륨·페이드"), disabled: false, label: tr("Sound", "소리")) { showAudioSheet = true }
+                    tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
+                    tool("music.note", tr("Add music", "음악 추가"), disabled: false, id: "addMusicTool") { addFlow { showAudioMenu = true } }
                     tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedAudio() }
                 } else if model.selectedOverlayID != nil {
                     tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
+                    tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
                     tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedOverlay() }
                 } else if model.selectedGapCutID != nil {
                     tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedGap() }
@@ -550,8 +642,8 @@ struct EditorView: View {
                          model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
                     // the dissolve into the next cut: the same sheet the bow tie above the strip opens
                     tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
-                    // how the clip's picture sits in the frame: fit or fill, turn, mirror, crop
-                    tool("crop.rotate", tr("Picture", "화면"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showPicture = true }
+                    // crop, turn, mirror, fit/fill on the preview itself (two fingers there turn and zoom the picture)
+                    tool("crop.rotate", tr("Crop", "자르기"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, id: "cropTool") { model.beginCrop() }
                     tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead) { model.joinAtPlayhead() }
                     if canOverlay {
                         tool("arrow.up.square", tr("To overlay", "오버레이로"), disabled: false) { model.moveTargetCutToOverlay() }
@@ -560,22 +652,29 @@ struct EditorView: View {
                         tool("speaker.wave.2.circle", tr("Detach sound", "소리 분리"), disabled: false) { model.detachTargetCutSound() }
                     }
                 }
+            } else if mediaMenu {
+                // VLLO's media tab: everything that goes onto the picture track
+                tool("video.badge.plus", tr("Videos", "영상"), disabled: false, label: tr("Add videos", "영상 추가"), id: "mediaAddVideos") { mediaMenu = false; addFlow { showAddClips = true } }
+                tool("photo", tr("Photo", "사진"), disabled: empty) { mediaMenu = false; addFlow { showImagePicker = true } }
+                tool("doc.richtext", tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { mediaMenu = false; addFlow { showImageFiles = true } }
+                tool("rectangle.dashed", tr("Empty", "빈 구간"), disabled: empty, label: tr("Add empty space", "빈 구간 추가")) { mediaMenu = false; addFlow { showGapSheet = true } }
             } else {
-                // the cut under the playhead: split it, or delete it (it stays in place, dimmed) and bring it back
+                // VLLO's order, cut editing first: split and delete act on the cut under the playhead (a deleted cut
+                // stays in place, hatched, and comes back with Restore), then media, music, subtitles and overlay
                 tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
                 tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                      model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
-                tool("textformat", tr("Text", "텍스트"), disabled: empty) { addFlow { _ = model.addSubtitle() } }
+                tool("photo.on.rectangle", tr("Media", "미디어"), disabled: false, id: "mediaTool") { model.clearSelection(); mediaMenu = true }
                 tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
-                // Each item that leads to an add screen is a flow of its own (the selection is let go first).
+                // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
+                tool("textformat", tr("Text", "자막"), disabled: empty, label: tr("Text", "자막 추가")) { addFlow { _ = model.addSubtitle() } }
+                tool("captions.bubble", "SRT", disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { showSRTImport = true } }
+                if !model.project.subtitleList.isEmpty {
+                    tool("list.bullet.rectangle", tr("Subtitles", "자막 목록"), disabled: false, label: tr("Subtitle list", "자막 목록"), id: "subtitleListMainTool") { showSubtitleList = true }
+                }
                 tool("rectangle.on.rectangle", tr("Overlay", "오버레이"), disabled: empty, id: "addOverlayTool") {
                     addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true }
                 }
-                tool("photo", tr("Photo", "사진"), disabled: empty) { addFlow { showImagePicker = true } }
-                tool("rectangle.dashed", tr("Empty", "빈 구간"), disabled: empty, label: tr("Add empty space", "빈 구간 추가")) { addFlow { showGapSheet = true } }
-                tool("doc.text", tr("Subtitle file", "자막 파일"), disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { showSRTImport = true } }
-                tool("doc.richtext", tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { addFlow { showImageFiles = true } }
             }
         } trailing: {
             BKToolRowDivider()
@@ -585,6 +684,28 @@ struct EditorView: View {
         }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
+        // picking a piece on the timeline leaves the media submenu behind: back from the piece is the main row
+        .onChange(of: clipTools) { _, on in if on { mediaMenu = false } }
+    }
+
+    /// FINALiER's split for the selected subtitle: the popup proposes where its words are cut.
+    /// "Downloading from iCloud 40%" while a video comes down; nil when it is already on the device.
+    static func progressDetail(_ p: EditorModel.AddProgress) -> String? {
+        guard let f = p.download, f < 1 else { return p.total > 1 ? tr("Video \(min(p.done + 1, p.total)) of \(p.total)", "\(p.total)개 중 \(min(p.done + 1, p.total))번째") : nil }
+        let percent = Int((f * 100).rounded())
+        return tr("Downloading from iCloud \(percent)%", "iCloud에서 내려받는 중 \(percent)%")
+    }
+
+    private func openSubtitleTime() {
+        guard let id = model.selectedSubtitleID, let line = model.project.resolvedSubtitles().first(where: { $0.id == id }) else { return }
+        if model.isPlaying { model.pause() }
+        subtitleTime = SubtitleTimeRequest(id: id, start: line.start.seconds, end: line.end.seconds)
+    }
+
+    private func openSubtitleSplit() {
+        guard let at = model.subtitleSplitTime(), let id = model.selectedSubtitleID,
+              let line = model.project.resolvedSubtitles().first(where: { $0.id == id }) else { return }
+        subtitleSplit = SubtitleSplitRequest(text: line.segment.text, at: at.seconds, start: line.start.seconds, end: line.end.seconds)
     }
 
     /// Every way into an add flow goes through here — a tab that opens a menu, a + that opens a picker, a sheet — so the
@@ -611,7 +732,8 @@ struct EditorView: View {
             }
             do {
                 let assets = try await SampleVideos.assets(library: library)
-                await model.insertClips(assets, atPlayhead: true)
+                model.startAdding(assets, atPlayhead: true)
+                await model.addTask?.value
             } catch {
                 model.errorMessage = error.localizedDescription
             }

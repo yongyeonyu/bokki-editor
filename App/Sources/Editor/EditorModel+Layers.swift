@@ -226,9 +226,9 @@ extension EditorModel {
         (laneItems(kind).map(\.lane).max() ?? -1) + 1
     }
 
-    /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Text and music are
-    /// what this editor is for, so their rows invite; an overlay is the rare case and gets a row only once there is one.
-    func emptyRowCount(_ kind: LaneKind) -> Int { kind == .overlay || project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
+    /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Every kind gets one,
+    /// overlays too (owner, after build 85: the overlay line should be there from the start, not only once there is one).
+    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
 
     var selectedLayer: (kind: LaneKind, id: UUID)? {
         if let id = selectedOverlayID { return (.overlay, id) }
@@ -336,6 +336,14 @@ extension EditorModel {
         switch touch.mode {
         case 0:
             let proposed = max(touch.originStart + delta, 0)
+            // dragged past the middle of the neighbour beside it, a subtitle or sound trades places with it (order change)
+            if touch.kind != .overlay, let other = swapPartner(touch.kind, id: touch.id, proposedStart: proposed) {
+                if touch.kind == .subtitle { try? copy.swapSubtitles(touch.id, other) } else { try? copy.swapAudio(touch.id, other) }
+                if lastSwap != other { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); lastSwap = other }
+                previewProject = copy
+                return
+            }
+            lastSwap = nil
             let target = snapped(start: proposed, length: length, excluding: touch.id)
             apply(&copy, move: touch, to: target)
         case 1:
@@ -346,6 +354,23 @@ extension EditorModel {
             apply(&copy, trim: touch, edge: .end, by: edge - originalEnd)
         }
         previewProject = copy
+    }
+
+    /// The neighbour on the same lane whose middle the dragged piece has passed (read from the project as it was before the
+    /// drag): the one it trades places with.
+    private func swapPartner(_ kind: LaneKind, id: UUID, proposedStart: Double) -> UUID? {
+        let items: [LaneItem]
+        switch kind {
+        case .audio: items = project.audioList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane, label: "") }
+        case .subtitle: items = project.resolvedSubtitles().map { LaneItem(id: $0.id, start: $0.start.seconds, end: $0.end.seconds, lane: 0, label: "") }
+        case .overlay: return nil
+        }
+        guard let me = items.first(where: { $0.id == id }) else { return nil }
+        let middle = proposedStart + (me.end - me.start) / 2
+        let lane = items.filter { $0.id != id && $0.lane == me.lane }
+        if let next = lane.filter({ $0.start >= me.end - 0.0005 }).min(by: { $0.start < $1.start }), middle > (next.start + next.end) / 2 { return next.id }
+        if let previous = lane.filter({ $0.end <= me.start + 0.0005 }).max(by: { $0.end < $1.end }), middle < (previous.start + previous.end) / 2 { return previous.id }
+        return nil
     }
 
     /// A tap on a lane piece: the first one selects it, the second one within `Self.doubleTapWindow` opens its sheet.
@@ -605,6 +630,13 @@ extension EditorModel {
 
     func applySubtitle(text: String, style: SubtitleStyle) {
         guard let id = selectedSubtitleID else { return }
+        // the position belongs to the preview (the subtitle is dragged there, also while the style sheet is open):
+        // the sheet's copy of the look never moves it back
+        var style = style
+        if let segment = project.subtitleList.first(where: { $0.id == id }) {
+            let current = project.subtitleStyle(for: segment)
+            style.centerX = current.centerX; style.centerY = current.centerY; style.atTop = current.atTop
+        }
         // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
         liveEdit(rebuild: false) { p in
             try p.setSubtitleText(id: id, text: text)

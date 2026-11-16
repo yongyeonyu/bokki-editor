@@ -36,12 +36,19 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// A cross-dissolve into the NEXT segment, in seconds (0.1...1.0). The two segments overlap by that long; the overlap
     /// is the only part that is re-encoded (see `DissolvePlan`). Nil means a hard cut.
     public var transitionOut: Double?
+    /// The look of that transition (nil: a dissolve).
+    public var transitionStyle: TransitionStyle?
     /// The source is a clip this engine rendered itself (a dissolve) in the join's format: copied as is, never
     /// compared with the other clips, and not counted as original footage.
     public var prerendered: Bool
     /// Sound fade in / out at the ends of the segment, in seconds (0 = none).
     public var fadeIn: Double
     public var fadeOut: Double
+    /// The sound's gain over this segment as points (output seconds from its start, fraction of `volume`), set when the
+    /// segment is a PIECE of a faded cut (`DissolvePlan` shortens a cut under a dissolve, `OverlayPlan` splits one at an
+    /// overlay): the piece then plays its share of the cut's fades, not fades of its own. Nil: the ramps of `fadeIn` /
+    /// `fadeOut`. Not saved (a prepared plan only lives for one export).
+    public var fadeShape: [FadePoint]? = nil
     /// An empty stretch of the timeline (a gap between cuts): black picture and silence for `duration`. It has no source file;
     /// `DissolvePlan.prepare` turns it into a short rendered clip, after which it is an ordinary `prerendered` segment.
     public var filler: Bool
@@ -70,7 +77,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, prerendered, fadeIn, fadeOut, filler }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, transitionStyle, prerendered, fadeIn, fadeOut, filler }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -80,6 +87,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
+        transitionStyle = try? c.decodeIfPresent(TransitionStyle.self, forKey: .transitionStyle)
         prerendered = try c.decodeIfPresent(Bool.self, forKey: .prerendered) ?? false
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
@@ -97,6 +105,8 @@ public struct CutSegment: Codable, Hashable, Sendable {
     }
     /// True when the segment cannot be a plain copy.
     public var needsRender: Bool { speed != 1 || volume != 1 }
+    /// True when the sound's gain changes over the segment (a fade, or a piece of one).
+    public var hasFade: Bool { fadeShape.map { $0.contains { abs($0.gain - 1) > 1e-9 } } ?? (fadeIn > 0 || fadeOut > 0) }
 }
 
 /// A video drawn over the base picture for a stretch of the output (see `OverlayPlan`). Only the overlapped part of the output is

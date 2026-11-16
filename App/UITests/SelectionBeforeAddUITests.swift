@@ -47,6 +47,20 @@ final class SelectionBeforeAddUITests: XCTestCase {
 
     var width: Double { Double(timeline.frame.width) }
 
+    /// A point on the picture track a little left of the playhead, but always inside the film. A fixed 30 % misses the
+    /// film whenever the playhead is near 0: the film then starts at the middle of the timeline (STATUS "Open" 9).
+    func cutPoint() -> XCUICoordinate {
+        var pps = 0.0, playhead = 0.0, total = 0.0
+        for part in cutlist.label.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2, let v = Double(kv[1]) else { continue }
+            if kv[0] == "pps" { pps = v } else if kv[0] == "playhead" { playhead = v } else if kv[0] == "total" { total = v }
+        }
+        guard pps > 0, total > 0 else { return point(width * 0.3) }
+        let target = min(max(playhead - 0.2 * width / pps, min(0.2, total / 2)), total - 0.05)
+        return point(width / 2 + (target - playhead) * pps)
+    }
+
     /// Taps the + at the end of the picture track and waits for the album picker it opens.
     func tapAddVideosAndWaitForPicker() {
         let plus = app.buttons["addVideosTile"].firstMatch
@@ -71,7 +85,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     /// A cut is selected (its tool row is up: Split, Speed/Volume, Delete), then the + is tapped.
     func testAddingVideosLetsGoOfTheSelectedCutFirst() {
         waitForTimeline()
-        point(width * 0.3).tap()                                   // tap the picture track: the cut under it is selected
+        cutPoint().tap()                                   // tap the picture track: the cut under it is selected
         XCTAssertTrue(waitForSelection("cut"), "tapping the timeline selects the cut (sel=\(selection()))")
         XCTAssertTrue(app.buttons["Transition"].firstMatch.exists, "the clip tool row is up")
 
@@ -148,7 +162,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     func testEmptyLanePillsLetGoOfTheSelectedCutFirst() {
         waitForTimeline()
         for lane in ["audio"] {                                             // an empty overlay row is not drawn any more
-            point(width * 0.3).tap()                                        // select the cut under the playhead
+            cutPoint().tap()                                        // select the cut under the playhead
             XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected (sel=\(selection()))")
 
             let pill = app.buttons["emptySegment-\(lane)"].firstMatch
@@ -170,7 +184,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     /// The subtitle lane's + adds a cue at once (no picker): the cut is let go and the new cue takes the selection.
     func testEmptySubtitlePillReplacesTheSelectedCut() {
         waitForTimeline()
-        point(width * 0.3).tap()
+        cutPoint().tap()
         XCTAssertTrue(waitForSelection("cut"), "the cut under the playhead is selected (sel=\(selection()))")
 
         let pill = app.buttons["emptySegment-subtitle"].firstMatch

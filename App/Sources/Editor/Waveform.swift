@@ -3,6 +3,15 @@ import AVFoundation
 enum Waveform {
     static let bucketsPerSecond = 100
 
+    /// How tall a bar is, 0...1, for a peak (0...1) at `gain`: on a decibel scale from -48 dB, the way editors draw sound,
+    /// so speech and quiet room sound show as clear shapes instead of a flat dotted line (a linear scale left everyday
+    /// sound at a few percent). Above 1 the sound clips.
+    static func level(_ peak: Float, gain: Double = 1) -> Double {
+        let value = Double(peak) * gain
+        guard value > 0 else { return 0 }
+        return max(0, 1 + 20 * log10(value) / 48)
+    }
+
     /// Peak amplitude (0...1) per 10 ms of the first audio track, decoded cheaply at 8 kHz mono.
     static func peaks(of asset: AVURLAsset) async -> [Float] {
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return [] }

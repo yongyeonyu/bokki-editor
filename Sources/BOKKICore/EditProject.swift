@@ -73,6 +73,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// Cross-dissolve into the next KEPT cut, in seconds (`transitionRange`); nil is a hard cut. Deleted cuts between
     /// the two are the "gap" the dissolve bridges.
     public var transitionOut: Double?
+    /// The look of that transition (nil: a dissolve).
+    public var transitionStyle: TransitionStyle?
     /// Sound fade in at the start and out at the end of the cut, in seconds (`fadeRange`); 0 is none. Only the sound is
     /// re-encoded for it; the picture stays a copy.
     public var fadeIn: Double
@@ -83,6 +85,11 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// the cut follows the previous one directly, as in every project saved before gaps existed. The gap belongs to the cut it
     /// precedes, so trimming, speeding up or deleting the cuts before it never changes its length. Version 6.
     public var gapBefore: RationalTime?
+    /// Curve speed (no version change: an older build reads the pieces as plain cuts): a curve is kept as a run of short constant-speed pieces, one after the other in the same
+    /// footage, that share this id and the curve they were made from. Export and time mapping treat them as ordinary
+    /// cuts; the editor draws, selects and edits the run as one piece. nil: a plain cut.
+    public var speedGroup: UUID?
+    public var speedCurve: [SpeedPoint]?
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
                 speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0,
@@ -102,7 +109,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.gapBefore = gapBefore
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, fadeIn, fadeOut, trackID, gapBefore }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -116,10 +123,13 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
+        transitionStyle = try? c.decodeIfPresent(TransitionStyle.self, forKey: .transitionStyle)
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         trackID = try c.decodeIfPresent(UUID.self, forKey: .trackID)
         gapBefore = try c.decodeIfPresent(RationalTime.self, forKey: .gapBefore)
+        speedGroup = try c.decodeIfPresent(UUID.self, forKey: .speedGroup)
+        speedCurve = try c.decodeIfPresent([SpeedPoint].self, forKey: .speedCurve)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -148,6 +158,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// Pieces that may be merged back into one: same state, same settings.
     func hasSameSettings(as other: Cut) -> Bool {
         isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeIn == other.fadeIn && fadeOut == other.fadeOut
+            && speedGroup == other.speedGroup
     }
 }
 
@@ -462,6 +473,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         var joined = a
         joined.end = b.end
         joined.transitionOut = b.transitionOut
+        joined.transitionStyle = b.transitionStyle
         cuts.replaceSubrange(i...(i + 1), with: [joined])
         touch()
     }
@@ -539,6 +551,18 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         }
         guard cuts[i].transitionOut != value else { return false }
         cuts[i].transitionOut = value
+        touch()
+        return true
+    }
+
+    /// The look of the transition after the cut (nil: dissolve). Kept even while there is no transition, so turning one
+    /// back on brings its look back.
+    @discardableResult
+    public mutating func setTransitionStyle(_ style: TransitionStyle?, afterCutID id: UUID) throws -> Bool {
+        guard let i = cuts.firstIndex(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        let value = style == .dissolve ? nil : style
+        guard cuts[i].transitionStyle != value else { return false }
+        cuts[i].transitionStyle = value
         touch()
         return true
     }
@@ -818,13 +842,15 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             ref.adjust = clipAdjusts?[clip.id]
             // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
-            let candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
+            var candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
                                        transitionOut: dissolve, fadeIn: cut.fadeIn, fadeOut: cut.fadeOut)
+            candidate.transitionStyle = dissolve == nil ? nil : cut.transitionStyle
             // pieces merge back into one segment only when nothing dissolves between them and no fade sits at the join
             if let last = segments.last, last.transitionOut == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
                last.fadeOut == 0, candidate.fadeIn == 0 {
                 segments[segments.count - 1].end = cut.end
                 segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut
+                segments[segments.count - 1].transitionStyle = candidate.transitionStyle
                 segments[segments.count - 1].fadeOut = candidate.fadeOut
             } else {
                 segments.append(candidate)

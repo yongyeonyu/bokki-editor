@@ -132,6 +132,21 @@ extension EditProject {
         touchModified()
     }
 
+    /// Swaps two sounds on the same lane in time, the way `swapSubtitles` does: each takes the other's place in the order,
+    /// the earlier one's start and the later one's end stay put. Only neighbours trade places.
+    public mutating func swapAudio(_ a: UUID, _ b: UUID) throws {
+        guard a != b, let ia = audioList.firstIndex(where: { $0.id == a }), let ib = audioList.firstIndex(where: { $0.id == b }) else { throw EditError.cutNotFound }
+        guard audioClips![ia].lane == audioClips![ib].lane else { throw EditError.laneFull }
+        let (iFirst, iSecond) = CMTimeCompare(audioClips![ia].timelineStart.cmTime, audioClips![ib].timelineStart.cmTime) <= 0 ? (ia, ib) : (ib, ia)
+        let first = audioClips![iFirst], second = audioClips![iSecond]
+        let firstEnd = CMTimeAdd(first.timelineStart.cmTime, first.duration), secondEnd = CMTimeAdd(second.timelineStart.cmTime, second.duration)
+        guard !audioList.contains(where: { $0.id != a && $0.id != b && $0.lane == first.lane
+            && CMTimeCompare($0.timelineStart.cmTime, firstEnd) >= 0 && CMTimeCompare(CMTimeAdd($0.timelineStart.cmTime, $0.duration), second.timelineStart.cmTime) <= 0 }) else { throw EditError.laneFull }
+        audioClips![iSecond].timelineStart = first.timelineStart
+        audioClips![iFirst].timelineStart = RationalTime(CMTimeSubtract(secondEnd, first.duration))
+        touchModified()
+    }
+
     /// Trims the sound from either side; what stays keeps its place on the timeline.
     public mutating func trimAudioEdge(audioID: UUID, edge: Edge, bySeconds delta: Double, sourceDuration: CMTime) throws {
         guard let i = audioList.firstIndex(where: { $0.id == audioID }) else { throw EditError.cutNotFound }

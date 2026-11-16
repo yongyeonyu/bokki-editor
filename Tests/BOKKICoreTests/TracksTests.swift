@@ -476,6 +476,44 @@ final class LanesTests: XCTestCase {
         XCTAssertEqual(p.extendedDuration.seconds, 30, accuracy: 1e-9)
     }
 
+    /// FINALiER's split: the words are cut where the time is cut (same fraction), or where the person puts the cut.
+    func testSplittingASubtitleCutsItsWords() throws {
+        var p = EditProject(name: "split text")
+        p.addClip(clip("base", 30))
+        let s = try p.addSubtitle(text: "안녕하세요 반갑습니다", atTimeline: t(0), length: t(4))   // 11 characters
+        XCTAssertEqual(p.subtitleTextSplitIndex(id: s, atTimeline: t(2)), 6)                       // half way: 5.5 -> 6
+        let halves = try p.splitSubtitle(id: s, atTimeline: t(2))
+        let texts = p.resolvedSubtitles().map(\.segment.text)
+        XCTAssertEqual(texts, ["안녕하세요", "반갑습니다"], "the space at the cut is dropped")
+        XCTAssertEqual(p.resolvedSubtitles().first { $0.id == halves.right }!.start.seconds, 2, accuracy: 1e-9)
+        // a cut chosen by hand
+        let r = try p.splitSubtitle(id: halves.right, atTimeline: t(3), textAt: 2)
+        XCTAssertEqual(p.subtitleList.first { $0.id == r.left }?.text, "반갑")
+        XCTAssertEqual(p.subtitleList.first { $0.id == r.right }?.text, "습니다")
+        XCTAssertThrowsError(try p.splitSubtitle(id: r.right, atTimeline: t(3.05)), "each half keeps a tenth of a second")
+    }
+
+    func testNeighbouringSubtitlesAndSoundsTradePlaces() throws {
+        var p = EditProject(name: "swap")
+        p.addClip(clip("base", 30))
+        let a = try p.addSubtitle(text: "A", atTimeline: t(1), length: t(2))      // 1-3
+        let b = try p.addSubtitle(text: "B", atTimeline: t(4), length: t(3))      // 4-7
+        let c = try p.addSubtitle(text: "C", atTimeline: t(8), length: t(1))      // 8-9
+        try p.swapSubtitles(a, b)
+        var order = p.resolvedSubtitles().map { "\($0.segment.text)\($0.start.seconds)-\($0.end.seconds)" }
+        XCTAssertEqual(order, ["B1.0-4.0", "A5.0-7.0", "C8.0-9.0"], "B starts where A started, A ends where B ended")
+        XCTAssertThrowsError(try p.swapSubtitles(b, c), "A sits between B and C: only neighbours trade places")
+        try p.swapSubtitles(c, a)
+        order = p.resolvedSubtitles().map { "\($0.segment.text)\($0.start.seconds)-\($0.end.seconds)" }
+        XCTAssertEqual(order, ["B1.0-4.0", "C5.0-6.0", "A7.0-9.0"])
+
+        let m1 = try p.addAudio(AudioClip(fileName: "1.m4a", displayName: "1", start: RationalTime(.zero), end: RationalTime(t(5)), timelineStart: RationalTime(t(0))))
+        let m2 = try p.addAudio(AudioClip(fileName: "2.m4a", displayName: "2", start: RationalTime(.zero), end: RationalTime(t(2)), timelineStart: RationalTime(t(6))))
+        try p.swapAudio(m1, m2)
+        XCTAssertEqual(p.audioList.first { $0.id == m2 }!.timelineStart.seconds, 0, accuracy: 1e-9)
+        XCTAssertEqual(p.audioList.first { $0.id == m1 }!.timelineStart.seconds, 3, accuracy: 1e-9, "1 now ends at 8 s, where 2 ended")
+    }
+
     func testExtendedDurationReachesPastTheBase() throws {
         var p = EditProject(name: "extend")
         p.addClip(clip("base", 10))

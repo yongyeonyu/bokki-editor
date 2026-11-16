@@ -25,6 +25,12 @@ final class EditorModel {
 
     var project: EditProject
     var loadState: LoadState = .loading { didSet { if case .failed(let m) = loadState { AppLog.shared.log("load failed: \(m)") } } }
+    /// Videos being added: how many are ready, of how many, and how far an iCloud download of the current one is.
+    struct AddProgress: Equatable { var done: Int; var total: Int; var download: Double? }
+    var addProgress: AddProgress?
+    @ObservationIgnored var addTask: Task<Void, Never>?
+    /// Opening the edit: which video is being read and how far its iCloud download is (nil when it is already here).
+    var loadProgress: AddProgress?
     /// Playhead on the full timeline (deleted cuts included). Always sits on a frame boundary.
     var time: CMTime = .zero
     var isPlaying = false
@@ -58,6 +64,9 @@ final class EditorModel {
     var pendingEmptySeconds: Double?
     /// An SRT file waiting for the owner to say what happens to the subtitles it runs into: (text, how many).
     var pendingSRT: (text: String, overlaps: Int)?
+    /// The preview shows the selected clip uncropped with a crop box on it (EditorModel+Picture).
+    var pictureCropMode = false
+    @ObservationIgnored var cropOriginal: ClipAdjust?
     var pendingEmptyStart: Double?
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?
@@ -124,6 +133,8 @@ final class EditorModel {
     @ObservationIgnored var laneScrub: (startX: Double, origin: Double, moved: Bool)?
     /// The piece under a lane touch that was not selected yet: selected if the touch ends as a tap.
     @ObservationIgnored var pendingLaneTap: (kind: LaneKind, id: UUID)?
+    /// The piece a dragged subtitle or sound last traded places with (one buzz per swap).
+    @ObservationIgnored var lastSwap: UUID?
     /// The last tap that landed on a lane piece: a second tap on the same piece within `doubleTapWindow` opens it.
     @ObservationIgnored var lastLaneTap: (kind: LaneKind, id: UUID, at: Date)?
     /// How close two taps on the same lane piece must be to count as a double tap (the system's own is 0.3–0.5 s).
@@ -264,7 +275,11 @@ final class EditorModel {
                         videos[clip.id] = AVURLAsset(url: url)
                     } else {
                         guard let asset = library.asset(id: clip.assetIdentifier) else { throw PhotoError.notFound }
-                        videos[clip.id] = try await library.localVideo(for: asset)
+                        loadProgress = AddProgress(done: n, total: project.clips.count, download: nil)
+                        videos[clip.id] = try await library.localVideo(for: asset, progress: { [weak self] f in
+                            Task { @MainActor in self?.loadProgress?.download = f }
+                        })
+                        loadProgress = nil
                     }
                 }
                 let video = videos[clip.id]!
@@ -297,6 +312,7 @@ final class EditorModel {
             AppLog.shared.crumb("load: ready, starting thumbnails and waveform")
             for clip in project.clips { startThumbnails(for: clip); startWaveform(for: clip) }
         } catch {
+            loadProgress = nil
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -333,6 +349,8 @@ final class EditorModel {
         // second track and fade in. The timeline keeps its full length (the export is shorter by the dissolve), so the
         // playhead and the strip stay in step; what the user sees at the boundary is the blend.
         var overlay: AVMutableCompositionTrack?
+        var overlayAudio: AVMutableCompositionTrack?
+        var overlayAudioGain: AVMutableAudioMixInputParameters?
         var dissolves: [(range: CMTimeRange, layerIsNext: Bool)] = []
         // A cut that follows a dissolve starts after the dissolve's length: the dissolve already shows its first part
         // (exactly as the export does), so the picture must not start over at its beginning.
@@ -363,15 +381,21 @@ final class EditorModel {
                 video.scaleTimeRange(placed, toDuration: outputLength)
                 audio?.scaleTimeRange(placed, toDuration: outputLength)
             }
-            // the preview plays the cut's sound fades like the export: ramp up over the fade in, down over the fade out
+            // the preview plays the cut's sound like the export (`DissolvePlan`): one fade envelope over the whole cut, of which
+            // this part plays the slice after the dissolve that brought it in; under a dissolve out of it, that envelope is
+            // also faded out across the dissolve while the next cut's head fades in on the second sound track
             if let gain {
-                let level = Float(cut.effectiveVolume), length = cut.timelineDuration
-                let fadeIn = min(cut.fadeIn, length.seconds), fadeOut = min(cut.fadeOut, length.seconds)
-                if fadeIn > 0 { gain.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: cursor, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) }
-                else { gain.setVolume(level, at: cursor) }
-                if fadeOut > 0 {
-                    let from = CMTimeAdd(cursor, CMTimeSubtract(length, CMTime(seconds: fadeOut, preferredTimescale: 600)))
-                    gain.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
+                let level = Float(cut.effectiveVolume), whole = cut.timelineDuration.seconds
+                let envelope = FadeEnvelope.points(fadeIn: cut.fadeIn, fadeOut: cut.fadeOut, duration: whole)
+                let out = project.canDissolve(afterCutAt: index) && project.nextKeptIndex(after: index) != nil
+                    ? min(project.dissolveLength(afterCutAt: index).seconds, whole - skip.seconds) : 0
+                let tailStart = whole - out
+                FadeEnvelope.apply(FadeEnvelope.slice(envelope, from: skip.seconds, to: tailStart), volume: level, to: gain,
+                                   at: cursor, length: tailStart - skip.seconds)
+                if out > 0 {
+                    FadeEnvelope.apply(FadeEnvelope.slice(envelope, from: tailStart, to: whole), volume: level, to: gain,
+                                       at: CMTimeAdd(cursor, CMTime(seconds: tailStart - skip.seconds, preferredTimescale: 600)),
+                                       length: out, extra: { t in 1 - t / out })
                 }
             }
             placedRanges[cut.id] = CMTimeRange(start: cursor, duration: CMTimeSubtract(cut.timelineDuration, skip))
@@ -390,6 +414,21 @@ final class EditorModel {
                     if (try? overlay?.insertTimeRange(head, of: nextSource, at: at)) != nil {
                         if nextCut.speed != 1 { overlay?.scaleTimeRange(CMTimeRange(start: at, duration: headDuration), toDuration: length) }
                         dissolves.append((CMTimeRange(start: at, duration: length), true))
+                    }
+                    // the next cut's sound comes in under the dissolve: its own fades times a rise across it
+                    if let nextAudio = audioTracks[nextCut.clipID] {
+                        if overlayAudio == nil, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                            overlayAudio = track; overlayAudioGain = AVMutableAudioMixInputParameters(track: track)
+                            overlayAudioGain?.setVolume(0, at: .zero)
+                        }
+                        if let track = overlayAudio, let headGain = overlayAudioGain, (try? track.insertTimeRange(head, of: nextAudio, at: at)) != nil {
+                            if nextCut.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: headDuration), toDuration: length) }
+                            let seconds = length.seconds
+                            let envelope = FadeEnvelope.points(fadeIn: nextCut.fadeIn, fadeOut: nextCut.fadeOut, duration: nextCut.timelineDuration.seconds)
+                            FadeEnvelope.apply(FadeEnvelope.slice(envelope, from: 0, to: seconds), volume: Float(nextCut.effectiveVolume), to: headGain,
+                                               at: at, length: seconds, extra: { t in t / seconds })
+                            headGain.setVolume(0, at: CMTimeAdd(at, length))
+                        }
                     }
                 }
             }
@@ -452,13 +491,10 @@ final class EditorModel {
             item.videoComposition = layout
         }
         item.audioTimePitchAlgorithm = .spectral
-        if let gain {
+        let parameters = [gain, overlayAudioGain].compactMap { $0 } + overlayGains
+        if !parameters.isEmpty {
             let mix = AVMutableAudioMix()
-            mix.inputParameters = [gain] + overlayGains
-            item.audioMix = mix
-        } else if !overlayGains.isEmpty {
-            let mix = AVMutableAudioMix()
-            mix.inputParameters = overlayGains
+            mix.inputParameters = parameters
             item.audioMix = mix
         }
         return item
@@ -538,16 +574,22 @@ final class EditorModel {
                 if let t = placement(cut.clipID) { layer.setTransform(t, at: part.start) }
                 if let kept = crop(cut.clipID) { layer.setCropRectangle(kept, at: part.start) }
                 var layers: [AVVideoCompositionLayerInstruction] = [layer]
+                let style = blended ? (cut.transitionStyle ?? .dissolve) : .dissolve
                 if blended, let overlay, let next = shown.dropFirst(index + 1).first(where: { !$0.isDeleted }) {
-                    let top = AVMutableVideoCompositionLayerInstruction(assetTrack: overlay)
-                    if let t = placement(next.clipID) { top.setTransform(t, at: part.start) }
-                    if let kept = crop(next.clipID) { top.setCropRectangle(kept, at: part.start) }
-                    top.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1, timeRange: part)
-                    layers = [top, layer]                                           // the next cut fades in on top
+                    // the same look as the export: this cut on top goes away (fade, push, zoom, wipe) over the next one
+                    let under = AVMutableVideoCompositionLayerInstruction(assetTrack: overlay)
+                    let placeB = placement(next.clipID) ?? .identity
+                    under.setTransform(placeB, at: part.start)
+                    if let kept = crop(next.clipID) { under.setCropRectangle(kept, at: part.start) }
+                    let frame = CGRect(origin: .zero, size: layoutSize).applying(layoutTransform)
+                    TransitionRender.apply(style, a: layer, b: under, placeA: placement(cut.clipID) ?? .identity, placeB: placeB,
+                                           cropA: crop(cut.clipID), naturalA: naturalSizes[cut.clipID] ?? .zero,
+                                           size: CGSize(width: abs(frame.width), height: abs(frame.height)), whole: part)
+                    layers = [layer, under]
                 }
                 let instruction = AVMutableVideoCompositionInstruction()
                 instruction.timeRange = part
-                instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+                instruction.backgroundColor = (style == .fadeWhite ? CGColor(red: 1, green: 1, blue: 1, alpha: 1) : CGColor(gray: 0, alpha: 1))
                 instruction.layerInstructions = layers
                 instructions.append(instruction)
             }
@@ -864,15 +906,25 @@ final class EditorModel {
     }
 
     /// Sets speed, volume and mute of the selected (or playhead) cut as one undo step.
-    func adjustTarget(speed: Double, volume: Double, muted: Bool, fadeIn: Double? = nil, fadeOut: Double? = nil) {
-        guard let id = targetCut?.id else { return }
+    /// The clip panel's settings for the target cut, or its whole curve-speed run. `curve` nil with a run selected takes
+    /// the curve off (the run becomes one cut at `speed`); `keepCurve` leaves a curve as it is (the Debug presets).
+    func adjustTarget(speed: Double, curve: [SpeedPoint]? = nil, keepCurve: Bool = false, volume: Double, muted: Bool,
+                      fadeIn: Double? = nil, fadeOut: Double? = nil) {
+        guard let id = targetCut?.id, let run = project.speedGroupRange(ofCut: id) else { return }
+        let grids = self.grids
+        let keepSelection = selectedCutID != nil
+        var first = id
         liveEdit { p in
-            try p.setSpeed(speed, cutID: id)
-            try p.setVolume(volume, cutID: id)
-            try p.setMuted(muted, cutID: id)
-            if let fadeIn, let fadeOut { try p.setFades(fadeIn: fadeIn, fadeOut: fadeOut, cutID: id) }
+            first = try p.setClipSettings(speed: speed, curve: keepCurve ? p.speedCurve(ofCut: id) : curve, volume: volume, muted: muted,
+                                          fadeIn: fadeIn ?? p.cuts[run.lowerBound].fadeIn, fadeOut: fadeOut ?? p.cuts[run.upperBound].fadeOut,
+                                          cutID: id, snap: { grids[$0.id]?.nearest($1) ?? $1 })
         }
+        // a rebuilt curve gives its pieces new ids: keep the run selected through its first piece
+        if keepSelection, !project.cuts.contains(where: { $0.id == selectedCutID }) { selectedCutID = first }
     }
+
+    /// The curve of the target cut's run, nil for a constant-speed cut.
+    var targetSpeedCurve: [SpeedPoint]? { targetCut.flatMap { project.speedCurve(ofCut: $0.id) } }
 
     /// One undo step that puts every clip back to its full, untouched length.
     func revertToOriginal() {
@@ -927,17 +979,32 @@ final class EditorModel {
         perform { try $0.setTransition(seconds, afterCutID: id) }
     }
 
+    /// Sets the transition after a cut (nil seconds: none), or at every boundary that can take one (`everywhere`).
+    /// One undo step either way.
+    func setTransition(_ style: TransitionStyle, seconds: Double?, afterCutID id: UUID, everywhere: Bool) {
+        let ids = everywhere ? dissolveSpots.map(\.cutID) : [id]
+        perform { p in
+            for cut in ids {
+                try p.setTransition(seconds, afterCutID: cut)
+                try p.setTransitionStyle(style, afterCutID: cut)
+            }
+        }
+        if everywhere { flash(tr("Transition set at \(ids.count) cuts", "\(ids.count)곳에 전환을 넣었습니다")) }
+    }
+
     /// Where a dissolve can go: the timeline position of each eligible boundary (the middle of a deleted gap when
     /// one lies between the two cuts), with the cut it belongs to and its current length.
-    struct DissolveSpot: Identifiable { let id: UUID; let cutID: UUID; let seconds: Double; let active: Double? }
+    struct DissolveSpot: Identifiable { let id: UUID; let cutID: UUID; let seconds: Double; let active: Double?; var style: TransitionStyle? = nil }
     var dissolveSpots: [DissolveSpot] {
         let p = displayProject
         let starts = p.timelineStarts()
         var spots: [DissolveSpot] = []
         for i in p.cuts.indices where p.canDissolve(afterCutAt: i) {
             guard let next = p.nextKeptIndex(after: i) else { continue }
+            // the pieces of one curve-speed run are one clip on screen: no transition between them
+            if let group = p.cuts[i].speedGroup, p.cuts[next].speedGroup == group { continue }
             let from = starts[i].seconds + p.cuts[i].timelineDuration.seconds, to = starts[next].seconds
-            spots.append(DissolveSpot(id: p.cuts[i].id, cutID: p.cuts[i].id, seconds: (from + to) / 2, active: p.cuts[i].transitionOut))
+            spots.append(DissolveSpot(id: p.cuts[i].id, cutID: p.cuts[i].id, seconds: (from + to) / 2, active: p.cuts[i].transitionOut, style: p.cuts[i].transitionStyle))
         }
         return spots
     }

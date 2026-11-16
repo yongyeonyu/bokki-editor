@@ -83,10 +83,33 @@ extension EditorModel {
         flash(tr("Video removed. Undo brings it back.", "영상을 삭제했습니다. 실행 취소로 되돌릴 수 있습니다."))
     }
 
+    /// Adds videos (at the playhead or after the last cut) as a task the progress card can cancel.
+    func startAdding(_ assets: [PHAsset], atPlayhead: Bool) {
+        addTask?.cancel()
+        addTask = Task { await insertClips(assets, atPlayhead: atPlayhead) }
+    }
+
+    func cancelAdding() { addTask?.cancel() }
+
+    /// Reads each picked video (downloading it from iCloud when needed), keeping the progress card up to date.
+    func makeClips(_ assets: [PHAsset]) async throws -> [(ClipRef, AVURLAsset)] {
+        var added: [(ClipRef, AVURLAsset)] = []
+        for (n, asset) in assets.enumerated() {
+            try Task.checkCancellation()
+            addProgress = AddProgress(done: n, total: assets.count, download: nil)
+            added.append(try await library.makeClip(for: asset, progress: { [weak self] f in
+                Task { @MainActor in self?.addProgress?.download = f }
+            }))
+        }
+        addProgress = AddProgress(done: assets.count, total: assets.count, download: nil)
+        try Task.checkCancellation()
+        return added
+    }
+
     func addClips(_ assets: [PHAsset]) async {
+        defer { addProgress = nil }
         do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            let added = try await makeClips(assets)
             let existing = project.clips.compactMap { videos[$0.id]?.url }
             let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
             guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
@@ -110,6 +133,8 @@ extension EditorModel {
             lastAddedClipID = clips.last?.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
             flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
+        } catch is CancellationError {
+            flash(tr("Adding videos cancelled", "영상 추가를 취소했습니다"))
         } catch {
             errorMessage = error.localizedDescription
         }

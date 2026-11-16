@@ -66,13 +66,16 @@ extension EditProject {
     /// near an edge. The grab radius shrinks on very short cuts so both handles stay reachable.
     public func hitTest(x: Double, geometry g: TimelineGeometry, selected: UUID?, handleRadius: Double = 18) -> TimelineHit {
         let spans = cutSpans(g)
-        if let selected, let i = cuts.firstIndex(where: { $0.id == selected }) {
-            let span = spans[i]
+        // a curve-speed run is one piece on screen: its handles are the run's ends (the first piece's start, the last one's end)
+        if let selected, let run = speedGroupRange(ofCut: selected) {
+            let span = spans[run.lowerBound].lowerBound...spans[run.upperBound].upperBound
             let radius = min(handleRadius, (span.upperBound - span.lowerBound) / 3)
             let nearStart = abs(x - span.lowerBound) <= radius, nearEnd = abs(x - span.upperBound) <= radius
-            if nearStart && nearEnd { return .handle(cutIndex: i, edge: abs(x - span.lowerBound) <= abs(x - span.upperBound) ? .start : .end) }
-            if nearStart { return .handle(cutIndex: i, edge: .start) }
-            if nearEnd { return .handle(cutIndex: i, edge: .end) }
+            if nearStart && nearEnd {
+                return abs(x - span.lowerBound) <= abs(x - span.upperBound) ? .handle(cutIndex: run.lowerBound, edge: .start) : .handle(cutIndex: run.upperBound, edge: .end)
+            }
+            if nearStart { return .handle(cutIndex: run.lowerBound, edge: .start) }
+            if nearEnd { return .handle(cutIndex: run.upperBound, edge: .end) }
         }
         for (i, span) in spans.enumerated() where span.contains(x) { return .cut(i) }
         return .none
@@ -128,7 +131,7 @@ public struct TimelineInteraction: Sendable, Equatable {
         if case .handle(let i, let edge) = hit {
             let cut = project.cuts[i]
             pendingTrim = PendingTrim(cutIndex: i, edge: edge, origin: (edge == .start ? cut.start : cut.end).seconds)
-            if edge == armedEdge, cut.id == selected {
+            if edge == armedEdge, let selected, project.speedGroupRange(ofCut: selected)?.contains(i) == true {
                 mode = .trim(cutIndex: i, edge: edge, originSource: pendingTrim!.origin)
                 pendingTrim = nil
                 return

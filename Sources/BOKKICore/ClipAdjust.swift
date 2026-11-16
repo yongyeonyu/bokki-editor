@@ -14,11 +14,19 @@ public struct ClipAdjust: Hashable, Sendable, Codable {
     public var cropRight: Double
     public var cropTop: Double
     public var cropBottom: Double
+    /// Free rotation on top of the quarter turns, in degrees clockwise (-180…180), and a zoom (1…4) about the picture's
+    /// centre, both set with two fingers on the preview. The picture keeps its place and size in the frame; a turned or
+    /// zoomed picture is cut off at the frame's edges (zoom in to hide the corners a rotation leaves).
+    public var angle: Double
+    public var zoom: Double
 
     /// The most that may be cropped away across one direction: something must stay.
     public static let cropLimit = 0.9
 
-    public init(quarterTurns: Int = 0, isFlipped: Bool = false, cropLeft: Double = 0, cropRight: Double = 0, cropTop: Double = 0, cropBottom: Double = 0) {
+    public init(quarterTurns: Int = 0, isFlipped: Bool = false, cropLeft: Double = 0, cropRight: Double = 0, cropTop: Double = 0, cropBottom: Double = 0,
+                angle: Double = 0, zoom: Double = 1) {
+        self.angle = min(max(angle, -180), 180)
+        self.zoom = min(max(zoom, 1), 4)
         self.quarterTurns = ((quarterTurns % 4) + 4) % 4
         self.isFlipped = isFlipped
         let clamp: (Double) -> Double = { min(max($0, 0), Self.cropLimit) }
@@ -29,7 +37,22 @@ public struct ClipAdjust: Hashable, Sendable, Codable {
     }
 
     public var isCropped: Bool { cropLeft > 0 || cropRight > 0 || cropTop > 0 || cropBottom > 0 }
-    public var isIdentity: Bool { quarterTurns == 0 && !isFlipped && !isCropped }
+    public var isIdentity: Bool { quarterTurns == 0 && !isFlipped && !isCropped && angle == 0 && zoom == 1 }
+
+    private enum CodingKeys: String, CodingKey { case quarterTurns, isFlipped, cropLeft, cropRight, cropTop, cropBottom, angle, zoom }
+
+    // adjustments saved before free rotation have no angle or zoom
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(quarterTurns: try c.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0,
+                  isFlipped: try c.decodeIfPresent(Bool.self, forKey: .isFlipped) ?? false,
+                  cropLeft: try c.decodeIfPresent(Double.self, forKey: .cropLeft) ?? 0,
+                  cropRight: try c.decodeIfPresent(Double.self, forKey: .cropRight) ?? 0,
+                  cropTop: try c.decodeIfPresent(Double.self, forKey: .cropTop) ?? 0,
+                  cropBottom: try c.decodeIfPresent(Double.self, forKey: .cropBottom) ?? 0,
+                  angle: try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0,
+                  zoom: try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1)
+    }
 
     public func turned(clockwise: Bool) -> ClipAdjust {
         var copy = self
@@ -61,8 +84,12 @@ extension JoinLayout {
         var change = CGAffineTransform(translationX: -kept.midX, y: -kept.midY)
         if adjust.isFlipped { change = change.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
         change = change.concatenating(CGAffineTransform(rotationAngle: CGFloat(adjust.quarterTurns) * .pi / 2))
-        let whole = t.concatenating(change)
         let rect = kept.applying(change)
+        // the free rotation and zoom turn the picture inside its place; the place (rect) stays the quarter-turned one
+        var fine = CGAffineTransform.identity
+        if adjust.zoom != 1 { fine = fine.concatenating(CGAffineTransform(scaleX: adjust.zoom, y: adjust.zoom)) }
+        if adjust.angle != 0 { fine = fine.concatenating(CGAffineTransform(rotationAngle: CGFloat(adjust.angle) * .pi / 180)) }
+        let whole = t.concatenating(change).concatenating(fine)
         // quarter turns leave whole numbers; the sine and cosine do not, so the sizes are rounded back
         let size = adjust.quarterTurns % 2 == 0 ? kept.size : CGSize(width: kept.height, height: kept.width)
         return (whole, CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))

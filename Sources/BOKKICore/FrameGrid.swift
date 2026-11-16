@@ -10,6 +10,10 @@ public struct FrameGrid: Sendable {
     /// that other frames are displayed before, but decoded after (an open GOP, typical for HEVC from iPhones), would pull
     /// those frames into the copy, where they stay hidden and so keep deleted footage in the file.
     public let cleanSyncTimes: [CMTime]
+    /// The frame times a copy can END at (exclusive) without storing a later frame: every frame shown before it is decoded
+    /// before every frame shown from it on. With B-frames, a cut that ends inside a reorder group needs the later P-frame the
+    /// group refers to, which the copy then keeps as a hidden frame: deleted footage left in the file. Nil: every boundary.
+    public let cleanEndTimes: [CMTime]?
     /// True when frames are stored out of display order (B-frames). Such sources are not spliced with re-encoded video.
     public let hasReordering: Bool
     /// End of the last frame (the video track's end).
@@ -40,9 +44,9 @@ public struct FrameGrid: Sendable {
         return off > max(3, intervals.count / 50)
     }
 
-    init(times: [CMTime], syncTimes: [CMTime], cleanSyncTimes: [CMTime]? = nil, hasReordering: Bool, end: CMTime,
+    init(times: [CMTime], syncTimes: [CMTime], cleanSyncTimes: [CMTime]? = nil, cleanEndTimes: [CMTime]? = nil, hasReordering: Bool, end: CMTime,
          audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
-        self.times = times; self.syncTimes = syncTimes; self.cleanSyncTimes = cleanSyncTimes ?? syncTimes
+        self.times = times; self.syncTimes = syncTimes; self.cleanSyncTimes = cleanSyncTimes ?? syncTimes; self.cleanEndTimes = cleanEndTimes
         self.hasReordering = hasReordering; self.end = end; self.audioRange = audioRange
     }
 
@@ -96,7 +100,18 @@ public struct FrameGrid: Sendable {
                 if CMTimeCompare(frame.pts, earliestLater) < 0 { earliestLater = frame.pts }
             }
             let order: (CMTime, CMTime) -> Bool = { CMTimeCompare($0, $1) < 0 }
+            // clean ends: in display order, every frame before the boundary is decoded before every frame from it on
+            // (the latest decode position so far is below the earliest one still to come)
+            let display = decodeOrder.indices.sorted { CMTimeCompare(decodeOrder[$0].pts, decodeOrder[$1].pts) < 0 }
+            var laterMinimum = [Int](repeating: Int.max, count: display.count + 1)
+            for k in stride(from: display.count - 1, through: 0, by: -1) { laterMinimum[k] = min(laterMinimum[k + 1], display[k]) }
+            var cleanEnds: [CMTime] = [], earlierMaximum = -1
+            for (k, index) in display.enumerated() {
+                if earlierMaximum < laterMinimum[k] { cleanEnds.append(decodeOrder[index].pts) }
+                earlierMaximum = max(earlierMaximum, index)
+            }
             return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), cleanSyncTimes: clean.sorted(by: order),
+                             cleanEndTimes: reordered ? cleanEnds : nil,
                              hasReordering: reordered, end: end, audioRange: audioRange)
         }.value
     }
@@ -107,6 +122,18 @@ public struct FrameGrid: Sendable {
         let mapped = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
         if let first = mapped.first, let last = mapped.last { return CMTimeRange(start: first.start, end: last.end) }
         return try await track.load(.timeRange)
+    }
+
+    /// True when a copy may end at `t` without keeping a later frame (see `cleanEndTimes`); the track's end always can.
+    public func isCleanEnd(_ t: CMTime) -> Bool {
+        guard let ends = cleanEndTimes, CMTimeCompare(t, end) < 0, let last = times.last, CMTimeCompare(t, last) <= 0 else { return true }
+        return ends.contains { CMTimeCompare($0, t) == 0 }
+    }
+
+    /// The latest clean end in (after, t], if any.
+    public func cleanEnd(atOrBefore t: CMTime, after: CMTime) -> CMTime? {
+        guard let ends = cleanEndTimes else { return t }
+        return ends.last { CMTimeCompare($0, t) <= 0 && CMTimeCompare($0, after) > 0 }
     }
 
     /// Start time of the first frame at or after `t` (a cut-in lands here). `end` if `t` is past the last frame.

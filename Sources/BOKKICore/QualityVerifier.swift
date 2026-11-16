@@ -56,6 +56,24 @@ public enum QualityVerifier {
     /// A grid coarse enough to keep a reference small: 4K frames every 4th pixel (about 1 MB each), smaller ones every 2nd.
     public static func gridStride(width: Int) -> Int { width > 2000 ? 4 : 2 }
 
+    /// What the reference frames of one export may hold at most, together: they stay in memory from the render of each sped-up
+    /// cut until the verification after the whole export. At 48 grids of about 1 MB per 4K cut, a film with twenty sped-up 4K
+    /// cuts held about 1 GB (an iPhone app is stopped well before that).
+    public static let referenceBudgetBytes = 64 << 20
+
+    /// How many reference grids each of `cuts` sped-up cuts keeps, and how coarse they are, so that all of them fit in `budget`:
+    /// fewer samples first (down to 16 a cut), then a coarser grid (up to every 16th pixel), then fewer samples again (at least 4).
+    public static func referencePlan(cuts: Int, width: Int, height: Int, budget: Int = referenceBudgetBytes) -> (samples: Int, stride: Int) {
+        var stride = gridStride(width: width)
+        guard cuts > 0, width > 0, height > 0 else { return (48, stride) }
+        func bytes(_ s: Int) -> Int { ((width + s - 1) / s) * ((height + s - 1) / s) * MemoryLayout<UInt16>.size }
+        func fit(_ s: Int) -> Int { budget / max(cuts * bytes(s), 1) }
+        if fit(stride) >= 48 { return (48, stride) }
+        if fit(stride) >= 16 { return (fit(stride), stride) }
+        while stride < 16, fit(stride) < 16 { stride *= 2 }
+        return (min(max(fit(stride), 4), 48), stride)
+    }
+
     /// Comparisons that decode every source frame again are affordable up to this many source frames; past it a sped-up cut
     /// is compared on references captured during its render.
     public static let fullCompareLimit = 600
@@ -127,6 +145,46 @@ public enum QualityVerifier {
         }.value
     }
 
+    /// What decoding a stretch of the output gave, against decoding the same stretch of the source.
+    public struct DecodeMatch: Sendable {
+        public var expected: Int      // source frames in the stretch
+        public var matched: Int       // output frames shown at the same times
+        public var minimumPSNR: Double
+        /// Every source picture came out of the output at its time and looks the same (a stream copy decodes to the very same
+        /// pictures, so anything under 50 dB means a picture was decoded from the wrong or a missing reference frame).
+        public var ok: Bool { expected > 0 && matched == expected && minimumPSNR >= 50 }
+    }
+
+    /// Decodes `sourceRange` of the source and `outputRange` of the output and pairs their pictures by display time. Used across
+    /// the joins of stream copies: the bytes of every frame can be right while a B-frame next to a join still decodes wrong,
+    /// because a frame it refers to was left out (or another one put in its place).
+    public static func decodeMatch(source: AVAsset, sourceRange: CMTimeRange, output: AVAsset, outputRange: CMTimeRange, stride: Int = 4) async throws -> DecodeMatch {
+        guard let sv = try await source.loadTracks(withMediaType: .video).first,
+              let ov = try await output.loadTracks(withMediaType: .video).first else {
+            throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다."))
+        }
+        let rate = Double(try await sv.load(.nominalFrameRate))
+        return try await Task.detached(priority: .utility) {
+            let half = 0.5 / max(rate, 1)
+            let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: false)
+            let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: false)
+            var expected = 0, matched = 0, minimum = 99.0
+            var pending = b.next()
+            while let frame = a.next() {
+                let at = CMTimeSubtract(frame.time, sourceRange.start).seconds
+                // the reader can hand out a picture that starts just before the range: it is not part of the stretch
+                guard at > -half, CMTimeCompare(frame.time, sourceRange.end) < 0 else { continue }
+                expected += 1
+                while let p = pending, CMTimeSubtract(p.time, outputRange.start).seconds < at - half { pending = b.next() }
+                guard let p = pending, abs(CMTimeSubtract(p.time, outputRange.start).seconds - at) <= half else { continue }
+                matched += 1
+                minimum = min(minimum, metrics(lumaGrid(frame.picture, stride: stride), lumaGrid(p.picture, stride: stride)).psnr)
+                pending = b.next()
+            }
+            return DecodeMatch(expected: expected, matched: matched, minimumPSNR: matched > 0 ? minimum : 0)
+        }.value
+    }
+
     /// Compares the output frames named by `references` (read in order from `outputRange`) with the source grids captured
     /// for them. Nothing of the source is decoded again, and no clock has to be matched: the output frame with index i is
     /// the i-th frame the render wrote.
@@ -163,7 +221,10 @@ public enum QualityVerifier {
                 guard let out = y else {
                     throw CoreError(tr("The two videos have a different number of frames to compare.", "비교할 두 영상의 프레임 수가 다릅니다.") + " [output has \(j) frames, wanted #\(reference.index)]")
                 }
-                let stride = reference.grid.width > 0 ? max(CVPixelBufferGetWidthOfPlane(out.picture, 0) / reference.grid.width, 1) : 2
+                // the stride the reference was taken with: the one that gives its width (a coarse grid need not divide the width)
+                let w = CVPixelBufferGetWidthOfPlane(out.picture, 0)
+                let stride = reference.grid.width > 0
+                    ? (1...32).first { (w + $0 - 1) / $0 == reference.grid.width } ?? max(w / reference.grid.width, 1) : 2
                 let m = metrics(reference.grid, lumaGrid(out.picture, stride: stride))
                 sum += m.psnr; minimum = min(minimum, m.psnr); ssimSum += m.ssim; ssimMinimum = min(ssimMinimum, m.ssim); count += 1
             }
@@ -173,13 +234,20 @@ public enum QualityVerifier {
         }.value
     }
 
+    /// Bi-planar formats whose luma is 10 bits in the high bits of 16-bit words (4:2:0, and the 4:2:2 / 4:4:4 a ProRes render uses).
+    static let sixteenBitLuma: Set<OSType> = [
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+        kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_422YpCbCr10BiPlanarFullRange,
+        kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_444YpCbCr10BiPlanarFullRange,
+    ]
+
     /// The luma of a decoded picture on the sampled grid. The bit depth comes from the buffer itself (10-bit samples sit in
     /// the high bits of 16-bit words).
     public static func lumaGrid(_ a: CVPixelBuffer, stride: Int) -> LumaGrid {
         CVPixelBufferLockBaseAddress(a, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
         let format = CVPixelBufferGetPixelFormatType(a)
-        let tenBit = format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        let tenBit = sixteenBitLuma.contains(format)
         let w = CVPixelBufferGetWidthOfPlane(a, 0), h = CVPixelBufferGetHeightOfPlane(a, 0)
         let gw = (w + stride - 1) / stride, gh = (h + stride - 1) / stride
         var values = [UInt16](repeating: 0, count: gw * gh)

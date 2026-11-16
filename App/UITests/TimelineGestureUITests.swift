@@ -58,6 +58,20 @@ final class TimelineGestureUITests: XCTestCase {
 
     var width: Double { Double(timeline.frame.width) }
 
+    /// A point on the picture track a little left of the playhead, but always inside the film. A fixed 30 % misses the
+    /// film whenever the playhead is near 0: the film then starts at the middle of the timeline (STATUS "Open" 9).
+    func cutPoint() -> XCUICoordinate {
+        var pps = 0.0, playhead = 0.0, total = 0.0
+        for part in cutlist.label.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2, let v = Double(kv[1]) else { continue }
+            if kv[0] == "pps" { pps = v } else if kv[0] == "playhead" { playhead = v } else if kv[0] == "total" { total = v }
+        }
+        guard pps > 0, total > 0 else { return point(width * 0.3) }
+        let target = min(max(playhead - 0.2 * width / pps, min(0.2, total / 2)), total - 0.05)
+        return point(width / 2 + (target - playhead) * pps)
+    }
+
     /// Split and Delete are on the main row and act on the cut under the playhead; a selected cut has them on its own row.
     func clipTools() {
         XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 5), "the cut tools are shown")
@@ -124,7 +138,7 @@ final class TimelineGestureUITests: XCTestCase {
         // select the LEFT cut by tapping it, then rest on its end handle (at the playhead, x = width / 2) and drag
         // it to the right. The rest is part of the gesture: a handle only trims once the finger has stayed on it
         // (TimelineInteraction.begin → pendingTrim), because a quick drag across a boundary has to scrub instead.
-        point(width * 0.3).tap()
+        cutPoint().tap()
         point(width * 0.5 - 2).press(forDuration: 0.7, thenDragTo: point(width * 0.5 + 60))
         let after = state()
         let delta = after.cuts[0].1 - before.cuts[0].1
@@ -139,10 +153,13 @@ final class TimelineGestureUITests: XCTestCase {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
         splitAtPlayhead()
-        // speed the right (last) cut to 2x: select it, open Clip, pick 2x
-        point(width * 0.8).tap()
+        // speed the right (last) cut to 2x: select it, open Clip, pick 2x. The tap goes half way between the playhead and the
+        // end of the film: past the end there is the + that adds videos (after build 85), so a fixed 80 % can miss the cut.
+        let s = state()
+        let rightCut = min(width / 2 + max(s.total - s.playhead, 0) * s.pps / 2, width * 0.8)
+        point(rightCut).tap()
         // Split on the main row leaves the new piece selected, and a tap on a selected cut lets it go: tap again then.
-        if !app.buttons["Clip"].waitForExistence(timeout: 2) { point(width * 0.8).tap() }
+        if !app.buttons["Clip"].waitForExistence(timeout: 2) { point(rightCut).tap() }
         app.buttons["Clip"].tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
         app.buttons["speedPicker"].tap()
@@ -150,7 +167,10 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["2×"].tap()
         app.buttons["Done"].tap()
         // Done lets the cut go, and the bow ties are only drawn while a cut is selected: pick the sped-up cut again.
-        if !app.buttons["dissolveSpot"].firstMatch.waitForExistence(timeout: 3) { point(width * 0.8).tap() }
+        // 2x halves the cut, so the middle of the old cut is now its far edge: measure again.
+        let sped = state()
+        let rightHalf = width / 2 + max(sped.total - sped.playhead, 0) * sped.pps / 2
+        if !app.buttons["dissolveSpot"].firstMatch.waitForExistence(timeout: 3) { point(rightHalf).tap() }
         let spot = app.buttons["dissolveSpot"].firstMatch
         XCTAssertTrue(spot.waitForExistence(timeout: 10), "the boundary before a sped-up cut has a dissolve bow tie")
         spot.tap()
@@ -194,7 +214,7 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testSpeedAdjustShortensTheTimelineAndUndoRestoresIt() {
         waitForTimeline()
-        point(width * 0.3).tap()                         // select the cut
+        cutPoint().tap()                         // select the cut
         let before = state().total
         app.buttons["Clip"].tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
@@ -317,7 +337,7 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testDraggingUpOnTheSpeedLaneSpeedsTheCutUp() {
         waitForTimeline()
-        point(width * 0.3).tap()                         // the speed row is only shown for a selected cut
+        cutPoint().tap()                         // the speed row is only shown for a selected cut
         let lane = app.descendants(matching: .any)["speedLane"].firstMatch
         XCTAssertTrue(lane.waitForExistence(timeout: 10))
         let before = state().total
@@ -340,7 +360,7 @@ final class TimelineGestureUITests: XCTestCase {
     }
 
     /// Not an assertion test: selects five videos so their previews run together, for a system-log capture of the device.
-    func testPreviewFiveVideosAtOnceForProfiling() {
+    func testPreviewFiveVideosAtOnceForProfiling() throws {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-skimlog"]
         app.launch()
@@ -349,7 +369,9 @@ final class TimelineGestureUITests: XCTestCase {
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
         if CommandLine.arguments.contains("4K") || true { app.buttons["4K"].firstMatch.tap(); Thread.sleep(forTimeInterval: 3) }   // the heavy clips
-        // cells 5...12 of the 4K list: past the short clips, so the 10 s hops happen; eight previews at once
+        // cells 5...12 of the 4K list: past the short clips, so the 10 s hops happen; eight previews at once.
+        // A library with fewer than six videos (a fresh simulator) has nothing to profile: skip instead of crashing on 5..<n.
+        try XCTSkipIf(cells.count < 6, "the profiling run needs a library of at least six videos")
         for i in 5..<min(13, cells.count) { cells.element(boundBy: i).tap(); Thread.sleep(forTimeInterval: 0.4) }
         Thread.sleep(forTimeInterval: 50)
     }
@@ -426,5 +448,32 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["More"].tap()
         app.buttons["Save frame as photo"].tap()
         XCTAssertTrue(app.staticTexts["Frame saved to your library"].waitForExistence(timeout: 20))
+    }
+
+    /// Zoomed in far enough, the ruler shows one line per frame (frames at least 8 pt apart), and the + sits right
+    /// after the last cut once the end of the film is on screen. The screenshot is kept for a look by eye.
+    func testZoomedInRulerShowsFrameLines() {
+        waitForTimeline()
+        for _ in 0..<6 where state().pps < 300 { timeline.pinch(withScale: 3.0, velocity: 3) }
+        XCTAssertGreaterThan(state().pps, 240, "zoomed in to more than 8 pt per frame at 30 fps")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "frame-lines"; shot.lifetime = .keepAlways; add(shot)
+        // drag the film end into view: the + follows the last cut, and there is still only one +
+        let s = state()
+        point(width / 2).press(forDuration: 0.05, thenDragTo: point(width / 2 - min((s.total - s.playhead) * s.pps, width * 0.45)))
+        timeline.pinch(withScale: 0.2, velocity: -3)
+        let end = XCTAttachment(screenshot: app.screenshot()); end.name = "end-plus"; end.lifetime = .keepAlways; add(end)
+        XCTAssertEqual(app.buttons.matching(identifier: "addVideosTile").count, 1, "one + at a time")
+    }
+
+    /// VLLO-style main row: Media opens its own row (videos, photo, image file, empty space) with a way back.
+    func testMediaOpensItsOwnRow() {
+        waitForTimeline()
+        let media = app.buttons["mediaTool"].firstMatch
+        XCTAssertTrue(media.waitForExistence(timeout: 10), "the main row has Media")
+        media.tap()
+        XCTAssertTrue(app.buttons["mediaAddVideos"].firstMatch.waitForExistence(timeout: 5), "Media shows its row")
+        XCTAssertFalse(app.buttons["addOverlayTool"].firstMatch.exists, "the main row is gone meanwhile")
+        app.buttons["Back"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 5), "back to the main row")
     }
 }

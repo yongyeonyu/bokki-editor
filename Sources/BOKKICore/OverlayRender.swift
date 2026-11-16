@@ -77,8 +77,14 @@ enum OverlayPlan {
             if CMTimeCompare(at, seg.start.cmTime) <= 0 { return (i, starts[i]) }
             if CMTimeCompare(at, seg.end.cmTime) >= 0 { return (i + 1, end) }
             var left = seg, right = seg
-            left.end = RationalTime(at); left.transitionOut = nil; left.fadeOut = 0
-            right.start = RationalTime(at); right.fadeIn = 0
+            left.end = RationalTime(at); left.transitionOut = nil
+            right.start = RationalTime(at)
+            // each side keeps its share of the cut's fades (a fade in that the overlay starts inside goes on under it)
+            if seg.hasFade {
+                let whole = FadeEnvelope.points(of: seg), split = CMTimeSubtract(at, seg.start.cmTime).seconds
+                left = FadeEnvelope.piece(left, of: whole, from: 0, to: split)
+                right = FadeEnvelope.piece(right, of: whole, from: split, to: seg.duration.seconds)
+            }
             segs.replaceSubrange(i...i, with: [left, right])
             return (i + 1, CMTimeAdd(starts[i], CMTimeSubtract(at, seg.start.cmTime)))
         }
@@ -144,7 +150,7 @@ extension Renderer {
         var cursor = CMTime.zero
         var baseAudio: AVMutableCompositionTrack?
         // each piece's gain and fades, on the composite's clock (a cut's fade in or out must not be lost under an overlay or a subtitle)
-        var baseGains: [(range: CMTimeRange, gain: Float, fadeIn: Double, fadeOut: Double)] = []
+        var baseGains: [(range: CMTimeRange, gain: Float, fades: [FadePoint])] = []
         for (asset, segment) in pieces {
             guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다.")) }
             try cvBase.insertTimeRange(segment.range, of: video, at: cursor)
@@ -159,7 +165,7 @@ extension Renderer {
                     let at = segment.speed == 1 ? CMTimeAdd(cursor, offset) : CMTimeAdd(cursor, retimedLength(offset, speed: segment.speed))
                     try baseAudio?.insertTimeRange(usable, of: sound, at: at)
                     if segment.speed != 1 { baseAudio?.scaleTimeRange(CMTimeRange(start: at, duration: usable.duration), toDuration: segment.speed == 1 ? usable.duration : retimedLength(usable.duration, speed: segment.speed)) }
-                    baseGains.append((CMTimeRange(start: cursor, duration: segment.duration), Float(segment.volume), segment.fadeIn, segment.fadeOut))
+                    baseGains.append((CMTimeRange(start: cursor, duration: segment.duration), Float(segment.volume), FadeEnvelope.points(of: segment)))
                 }
             }
             cursor = CMTimeAdd(cursor, segment.duration)
@@ -251,18 +257,8 @@ extension Renderer {
             if let baseAudio {
                 let p = AVMutableAudioMixInputParameters(track: baseAudio)
                 for piece in baseGains {
-                    // the same ramps as a cut rendered on its own (`volumeMix`): never longer than half the piece, so they don't overlap
-                    let limit = piece.range.duration.seconds / 2
-                    let inLength = CMTime(seconds: min(piece.fadeIn, limit), preferredTimescale: 600)
-                    let outLength = CMTime(seconds: min(piece.fadeOut, limit), preferredTimescale: 600)
-                    if inLength.seconds > 0 {
-                        p.setVolumeRamp(fromStartVolume: 0, toEndVolume: piece.gain, timeRange: CMTimeRange(start: piece.range.start, duration: inLength))
-                    } else {
-                        p.setVolume(piece.gain, at: piece.range.start)
-                    }
-                    if outLength.seconds > 0 {
-                        p.setVolumeRamp(fromStartVolume: piece.gain, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(piece.range.end, outLength), duration: outLength))
-                    }
+                    // the same ramps as a cut rendered on its own (`volumeMix`), or the piece's share of its cut's fades
+                    FadeEnvelope.apply(piece.fades, volume: piece.gain, to: p, at: piece.range.start, length: piece.range.duration.seconds)
                 }
                 parameters.append(p)
             }

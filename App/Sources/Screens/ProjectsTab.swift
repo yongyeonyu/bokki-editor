@@ -7,6 +7,9 @@ struct ProjectsTab: View {
     let store: ProjectStore
     let onOpen: (EditProject) -> Void
     var onClose: (() -> Void)?
+    /// The project open in the editor; deleting it closes the editor to the empty first screen.
+    var openProjectID: UUID? = nil
+    var onDeletedOpen: (() -> Void)? = nil
     @State private var cloud = CloudFolder()
     @State private var exportingProject: EditProject?
     @State private var showImporter = false
@@ -51,7 +54,11 @@ struct ProjectsTab: View {
                                     Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
                                 }
                         }
-                        .onDelete { offsets in offsets.map { store.projects[$0].id }.forEach(store.delete) }
+                        .onDelete { offsets in
+                            let ids = offsets.map { store.projects[$0].id }
+                            ids.forEach(store.delete)
+                            if let open = openProjectID, ids.contains(open) { onDeletedOpen?() }
+                        }
                     }
                     .listStyle(.plain)
                 }
@@ -134,6 +141,68 @@ struct ProjectRow: View {
             Spacer()
         }
         .padding(.vertical, 2)
+        .task(id: project.id) {
+            if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: 160) }
+        }
+    }
+}
+
+/// The first screen's "continue where you left off": the last edited projects as cards in a row, newest first, and
+/// "See all" for the full list. Every edit is saved by itself, so nothing has to be saved before leaving.
+struct RecentProjectsStrip: View {
+    let library: PhotoLibrary
+    let projects: [EditProject]
+    let onOpen: (EditProject) -> Void
+    var onAll: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(tr("Recent projects", "최근 프로젝트")).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                if let onAll {
+                    Button(tr("See all", "모두 보기"), action: onAll).font(.footnote).tint(.white.opacity(0.7))
+                        .accessibilityIdentifier("recentProjectsAll")
+                }
+            }
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(projects) { project in
+                        Button { onOpen(project) } label: { RecentProjectCard(library: library, project: project) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("recentProject")
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .frame(maxWidth: 560)
+    }
+}
+
+private struct RecentProjectCard: View {
+    let library: PhotoLibrary
+    let project: EditProject
+    @State private var image: UIImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Color.white.opacity(0.1)
+                .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+                .overlay(alignment: .bottomTrailing) {
+                    Text(formatDuration(project.keptDuration.seconds))
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3)).padding(4)
+                }
+                .frame(width: 96, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            Text(RootView.displayName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+            Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+        }
+        .frame(width: 96)
+        .accessibilityElement(children: .combine)
         .task(id: project.id) {
             if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: 160) }
         }

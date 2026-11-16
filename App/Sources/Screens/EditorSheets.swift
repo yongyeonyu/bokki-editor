@@ -6,184 +6,97 @@ import UniformTypeIdentifiers
 
 // The editor's small sheets, one per tool. Each edits a copy and hands the result back through its closure.
 
-// MARK: - Adjust (speed, volume)
+// The clip panel (speed, volume, fade) is in ClipPanel.swift.
 
-struct AdjustSheet: View {
-    let cut: Cut
-    let apply: (Double, Double, Bool, Double, Double) -> Void
-    var cancel: () -> Void = {}
-    var done: () -> Void = {}
-    @Environment(\.dismiss) private var dismiss
-    @State private var fadeIn: Double
-    @State private var fadeOut: Double
-    @State private var speed: Double
-    @State private var volume: Double
-    @State private var muted: Bool
-
-    private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
-
-    init(cut: Cut, apply: @escaping (Double, Double, Bool, Double, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
-        self.cut = cut
-        self.apply = apply
-        self.cancel = cancel
-        self.done = done
-        _fadeIn = State(initialValue: cut.fadeIn)
-        _fadeOut = State(initialValue: cut.fadeOut)
-        _speed = State(initialValue: cut.speed)
-        _volume = State(initialValue: cut.volume)
-        _muted = State(initialValue: cut.isMuted)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(tr("Speed", "속도")) {
-                    Picker(tr("Speed", "속도"), selection: $speed) {
-                        ForEach(Self.speeds, id: \.self) { Text(label($0)).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("speedPicker")
-                }
-                Section(tr("Volume", "볼륨")) {
-                    Toggle(tr("Mute this cut", "이 컷 음소거"), isOn: $muted)
-                    Slider(value: $volume, in: Cut.volumeRange, step: 0.05, onEditingChanged: { if !$0 { push() } })
-                        .disabled(muted)
-                    Text(muted ? tr("Muted", "음소거") : "\(Int((volume * 100).rounded()))%")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section(tr("Sound fade", "소리 페이드")) {
-                    Slider(value: $fadeIn, in: Cut.fadeRange, step: 0.1, onEditingChanged: { if !$0 { push() } }).disabled(muted)
-                    Text(tr("Fade in: ", "페이드 인: ") + String(format: tr("%.1f s", "%.1f초"), fadeIn)).font(.footnote).foregroundStyle(.secondary)
-                    Slider(value: $fadeOut, in: Cut.fadeRange, step: 0.1, onEditingChanged: { if !$0 { push() } }).disabled(muted)
-                    Text(tr("Fade out: ", "페이드 아웃: ") + String(format: tr("%.1f s", "%.1f초"), fadeOut)).font(.footnote).foregroundStyle(.secondary)
-                }
-                if speed != 1 || muted || volume != 1 || fadeIn > 0 || fadeOut > 0 {
-                    Section {
-                        Label(speed != 1
-                              ? tr("This cut will be re-encoded at the original quality settings. The rest stays an exact copy.", "이 컷은 원본과 같은 화질 설정으로 재인코딩되고, 나머지는 그대로 복사됩니다.")
-                              : tr("Only this cut's sound will be re-encoded. The picture stays an exact copy.", "이 컷의 소리만 재인코딩되고 영상은 그대로 복사됩니다."),
-                              systemImage: "info.circle")
-                            .font(.footnote)
-                    }
-                }
-            }
-            .navigationTitle(tr("Clip", "클립"))
-            .navigationBarTitleDisplayMode(.inline)
-            // speed and mute show at once; sliders when the finger lifts
-            .onChange(of: speed) { _, _ in push() }
-            .onChange(of: muted) { _, _ in push() }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { cancel(); dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { push(); done(); dismiss() }.fontWeight(.semibold) }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func push() { apply(speed, volume, muted, fadeIn, fadeOut) }
-
-    private func label(_ s: Double) -> String { s == s.rounded() ? "\(Int(s))×" : String(format: "%g×", s) }
-}
-
-// MARK: - Picture (fit or fill, turn, mirror, crop)
-
-/// How the selected clip's picture sits in the frame. Each change shows in the preview at once and is one undo step.
-struct PictureSheet: View {
-    @Bindable var model: EditorModel
-    @Environment(\.dismiss) private var dismiss
-
-    private var adjust: ClipAdjust { model.targetClipAdjust }
-
-    private func crop(_ title: String, _ id: String, _ value: Double, _ set: @escaping (Double) -> ClipAdjust) -> some View {
-        HStack {
-            Text(title).font(.subheadline).frame(width: 64, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { model.setTargetClipAdjust(set(($0 * 100).rounded() / 100)) }), in: 0...0.45)
-                .accessibilityLabel(title).accessibilityIdentifier(id)
-            Text("\(Int((value * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: BKSpacing.lg) {
-                        Button { model.setTargetClipAdjust(adjust.turned(clockwise: false)) } label: { Label(tr("Turn left", "왼쪽으로"), systemImage: "rotate.left") }
-                            .accessibilityIdentifier("turnLeft")
-                        Button { model.setTargetClipAdjust(adjust.turned(clockwise: true)) } label: { Label(tr("Turn right", "오른쪽으로"), systemImage: "rotate.right") }
-                            .accessibilityIdentifier("turnRight")
-                        Button {
-                            var next = adjust; next.isFlipped.toggle(); model.setTargetClipAdjust(next)
-                        } label: { Label(tr("Mirror", "좌우 반전"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
-                            .accessibilityIdentifier("mirror")
-                    }
-                    .buttonStyle(.bordered).labelStyle(.titleAndIcon).font(.footnote)
-                    if model.outputSpec != nil, let fills = model.targetClipFills {
-                        Picker(tr("Picture", "화면 채우기"), selection: Binding(get: { fills }, set: { _ in model.toggleTargetClipFill() })) {
-                            Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(false)
-                            Text(tr("Fill (crop)", "채우기 (잘라냄)")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                }
-                Section(tr("Crop", "자르기")) {
-                    crop(tr("Left", "왼쪽"), "cropLeft", adjust.cropLeft) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: $0, cropRight: adjust.cropRight, cropTop: adjust.cropTop, cropBottom: adjust.cropBottom) }
-                    crop(tr("Right", "오른쪽"), "cropRight", adjust.cropRight) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: $0, cropTop: adjust.cropTop, cropBottom: adjust.cropBottom) }
-                    crop(tr("Top", "위"), "cropTop", adjust.cropTop) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: adjust.cropRight, cropTop: $0, cropBottom: adjust.cropBottom) }
-                    crop(tr("Bottom", "아래"), "cropBottom", adjust.cropBottom) { ClipAdjust(quarterTurns: adjust.quarterTurns, isFlipped: adjust.isFlipped, cropLeft: adjust.cropLeft, cropRight: adjust.cropRight, cropTop: adjust.cropTop, cropBottom: $0) }
-                }
-                if !adjust.isIdentity {
-                    Section {
-                        Text(tr("This video is re-encoded on export because its picture changed. Videos you leave as filmed are still copied exactly.", "화면을 바꾼 영상은 내보낼 때 재인코딩합니다. 그대로 둔 영상은 계속 원본 그대로 복사됩니다."))
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button(tr("Reset", "초기화"), role: .destructive) { model.setTargetClipAdjust(ClipAdjust()) }.accessibilityIdentifier("resetPicture")
-                    }
-                }
-            }
-            .navigationTitle(tr("Picture", "화면"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "완료")) { dismiss() }.fontWeight(.semibold) } }
-        }
-    }
-}
+// Crop, turn, mirror and fit/fill are on the preview (PreviewPicture.swift).
 
 // MARK: - Dissolve
 
-/// Length of the cross-dissolve at one cut boundary, 0.1 to 1.0 s. Only that stretch is re-encoded.
+/// The transition into the next cut, like the editors' transition panel: a row of effect tiles (None first), the length,
+/// and "apply to all". Only the overlap is re-encoded, whatever the effect.
 struct DissolveSheet: View {
     let current: Double?
-    let apply: (Double?) -> Void
+    let apply: (TransitionStyle, Double?, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var seconds: Double
+    /// nil: no transition
+    @State private var style: TransitionStyle?
+    @State private var everywhere = false
 
-    init(current: Double?, apply: @escaping (Double?) -> Void) {
+    init(current: Double?, style: TransitionStyle?, apply: @escaping (TransitionStyle, Double?, Bool) -> Void) {
         self.current = current
         self.apply = apply
         _seconds = State(initialValue: current ?? 0.5)
+        _style = State(initialValue: current == nil ? .dissolve : (style ?? .dissolve))
+    }
+
+    static func symbol(_ style: TransitionStyle) -> String {
+        switch style {
+        case .dissolve: "square.on.square.intersection.dashed"
+        case .fadeBlack: "circle.lefthalf.filled"
+        case .fadeWhite: "circle.righthalf.filled"
+        case .slideLeft: "arrow.left.square"
+        case .slideRight: "arrow.right.square"
+        case .zoomIn: "plus.magnifyingglass"
+        case .zoomOut: "minus.magnifyingglass"
+        case .wipe: "rectangle.righthalf.inset.filled.arrow.right"
+        }
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                Text(String(format: tr("%.1f s", "%.1f초"), seconds)).font(.system(.title, design: .rounded)).fontWeight(.semibold).monospacedDigit()
-                Slider(value: $seconds, in: Cut.transitionRange, step: 0.1) { Text(tr("Dissolve", "디졸브")) }
-                    .accessibilityIdentifier("dissolveLength")
-                Text(tr("The two cuts blend into each other for this long; only this stretch is re-encoded.", "두 컷이 이 시간 동안 서로 겹치며 바뀝니다. 이 구간만 재인코딩됩니다."))
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if current != nil {
-                    Button(tr("Remove dissolve", "디졸브 없애기"), role: .destructive) { apply(nil); dismiss() }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button(tr("Cancel", "취소")) { dismiss() }.foregroundStyle(.secondary)
+                Spacer()
+                Text(tr("Transition", "전환")).font(.headline)
+                Spacer()
+                Button(tr("Apply", "적용")) { apply(style ?? .dissolve, style == nil ? nil : seconds, everywhere); dismiss() }
+                    .fontWeight(.semibold).accessibilityIdentifier("applyDissolve")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    tile(nil, title: tr("None", "없음"), symbol: "nosign")
+                    ForEach(TransitionStyle.allCases, id: \.self) { s in tile(s, title: s.title, symbol: Self.symbol(s)) }
+                }
+                .padding(.vertical, 2)
+            }
+            if style != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(tr("Length", "길이")).font(.subheadline)
+                        Spacer()
+                        Text(String(format: tr("%.1f s", "%.1f초"), seconds)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Slider(value: $seconds, in: Cut.transitionRange, step: 0.1) { Text(tr("Length", "길이")) }
+                        .accessibilityIdentifier("dissolveLength")
                 }
             }
-            .padding(24)
-            .navigationTitle(tr("Dissolve", "디졸브"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("Apply", "적용")) { apply(seconds); dismiss() }.fontWeight(.semibold).accessibilityIdentifier("applyDissolve")
-                }
+            Toggle(tr("Apply to all cuts", "모든 컷에 적용"), isOn: $everywhere)
+                .font(.subheadline)
+                .accessibilityIdentifier("transitionEverywhere")
+            Text(tr("Only the stretch where the two cuts meet is re-encoded.", "두 컷이 만나는 구간만 재인코딩됩니다."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16).padding(.top, 14)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(white: 0.11))
+        .preferredColorScheme(.dark)
+    }
+
+    private func tile(_ value: TransitionStyle?, title: String, symbol: String) -> some View {
+        let on = style == value
+        return Button { style = value } label: {
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 20))
+                    .frame(width: 56, height: 44)
+                    .background(Color.white.opacity(on ? 0.2 : 0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? Color.accentColor : .clear, lineWidth: 2))
+                Text(title).font(.caption2).foregroundStyle(on ? .primary : .secondary).lineLimit(1).frame(width: 62)
             }
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("transition-\(value?.rawValue ?? "none")")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -321,45 +234,69 @@ struct AudioSheet: View {
 /// The text and look of one subtitle: text (with a line-break button), size, background, outline and its width, bold, font,
 /// position; "save as default" makes this look the default for new subtitles.
 struct SubtitleSheet: View {
+    /// The words and the look are edited apart (owner, after build 85): typing gets a small sheet that leaves the preview
+    /// in view, and the look has its own sheet. The position is not here: the subtitle is dragged on the preview.
+    enum Part { case text, style }
+    var part: Part = .text
     @State private var text: String
     @State private var style: SubtitleStyle
     let apply: (String, SubtitleStyle) -> Void
     var saveDefault: ((SubtitleStyle) -> Void)? = nil
     var cancel: () -> Void = {}
     var done: () -> Void = {}
+    /// Splits the subtitle at the typing cursor (a character index), after the sheet has closed with what was typed.
+    var splitAt: ((Int) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
+    @State private var cursor: TextSelection?
 
-    init(text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, saveDefault: ((SubtitleStyle) -> Void)? = nil,
-         cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
+    init(part: Part = .text, text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, saveDefault: ((SubtitleStyle) -> Void)? = nil,
+         cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}, splitAt: ((Int) -> Void)? = nil) {
+        self.part = part
         _text = State(initialValue: text); _style = State(initialValue: style)
-        self.apply = apply; self.saveDefault = saveDefault; self.cancel = cancel; self.done = done
+        self.apply = apply; self.saveDefault = saveDefault; self.cancel = cancel; self.done = done; self.splitAt = splitAt
     }
 
     private static let fonts: [String] = UIFont.familyNames.sorted()
 
     var body: some View {
         VStack(spacing: 0) {
-            BKSheetBar(title: tr("Subtitle", "자막"),
+            BKSheetBar(title: part == .text ? tr("Subtitle", "자막") : tr("Subtitle style", "자막 스타일"),
                        doneID: "applySubtitle",
                        onCancel: { cancel(); dismiss() },
                        onDone: { push(); done(); dismiss() })
             ScrollView {
                 VStack(spacing: BKSpacing.md) {
+                  if part == .text {
                     BKStageField(placeholder: tr("Enter subtitle", "자막 입력"),
                                  text: $text, focus: $editing,
-                                 accessibilityID: "subtitleText")
+                                 accessibilityID: "subtitleText", selection: $cursor)
                     HStack(spacing: BKSpacing.md) {
                         Button { text += "\n"; editing = true } label: {
                             BKStagePill(title: tr("Line break", "줄바꿈"), systemImage: "return")
                         }
                         .tint(BKColor.onMedia)
                         .accessibilityIdentifier("subtitleLineBreak")
-                        BKSliderRow(value: $style.size, range: SubtitleStyle.sizeRange,
-                                    leadingImage: "textformat.size.smaller",
-                                    trailingImage: "textformat.size.larger",
-                                    accessibilityLabel: tr("Size", "크기"))
+                        if let splitAt {
+                            // FINALiER's split from the input: the words at the cursor, the time at the same fraction
+                            let at = cursorIndex(cursor, in: text)
+                            Button {
+                                guard let at else { return }
+                                push(); done(); dismiss(); splitAt(at)
+                            } label: {
+                                BKStagePill(title: tr("Split at cursor", "커서에서 나누기"), systemImage: "scissors")
+                            }
+                            .tint(BKColor.onMedia)
+                            .disabled(at == nil || at == 0 || at == text.count)
+                            .accessibilityIdentifier("subtitleSplitAtCursor")
+                        }
+                        Spacer()
                     }
+                  } else {
+                    BKSliderRow(value: $style.size, range: SubtitleStyle.sizeRange,
+                                leadingImage: "textformat.size.smaller",
+                                trailingImage: "textformat.size.larger",
+                                accessibilityLabel: tr("Size", "크기"))
                     // look
                     HStack(spacing: BKSpacing.sm) {
                         BKChip(title: tr("Background", "배경"), style: .solid, isSelected: style.background) { style.background.toggle() }
@@ -388,18 +325,7 @@ struct SubtitleSheet: View {
                         }
                         Spacer()
                     }
-                    // position: offsets from the centre of the picture, in percent
-                    HStack(spacing: BKSpacing.sm) {
-                        Text(tr("Position", "위치")).foregroundStyle(BKColor.onMediaSecondary)
-                        Stepper(value: Binding(get: { Int(((style.centerX - 0.5) * 100).rounded()) }, set: { style.centerX = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
-                            Text("X \(Int(((style.centerX - 0.5) * 100).rounded()))%").monospacedDigit()
-                        }
-                        Stepper(value: Binding(get: { Int(((style.centerY - 0.5) * 100).rounded()) }, set: { style.centerY = min(max(0.5 + Double($0) / 100, 0), 1) }), in: -50...50) {
-                            Text("Y \(Int(((style.centerY - 0.5) * 100).rounded()))%").monospacedDigit()
-                        }
-                    }
-                    .font(BKFont.subhead)
-                    Text(tr("Drag the subtitle on the preview to move it; pinch to size it.", "미리보기에서 자막을 끌어 옮기고, 두 손가락으로 크기를 바꿀 수 있습니다."))
+                    Text(tr("Drag the subtitle on the preview to move it; pinch to size it.", "위치는 미리보기에서 자막을 끌어 옮기고, 두 손가락으로 크기를 바꿉니다."))
                         .font(BKFont.caption).foregroundStyle(BKColor.onMediaTertiary).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: BKSpacing.sm) {
                         if let saveDefault {
@@ -414,6 +340,7 @@ struct SubtitleSheet: View {
                         .tint(BKColor.onMedia)
                         Spacer()
                     }
+                  }
                 }
                 .padding(.horizontal, BKSpacing.lg).padding(.bottom, BKSpacing.lg)
             }

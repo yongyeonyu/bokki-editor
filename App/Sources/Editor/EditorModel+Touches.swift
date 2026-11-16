@@ -131,9 +131,9 @@ extension EditorModel {
         guard atPlayhead else { await addClips(assets); return }
         // the first video of an empty project is plain editing (the app starts empty), more videos are a join
         let firstOnly = project.clips.isEmpty && assets.count == 1
+        defer { addProgress = nil }
         do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            let added = try await makeClips(assets)
             let existing = project.clips.compactMap { videos[$0.id]?.url }
             let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
             guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
@@ -161,6 +161,8 @@ extension EditorModel {
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
             flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
             noteFirstVideos(wasEmpty: project.clips.count == added.count)
+        } catch is CancellationError {
+            flash(tr("Adding videos cancelled", "영상 추가를 취소했습니다"))
         } catch {
             errorMessage = error.localizedDescription
         }

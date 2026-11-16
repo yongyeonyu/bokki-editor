@@ -181,7 +181,12 @@ struct TimelineView: View {
         let project = model.project
         let kept = project.keptTimelineRanges().map { ($0.start.seconds, $0.end.seconds) }
         func isKept(_ t: Double) -> Bool { kept.contains { t >= $0.0 - 0.0005 && t <= $0.1 + 0.0005 } }
+        let grids = model.grids
         return Canvas { context, size in
+            // One short line per real frame of the footage under the ruler, once frames are at least 8 pt apart
+            // (FINALiER's TimelineRulerTickPolicy). The frames come from each video's own frame grid, so every cut
+            // shows its own rate (24/30/60, variable) and the lines sit exactly where the playhead and handles snap.
+            let frameTicks = Self.drawFrameTicks(&context, size: size, p: p, project: project, grids: grids)
             let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
             let major = steps.first { $0 * p.pps >= 60 } ?? 600
             let minor = major / 5
@@ -194,6 +199,8 @@ struct TimelineView: View {
                 let t = p.mapping.timeline(drawn)
                 let isMajor = abs(drawn / major - (drawn / major).rounded()) < 0.001
                 let shown = isKept(t)
+                // with frame lines on, the in-between ticks would only crowd them
+                if frameTicks && !isMajor { drawn += minor; continue }
                 context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)),
                              with: .color(.secondary.opacity((isMajor ? 0.8 : 0.45) * (shown ? 1 : 0.35))))
                 if isMajor && shown {
@@ -218,6 +225,38 @@ struct TimelineView: View {
         // a cancelled drag never reports an end (see `stripDragAlive`)
         .onChange(of: rulerDragAlive) { _, alive in if !alive, rulerTouching { rulerTouching = false; model.laneTouchEnded() } }
     }
+    /// Draws the frame lines at the bottom of the ruler; true when any were drawn.
+    static func drawFrameTicks(_ context: inout GraphicsContext, size: CGSize, p: TimelineProjection, project: EditProject,
+                               grids: [UUID: FrameGrid]) -> Bool {
+        let starts = project.timelineStarts()
+        var drew = false
+        for (i, cut) in project.cuts.enumerated() {
+            guard let grid = grids[cut.clipID], grid.times.count > 1, cut.speed > 0 else { continue }
+            let span = cut.end.seconds - cut.start.seconds
+            let frame = (grid.times.last!.seconds - grid.times.first!.seconds) / Double(grid.times.count - 1)
+            guard span > 0, frame > 0, frame / cut.speed * p.pps >= 8 else { continue }
+            let t0 = starts[i].seconds
+            let x0 = p.x(t0), x1 = p.x(t0 + cut.timelineDuration.seconds)
+            guard x1 >= 0, x0 <= Double(size.width), x1 - x0 > 0.5 else { continue }
+            // the first frame on screen: binary search the grid for the source time at the left edge
+            let firstSource = CMTime(seconds: cut.start.seconds + max(0, -x0) / (x1 - x0) * span, preferredTimescale: 600)
+            var lo = 0, hi = grid.times.count
+            while lo < hi { let mid = (lo + hi) / 2; if grid.times[mid] < firstSource { lo = mid + 1 } else { hi = mid } }
+            let shade = Color.secondary.opacity(cut.isDeleted ? 0.2 : 0.55)
+            var path = Path()
+            for k in lo..<grid.times.count {
+                let source = grid.times[k].seconds
+                guard source < cut.end.seconds else { break }
+                let x = x0 + (source - cut.start.seconds) / span * (x1 - x0)
+                guard x <= Double(size.width) else { break }
+                path.addRect(CGRect(x: x - 0.3, y: Double(size.height) - 3, width: 0.6, height: 3))
+            }
+            context.fill(path, with: .color(shade))
+            drew = true
+        }
+        return drew
+    }
+
     @State private var rulerTouching = false
     @GestureState private var rulerDragAlive = false
     @GestureState private var laneDragAlive = false
@@ -412,7 +451,7 @@ struct TimelineView: View {
             let i0 = min(max(Int(t0 * perSecond), 0), peaks.count - 1), i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0
             for i in i0...i1 { amp = max(amp, peaks[i]) }
-            let h = min(max(CGFloat(amp) * 24 * CGFloat(clip.volume), 1.5), maxBar)
+            let h = max(1.5, min(CGFloat(Waveform.level(amp, gain: clip.volume)), 1) * maxBar)
             path.addRect(CGRect(x: x, y: mid - h / 2, width: 1.4, height: h))
             x += 2
         }
@@ -564,8 +603,16 @@ struct TimelineView: View {
             guard let clip = project.clip(cut.clipID) else { continue }
 
             let rect = CGRect(x: startX, y: originY, width: width, height: h)
-            let inner = rect.insetBy(dx: 0.75, dy: 0)
-            let path = Path(roundedRect: inner, cornerRadius: 4)
+            // a curve-speed run is drawn as one piece: each of its pieces fills its part of the run's rounded outline
+            let run = cut.speedGroup != nil ? project.speedGroupRange(ofCut: cut.id) : nil
+            let outline: CGRect = {
+                guard let run, run.count > 1 else { return rect.insetBy(dx: 0.75, dy: 0) }
+                let lo = project.timelineStart(ofCutAt: run.lowerBound).seconds
+                let hi = project.timelineStart(ofCutAt: run.upperBound).seconds + project.cuts[run.upperBound].timelineDuration.seconds
+                return CGRect(x: p.x(lo), y: originY, width: p.span(lo, to: hi), height: h).insetBy(dx: 0.75, dy: 0)
+            }()
+            let inner = run.map { $0.count > 1 } == true ? rect : rect.insetBy(dx: 0.75, dy: 0)
+            let path = Path(roundedRect: outline, cornerRadius: 4)
 
             context.drawLayer { layer in
                 layer.clip(to: path)
@@ -590,9 +637,14 @@ struct TimelineView: View {
                 context.stroke(path, with: .color(Color.secondary.opacity(0.9)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
             if !cut.isDeleted, let kind = kinds[cut.id] { drawKindLine(&context, kind: kind, rect: inner, pps: p.pps) }
-            if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
+            if let run, run.count > 1 {
+                if index == run.lowerBound, !cut.isDeleted { drawCurveBadge(&context, rect: outline) }
+            } else if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
 
-            if cut.id == selected {
+            let isSelected = cut.id == selected || (run != nil && run!.count > 1 && selected.flatMap { id in project.cuts[run!].first { $0.id == id } } != nil)
+            // a run's outline and handles are drawn once, with its first piece
+            if isSelected, run == nil || run!.count == 1 || index == run!.lowerBound {
+                let inner = outline
                 var lifted = false
                 // a selected (tapped) handle is drawn like one being dragged: white and larger
                 var activeEdge: EditProject.Edge? = armedEdge
@@ -629,6 +681,21 @@ struct TimelineView: View {
             context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.blue))
         case .render:
             context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.orange))
+        }
+    }
+
+    /// Marks a curve-speed run: a small curve and the word, in the speed colour.
+    private static func drawCurveBadge(_ context: inout GraphicsContext, rect: CGRect) {
+        guard rect.width > 30 else { return }
+        let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(52, rect.width - 8), height: 16)
+        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+        let curve = Path { c in
+            c.move(to: CGPoint(x: badge.minX + 5, y: badge.maxY - 4))
+            c.addCurve(to: CGPoint(x: badge.minX + 17, y: badge.minY + 4), control1: CGPoint(x: badge.minX + 11, y: badge.maxY - 4), control2: CGPoint(x: badge.minX + 11, y: badge.minY + 4))
+        }
+        context.stroke(curve, with: .color(.white), lineWidth: 1.6)
+        if badge.width > 40 {
+            context.draw(Text(tr("Curve", "곡선")).font(.system(size: 10, weight: .bold)).foregroundColor(.white), at: CGPoint(x: badge.minX + 20, y: badge.midY), anchor: .leading)
         }
     }
 
@@ -682,8 +749,10 @@ struct TimelineView: View {
         _ layer: inout GraphicsContext, cut: Cut, rect: CGRect, pps: Double, canvasWidth: CGFloat, peaks: [Float]?
     ) {
         guard let peaks, !peaks.isEmpty else { return }
-        let band = CGRect(x: rect.minX, y: rect.maxY - 24, width: rect.width, height: 24)
-        layer.fill(Path(band), with: .color(.black.opacity(0.32)))
+        // a dark band under the pictures, a third of the strip, so the bars stand out over any picture
+        let bandHeight = max(26, rect.height * 0.36)
+        let band = CGRect(x: rect.minX, y: rect.maxY - bandHeight, width: rect.width, height: bandHeight)
+        layer.fill(Path(band), with: .color(.black.opacity(0.6)))
         // A muted cut shows a flat line at ground, so the silence is visible at a glance; a volume change scales the bars.
         if cut.isMuted || cut.volume == 0 {
             let x0 = max(rect.minX, 0), x1 = min(rect.maxX, canvasWidth)
@@ -709,13 +778,14 @@ struct TimelineView: View {
             var env = 1.0
             if cut.fadeIn > 0 { env = min(env, local / cut.fadeIn) }
             if cut.fadeOut > 0 { env = min(env, (total - local) / cut.fadeOut) }
-            let wanted = max(1.5, CGFloat(amp) * 20 * gain * CGFloat(min(max(env, 0), 1)))
-            let barHeight = min(wanted, maxBar)
-            let bar = CGRect(x: x, y: band.midY - barHeight / 2, width: step - 0.6, height: barHeight)
-            if wanted > maxBar { clipped.addRect(bar) } else { path.addRect(bar) }
+            let shaped = Double(amp) * min(max(env, 0), 1)
+            let barHeight = max(1.5, min(CGFloat(Waveform.level(Float(shaped), gain: Double(gain))), 1) * maxBar)
+            // bars stand on the bottom of the band, like the editors' sound strip
+            let bar = CGRect(x: x, y: band.maxY - 1 - barHeight, width: step - 0.6, height: barHeight)
+            if shaped * Double(gain) > 1 { clipped.addRect(bar) } else { path.addRect(bar) }
             x += step
         }
-        layer.fill(path, with: .color(.white.opacity(0.92)))
+        layer.fill(path, with: .color(Color(red: 0.55, green: 0.85, blue: 1)))
         layer.fill(clipped, with: .color(.orange))
     }
 }

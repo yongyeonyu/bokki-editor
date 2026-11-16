@@ -61,9 +61,9 @@ extension EditorModel {
         let kept = project.cuts.filter { !$0.isDeleted }
         guard let first = kept.first, let last = kept.last else { return }
         selectedCutID = first.id
-        adjustTarget(speed: 2, volume: 1, muted: false)
+        adjustTarget(speed: 2, keepCurve: true, volume: 1, muted: false)
         selectedCutID = last.id
-        adjustTarget(speed: 1, volume: 0.5, muted: false)
+        adjustTarget(speed: 1, keepCurve: true, volume: 0.5, muted: false)
     }
 
     /// Plays from the start and logs the playhead; a jump over the deleted cut proves playback skips it.

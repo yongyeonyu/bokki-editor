@@ -47,8 +47,12 @@ struct ResolvedSegment {
     var forcedFallback = false
     /// The clip differs from the reference clip of the join and is re-encoded to the reference clip's format.
     var conform = false
+    /// [last clean end, cut end) in source time: the end of a cut that stops inside a B-frame reorder group, re-encoded so
+    /// the copy before it keeps no later (deleted) frame. Nil for a copy that ends cleanly.
+    var tail: CMTimeRange? = nil
 
     var headDuration: CMTime { head?.duration ?? .zero }
+    var tailDuration: CMTime { tail?.duration ?? .zero }
 }
 
 enum ExportPlanner {
@@ -66,12 +70,34 @@ enum ExportPlanner {
             var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
             let sound = grids[segment.source]?.audioRange
             let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? false   // no sound track: nothing to change
-            resolved.renderAudio = (segment.volume != 1 || segment.fadeIn > 0 || segment.fadeOut > 0) && hasSound
+            resolved.renderAudio = (segment.volume != 1 || segment.hasFade) && hasSound
             return resolved
         }
     }
 
     private static func resolveCopy(_ segment: CutSegment, grids: [SourceRef: FrameGrid], options: ExportOptions, index: Int) -> ResolvedSegment {
+        let resolved = resolveCopyStart(segment, grids: grids, options: options, index: index)
+        guard options.privacyCut, !resolved.privacyUnavailable, !options.skipPrivacy.contains(index), let grid = grids[segment.source] else { return resolved }
+        return withCleanEnd(resolved, grid: grid)
+    }
+
+    /// A copy that ends inside a B-frame reorder group would keep the later frame that group refers to (hidden, but deleted
+    /// footage): the copy stops at the last clean end before it and the rest of the cut is re-encoded as a tail. When no clean
+    /// end is left in the copy, the whole cut is re-encoded.
+    static func withCleanEnd(_ item: ResolvedSegment, grid: FrameGrid) -> ResolvedSegment {
+        guard let copy = item.copy, !grid.isCleanEnd(copy.end) else { return item }
+        var out = item
+        if let stop = grid.cleanEnd(atOrBefore: copy.end, after: copy.start) {
+            out.copy = CMTimeRange(start: copy.start, end: stop)
+            out.tail = CMTimeRange(start: stop, end: copy.end)
+        } else {
+            out.head = item.segment.range
+            out.copy = nil
+        }
+        return out
+    }
+
+    private static func resolveCopyStart(_ segment: CutSegment, grids: [SourceRef: FrameGrid], options: ExportOptions, index: Int) -> ResolvedSegment {
         do {
             let range = segment.range
             guard options.privacyCut, let grid = grids[segment.source] else { return ResolvedSegment(segment: segment, head: nil, copy: range) }
@@ -159,7 +185,7 @@ extension CutExporter {
         return ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform).map { item in
             if item.segment.prerendered || item.segment.filler || item.renderAll { return .render }
             if item.renderAudio { return .sound }
-            if let head = item.head { return .partial(seconds: head.duration.seconds) }
+            if item.head != nil || item.tail != nil { return .partial(seconds: item.headDuration.seconds + item.tailDuration.seconds) }
             return .exact
         }
     }
@@ -187,9 +213,10 @@ extension CutExporter {
                 video += out; audio += out
                 items.append(.init(reason: item.conform ? .join : (item.forcedFallback ? .fallback : .speed), seconds: out, source: name))
             } else {
-                if let head = item.head {
-                    video += head.duration.seconds
-                    items.append(.init(reason: .privacyCut, seconds: head.duration.seconds, source: name))
+                if item.head != nil || item.tail != nil {
+                    let seconds = item.headDuration.seconds + item.tailDuration.seconds
+                    video += seconds
+                    items.append(.init(reason: .privacyCut, seconds: seconds, source: name))
                 }
                 if item.renderAudio {
                     audio += out

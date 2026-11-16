@@ -8,17 +8,37 @@ enum PhotoError: LocalizedError {
     case unsupported(String)
     case notFound
     case saveFailed
+    /// The original is only in iCloud and could not be downloaded (no connection, or iCloud refused).
+    case inCloudOnly
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let why): why
         case .notFound: tr("Couldn't find the video in your library. It may have been deleted, or access may be limited.", "앨범에서 영상을 찾을 수 없습니다. 삭제되었거나 접근 권한이 없을 수 있습니다.")
         case .saveFailed: tr("Couldn't save to your library.", "앨범에 저장하지 못했습니다.")
+        case .inCloudOnly: tr("This video is stored in iCloud and couldn't be downloaded. Connect to the internet and try again.",
+                              "이 영상은 iCloud에만 있어 내려받지 못했습니다. 인터넷에 연결한 뒤 다시 시도하세요.")
         }
     }
 }
 
 /// Resumes a continuation at most once, even if the system calls a handler repeatedly.
+/// A Photos request that can be cancelled from a task's cancellation handler (which may run before the request starts).
+final class PhotosRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: PHImageRequestID?
+    private var cancelled = false
+    /// Remembers the request, or cancels it at once when the task was cancelled first.
+    func started(_ requestID: PHImageRequestID) {
+        lock.lock(); id = requestID; let cancel = cancelled; lock.unlock()
+        if cancel { PHImageManager.default().cancelImageRequest(requestID) }
+    }
+    func cancel() {
+        lock.lock(); cancelled = true; let requestID = id; lock.unlock()
+        if let requestID { PHImageManager.default().cancelImageRequest(requestID) }
+    }
+}
+
 final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var fired = false
@@ -109,22 +129,31 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     /// The video as a local file. The Photos library is read in place, nothing is copied; iCloud-only
-    /// originals are downloaded first.
-    func localVideo(for asset: PHAsset) async throws -> AVURLAsset {
+    /// originals are downloaded first, reporting how far along (0…1) through `progress`. Cancelling the task cancels the
+    /// download.
+    func localVideo(for asset: PHAsset, progress: (@Sendable (Double) -> Void)? = nil) async throws -> AVURLAsset {
         let options = PHVideoRequestOptions()
         options.version = .current
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
-        let received: AVAsset = try await withCheckedThrowingContinuation { (c: CheckedContinuation<AVAsset, Error>) in
-            let once = Once()
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, info in
-                once.run {
-                    if let av { c.resume(returning: av) }
-                    else if let error = info?[PHImageErrorKey] as? Error { c.resume(throwing: error) }
-                    else { c.resume(throwing: PhotoError.unsupported(tr("This video couldn't be loaded.", "이 영상을 불러오지 못했습니다."))) }
-                }
+        if let progress { options.progressHandler = { value, _, _, _ in progress(value) } }
+        let request = PhotosRequest()
+        let received: AVAsset = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<AVAsset, Error>) in
+                let once = Once()
+                request.started(PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, info in
+                    once.run {
+                        if let av { c.resume(returning: av) }
+                        else if (info?[PHImageCancelledKey] as? Bool) == true { c.resume(throwing: CancellationError()) }
+                        else if (info?[PHImageResultIsInCloudKey] as? Bool) == true { c.resume(throwing: PhotoError.inCloudOnly) }
+                        else if let error = info?[PHImageErrorKey] as? Error {
+                            c.resume(throwing: (error as NSError).domain == NSURLErrorDomain ? PhotoError.inCloudOnly : error)
+                        }
+                        else { c.resume(throwing: PhotoError.unsupported(tr("This video couldn't be loaded.", "이 영상을 불러오지 못했습니다."))) }
+                    }
+                })
             }
-        }
+        } onCancel: { request.cancel() }
         if let file = received as? AVURLAsset { return file }
         // Slow-motion (and other composed) videos: Photos hands over a composition. It is written out once as an ordinary
         // movie (lossless where possible) and edited from there.
@@ -147,8 +176,8 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return AVURLAsset(url: result.url)
     }
 
-    func makeClip(for asset: PHAsset) async throws -> (clip: ClipRef, video: AVURLAsset) {
-        let video = try await localVideo(for: asset)
+    func makeClip(for asset: PHAsset, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (clip: ClipRef, video: AVURLAsset) {
+        let video = try await localVideo(for: asset, progress: progress)
         guard let track = try await video.loadTracks(withMediaType: .video).first else {
             throw PhotoError.unsupported(tr("There is no video track.", "영상 트랙이 없습니다."))
         }

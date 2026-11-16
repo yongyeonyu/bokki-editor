@@ -101,4 +101,63 @@ final class SubtitleGridUITests: XCTestCase {
         plus.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the second tap adds a subtitle and opens its text sheet")
     }
+
+    /// Adds a subtitle from the main row and leaves it selected, its own tool row showing.
+    private func addSubtitle() {
+        waitForTimeline()
+        let add = app.buttons["Text"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
+        add.tap()
+        XCTAssertTrue(app.buttons["subtitleTimeTool"].firstMatch.waitForExistence(timeout: 10), "the subtitle row offers Time")
+    }
+
+    /// The time popup: + on the length adds a tenth each time, Apply keeps it, and the popup shows it the next time.
+    func testTimePopupChangesTheLength() {
+        addSubtitle()
+        app.buttons["subtitleTimeTool"].firstMatch.tap()
+        let length = app.staticTexts["subtitleLength"].firstMatch
+        XCTAssertTrue(length.waitForExistence(timeout: 10), "the time popup opens")
+        let before = length.label
+        for _ in 0..<5 { app.buttons["subtitleLengthPlus"].firstMatch.tap() }
+        let changed = length.label
+        XCTAssertNotEqual(before, changed, "+ changes the length")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "subtitle-time-popup"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["applySubtitleTime"].firstMatch.tap()
+        XCTAssertTrue(length.waitForNonExistence(timeout: 10), "Apply closes the popup")
+        app.buttons["subtitleTimeTool"].firstMatch.tap()
+        XCTAssertTrue(length.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["subtitleLength"].firstMatch.label, changed, "the new length was kept")
+    }
+
+    /// The split at the typing cursor: the cursor put inside the words, the split button makes two subtitles.
+    func testSplitAtTheCursorMakesTwoSubtitles() {
+        addSubtitle()
+        app.buttons["Subtitle"].firstMatch.tap()
+        let field = app.descendants(matching: .any)["subtitleText"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
+        field.tap()
+        field.typeText("Hello World")
+        let split = app.buttons["subtitleSplitAtCursor"].firstMatch
+        XCTAssertTrue(split.waitForExistence(timeout: 5), "the split button is in the text sheet")
+        // put the cursor inside the words (they start at the field's left edge)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 50, dy: 0)).tap()
+        XCTAssertTrue(split.waitForEnabled(timeout: 5), "with the cursor inside the words the split is offered")
+        split.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), "the sheet closes")
+        // the list is on the subtitle row, or on the main row once the selection is let go
+        let list = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["subtitleListTool", "subtitleListMainTool"])).firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), "a list button is shown")
+        list.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["subtitleLine"].firstMatch.waitForExistence(timeout: 10), "the list opens")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "subtitle-split-at-cursor"; shot.lifetime = .keepAlways; add(shot)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "subtitleLine").count, 2, "two subtitles after the split")
+    }
+}
+
+private extension XCUIElement {
+    func waitForEnabled(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline { if isEnabled { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        return isEnabled
+    }
 }

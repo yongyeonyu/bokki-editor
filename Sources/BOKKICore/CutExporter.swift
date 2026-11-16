@@ -28,8 +28,6 @@ public enum CutExporter {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw CoreError(tr("The output file already exists: \(destination.path)", "출력 파일이 이미 존재합니다: \(destination.path)"))
         }
-        try checkFreeSpace(plan: plan, destination: destination)
-
         let sources = plan.sources
         let assets = SourceAssets(provider: provider)
         // The reference clip (the format with the most kept footage) sets the output format and is copied as is.
@@ -51,6 +49,9 @@ public enum CutExporter {
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
         let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: reference), output: options.output)
+        // before anything is rendered: room for the result and the intermediate files, and an encoder for every cut that is re-encoded
+        try checkFreeSpace(need: try await spaceNeeded(resolved, assets: assets), destination: destination)
+        try await requireReencodable(resolved, assets: assets, target: target)
 
         // Everything that cannot be a plain copy is rendered into intermediate files first:
         //  - head: the first GOP of a mid-GOP cut (privacy cut)
@@ -59,6 +60,7 @@ public enum CutExporter {
         // Intermediate assets are kept alive until the export finishes: composition tracks reference them.
         var tempFiles: [URL] = []
         var headAssets: [Int: [(AVURLAsset, CMTime)]] = [:]
+        var tailAssets: [Int: [(AVURLAsset, CMTime)]] = [:]
         var fullAssets: [Int: Rendered] = [:]
         var audioAssets: [Int: AVURLAsset] = [:]
         // BOKKI_KEEP_TEMP=1 keeps the intermediate renders for inspection (debugging only).
@@ -70,8 +72,18 @@ public enum CutExporter {
         let renderFrames = resolved.reduce(0) { sum, item in
             guard let grid = grids[item.segment.source] else { return sum }
             func frames(in range: CMTimeRange) -> Int { grid.times.filter { range.containsTime($0) }.count }
-            return sum + (item.head.map(frames) ?? 0) + (item.renderAll ? Renderer.keptCount(frames(in: item.segment.range), speed: item.segment.speed) : 0)
+            return sum + (item.head.map(frames) ?? 0) + (item.tail.map(frames) ?? 0) + (item.renderAll ? Renderer.keptCount(frames(in: item.segment.range), speed: item.segment.speed) : 0)
         }
+        // the reference grids of every sped-up cut are kept until the verification: their sampling is set so all fit a fixed budget
+        let referenced = resolved.filter { $0.renderAll && !$0.conform && $0.segment.speed > 1 }
+        var widest = (width: 0, height: 0)
+        for source in Set(referenced.map(\.segment.source)) {
+            if let video = try await assets.asset(for: source).loadTracks(withMediaType: .video).first {
+                let size = try await video.load(.naturalSize)
+                widest = (max(widest.width, Int(size.width)), max(widest.height, Int(size.height)))
+            }
+        }
+        let referencePlan = QualityVerifier.referencePlan(cuts: referenced.count, width: widest.width, height: widest.height)
         let meter = ProgressMeter(total: renderFrames, report: progress)
         let finalShare = renderFrames > 0 ? 0.1 : 1.0
         try await Reencoder.$frameTick.withValue({ meter.tick() }) {
@@ -97,9 +109,20 @@ public enum CutExporter {
                     notes.append(String(format: tr("A cut start needed a higher re-encode quality (PSNR %.1f dB).", "컷 시작 부분은 더 높은 화질로 재인코딩했습니다 (PSNR %.1f dB)."), stats.averagePSNR))
                 }
             }
+            if let tail = item.tail {
+                // the end of a cut that stops inside a B-frame reorder group (see `ExportPlanner.withCleanEnd`)
+                debugLog("render tail \(tail.start.seconds)..\(tail.end.seconds)")
+                let urls: [(url: URL, duration: CMTime)]
+                do { (urls, _, _) = try await renderHead(source: source, head: tail, sliver: 0.001) }
+                catch let error as CoreError { throw PrivacyHeadError(segment: index, detail: error.message) }
+                tempFiles.append(contentsOf: urls.map { $0.url })
+                tailAssets[index] = urls.map { (AVURLAsset(url: $0.url), $0.duration) }
+                reencodedSeconds += tail.duration.seconds
+            }
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
-                let rendered = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source])
+                let rendered = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source],
+                                                    references: referencePlan)
                 let (info, stats, references) = (rendered.info, rendered.stats, rendered.references)
                 if !references.isEmpty { onRenderedReference?(index, references) }
                 tempFiles.append(contentsOf: rendered.pieces.map(\.url))
@@ -113,7 +136,7 @@ public enum CutExporter {
             } else if item.renderAudio {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-audio-\(UUID().uuidString).mov")
                 tempFiles.append(url)
-                try await Renderer.renderAudio(asset: source, range: item.segment.range, volume: item.segment.volume, fadeIn: item.segment.fadeIn, fadeOut: item.segment.fadeOut, to: url)
+                try await Renderer.renderAudio(asset: source, range: item.segment.range, volume: item.segment.volume, fadeIn: item.segment.fadeIn, fadeOut: item.segment.fadeOut, shape: item.segment.fadeShape, to: url)
                 audioAssets[index] = AVURLAsset(url: url)
                 if try await source.loadTracks(withMediaType: .audio).count > 1 {
                     notes.append(tr("Extra audio tracks (such as spatial audio) are silenced in a cut whose volume changed.", "볼륨을 바꾼 컷에서는 추가 오디오 트랙(공간 오디오 등)이 무음 처리됩니다."))
@@ -206,7 +229,7 @@ public enum CutExporter {
                     }
                     // Extra audio (spatial) is passed through on the unchanged timeline; a speed change can't stretch it, so it stays silent.
                     // A changed volume or a conformed (other-format) clip cannot be passed through untouched either.
-                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && segment.fadeIn == 0 && segment.fadeOut == 0 && !item.conform
+                    let passThrough = pair.type == .audio && !firstAudio && segment.speed == 1 && segment.volume == 1 && !segment.hasFade && !item.conform
                     // a clip without that extra track (another recording) just leaves a silent gap on it
                     if !passThrough || byType[pair.type]?[safe: pair.index] == nil {
                         // an empty stretch keeps the track in the file (silent), so the output has the same tracks as the source
@@ -265,9 +288,21 @@ public enum CutExporter {
                         try pair.track.insertTimeRange(copy, of: source, at: at)
                         at = CMTimeAdd(at, copy.duration)
                     }
+                    if let pieces = tailAssets[index] {
+                        // the re-encoded tail on its planned times, after the head and the copy
+                        var planned = CMTimeAdd(cursor, CMTimeAdd(item.headDuration, item.copy?.duration ?? .zero))
+                        for (piece, length) in pieces {
+                            let rendered = try await piece.loadTracks(withMediaType: .video)[0]
+                            let take = CMTimeMinimum(length, try await rendered.load(.timeRange).duration)
+                            if CMTimeCompare(planned, at) > 0 { try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned)) }
+                            try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: rendered, at: planned)
+                            at = CMTimeAdd(planned, take)
+                            planned = CMTimeAdd(planned, length)
+                        }
+                    }
                     // a re-encoded head that came out short at the end of the segment keeps its tick as a gap, so the length is the plan's
                     let segmentEnd = CMTimeAdd(cursor, segment.duration)
-                    if item.head != nil, CMTimeCompare(segmentEnd, at) > 0 {
+                    if item.head != nil || item.tail != nil, CMTimeCompare(segmentEnd, at) > 0 {
                         try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: segmentEnd))
                     }
                 } else {
@@ -395,20 +430,98 @@ public enum CutExporter {
         return Int64(total)
     }
 
-    /// Refuses to start when the destination volume clearly cannot hold the output.
-    static func checkFreeSpace(plan: EditPlan, destination: URL) throws {
-        var sourceBytes = 0.0
-        for source in plan.sources {
-            if let url = source.url, let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { sourceBytes += Double(size) }
+    /// The bytes an export writes: the finished file, and the intermediate files that sit beside it until it is written.
+    struct SpaceNeed: Equatable {
+        var output: Double
+        var scratch: Double
+        var total: Double { output + scratch }
+    }
+
+    /// A source's data rates in bytes a second (picture, sound), from its tracks; for a track that reports none, the file's
+    /// size over its length. Works for sources without a file (a Photos asset) too.
+    struct DataRates: Equatable {
+        var video: Double
+        var audio: Double
+    }
+
+    static func dataRates(_ asset: AVAsset, url: URL?) async throws -> DataRates {
+        var video = 0.0, audio = 0.0
+        for track in try await asset.loadTracks(withMediaType: .video) { video += Double(try await track.load(.estimatedDataRate)) / 8 }
+        for track in try await asset.loadTracks(withMediaType: .audio) { audio += Double(try await track.load(.estimatedDataRate)) / 8 }
+        if video <= 0, let url, let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            let seconds = try await asset.load(.duration).seconds
+            if seconds > 0 { video = max(Double(size) / seconds - audio, 0) }
         }
-        guard sourceBytes > 0 else { return }
+        return DataRates(video: video, audio: audio)
+    }
+
+    /// What an export of `resolved` will write. A copied stretch takes its share of its source; a re-encoded one is written at
+    /// the re-encoder's bitrate (the source's picture rate, at least 8 Mbit/s, times the first rung of the ladder) and exists
+    /// twice while the export runs (the intermediate file and its copy in the result); a sound-only render adds its sound.
+    /// The old check asked for the whole size of every source, which refused a short cut of a long video on a nearly full
+    /// phone and let a long re-encode (a speed change, a canvas) start without room for it.
+    static func spaceNeeded(_ resolved: [ResolvedSegment], rates: [SourceRef: DataRates]) -> SpaceNeed {
+        var need = SpaceNeed(output: 0, scratch: 0)
+        for item in resolved {
+            guard let r = rates[item.segment.source] else { continue }
+            let copied = r.video + r.audio
+            let encoded = max(r.video, 1_000_000) * Reencoder.bitrateLadder[0] + r.audio
+            if item.renderAll {
+                let bytes = encoded * item.segment.duration.seconds
+                need.output += bytes; need.scratch += bytes
+                continue
+            }
+            for part in [item.head, item.tail].compactMap({ $0 }) {
+                let bytes = encoded * part.duration.seconds
+                need.output += bytes; need.scratch += bytes
+            }
+            if let copy = item.copy { need.output += copied * copy.duration.seconds }
+            if item.renderAudio { need.scratch += r.audio * item.segment.duration.seconds }
+        }
+        return need
+    }
+
+    static func spaceNeeded(_ resolved: [ResolvedSegment], assets: SourceAssets) async throws -> SpaceNeed {
+        var rates: [SourceRef: DataRates] = [:]
+        for source in Set(resolved.map(\.segment.source)) {
+            rates[source] = try await dataRates(try await assets.asset(for: source), url: source.url)
+        }
+        return spaceNeeded(resolved, rates: rates)
+    }
+
+    /// Refuses to start when the destination volume clearly cannot hold what the export writes (10 % and 20 MB to spare).
+    static func checkFreeSpace(need: SpaceNeed, destination: URL) throws {
         let directory = destination.deletingLastPathComponent()
         guard let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage else { return }
-        // The output is never larger than the sources it is cut from (plus up to ~1 GOP per cut).
-        if Double(free) < sourceBytes * 1.05 {
-            let needed = ByteCountFormatter.string(fromByteCount: Int64(sourceBytes), countStyle: .file)
-            let have = ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file)
-            throw CoreError(tr("Not enough free storage to export (up to \(needed) needed, \(have) available).", "내보낼 저장 공간이 부족합니다 (최대 \(needed) 필요, \(have) 남음)."))
+        try checkFreeSpace(need: need, free: free)
+    }
+
+    static func checkFreeSpace(need: SpaceNeed, free: Int64) throws {
+        let wanted = need.total * 1.1 + 20_000_000
+        guard need.total > 0, Double(free) < wanted else { return }
+        let needed = ByteCountFormatter.string(fromByteCount: Int64(wanted), countStyle: .file)
+        let have = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+        throw CoreError(tr("Not enough free storage to export (about \(needed) needed, \(have) available).", "내보낼 저장 공간이 부족합니다 (약 \(needed) 필요, \(have) 남음)."))
+    }
+
+    /// Every picture this export re-encodes gets an encoder before the first render starts: a source whose codec can't be
+    /// re-encoded (or a ProRes clip on a device without a ProRes encoder) fails here with a clear message, instead of after
+    /// minutes of rendering, or as a failed fallback round.
+    static func requireReencodable(_ resolved: [ResolvedSegment], assets: SourceAssets, target: ConformTarget?) async throws {
+        var checked = Set<SourceRef>()
+        for item in resolved where (item.renderAll || item.head != nil || item.tail != nil) && !checked.contains(item.segment.source) {
+            checked.insert(item.segment.source)
+            let asset = try await assets.asset(for: item.segment.source)
+            guard let video = try await asset.loadTracks(withMediaType: .video).first, let format = try await video.load(.formatDescriptions).first else { continue }
+            do {
+                if item.conform, let target {
+                    _ = try await VideoEncoderConfig.make(for: target.video, format: target.format, bitrateScale: Reencoder.bitrateLadder[0], output: target.output)
+                } else {
+                    _ = try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: Reencoder.bitrateLadder[0])
+                }
+            } catch let error as CoreError {
+                throw CoreError("\(item.segment.source.displayName): " + error.message)
+            }
         }
     }
 
@@ -448,7 +561,9 @@ public enum CutExporter {
         var references: [QualityVerifier.Reference]
     }
 
-    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil, grid: FrameGrid? = nil) async throws -> Rendered {
+    /// - Parameter references: how many reference grids a sped-up cut keeps and their pixel stride (see `QualityVerifier.referencePlan`).
+    static func renderFull(source: AVAsset, segment: CutSegment, conform: ConformTarget? = nil, grid: FrameGrid? = nil,
+                           references plan: (samples: Int, stride: Int)? = nil) async throws -> Rendered {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-segment-\(UUID().uuidString).mov")
         var last: QualityVerifier.Stats?
         // A long sped-up cut is compared on reference frames taken while the render decodes them (the frames it keeps are
@@ -457,7 +572,8 @@ public enum CutExporter {
         // every sped-up cut: a camera file's frames at the edges of a cut are not always the same set when read through the
         // composition the render uses and the plain reader the comparison used, which made the frame counts disagree
         let useReferences = conform == nil && segment.speed > 1 && sourceFrames > 0
-        let wanted = Set(useReferences ? QualityVerifier.sampleIndices(count: Renderer.keptCount(sourceFrames, speed: segment.speed)) : [])
+        let wanted = Set(useReferences ? QualityVerifier.sampleIndices(count: Renderer.keptCount(sourceFrames, speed: segment.speed), maxSamples: plan?.samples ?? 48) : [])
+        let fixedStride = plan?.stride
         // A fast cut (4× and up) packs far more change into each frame, and on real footage the first rung missed the floor
         // (16×: SSIM 0.972 / worst 0.935 at 2×, 0.982 / 0.965 at 3×) — a wasted minute of decoding. It starts one rung up.
         let ladder = (segment.speed >= 4 ? Array(Reencoder.bitrateLadder.dropFirst()) : Reencoder.bitrateLadder) + [4.5]
@@ -471,7 +587,7 @@ public enum CutExporter {
             if useReferences {
                 capture = { (index: Int, pixels: CVPixelBuffer) in
                     guard wanted.contains(index) else { return }
-                    let stride = QualityVerifier.gridStride(width: CVPixelBufferGetWidthOfPlane(pixels, 0))
+                    let stride = fixedStride ?? QualityVerifier.gridStride(width: CVPixelBufferGetWidthOfPlane(pixels, 0))
                     references.add(QualityVerifier.Reference(index: index, grid: QualityVerifier.lumaGrid(pixels, stride: stride)))
                 }
             }
@@ -627,13 +743,14 @@ public enum CutExporter {
 
     /// Re-encodes a head in pieces of a few seconds (memory stays small for long slow-motion stretches). The pieces are
     /// returned in order and placed one after another by the exporter.
-    static func renderHead(source: AVAsset, head: CMTimeRange, gridRate: Double? = nil) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {
+    /// - Parameter sliver: a remainder shorter than this is rounding, not footage (a tail of one frame is shorter than the 50 ms a head allows).
+    static func renderHead(source: AVAsset, head: CMTimeRange, gridRate: Double? = nil, sliver: Double = 0.05) async throws -> ([(url: URL, duration: CMTime)], QualityVerifier.Stats, Double) {
         let piece = 4.0
         var urls: [(url: URL, duration: CMTime)] = [], frames = 0, psnrSum = 0.0, worst = Double.infinity, scale = 0.0
         var start = head.start
         while CMTimeCompare(start, head.end) < 0 {
             let remaining = CMTimeSubtract(head.end, start).seconds
-            if gridRate == nil && remaining < 0.05 { break }   // rounding sliver: nothing left to re-encode
+            if gridRate == nil && remaining < sliver { break }   // rounding sliver: nothing left to re-encode
             // never leave a sliver at the end: a last piece under 2 s is joined into this one (the quality check needs frames)
             var length = remaining <= piece * 1.5 || remaining - piece < 2.0 ? remaining : piece
             var gridFrames: Int? = nil
@@ -702,7 +819,9 @@ extension EditPlan {
             let g = grids[s.source]!
             let start = CMTimeCompare(s.start.cmTime, .zero) == 0 ? CMTime.zero : g.nearest(s.start.cmTime)
             let end = CMTimeCompare(s.end.cmTime, g.end) >= 0 ? g.end : g.nearest(s.end.cmTime)
-            return CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut, prerendered: s.prerendered, fadeIn: s.fadeIn, fadeOut: s.fadeOut, filler: s.filler)
+            var snapped = CutSegment(source: s.source, start: RationalTime(start), end: RationalTime(end), speed: s.speed, volume: s.volume, transitionOut: s.transitionOut, prerendered: s.prerendered, fadeIn: s.fadeIn, fadeOut: s.fadeOut, filler: s.filler)
+            snapped.transitionStyle = s.transitionStyle
+            return snapped
         }, overlays: overlays, audio: audio, subtitles: subtitles, subtitleStyle: subtitleStyle)
     }
 }

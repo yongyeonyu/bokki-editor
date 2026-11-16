@@ -305,17 +305,118 @@ extension EditProject {
         touchModified()
     }
 
-    /// Splits a subtitle in two at `t` (the same text in both; the person edits them afterwards).
-    public mutating func splitSubtitle(id: UUID, atTimeline t: CMTime) throws {
+    /// Sets a subtitle's start and end (full-timeline seconds), as the time popup does. At least 0.2 s remain. The start
+    /// never goes before the previous subtitle's end. With `pushFollowing`, every later subtitle moves by as much as the end
+    /// moved (the gaps between them stay); without it, the end stops at the next subtitle. Returns the times it got.
+    @discardableResult
+    public mutating func setSubtitleTime(id: UUID, start: Double, end: Double, pushFollowing: Bool = false) throws -> (start: Double, end: Double) {
+        guard let i = subtitleList.firstIndex(where: { $0.id == id }),
+              let current = resolvedSubtitles().first(where: { $0.id == id }) else { throw EditError.cutNotFound }
+        let minimum = 0.2
+        let tick = { (s: Double) in (s * 600).rounded() / 600 }
+        let others = resolvedSubtitles().filter { $0.id != id }
+        let oldStart = current.start.seconds, oldEnd = current.end.seconds
+        // subtitles never overlap, so the ones starting before this one end before it and the rest come after it
+        let previousEnd = others.last(where: { $0.start.seconds < oldStart })?.end.seconds ?? 0
+        let following = others.filter { $0.start.seconds > oldStart }
+        var newStart = tick(max(start, previousEnd, 0))
+        var newEnd = tick(end)
+        if !pushFollowing, let next = following.first { newEnd = min(newEnd, next.start.seconds) }
+        if newEnd - newStart < minimum {
+            newEnd = newStart + minimum
+            if !pushFollowing, let next = following.first, newEnd > next.start.seconds {
+                newEnd = next.start.seconds
+                newStart = max(newEnd - minimum, previousEnd)
+            }
+            guard newEnd - newStart >= minimum - 0.0005 else { throw EditError.laneFull }
+        }
+        var segment = subtitles![i]
+        segment.start = RationalTime(CMTime(seconds: newStart, preferredTimescale: 600))
+        segment.end = RationalTime(CMTime(seconds: newEnd, preferredTimescale: 600))
+        subtitles![i] = segment
+        if pushFollowing {
+            let delta = newEnd - oldEnd
+            if delta != 0 {
+                for later in following {
+                    guard let k = subtitleList.firstIndex(where: { $0.id == later.id }) else { continue }
+                    let s = max(later.start.seconds + delta, newEnd)
+                    let length = later.end.seconds - later.start.seconds
+                    subtitles![k].start = RationalTime(CMTime(seconds: tick(s), preferredTimescale: 600))
+                    subtitles![k].end = RationalTime(CMTime(seconds: tick(s + length), preferredTimescale: 600))
+                }
+            }
+        }
+        touchModified()
+        return (newStart, newEnd)
+    }
+
+    /// Where a subtitle is cut in time when its words are cut at character `textAt` (the split at the typing cursor): the same
+    /// fraction of its time as of its text, keeping a tenth of a second on each side. nil when it is too short to split.
+    public func subtitleSplitTime(id: UUID, textAt: Int) -> CMTime? {
+        guard let s = resolvedSubtitles().first(where: { $0.id == id }) else { return nil }
+        let start = s.start.seconds, end = s.end.seconds
+        guard end - start >= 0.2 else { return nil }
+        let count = max(s.segment.text.count, 1)
+        let fraction = min(max(Double(textAt) / Double(count), 0), 1)
+        let at = min(max(start + (end - start) * fraction, start + 0.1), end - 0.1)
+        return CMTime(seconds: (at * 600).rounded() / 600, preferredTimescale: 600)
+    }
+
+    /// Where the words of a subtitle are cut when it is split at `t`, as FINALiER does it: at the same fraction of the text as
+    /// `t` is of the subtitle's time (a character index into `text`).
+    public func subtitleTextSplitIndex(id: UUID, atTimeline t: CMTime) -> Int? {
+        guard let resolved = resolvedSubtitles().first(where: { $0.id == id }) else { return nil }
+        let text = resolved.segment.text
+        let total = CMTimeSubtract(resolved.end, resolved.start).seconds
+        guard total > 0 else { return 0 }
+        let fraction = min(max(CMTimeSubtract(t, resolved.start).seconds / total, 0), 1)
+        return Int((Double(text.count) * fraction).rounded())
+    }
+
+    /// Splits a subtitle in two at `t`. The words are cut at character `textAt` (nil: at the same fraction of the text as
+    /// `t` is of the time, `subtitleTextSplitIndex`); the spaces at the cut are dropped from both halves. Each half keeps at
+    /// least a tenth of a second. Returns the ids of the two halves.
+    @discardableResult
+    public mutating func splitSubtitle(id: UUID, atTimeline t: CMTime, textAt: Int? = nil) throws -> (left: UUID, right: UUID) {
         guard let i = subtitleList.firstIndex(where: { $0.id == id }), let resolved = resolvedSubtitles().first(where: { $0.id == id }) else { throw EditError.cutNotFound }
-        guard CMTimeCompare(t, resolved.start) > 0, CMTimeCompare(t, resolved.end) < 0 else { throw EditError.onBoundary }
+        let minimum = CMTime(value: 60, timescale: 600)
+        guard CMTimeCompare(CMTimeSubtract(t, resolved.start), minimum) >= 0, CMTimeCompare(CMTimeSubtract(resolved.end, t), minimum) >= 0 else { throw EditError.onBoundary }
         var left = subtitles![i], right = subtitles![i]
         right.id = UUID()
         left.start = RationalTime(resolved.start); left.end = RationalTime(t)
         right.start = RationalTime(t); right.end = RationalTime(resolved.end)
+        let text = resolved.segment.text
+        let cut = min(max(textAt ?? subtitleTextSplitIndex(id: id, atTimeline: t) ?? 0, 0), text.count)
+        let index = text.index(text.startIndex, offsetBy: cut)
+        left.text = String(text[..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+        right.text = String(text[index...]).trimmingCharacters(in: .whitespacesAndNewlines)
         left = anchored(left, at: resolved.start)
         right = anchored(right, at: t)
         subtitles!.replaceSubrange(i...i, with: [left, right])
+        touchModified()
+        return (left.id, right.id)
+    }
+
+    /// Swaps two subtitles in time: each takes the other's place in the order, and the space between them stays where it
+    /// was (the earlier one's start and the later one's end do not move).
+    public mutating func swapSubtitles(_ a: UUID, _ b: UUID) throws {
+        let all = resolvedSubtitles()
+        guard a != b, let ra = all.first(where: { $0.id == a }), let rb = all.first(where: { $0.id == b }),
+              let ia = subtitleList.firstIndex(where: { $0.id == a }), let ib = subtitleList.firstIndex(where: { $0.id == b }) else { throw EditError.cutNotFound }
+        let (first, second) = CMTimeCompare(ra.start, rb.start) <= 0 ? (ra, rb) : (rb, ra)
+        // nothing may sit between the two: only neighbours trade places
+        guard !all.contains(where: { $0.id != a && $0.id != b && CMTimeCompare($0.start, first.end) >= 0 && CMTimeCompare($0.end, second.start) <= 0 }) else { throw EditError.laneFull }
+        let firstLength = CMTimeSubtract(first.end, first.start), secondLength = CMTimeSubtract(second.end, second.start)
+        let newSecondStart = first.start                                   // the later one moves to the front
+        let newFirstStart = CMTimeSubtract(second.end, firstLength)        // the earlier one ends where the later one ended
+        func place(_ index: Int, at start: CMTime, length: CMTime) {
+            var segment = subtitles![index]
+            segment.start = RationalTime(start); segment.end = RationalTime(CMTimeAdd(start, length))
+            subtitles![index] = anchored(segment, at: start)
+        }
+        let (iFirst, iSecond) = first.id == a ? (ia, ib) : (ib, ia)
+        place(iSecond, at: newSecondStart, length: secondLength)
+        place(iFirst, at: newFirstStart, length: firstLength)
         touchModified()
     }
 

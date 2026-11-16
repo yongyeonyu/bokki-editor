@@ -16,6 +16,43 @@ import CryptoKit
 /// Video and audio are both checked against the same segment start, so A/V alignment equals the original's.
 public enum CutVerifier {
     static let pcmTolerance: Float = 2e-6
+    /// Frames decoded on each side of a join of stream copies (more than a B-frame's reach, a fraction of a GOP).
+    static let joinDecodeFrames = 8
+
+    /// Decodes the first and the last few frames of a copied stretch where it meets another segment, in the output and in the
+    /// source, and fails the segment when a picture is missing or differs. The byte check above proves every frame's data and
+    /// time; this proves the decoder gets the same pictures out of them, which a B-frame beside a join needs its reference
+    /// frames for. A failure makes the fallback re-encode the cut.
+    static func checkJoinDecodes(src: AVAsset, output: AVAsset, copy: CMTimeRange, outCopyStart: CMTime, grid: FrameGrid,
+                                 joinBefore: Bool, joinAfter: Bool, label: String,
+                                 ok: (String) -> Void, fail: (String) -> Void) async throws {
+        // only footage with frame reordering (B-frames) has frames that refer to pictures across the join; for the rest the
+        // bytes and the hidden lead-in frames checked above already fix every picture
+        guard grid.hasReordering, joinBefore || joinAfter else { return }
+        let shown = grid.times.filter { copy.containsTime($0) }
+        guard !shown.isEmpty else { return }
+        let k = joinDecodeFrames
+        var windows: [(name: String, range: CMTimeRange)] = []
+        if joinBefore { windows.append((tr("start", "시작"), CMTimeRange(start: copy.start, end: shown.count > k ? shown[k] : copy.end))) }
+        if joinAfter {
+            let from = shown[max(shown.count - k, 0)]
+            if !joinBefore || shown.count > 2 * k { windows.append((tr("end", "끝"), CMTimeRange(start: from, end: copy.end))) }
+            else if let first = windows.first { windows[0].range = CMTimeRange(start: first.range.start, end: copy.end) }   // short: one window over all of it
+        }
+        let shift = CMTimeSubtract(outCopyStart, copy.start)
+        var decoded = 0
+        for window in windows {
+            let outRange = CMTimeRange(start: CMTimeAdd(window.range.start, shift), duration: window.range.duration)
+            let match = try await QualityVerifier.decodeMatch(source: src, sourceRange: window.range, output: output, outputRange: outRange)
+            if !match.ok {
+                fail("\(label): " + String(format: tr("the frames at the %@ of the join don't decode as in the source (%d of %d pictures, worst %.1f dB)",
+                                                         "이음매 %@ 부분의 프레임이 원본과 다르게 디코딩됩니다 (%d/%d장, 최저 %.1f dB)"), window.name, match.matched, match.expected, match.minimumPSNR))
+                return
+            }
+            decoded += match.expected
+        }
+        ok("\(label): " + tr("\(decoded) frames beside the join decode to the source's pictures", "이음매 옆 프레임 \(decoded)장이 원본과 같은 그림으로 디코딩됨"))
+    }
 
     public static func verify(
         plan: EditPlan,
@@ -97,6 +134,8 @@ public enum CutVerifier {
                             "\(a.shown.count) shown frames match in data and display time" + (a.hiddenHashes.isEmpty ? "" : " (\(a.hiddenHashes.count) hidden lead-in frames kept)"),
                             "보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치" + (a.hiddenHashes.isEmpty ? "" : " (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)")))
                     }
+                    try await checkJoinDecodes(src: src, output: outAsset, copy: copy, outCopyStart: outCopy.start, grid: grids[segment.source]!,
+                                               joinBefore: i > 0 || item.head != nil, joinAfter: i < plan.segments.count - 1, label: videoLabel, ok: ok, fail: fail)
                 }
 
                 // The re-encoded head: same frames at the same times, nothing hidden, picture quality above the floor.
@@ -134,6 +173,30 @@ public enum CutVerifier {
                             head.duration.seconds, stats.frames, stats.averagePSNR, stats.minimumPSNR)
                         if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
                         }
+                    }
+                }
+
+                // The re-encoded tail (a cut that ends inside a B-frame reorder group): the same frames at the same times, nothing
+                // hidden, picture quality above the floor.
+                if let tail = item.tail {
+                    let outTail = CMTimeRange(start: CMTimeAdd(starts[i], CMTimeAdd(item.headDuration, item.copy?.duration ?? .zero)), duration: tail.duration)
+                    let expected = grids[segment.source]!.times
+                        .filter { CMTimeCompare($0, tail.start) >= 0 && CMTimeCompare($0, tail.end) < 0 }
+                        .map { CMTimeSubtract($0, tail.start) }
+                    let b = try await videoFrames(asset: outAsset, track: ov, range: outTail, origin: outTail.start, mapping: outMapping)
+                    if b.shown.count != expected.count {
+                        fail("\(videoLabel): " + tr("re-encoded end has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 끝 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
+                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1.time).seconds) > renderedTimeTolerance }) {
+                        fail("\(videoLabel): " + String(format: tr("re-encoded end frame %d display time is off by %+.4f ms", "재인코딩한 끝 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))
+                    } else if !b.hiddenHashes.isEmpty {
+                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenHashes.count)프레임)"))
+                    } else {
+                        let stats = try await QualityVerifier.psnr(source: src, sourceRange: tail, output: outAsset, outputRange: outTail)
+                        let text = "\(videoLabel): " + String(format: tr(
+                            "last %.2f s re-encoded so no later frame stays in the file: %d frames, display times exact, PSNR avg %.1f dB (min %.1f dB)",
+                            "뒤 장면이 파일에 남지 않도록 마지막 %.2f초를 재인코딩함: %d프레임, 표시 시각 정확, PSNR 평균 %.1f dB (최저 %.1f dB)"),
+                            tail.duration.seconds, stats.frames, stats.averagePSNR, stats.minimumPSNR)
+                        if QualityVerifier.passes(stats) { note(text) } else { fail(text + " — " + tr("below the quality floor", "화질 기준 미달")) }
                     }
                 }
 

@@ -14,6 +14,8 @@ final class AppSettings {
     private static let languageKey = "BOKKI.language"
 
     var languageChoice: LanguageChoice {
+        // the whole app is rebuilt in the new language: the open edit is saved first (it reopens from there)
+        willSet { NotificationCenter.default.post(name: .bokkiWillSwitchLanguage, object: nil) }
         didSet {
             UserDefaults.standard.set(languageChoice.rawValue, forKey: Self.languageKey)
             AppLanguage.current = language
@@ -48,4 +50,9 @@ final class AppSettings {
         }
         AppLanguage.current = language
     }
+}
+
+extension Notification.Name {
+    /// Posted just before the app language changes and the root view is rebuilt.
+    static let bokkiWillSwitchLanguage = Notification.Name("bokkiWillSwitchLanguage")
 }
