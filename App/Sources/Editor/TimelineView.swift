@@ -57,6 +57,7 @@ struct TimelineView: View {
         let pps = model.pointsPerSecond
         let project = model.displayProject
         let selected = model.selectedCutID
+        let armedEdge = model.armedHandle
         let selectedGap = model.selectedGapCutID
         let dragMode = model.dragMode
         let thumbnails = model.thumbnails
@@ -88,7 +89,7 @@ struct TimelineView: View {
             }
             ZStack {
                 Canvas { context, size in
-                    Self.draw(&context, size: size, p: p, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
+                    Self.draw(&context, size: size, p: p, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, armedEdge: armedEdge, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
                 }
                 .frame(width: geo.size.width, height: Self.stripHeight)
 
@@ -547,7 +548,7 @@ struct TimelineView: View {
 
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, p: TimelineProjection, project: EditProject,
-        selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
+        selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, armedEdge: EditProject.Edge? = nil, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
         kinds: [UUID: CutExporter.SegmentKind] = [:]
     ) {
         let h = stripHeight
@@ -593,8 +594,9 @@ struct TimelineView: View {
 
             if cut.id == selected {
                 var lifted = false
-                var activeEdge: EditProject.Edge?
-                if case .reorder = dragMode { lifted = true }
+                // a selected (tapped) handle is drawn like one being dragged: white and larger
+                var activeEdge: EditProject.Edge? = armedEdge
+                if case .reorder = dragMode { lifted = true; activeEdge = nil }
                 if case .trim(_, let edge, _) = dragMode { activeEdge = edge }
                 let color: Color = lifted ? .accentColor : .yellow
                 context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(color), lineWidth: lifted ? 4 : 3)

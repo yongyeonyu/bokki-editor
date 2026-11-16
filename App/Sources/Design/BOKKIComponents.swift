@@ -234,6 +234,30 @@ struct BKToolRow<Content: View>: View {
     }
 }
 
+/// A tool row whose tools scroll sideways between two ends that stay put: the way back (on a second-level row) at the
+/// left, undo and redo at the right. Each tool is `BKLayout.scrollTool` wide, so the one cut off at the edge shows that
+/// the row goes on. A row that fits does not bounce.
+struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var tools: Tools
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 0) {
+            leading
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) { tools }
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            trailing
+        }
+        .padding(.horizontal, BKSpacing.xs + 2)
+        .frame(height: BKLayout.toolRow)
+        .background(BKColor.chrome)
+        .bkHairline(.top)
+    }
+}
+
 /// The way back out of a second-level tool row.
 struct BKBackTool: View {
     var accessibilityID: String?

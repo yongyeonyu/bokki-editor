@@ -65,8 +65,7 @@ final class SubtitleGridUITests: XCTestCase {
         app.buttons["applySubtitle"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10))
 
-        app.buttons["insertMenu"].firstMatch.tap()
-        app.buttons["Add overlay video…"].firstMatch.tap()
+        app.buttons["addOverlayTool"].firstMatch.tap()
         let cell = app.descendants(matching: .any).matching(identifier: "asset-cell").firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 20), "the overlay picker opens with the album")
         cell.tap()

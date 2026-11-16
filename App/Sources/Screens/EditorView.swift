@@ -418,7 +418,7 @@ struct EditorView: View {
     }
 
     /// Under the preview: the time on the left, the transport in the middle (« ‹ ▶ › »: previous / next cut, one frame back /
-    /// forward, play), undo, redo and full screen on the right.
+    /// forward, play), full screen on the right.
     private var controlsRow: some View {
         BKTransportRow(
             isPlaying: model.isPlaying,
@@ -432,17 +432,9 @@ struct EditorView: View {
         )
     }
 
-    /// Undo, redo and full screen, at the right end of the transport row.
+    /// Full screen, at the right end of the transport row (undo and redo are at the end of the tool row).
     private var editHistoryControls: some View {
         HStack(spacing: 0) {
-            BKTransportButton(systemImage: "arrow.uturn.backward",
-                              isEnabled: model.canUndo,
-                              accessibilityLabel: tr("Undo", "되돌리기"),
-                              action: model.undo)
-            BKTransportButton(systemImage: "arrow.uturn.forward",
-                              isEnabled: model.canRedo,
-                              accessibilityLabel: tr("Redo", "다시 실행"),
-                              action: model.redo)
             if !model.project.clips.isEmpty {
                 BKTransportButton(systemImage: "arrow.up.left.and.arrow.down.right",
                                   accessibilityLabel: tr("Full screen", "전체 화면"),
@@ -518,85 +510,70 @@ struct EditorView: View {
     /// a selected piece has its own row with a back arrow (Split, Join, Transition, Speed/Volume, Delete, …).
     private var toolbar: some View {
         let empty = model.project.cuts.isEmpty
-        // the two rare clip tools share one menu, so the clip row keeps its spacing
+        // the rare clip tools only show when they can do something
         let canOverlay = model.selectedCutID != nil && model.project.cuts.filter { !$0.isDeleted }.count >= 2
         let canDetach = model.selectedCutID != nil && model.targetCut?.isMuted != true
-        // every item gets the same share of the width, so the gaps between the items are equal
-        return BKToolRow {
-                if clipTools {
-                    BKBackTool { leaveClipTools() }
-                    BKToolRowDivider()
-                    if model.selectedSubtitleID != nil {
-                        tool("textformat", tr("Subtitle", "자막"), disabled: false) { showSubtitleSheet = true }
-                        tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedSubtitle() }
-                    } else if model.selectedAudioID != nil {
-                        tool("slider.horizontal.3", tr("Sound", "소리"), disabled: false) { showAudioSheet = true }
-                        tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedAudio() }
-                    } else if model.selectedOverlayID != nil {
-                        tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
-                        tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedOverlay() }
-                    } else if model.selectedGapCutID != nil {
-                        tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedGap() }
-                    } else {
-                        tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
-                        // the dissolve into the next cut: the same sheet the bow tie above the strip opens
-                        tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
-                        // how the clip's picture sits in the frame: fit or fill, turn, mirror, crop
-                        tool("crop.rotate", tr("Picture", "화면"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showPicture = true }
-                        // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
-                        tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
-                        tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
-                             model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                        // the rare ones: undo a split, send the cut to an overlay lane, or pull its sound out as its own layer
-                        Group {
-                            Menu {
-                                Button { model.joinAtPlayhead() } label: { Label(tr("Join", "합치기"), systemImage: "arrow.triangle.merge") }
-                                    .disabled(!model.canJoinAtPlayhead)
-                                if canOverlay {
-                                    Button { model.moveTargetCutToOverlay() } label: { Label(tr("To overlay", "오버레이로"), systemImage: "arrow.up.square") }
-                                }
-                                if canDetach {
-                                    Button { model.detachTargetCutSound() } label: { Label(tr("Detach sound", "소리 분리"), systemImage: "speaker.wave.2.circle") }
-                                }
-                            } label: {
-                                VStack(spacing: BKSpacing.xs + 1) {
-                                    Image(systemName: "ellipsis").font(.system(size: 20))
-                                    Text(tr("More", "더 보기")).font(BKFont.micro).lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity).frame(height: BKLayout.tool)
-                            }
-                            .tint(.white)
-                            .accessibilityLabel(tr("More clip tools", "컷 도구 더 보기"))
-                            .accessibilityIdentifier("cutMoreMenu")
-                        }
-                    }
+        // the tools scroll sideways (no More menus); the way back and undo / redo stay put at the ends
+        return BKScrollingToolRow {
+            if clipTools {
+                BKBackTool { leaveClipTools() }.frame(width: 40)
+                BKToolRowDivider()
+            }
+        } tools: {
+            if clipTools {
+                if model.selectedSubtitleID != nil {
+                    tool("textformat", tr("Subtitle", "자막"), disabled: false) { showSubtitleSheet = true }
+                    tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedSubtitle() }
+                } else if model.selectedAudioID != nil {
+                    tool("slider.horizontal.3", tr("Sound", "소리"), disabled: false) { showAudioSheet = true }
+                    tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedAudio() }
+                } else if model.selectedOverlayID != nil {
+                    tool("slider.horizontal.3", tr("Overlay", "오버레이"), disabled: false) { showOverlaySheet = true }
+                    tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedOverlay() }
+                } else if model.selectedGapCutID != nil {
+                    tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedGap() }
                 } else {
-                    // the cut under the playhead: split it, or delete it (it stays in place, dimmed) and bring it back
-                    tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
+                    // the most used first; the rare ones (join, to overlay, detach sound) are further along the row
+                    tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
+                    // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
+                    tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
                     tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                          model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
-                    // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
-                    tool("textformat", tr("Text", "텍스트"), disabled: empty) { addFlow { _ = model.addSubtitle() } }
-                    tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
-                    // The rest: overlays, empty space, a subtitle file.
-                    Menu {
-                        // A menu cannot be hooked on open, so each item that leads to an add screen is a flow of its own.
-                        Section {
-                            Button { addFlow { showGapSheet = true } } label: { Label(tr("Add empty space", "빈 구간 추가"), systemImage: "rectangle.dashed") }
-                            Button { addFlow { showSRTImport = true } } label: { Label(tr("Import subtitles (.srt)…", "자막 가져오기 (.srt)…"), systemImage: "doc.text") }
-                        }
-                        Section {
-                            Button { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true } } label: { Label(tr("Add overlay video…", "오버레이 영상 추가…"), systemImage: "rectangle.on.rectangle") }
-                            Button { addFlow { showImagePicker = true } } label: { Label(tr("Add picture from Photos…", "앨범 사진 추가…"), systemImage: "photo") }
-                            Button { addFlow { showImageFiles = true } } label: { Label(tr("Add picture from Files…", "파일 앱 이미지 추가…"), systemImage: "doc.richtext") }
-                        }
-                    } label: { toolLabel("ellipsis", tr("More", "더 보기")) }
-                        .tint(.white).disabled(empty).opacity(empty ? BKColor.disabled : 1)
-                        // the top bar has a More of its own (projects, settings): this one says what it holds
-                        .accessibilityLabel(tr("More tools", "도구 더 보기"))
-                        .accessibilityIdentifier("insertMenu")
+                    // the dissolve into the next cut: the same sheet the bow tie above the strip opens
+                    tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
+                    // how the clip's picture sits in the frame: fit or fill, turn, mirror, crop
+                    tool("crop.rotate", tr("Picture", "화면"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true) { showPicture = true }
+                    tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead) { model.joinAtPlayhead() }
+                    if canOverlay {
+                        tool("arrow.up.square", tr("To overlay", "오버레이로"), disabled: false) { model.moveTargetCutToOverlay() }
+                    }
+                    if canDetach {
+                        tool("speaker.wave.2.circle", tr("Detach sound", "소리 분리"), disabled: false) { model.detachTargetCutSound() }
+                    }
                 }
+            } else {
+                // the cut under the playhead: split it, or delete it (it stays in place, dimmed) and bring it back
+                tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
+                tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
+                     model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+                // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
+                tool("textformat", tr("Text", "텍스트"), disabled: empty) { addFlow { _ = model.addSubtitle() } }
+                tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
+                // Each item that leads to an add screen is a flow of its own (the selection is let go first).
+                tool("rectangle.on.rectangle", tr("Overlay", "오버레이"), disabled: empty, id: "addOverlayTool") {
+                    addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; showAddOverlay = true }
+                }
+                tool("photo", tr("Photo", "사진"), disabled: empty) { addFlow { showImagePicker = true } }
+                tool("rectangle.dashed", tr("Empty", "빈 구간"), disabled: empty, label: tr("Add empty space", "빈 구간 추가")) { addFlow { showGapSheet = true } }
+                tool("doc.text", tr("Subtitle file", "자막 파일"), disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { showSRTImport = true } }
+                tool("doc.richtext", tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { addFlow { showImageFiles = true } }
             }
+        } trailing: {
+            BKToolRowDivider()
+            // undo and redo never scroll away: the same place on every row
+            BKToolItem(systemImage: "arrow.uturn.backward", title: tr("Undo", "되돌리기"), isEnabled: model.canUndo, action: model.undo).frame(width: 50)
+            BKToolItem(systemImage: "arrow.uturn.forward", title: tr("Redo", "다시 실행"), isEnabled: model.canRedo, action: model.redo).frame(width: 50)
+        }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
     }
@@ -642,16 +619,9 @@ struct EditorView: View {
         model.clearSelection()
     }
 
-    private func toolLabel(_ symbol: String, _ title: String) -> some View {
-        VStack(spacing: BKSpacing.xs + 1) {
-            Image(systemName: symbol).font(.system(size: 20))
-            Text(title).font(BKFont.micro).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity).frame(height: BKLayout.tool)
-    }
-
-    private func tool(_ symbol: String, _ title: String, disabled: Bool, label: String? = nil, action: @escaping () -> Void) -> some View {
-        BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, action: action)
+    private func tool(_ symbol: String, _ title: String, disabled: Bool, label: String? = nil, id: String? = nil, action: @escaping () -> Void) -> some View {
+        BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, accessibilityID: id, action: action)
+            .frame(width: BKLayout.scrollTool)
     }
 }
 

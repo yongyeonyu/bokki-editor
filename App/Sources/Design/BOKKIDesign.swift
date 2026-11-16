@@ -185,6 +185,9 @@ enum BKLayout {
     static let topBar: CGFloat = 48
     static let toolRow: CGFloat = 64
     static let tool: CGFloat = 56
+    /// The width of one tool in a row that scrolls sideways: about four and a half fit beside the fixed ends on a
+    /// phone, and the one cut off at the edge says there are more.
+    static let scrollTool: CGFloat = 66
     /// The bar at the top of a stage sheet (cancel / title / done).
     static let sheetBar: CGFloat = 52
     static let ruler: CGFloat = 18

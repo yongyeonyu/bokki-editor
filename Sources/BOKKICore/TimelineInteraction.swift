@@ -117,7 +117,9 @@ public struct TimelineInteraction: Sendable, Equatable {
 
     public init() {}
 
-    public mutating func begin(x: Double, geometry: TimelineGeometry, project: EditProject, selected: UUID?) {
+    /// - Parameter armedEdge: the handle of the selected cut that was tapped (selected) before this touch. A touch that
+    ///   starts on that handle trims at once; the other handle still waits for a hold.
+    public mutating func begin(x: Double, geometry: TimelineGeometry, project: EditProject, selected: UUID?, armedEdge: EditProject.Edge? = nil) {
         startX = x
         moved = false
         hit = project.hitTest(x: x, geometry: geometry, selected: selected)
@@ -126,6 +128,11 @@ public struct TimelineInteraction: Sendable, Equatable {
         if case .handle(let i, let edge) = hit {
             let cut = project.cuts[i]
             pendingTrim = PendingTrim(cutIndex: i, edge: edge, origin: (edge == .start ? cut.start : cut.end).seconds)
+            if edge == armedEdge, cut.id == selected {
+                mode = .trim(cutIndex: i, edge: edge, originSource: pendingTrim!.origin)
+                pendingTrim = nil
+                return
+            }
         }
         mode = .scrub(originPlayhead: geometry.playhead)
     }
@@ -168,6 +175,9 @@ public struct TimelineInteraction: Sendable, Equatable {
     }
 
     public var isTap: Bool { !moved && mode != .idle && { if case .reorder = mode { return false }; return true }() }
+
+    /// The handle a touch began on, when it was one (a tap on it selects that handle).
+    public var touchedHandle: EditProject.Edge? { if case .handle(_, let edge) = hit { return edge }; return nil }
 
     public mutating func end() { mode = .idle; moved = false; hit = .none }
 }

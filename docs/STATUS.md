@@ -27,6 +27,7 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 | 79 | `de16a32` | First build without purchase or trial. TestFlight only. |
 | 80, 81 | `4119d0a`, `67dd11e` | Tile dragging. TestFlight only. |
 | 82 | this round (see the commit log) | Review fixes, sample videos, refactors. TestFlight only. |
+| 83 | `068dd8a` | Engine review round 2 (cancel, temp files, fades under overlays, mix check memory, fallback round), a long press no longer carries into the next swipe. TestFlight only, VALID. |
 
 ## This round (2026-11-16)
 
@@ -67,6 +68,16 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
    (`EditorModel.fingerDown`, via `RawTouchProbe`, which now runs outside UI tests too). The new UI test
    `testASwipeAfterALongPressMovesTheFilmAndNotTheCut` passed once; it was not run on the old build, and the reorder
    and swipe tests could not start (the Mac's load average was 50 to 125). **Not checked on a device.**
+   **Handles (owner's idea, after build 83)**: a tap on a yellow handle of the selected cut selects it (drawn white and
+   larger); a drag that starts on the selected handle trims at once, without the half-second hold. The other handle and
+   a handle that was not tapped still wait for the hold, so a swipe near a boundary still moves the film. A second tap
+   lets go. Lane pieces (overlay, sound, subtitle) still use the hold. Unit test `testASelectedHandleTrimsAtOnce`;
+   not tried on a simulator or a device.
+   **Bottom bar (owner's plan A, after build 83)**: every tool row scrolls sideways with fixed 66 pt tools, so the fifth
+   tool is cut at the edge as a hint that there is more; the More menus are gone (overlay, photo, gap, subtitle file
+   and image file are tools in the main row; transitions, screen, join, to-overlay and detach in the clip row).
+   Undo and redo sit at the right end of every row and no longer in the transport row. Main row seen on a simulator;
+   the clip, lane and gap rows only built.
 6. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
    no progress while videos are being inserted, the transport row on an iPhone SE and with long labels, fixed-height
    sheets without scrolling at large text sizes, a language switch rebuilds the root view, deleting the project that

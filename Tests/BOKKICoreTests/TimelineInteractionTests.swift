@@ -134,6 +134,30 @@ final class TimelineInteractionTests: XCTestCase {
         XCTAssertNil(i.scrubbedPlayhead(x: 446, pointsPerSecond: 100))
     }
 
+    /// A handle that was tapped (selected) trims as soon as a drag starts on it; the other handle still waits for a hold,
+    /// and a tap on a handle is still a tap (it selects the handle).
+    func testASelectedHandleTrimsAtOnce() throws {
+        let (p, g, first, _, _) = try fixture()
+        var tap = TimelineInteraction()
+        tap.begin(x: 396, geometry: g, project: p, selected: first)
+        XCTAssertTrue(tap.isTap)
+        XCTAssertEqual(tap.touchedHandle, .end)
+
+        var drag = TimelineInteraction()
+        drag.begin(x: 396, geometry: g, project: p, selected: first, armedEdge: .end)
+        XCTAssertEqual(drag.mode, .trim(cutIndex: 0, edge: .end, originSource: 2))
+        drag.update(x: 450)
+        XCTAssertEqual(drag.trimmedSource(x: 446, pointsPerSecond: 100)!, 2.5, accuracy: 1e-9)
+
+        var other = TimelineInteraction()
+        other.begin(x: 204, geometry: g, project: p, selected: first, armedEdge: .end)   // the start handle
+        XCTAssertEqual(other.mode, .scrub(originPlayhead: 0), "only the selected handle skips the hold")
+
+        var notSelected = TimelineInteraction()
+        notSelected.begin(x: 396, geometry: g, project: p, selected: nil, armedEdge: .end)
+        XCTAssertEqual(notSelected.mode, .scrub(originPlayhead: 0), "no selected cut, no handle")
+    }
+
     func testAHandleMovedBeforeTheHoldScrubs() throws {
         let (p, g, first, _, _) = try fixture()
         var i = TimelineInteraction()

@@ -78,7 +78,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — nothing is selected any more")
         XCTAssertEqual(selection(), "none", "the selection stays cleared after the add flow")
     }
@@ -96,7 +96,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — the subtitle was let go")
         XCTAssertEqual(selection(), "none")
     }
@@ -116,17 +116,16 @@ final class SelectionBeforeAddUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
         app.buttons["applySubtitle"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "Done closes the subtitle sheet")
-        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10))
 
-        app.buttons["insertMenu"].firstMatch.tap()
-        let overlay = app.buttons["Add overlay video…"].firstMatch
+        let overlay = app.buttons["addOverlayTool"].firstMatch
         XCTAssertTrue(overlay.waitForExistence(timeout: 5))
         overlay.tap()
         XCTAssertTrue(waitForSelection("none", timeout: 3), "the overlay picker starts with nothing selected (sel=\(selection()))")
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the overlay picker opens")
         closePicker()
-        XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10))
     }
 
     /// The main row's own tabs, pressed with nothing selected: the funnel must not swallow them. (With a piece selected
@@ -163,7 +162,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
             pill.tap()
             XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the second tap opens the picker")
             closePicker()
-            XCTAssertTrue(app.buttons["insertMenu"].firstMatch.waitForExistence(timeout: 10),
+            XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
                           "\(lane): the plain tool row is back")
         }
     }

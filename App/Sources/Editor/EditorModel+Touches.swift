@@ -54,7 +54,7 @@ extension EditorModel {
         logTouch("B\(Int(x))")
         if isPlaying { pause() }
         touch = TimelineInteraction()
-        touch.begin(x: x, geometry: geometry, project: project, selected: selectedCutID)
+        touch.begin(x: x, geometry: geometry, project: project, selected: selectedCutID, armedEdge: armedHandle)
         dragMode = touch.mode
         holdTask?.cancel()
         holdTask = Task { [weak self] in
@@ -70,6 +70,8 @@ extension EditorModel {
         // with nothing selected the strip only scrubs: a cut has to be selected (tap) before it can be picked up
         guard selectedCutID != nil, touch.longPress() else { logTouch("Hfail"); return }
         dragMode = touch.mode
+        // a handle picked up by holding it stays selected, like a tapped one
+        if case .trim(_, let edge, _) = touch.mode, let id = selectedCutID { selectedHandle = (id, edge) }
         // the cuts can change during the hold (an undo, an insert finishing): an index from the start may be gone
         if case .reorder(let i) = touch.mode, project.cuts.indices.contains(i) { selectedCutID = project.cuts[i].id }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -103,7 +105,15 @@ extension EditorModel {
         defer { touch.end(); dragMode = .idle; previewProject = nil }
         switch touch.mode {
         case .scrub:
-            if touch.isTap { selectCut(atTimeline: CMTime(seconds: geometry.seconds(forX: x), preferredTimescale: 600)) }
+            guard touch.isTap else { break }
+            // a tap on a handle of the selected cut selects that handle: the next drag from it trims at once
+            if let edge = touch.touchedHandle, let id = selectedCutID {
+                if selectedHandle?.cutID == id, selectedHandle?.edge == edge { selectedHandle = nil }   // a second tap lets go
+                else { selectedHandle = (id, edge); UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                break
+            }
+            selectedHandle = nil
+            selectCut(atTimeline: CMTime(seconds: geometry.seconds(forX: x), preferredTimescale: 600))
         case .trim, .reorder:
             if let preview = previewProject, preview != project {
                 undoStack.append(project)

@@ -30,6 +30,10 @@ final class EditorModel {
     var isPlaying = false
     var isMuted = false { didSet { player.isMuted = isMuted } }
     var selectedCutID: UUID?
+    /// A trim handle of the selected cut that was tapped: a drag that starts on it trims at once (no hold). It belongs to
+    /// the cut it was tapped on, so selecting another cut lets go of it (`armedHandle`).
+    var selectedHandle: (cutID: UUID, edge: EditProject.Edge)?
+    var armedHandle: EditProject.Edge? { selectedHandle.flatMap { $0.cutID == selectedCutID ? $0.edge : nil } }
     /// The empty stretch that is selected: the cut it precedes.
     var selectedGapCutID: UUID?
     /// The overlay (second video track) that is selected.
@@ -991,7 +995,7 @@ final class EditorModel {
         selectedGapCutID = nil
         selectedCutID = (selectedCutID == id) ? nil : id
         if selectedCutID != nil {
-            hint("reorder", tr("Hold the cut to move it. Drag the speed row up or down to change its speed.", "컷을 길게 누르면 옮길 수 있고, 속도 줄을 위아래로 끌면 속도가 바뀝니다."))
+            hint("reorder", tr("Tap a yellow handle, then drag it to trim. Hold the cut to move it. Drag the speed row up or down to change its speed.", "노란 핸들을 탭한 뒤 끌면 길이가 바뀝니다. 컷을 길게 누르면 옮길 수 있고, 속도 줄을 위아래로 끌면 속도가 바뀝니다."))
         }
     }
 
