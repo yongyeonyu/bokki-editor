@@ -29,6 +29,7 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 | 82 | this round (see the commit log) | Review fixes, sample videos, refactors. TestFlight only. |
 | 83 | `068dd8a` | Engine review round 2 (cancel, temp files, fades under overlays, mix check memory, fallback round), a long press no longer carries into the next swipe. TestFlight only, VALID. |
 | 84 | `096ee14` | Handle tap-select trims at once; bottom bar scrolls sideways, More menus gone, undo/redo at its right end. TestFlight only, VALID. |
+| 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
 
 ## This round (2026-11-16)
 
