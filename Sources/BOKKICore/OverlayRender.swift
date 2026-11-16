@@ -40,6 +40,8 @@ enum OverlayPlan {
     ) async throws -> (segments: [CutSegment], files: [URL], seconds: Double) {
         var segs = segments
         var files: [URL] = []
+        var applied = false
+        defer { if !applied { for url in files { try? FileManager.default.removeItem(at: url) } } }
         var rendered = 0.0
         var grids: [SourceRef: FrameGrid] = [:]
         func grid(for source: SourceRef) async throws -> FrameGrid {
@@ -82,6 +84,7 @@ enum OverlayPlan {
         }
 
         for overlay in overlays.sorted(by: { ($0.lane, $0.outputStart.seconds) < ($1.lane, $1.outputStart.seconds) }) {
+            try Task.checkCancellation()
             let total = segs.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
             let a = overlay.outputStart.cmTime
             let b = CMTimeMinimum(overlay.outputEnd, total)
@@ -113,6 +116,7 @@ enum OverlayPlan {
         // the seconds of output that are rendered now (an overlapping overlay re-renders a stretch, which is not counted twice)
         let ours = Set(files)
         rendered = segs.filter { $0.prerendered && ($0.source.url.map(ours.contains) ?? false) }.reduce(0.0) { $0 + $1.duration.seconds }
+        applied = true
         return (segs, files, rendered)
     }
 }
@@ -139,7 +143,8 @@ extension Renderer {
         var slots: [Slot] = []
         var cursor = CMTime.zero
         var baseAudio: AVMutableCompositionTrack?
-        var baseGains: [(CMTime, Float)] = []
+        // each piece's gain and fades, on the composite's clock (a cut's fade in or out must not be lost under an overlay or a subtitle)
+        var baseGains: [(range: CMTimeRange, gain: Float, fadeIn: Double, fadeOut: Double)] = []
         for (asset, segment) in pieces {
             guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw CoreError(tr("No video track to render.", "렌더링할 영상 트랙이 없습니다.")) }
             try cvBase.insertTimeRange(segment.range, of: video, at: cursor)
@@ -154,7 +159,7 @@ extension Renderer {
                     let at = segment.speed == 1 ? CMTimeAdd(cursor, offset) : CMTimeAdd(cursor, retimedLength(offset, speed: segment.speed))
                     try baseAudio?.insertTimeRange(usable, of: sound, at: at)
                     if segment.speed != 1 { baseAudio?.scaleTimeRange(CMTimeRange(start: at, duration: usable.duration), toDuration: segment.speed == 1 ? usable.duration : retimedLength(usable.duration, speed: segment.speed)) }
-                    baseGains.append((cursor, Float(segment.volume)))
+                    baseGains.append((CMTimeRange(start: cursor, duration: segment.duration), Float(segment.volume), segment.fadeIn, segment.fadeOut))
                 }
             }
             cursor = CMTimeAdd(cursor, segment.duration)
@@ -245,7 +250,20 @@ extension Renderer {
             var parameters: [AVMutableAudioMixInputParameters] = []
             if let baseAudio {
                 let p = AVMutableAudioMixInputParameters(track: baseAudio)
-                for (time, gain) in baseGains { p.setVolume(gain, at: time) }
+                for piece in baseGains {
+                    // the same ramps as a cut rendered on its own (`volumeMix`): never longer than half the piece, so they don't overlap
+                    let limit = piece.range.duration.seconds / 2
+                    let inLength = CMTime(seconds: min(piece.fadeIn, limit), preferredTimescale: 600)
+                    let outLength = CMTime(seconds: min(piece.fadeOut, limit), preferredTimescale: 600)
+                    if inLength.seconds > 0 {
+                        p.setVolumeRamp(fromStartVolume: 0, toEndVolume: piece.gain, timeRange: CMTimeRange(start: piece.range.start, duration: inLength))
+                    } else {
+                        p.setVolume(piece.gain, at: piece.range.start)
+                    }
+                    if outLength.seconds > 0 {
+                        p.setVolumeRamp(fromStartVolume: piece.gain, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(piece.range.end, outLength), duration: outLength))
+                    }
+                }
                 parameters.append(p)
             }
             if let topAudio {
@@ -275,6 +293,7 @@ extension Renderer {
         var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = [(videoIn, videoOut)]
         if let audioInput, let audioOut { pairs.append((audioInput, audioOut)) }
         await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: nil, holdLastVideoFrameUntil: total, padAudioUntil: total, trimAudioAt: total)
+        try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: total)
         await writer.finishWriting()

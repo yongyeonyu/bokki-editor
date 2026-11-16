@@ -40,11 +40,15 @@ public enum DissolvePlan {
 
         var result: [CutSegment] = []
         var files: [URL] = []
+        // a render that throws (or a cancelled export) leaves no dissolve, gap or overlay files behind
+        var prepared = false
+        defer { if !prepared { for url in files { try? FileManager.default.removeItem(at: url) } } }
         var notes: [String] = []
         var rendered = 0.0
         var skipped = 0
         var current = plan.segments[0]
         for i in plan.segments.indices {
+            try Task.checkCancellation()
             var a = current
             let wanted = a.transitionOut
             a.transitionOut = nil
@@ -167,6 +171,7 @@ public enum DissolvePlan {
         if rendered > 0 {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
+        prepared = true
         return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio, subtitles: plan.subtitles, subtitleStyle: plan.subtitleStyle), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
     }
 }
@@ -284,6 +289,7 @@ extension Renderer {
         var pairs: [(AVAssetWriterInput, AVAssetReaderOutput)] = [(videoIn, videoOut)]
         if let audioInput, let audioOut { pairs.append((audioInput, audioOut)) }
         await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: nil, holdLastVideoFrameUntil: length, padAudioUntil: length)
+        try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: length)
         await writer.finishWriting()
@@ -341,10 +347,11 @@ extension Renderer {
         let counter = Reencoder.FrameCounter()
         final class Cursor: @unchecked Sendable { var next = 0 }
         let cursor = Cursor()
+        await cancellable { cancel in
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
                 while videoIn.isReadyForMoreMediaData {
-                    if cursor.next >= frames { videoIn.markAsFinished(); done.resume(); return }
+                    if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); done.resume(); return }
                     let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
                     guard adaptor.append(black, withPresentationTime: time) else { videoIn.markAsFinished(); done.resume(); return }
                     cursor.next += 1
@@ -352,6 +359,8 @@ extension Renderer {
                 }
             }
         }
+        }
+        try stopIfCancelled(reader: nil, writer: writer, url: url)
         if let audioIn, let silentFormat {
             // one second of silence at a time, up to the length of the picture
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in

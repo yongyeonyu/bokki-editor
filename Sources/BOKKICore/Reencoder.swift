@@ -36,9 +36,11 @@ public enum Reencoder {
         writer.startSession(atSourceTime: .zero)
 
         let frames = FrameCounter()
+        await Renderer.cancellable { cancel in
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.reencode")) {
                 while input.isReadyForMoreMediaData {
+                    if cancel.isSet { input.markAsFinished(); done.resume(); return }
                     guard let sample = output.copyNextSampleBuffer() else { input.markAsFinished(); done.resume(); return }
                     guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
                     // A reader that starts inside a GOP also hands out the frames it decoded to get there (leading pictures
@@ -58,6 +60,8 @@ public enum Reencoder {
                 }
             }
         }
+        }
+        try Renderer.stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
         // The last frame is held until the end of the range (screen recordings keep a frame on screen for seconds).
         writer.endSession(atSourceTime: range.duration)
@@ -104,10 +108,11 @@ public enum Reencoder {
         var k = 0
         var written = 0
         let onFrame = Reencoder.frameTick
+        await Renderer.cancellable { cancel in
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.grid")) {
                 while input.isReadyForMoreMediaData {
-                    guard k < count else { input.markAsFinished(); done.resume(); return }
+                    guard k < count, !cancel.isSet else { input.markAsFinished(); done.resume(); return }
                     let target = Double(k) * frameSeconds
                     // the picture shown at this grid time: the latest source picture not after it
                     while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
@@ -132,6 +137,8 @@ public enum Reencoder {
                 }
             }
         }
+        }
+        try Renderer.stopIfCancelled(reader: reader, writer: writer, url: url)
         writer.endSession(atSourceTime: range.duration)
         await writer.finishWriting()
         if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }

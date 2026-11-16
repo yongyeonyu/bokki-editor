@@ -286,6 +286,7 @@ public enum Renderer {
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
         await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo,
                    holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
+        try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: includeVideo ? outEnd : segment.duration)   // a frame held to the end of the cut keeps its full length
         await writer.finishWriting()
@@ -346,6 +347,7 @@ public enum Renderer {
 
         var infos = [Info?](repeating: nil, count: ranges.count)
         var audioInfo: Info?
+        do {
         try await withThrowingTaskGroup(of: (Int, Info).self) { group in
             // the sound, in one pass (it is cheap: no pictures are decoded)
             group.addTask { (-1, try await renderSegment(asset: asset, segment: segment, to: audioURL, bitrateScale: bitrateScale, includeVideo: false)) }
@@ -358,6 +360,11 @@ public enum Renderer {
                 debugLog("piece \(k) done: \(info.frames) frames")
                 if k < 0 { audioInfo = info } else { infos[k] = info }
             }
+        }
+        } catch {
+            // one piece failed (or the export was cancelled): the others' files are not the caller's to find
+            for f in pieceURLs + [audioURL] { try? FileManager.default.removeItem(at: f) }
+            throw error
         }
         let pieceInfos = infos.compactMap { $0 }
         guard pieceInfos.count == ranges.count else {
@@ -401,6 +408,7 @@ public enum Renderer {
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CoreError(tr("Couldn't start the audio render.", "오디오 렌더링을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
         await pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
+        try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the sound.", "소리를 읽지 못했습니다.")) }
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Audio rendering failed.", "오디오 렌더링에 실패했습니다.")) }
@@ -550,6 +558,7 @@ public enum Renderer {
                              captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
                              holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
                              trimAudioAt: CMTime? = nil) async {
+        await cancellable { cancel in
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
             for (input, output) in pairs {
@@ -566,6 +575,7 @@ public enum Renderer {
                 func finish() { guard !finished else { return }; finished = true; input.markAsFinished(); group.leave() }
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.\(input.mediaType.rawValue)")) {
                     while !finished, input.isReadyForMoreMediaData {
+                        if cancel.isSet { finish(); return }   // the export was cancelled: the caller cancels the writer
                         if ended {   // the held last frame was waiting for room
                             if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
                             held = nil; finish(); return
@@ -620,7 +630,32 @@ public enum Renderer {
             }
             group.notify(queue: .global()) { done.resume() }
         }
+        }
     }
+
+    /// Runs a pump with a flag that turns on when the calling task is cancelled. The pumps feed their writers from GCD
+    /// queues, which never see a task's cancellation: without the flag a cancelled export kept encoding to the end.
+    static func cancellable(_ body: (CancelFlag) async -> Void) async {
+        let flag = CancelFlag()
+        await withTaskCancellationHandler { await body(flag) } onCancel: { flag.set() }
+    }
+
+    /// After a pump: when the task was cancelled, stops the reader and the writer, deletes the half-written `url` and throws.
+    static func stopIfCancelled(reader: AVAssetReader?, writer: AVAssetWriter, url: URL) throws {
+        guard Task.isCancelled else { return }
+        reader?.cancelReading()
+        writer.cancelWriting()
+        try? FileManager.default.removeItem(at: url)
+        throw CancellationError()
+    }
+}
+
+/// Set once when the task that started a render is cancelled; the pump queues check it between samples.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 /// The output frame duration a dissolve is measured in for this footage (the same value the export uses).

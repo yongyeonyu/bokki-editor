@@ -304,13 +304,31 @@ A worst-case review of the engine found these and they were fixed in the same ro
   can't carry the added sound and are left out, now with a note in the report.
 - **The mix refuses to overwrite its own source** (`AudioMix.apply` with `destination == exported`).
 
-Not fixed, still open (`docs/STATUS.md`): fades lost under overlays and burned-in subtitles, the mix check's memory on
-long films, cancellation not reaching the GCD pumps, temporary files left when a render throws, reference-frame memory,
-fallback escalation deleting the previous round's file, the free-space estimate, the B-frame join decode check.
+A second round the same day (`EngineReviewTests`):
+
+- **Cancelling reaches the renders.** The pumps feed their writers from GCD queues, which never see a task's
+  cancellation; `Renderer.cancellable` hands them a flag set by `withTaskCancellationHandler`, and
+  `Renderer.stopIfCancelled` then stops the reader and writer, deletes the half-written file and throws. The export also
+  checks between cuts, dissolves and overlays. A two-minute slow-motion render cancelled after 0.5 s stops in about a second.
+- **No temporary files after a failure.** A render, quality check or cancel that throws removes its own files: a cut
+  start's pieces, a re-encoded cut (and its parallel pieces), the dissolves, gaps and overlays of `DissolvePlan.prepare`
+  and `OverlayPlan.apply`, and a half-written mix.
+- **A cut's sound fades survive an overlay or a burned-in subtitle.** The stretch under one is rendered into one clip,
+  which took only the cut's volume; it now has the same fade ramps as a cut rendered on its own.
+- **The mix check streams.** `AudioMix.verify` reads every sound one second at a time (`MixLane`) instead of holding the
+  file's sound, the mix and each layer as full-length arrays (about 1.5 GB for a 10-minute film with one music layer).
+  A layer's placement is now searched with the other layers at their planned place, and its fade out ends where the mix
+  ends it (at the end of the file when the layer runs past it).
+- **A failing fallback round keeps the round before it.** `exportVerified` sets the previous round's file aside instead
+  of deleting it. When the next round throws (a cut that can't be re-encoded, such as ProRes), that file and its report
+  come back with a note. A cancel still keeps nothing.
+
+Still open (`docs/STATUS.md`): reference-frame memory, the free-space estimate, the B-frame join decode check, ProRes
+re-encoding, fades inside a dissolve.
 
 ## Current state (2026-11-16)
 
-- Engine suite: **163 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`. `swift test` does not
+- Engine suite: **166 tests**, `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`. `swift test` does not
   work in this repo (the manifest stage is blocked by the sandbox). Judge only by the `** TEST SUCCEEDED **` line.
 - Test clips live in `Tests/Fixtures/clips/` (`A1.mov`, `A2.mov`, `B.mov`); the tests copy them where they need them.
 - Project format is version 6. A project saved by a newer version is refused with a message.

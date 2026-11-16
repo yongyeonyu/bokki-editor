@@ -132,6 +132,7 @@ public enum AudioMix {
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start mixing.", "소리 섞기를 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
         await Renderer.pump(pairs: [(input, out)], videoInput: nil, counter: Reencoder.FrameCounter(), keepVideo: nil, padAudioUntil: duration, trimAudioAt: duration)
+        try Renderer.stopIfCancelled(reader: reader, writer: writer, url: mixed)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the sound.", "소리를 읽지 못했습니다.")) }
         writer.endSession(atSourceTime: duration)
         await writer.finishWriting()
@@ -162,7 +163,8 @@ public enum AudioMix {
         session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
         if container == .mov { session.metadata = try await src.load(.metadata) }
-        try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
+        do { try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) }) }
+        catch { try? FileManager.default.removeItem(at: destination); throw error }   // no half-written file left as the result
         notes.append(String(format: tr("Sound mixed in: %d layer(s); the picture is unchanged.", "소리 섞기: %d개 레이어. 영상은 그대로입니다."), layers.count))
         // The mix replaces the file's sound with one track. Extra sound tracks (an iPhone's spatial audio) would play
         // without the music, so they are left out, and the report says so instead of dropping them silently.
@@ -201,28 +203,16 @@ public enum AudioMix {
         let rate = 48_000.0
         let settings = CutVerifier.pcmSettings(sampleRate: rate, channels: 2)
         let total = Int(durationA.seconds * rate)
-        /// The sound of `track` over `range` as a full-length stereo array, placed at `start`, with its volume and fades applied.
-        func layerSamples(_ track: AVAssetTrack, asset: AVAsset, range: CMTimeRange, at start: CMTime, volume: Double, fadeIn: Double, fadeOut: Double) -> [Float] {
-            var result = [Float](repeating: 0, count: total * 2)
-            guard let stream = CutVerifier.PCMStream(asset: asset, track: track, range: range, settings: settings) else { return result }
-            let first = Int((start.seconds * rate).rounded())
-            let samples = stream.take(Int(range.duration.seconds * rate) * 2 + 4096)
-            let frames = samples.count / 2
-            for i in 0..<frames {
-                let index = first + i
-                guard index >= 0, index < total else { continue }
-                let t = Double(i) / rate, length = Double(frames) / rate
-                var g = volume
-                if fadeIn > 0, t < fadeIn { g *= t / fadeIn }
-                if fadeOut > 0, t > length - fadeOut { g *= max((length - t) / fadeOut, 0) }
-                result[2 * index] = Float(g) * samples[2 * i]
-                result[2 * index + 1] = Float(g) * samples[2 * i + 1]
-            }
-            return result
-        }
-        var base = [Float](repeating: 0, count: total * 2)
-        if let baseTrack { base = layerSamples(baseTrack, asset: a, range: CMTimeRange(start: .zero, duration: durationA), at: .zero, volume: 1, fadeIn: 0, fadeOut: 0) }
-        var layers: [(samples: [Float], name: String, window: (Int, Int))] = []
+        let frames = Int(rate)              // one second, in frames
+        let second = frames * 2             // one second, in interleaved samples
+        let seconds = total / frames        // the whole seconds that are compared
+        let maxShift = Int(rate * 0.008)          // 8 ms (a quarter of a video frame): AVFoundation's mixer places a layer within a few ms of the plan (packet boundaries, 1/600 s storage, resampling); far below what can be heard
+
+        // Every sound is read one second at a time, in order, three times (loudest second, placement, comparison), and none is
+        // held at full length: the file's sound, the mix and every layer each used to be a full-length array (a 10-minute film
+        // with one music layer held about 1.5 GB of samples, more than an iPhone gives an app).
+        struct Sound { var asset: AVAsset; var track: AVAssetTrack; var range: CMTimeRange; var first: Int; var limit: Int; var volume: Double; var fadeIn: Double; var fadeOut: Double; var length: Double }
+        var sounds: [(sound: Sound, name: String)] = []
         for segment in audio {
             let asset = try await assets.asset(for: segment.source)
             guard let track = try await Renderer.decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) else { continue }
@@ -230,78 +220,155 @@ public enum AudioMix {
             if let sound = try await FrameGrid.soundRange(of: asset) { range = range.intersection(sound) }
             guard !range.isEmpty else { continue }
             let at = CMTimeAdd(segment.outputStart.cmTime, CMTimeSubtract(range.start, segment.start.cmTime))
-            layers.append((layerSamples(track, asset: asset, range: range, at: at, volume: segment.volume, fadeIn: segment.fadeIn, fadeOut: segment.fadeOut),
-                           segment.source.displayName, (Int(at.seconds * rate), Int((at.seconds + range.duration.seconds) * rate))))
+            // the fade out ends where the mix ends the layer: at the end of its sound, or at the end of the file when it runs past it
+            let length = min(range.duration.seconds, durationA.seconds - at.seconds)
+            sounds.append((Sound(asset: asset, track: track, range: range, first: Int((at.seconds * rate).rounded()), limit: min(Int(range.duration.seconds * rate) + 2048, total - Int((at.seconds * rate).rounded())),
+                                 volume: segment.volume, fadeIn: segment.fadeIn, fadeOut: segment.fadeOut, length: length), segment.source.displayName))
         }
-        guard let stream = CutVerifier.PCMStream(asset: b, track: outTrack, range: CMTimeRange(start: .zero, duration: durationB), settings: settings) else {
+        let baseSound = baseTrack.map { Sound(asset: a, track: $0, range: CMTimeRange(start: .zero, duration: durationA), first: 0, limit: total, volume: 1, fadeIn: 0, fadeOut: 0, length: durationA.seconds) }
+        guard CutVerifier.PCMStream(asset: b, track: outTrack, range: CMTimeRange(start: .zero, duration: durationB), settings: settings) != nil else {
             failures.append(tr("sound: can't decode the mixed file", "소리: 섞은 파일을 디코딩할 수 없음")); return Report(ok: false, details: details, failures: failures)
         }
-        let actual = stream.take(total * 2 + 8192)
-        let second = Int(rate) * 2
-        let maxShift = Int(rate * 0.008)          // 8 ms (a quarter of a video frame): AVFoundation's mixer places a layer within a few ms of the plan (packet boundaries, 1/600 s storage, resampling); far below what can be heard
+        let actualSound = Sound(asset: b, track: outTrack, range: CMTimeRange(start: .zero, duration: durationB), first: 0, limit: total + 4096, volume: 1, fadeIn: 0, fadeOut: 0, length: 0)
+        func lane(_ sound: Sound?) -> MixLane { MixLane(sound.flatMap { CutVerifier.PCMStream(asset: $0.asset, track: $0.track, range: $0.range, settings: settings) },
+                                                       first: sound?.first ?? 0, limit: sound?.limit ?? 0, volume: sound?.volume ?? 1, fadeIn: sound?.fadeIn ?? 0,
+                                                       fadeOut: sound?.fadeOut ?? 0, length: sound?.length ?? 0, rate: rate, frames: frames) }
 
-        // Each layer's own placement: the shift (within 8 ms) at which it fits the mix best, found at its loudest
-        // second with the file's own sound and the other layers taken out. The layer goes into the expected mix as it really sits.
-        var current = base
-        for layer in layers { for i in current.indices { current[i] += layer.samples[i] } }
-        var lags = [Int](repeating: 0, count: layers.count)
-        for (n, layer) in layers.enumerated() {
-            var others = current
-            for i in others.indices { others[i] -= layer.samples[i - 2 * lags[n] >= 0 && i - 2 * lags[n] < layer.samples.count ? i - 2 * lags[n] : i] * (i - 2 * lags[n] >= 0 && i - 2 * lags[n] < layer.samples.count ? 1 : 0) }
-            var loudest = (energy: 0.0, start: layer.window.0 * 2)
-            var s0 = max(layer.window.0, 0) * 2
-            while s0 + second <= min(layer.window.1 * 2, layer.samples.count) {
-                var e = 0.0
-                for i in s0..<(s0 + second) { e += Double(layer.samples[i] * layer.samples[i]) }
-                if e > loudest.energy { loudest = (e, s0) }
-                s0 += second
-            }
-            var lag = 0
-            if loudest.energy > 1e-3 {
-                func error(_ shift: Int) -> Double {
-                    var d = 0.0
-                    for i in stride(from: loudest.start + 400, to: min(loudest.start + second - 400, actual.count - 400), by: 2) {
-                        let j = i - 2 * shift
-                        let layerValue = j >= 0 && j < layer.samples.count ? layer.samples[j] : 0
-                        let diff = Double(actual[i] - others[i] - layerValue); d += diff * diff
-                    }
-                    return d
+        // 1. each layer's loudest whole second, on its own
+        var loudest = [Int?](repeating: nil, count: sounds.count)
+        for (n, entry) in sounds.enumerated() {
+            let layer = lane(entry.sound)
+            let firstSecond = max(entry.sound.first, 0) / frames
+            var best = 0.0
+            // the second must lie inside the layer's own stretch
+            let windowEnd = Int(((Double(entry.sound.first) / rate) + entry.sound.range.duration.seconds) * rate)
+            var k = firstSecond
+            while k < seconds, (k + 1) * frames <= min(windowEnd, total) {
+                let chunk = layer.chunk(k)
+                if k * frames >= entry.sound.first {
+                    var e = 0.0
+                    for v in chunk { e += Double(v * v) }
+                    if e > best { best = e; loudest[n] = k }
                 }
-                var best = error(0)
-                for shift in -maxShift - 40...maxShift + 40 where shift != 0 { let e = error(shift); if e < best { best = e; lag = shift } }
-                if abs(lag) > maxShift { failures.append(tr("sound: \(layer.name) is shifted by \(lag) samples", "소리: \(layer.name)이(가) \(lag)샘플 밀림")) }
-                else if lag != 0 { details.append(String(format: tr("sound: %@ sits %.2f ms off the plan (1/600 s storage and resampling)", "소리: %@ 위치가 계획과 %.2fms 차이 (1/600초 저장과 리샘플링)"), layer.name, Double(lag) / rate * 1000)) }
+                k += 1
             }
-            lags[n] = lag
-            for i in others.indices {
-                let j = i - 2 * lag
-                if j >= 0, j < layer.samples.count { others[i] += layer.samples[j] }
-            }
-            current = others
+            if best <= 1e-3 { loudest[n] = nil }
         }
-        let expected0 = current
-        // the encoder clips at full scale: a mix that is louder than that is compared as it will actually sound
-        var expected = expected0
-        var peak: Float = 0
-        for i in expected.indices { peak = max(peak, abs(expected[i])); expected[i] = min(max(expected[i], -1), 1) }
-        if peak > 1 { details.append(String(format: tr("sound: the mix peaks at %.1f dB over full scale and is clipped (turn a layer down)", "소리: 섞은 소리가 최대 %.1f dB 만큼 한계를 넘어 잘립니다 (레이어 볼륨을 낮춰 보세요)"), 20 * log10(Double(peak)))) }
 
-        // error energy against the expected mix, per second so a local fault is not averaged away
-        var worst = 0.0, worstAt = 0
-        var start = 0
-        while start + second <= min(expected.count, actual.count) {
-            var e = 0.0, d = 0.0
-            for i in start..<(start + second) { e += Double(expected[i] * expected[i]); let diff = Double(actual[i] - expected[i]); d += diff * diff }
-            // a second quieter than -40 dBFS is judged against that floor: the encoder's own noise would swamp a ratio of tiny numbers
-            let floorEnergy = 1e-4 * Double(second)
-            if e / Double(second) > 1e-6 {
-                let ratio = (d / max(e, floorEnergy)).squareRoot()
-                if ratio > worst { worst = ratio; worstAt = start / second }
-            }
-            start += second
+        /// The layers' values around second p: index j counts from the start of second p (negative is the second before).
+        func value(_ prev: [Float], _ cur: [Float], _ next: [Float], _ j: Int) -> Float {
+            j < 0 ? (j >= -second ? prev[second + j] : 0) : j < second ? cur[j] : (j - second < second ? next[j - second] : 0)
         }
+
+        // 2. each layer's own placement: the shift (within 8 ms) at which it fits the mix best, found at its loudest second with
+        // the file's own sound and the other layers taken out. The layer goes into the expected mix as it really sits.
+        var lags = [Int](repeating: 0, count: sounds.count)
+        if let last = loudest.compactMap({ $0 }).max() {
+            let base = lane(baseSound), actual = lane(actualSound), layers = sounds.map { lane($0.sound) }
+            let zeros = [Float](repeating: 0, count: second)
+            var prev = [[Float]](repeating: zeros, count: sounds.count), cur = prev
+            var curBase = zeros, curActual = zeros
+            for k in 0...(last + 1) {
+                let next = layers.map { $0.chunk(k) }
+                let nextBase = base.chunk(k), nextActual = actual.chunk(k)
+                let p = k - 1
+                for n in sounds.indices where p >= 0 && loudest[n] == p {
+                    var others = curBase
+                    for m in sounds.indices where m != n { for i in 0..<second { others[i] += cur[m][i] } }
+                    func error(_ shift: Int) -> Double {
+                        var d = 0.0
+                        for i in stride(from: 400, to: second - 400, by: 2) {
+                            let diff = Double(curActual[i] - others[i] - value(prev[n], cur[n], next[n], i - 2 * shift)); d += diff * diff
+                        }
+                        return d
+                    }
+                    var lag = 0
+                    var best = error(0)
+                    for shift in -maxShift - 40...maxShift + 40 where shift != 0 { let e = error(shift); if e < best { best = e; lag = shift } }
+                    let name = sounds[n].name
+                    if abs(lag) > maxShift { failures.append(tr("sound: \(name) is shifted by \(lag) samples", "소리: \(name)이(가) \(lag)샘플 밀림")) }
+                    else if lag != 0 { details.append(String(format: tr("sound: %@ sits %.2f ms off the plan (1/600 s storage and resampling)", "소리: %@ 위치가 계획과 %.2fms 차이 (1/600초 저장과 리샘플링)"), name, Double(lag) / rate * 1000)) }
+                    lags[n] = lag
+                }
+                prev = cur; cur = next; curBase = nextBase; curActual = nextActual
+            }
+        }
+
+        // 3. error energy against the expected mix, per second so a local fault is not averaged away. The encoder clips at full
+        // scale: a mix that is louder than that is compared as it will actually sound.
+        var worst = 0.0, worstAt = 0
+        var peak: Float = 0
+        do {
+            let base = lane(baseSound), actual = lane(actualSound), layers = sounds.map { lane($0.sound) }
+            let zeros = [Float](repeating: 0, count: second)
+            var prev = [[Float]](repeating: zeros, count: sounds.count), cur = prev
+            var curBase = zeros, curActual = zeros
+            var k = 0
+            while k <= seconds {
+                let next = layers.map { $0.chunk(k) }
+                let nextBase = base.chunk(k), nextActual = actual.chunk(k)
+                let p = k - 1
+                if p >= 0 {
+                    var expected = curBase
+                    for n in sounds.indices { for i in 0..<second { expected[i] += value(prev[n], cur[n], next[n], i - 2 * lags[n]) } }
+                    var e = 0.0, d = 0.0
+                    for i in 0..<second {
+                        peak = max(peak, abs(expected[i]))
+                        let x = min(max(expected[i], -1), 1)
+                        e += Double(x * x); let diff = Double(curActual[i] - x); d += diff * diff
+                    }
+                    // a second quieter than -40 dBFS is judged against that floor: the encoder's own noise would swamp a ratio of tiny numbers
+                    let floorEnergy = 1e-4 * Double(second)
+                    if e / Double(second) > 1e-6 {
+                        let ratio = (d / max(e, floorEnergy)).squareRoot()
+                        if ratio > worst { worst = ratio; worstAt = p }
+                    }
+                }
+                prev = cur; cur = next; curBase = nextBase; curActual = nextActual
+                k += 1
+            }
+        }
+        if peak > 1 { details.append(String(format: tr("sound: the mix peaks at %.1f dB over full scale and is clipped (turn a layer down)", "소리: 섞은 소리가 최대 %.1f dB 만큼 한계를 넘어 잘립니다 (레이어 볼륨을 낮춰 보세요)"), 20 * log10(Double(peak)))) }
         if worst > 0.35 { failures.append(String(format: tr("sound: differs from the expected mix by %.0f%% (energy) around %d s", "소리: 기대한 섞임과 %.0f%% 달라짐 (약 %d초 부근)"), worst * 100, worstAt)) }
         else { details.append(String(format: tr("sound: matches the expected mix (worst second %.1f%% off; AAC adds a few percent)", "소리: 기대한 섞임과 일치 (가장 어긋난 1초 %.1f%%, AAC 오차 포함)"), worst * 100)) }
         return Report(ok: failures.isEmpty, details: details, failures: failures)
+    }
+}
+
+/// One sound of the mix check, read one second at a time and in order: chunk k is output frames k·n ..< (k+1)·n as interleaved
+/// stereo, at the sound's volume and fades, zeros where it is silent.
+final class MixLane {
+    private let stream: CutVerifier.PCMStream?
+    private let first: Int, limit: Int, frames: Int
+    private let volume: Double, fadeIn: Double, fadeOut: Double, length: Double, rate: Double
+    private var read = 0            // frames of the sound taken so far
+    private var ended = false
+
+    init(_ stream: CutVerifier.PCMStream?, first: Int, limit: Int, volume: Double, fadeIn: Double, fadeOut: Double, length: Double, rate: Double, frames: Int) {
+        self.stream = stream; self.first = first; self.limit = limit; self.volume = volume
+        self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.length = length; self.rate = rate; self.frames = frames
+    }
+
+    /// Output second `k`. Called with rising `k` (seconds may be skipped; the sound is then read past them).
+    func chunk(_ k: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: frames * 2)
+        let start = k * frames
+        let from = max(start, first), to = min(start + frames, first + limit)
+        guard to > from, let stream, !ended else { return out }
+        let skip = (from - first) - read
+        if skip > 0 { let skipped = stream.take(skip * 2).count / 2; read += skipped; if skipped < skip { ended = true; return out } }
+        let samples = stream.take((to - from) * 2)
+        if samples.count < (to - from) * 2 { ended = true }
+        for f in 0..<(samples.count / 2) {
+            let t = Double(read + f) / rate
+            var g = volume
+            if fadeIn > 0, t < fadeIn { g *= t / fadeIn }
+            if fadeOut > 0, t > length - fadeOut { g *= max((length - t) / fadeOut, 0) }
+            let o = (from - start + f) * 2
+            out[o] = Float(g) * samples[2 * f]
+            out[o + 1] = Float(g) * samples[2 * f + 1]
+        }
+        read += samples.count / 2
+        return out
     }
 }

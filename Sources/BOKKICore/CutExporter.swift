@@ -77,6 +77,7 @@ public enum CutExporter {
         try await Reencoder.$frameTick.withValue({ meter.tick() }) {
         try await Reencoder.$frameUntick.withValue({ meter.untick($0) }) {
         for (index, item) in resolved.enumerated() {
+            try Task.checkCancellation()   // between cuts: a cancelled export does not start the next render
             let source = try await assets.asset(for: item.segment.source)
             if let head = item.head {
                 debugLog("render head \(head.start.seconds)..\(head.end.seconds)")
@@ -293,6 +294,7 @@ public enum CutExporter {
         }
 
         debugLog("composition built: \(composition.tracks.map { $0.mediaType.rawValue }) duration \(composition.duration.seconds)")
+        try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw CoreError(tr("Couldn't create the export session.", "내보내기 세션을 만들 수 없습니다."))
         }
@@ -459,6 +461,9 @@ public enum CutExporter {
         // A fast cut (4× and up) packs far more change into each frame, and on real footage the first rung missed the floor
         // (16×: SSIM 0.972 / worst 0.935 at 2×, 0.982 / 0.965 at 3×) — a wasted minute of decoding. It starts one rung up.
         let ladder = (segment.speed >= 4 ? Array(Reencoder.bitrateLadder.dropFirst()) : Reencoder.bitrateLadder) + [4.5]
+        // the files of the attempt in progress: a render or quality check that throws (or is cancelled) leaves none behind
+        var attempt: [URL] = []
+        do {
         for scale in ladder {   // sharp text on a screen recording can need more than a camera clip
             let t0 = Date()
             let references = ReferenceBox()
@@ -479,6 +484,7 @@ public enum CutExporter {
                 let info = try await Renderer.renderSegment(asset: source, segment: segment, to: url, bitrateScale: scale, conform: conform, captureVideo: capture)
                 result = Rendered(pieces: [(url, segment.duration, AVURLAsset(url: url))], audio: nil, info: info, stats: QualityVerifier.Stats(frames: info.frames, averagePSNR: .nan, minimumPSNR: .nan), references: [])
             }
+            attempt = result.pieces.map(\.url) + (result.audio.map { [$0.url] } ?? [])
             let info = result.info
             perf(String(format: "renderFull encode scale %.1f speed %.0fx src %.1fs out %.1fs conform %@ pieces %d: %.1f s", scale, segment.speed, segment.range.duration.seconds, segment.duration.seconds, conform != nil ? "yes" : "no", result.pieces.count, Date().timeIntervalSince(t0)))
             // A conformed picture has another size and frame rate, so it cannot be compared pixel by pixel; its frame
@@ -496,6 +502,11 @@ public enum CutExporter {
             Reencoder.frameUntick?(info.frames)   // the retry writes the same frames again: the progress bar must not run past them
             for piece in result.pieces { try? FileManager.default.removeItem(at: piece.url) }
             if let audio = result.audio { try? FileManager.default.removeItem(at: audio.url) }
+            attempt = []
+        }
+        } catch {
+            for file in attempt + [url] { try? FileManager.default.removeItem(at: file) }
+            throw error
         }
         try? FileManager.default.removeItem(at: url)
         throw CoreError(String(format: tr("A re-encoded cut didn't reach the quality floor (SSIM %.4f, minimum %.4f; PSNR %.1f dB), so nothing was exported.", "재인코딩한 컷의 화질이 기준에 못 미쳐(SSIM %.4f, 최저 %.4f, PSNR %.1f dB) 내보내지 않았습니다."), last?.averageSSIM ?? 0, last?.minimumSSIM ?? 0, last?.averagePSNR ?? 0))
@@ -557,16 +568,35 @@ public enum CutExporter {
         var rendered: [Int] = []             // cuts re-encoded because their copy failed verification, in the order found
         let renderable = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered })
         var round = 0
+        // The previous round's file and what was known about it, kept aside while the next round re-encodes: when that round
+        // fails (a cut that can't be re-encoded, such as ProRes, or a render error) the user still gets the earlier file and
+        // its report, instead of nothing. Before, the earlier file was deleted before the next round started.
+        var previous: (file: URL, notes: [String], report: VerifyReport, options: ExportOptions)?
+        defer { if let previous { try? FileManager.default.removeItem(at: previous.file) } }
         while true {
             onRound(round)
             let tRound = Date()
             perf("round \(round) start (forceRender \(used.forceRender.sorted()))")
             let references = ReferenceStore()
-            let (notes, usedOptions) = try await exportAdaptive(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress, references: references)
-            perf(String(format: "round %d export done: %.1f s", round, Date().timeIntervalSince(tRound)))
-            let tVerify = Date()
-            let report = try await CutVerifier.verify(plan: plan, output: destination, options: usedOptions, provider: provider, references: references.values, progress: verifyProgress)
-            perf(String(format: "round %d verify %@: %.1f s, failed segments %@", round, report.ok ? "ok" : "FAILED", Date().timeIntervalSince(tVerify), report.failedSegments.sorted().description))
+            let notes: [String], usedOptions: ExportOptions, report: VerifyReport
+            do {
+                (notes, usedOptions) = try await exportAdaptive(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress, references: references)
+                perf(String(format: "round %d export done: %.1f s", round, Date().timeIntervalSince(tRound)))
+                let tVerify = Date()
+                report = try await CutVerifier.verify(plan: plan, output: destination, options: usedOptions, provider: provider, references: references.values, progress: verifyProgress)
+                perf(String(format: "round %d verify %@: %.1f s, failed segments %@", round, report.ok ? "ok" : "FAILED", Date().timeIntervalSince(tVerify), report.failedSegments.sorted().description))
+            } catch {
+                // a cancelled export keeps nothing; any other failure of a later round gives back the round before it
+                guard !(error is CancellationError), !Task.isCancelled, let kept = previous else { throw error }
+                perf("round \(round) failed (\(error.localizedDescription)); keeping round \(round - 1)")
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: kept.file, to: destination)
+                previous = nil
+                var extra = kept.notes
+                extra.append(tr("Re-encoding the cuts that failed the check didn't work (\(error.localizedDescription)), so the earlier result is kept; the report below lists what is still different.",
+                                "확인에 실패한 컷을 재인코딩하지 못해(\(error.localizedDescription)) 앞서 만든 결과를 그대로 둡니다. 아래 보고서에 아직 다른 점이 있습니다."))
+                return (extra, kept.report, kept.options)
+            }
             var extra = notes
             if !rendered.isEmpty {
                 extra.append(tr("\(rendered.count) cut(s) couldn't be copied exactly, so they were re-encoded; the others are exact copies.",
@@ -585,7 +615,11 @@ public enum CutExporter {
             } else {
                 return (extra, report, usedOptions)
             }
-            try? FileManager.default.removeItem(at: destination)
+            // this round's file goes aside (same folder, so it is a rename) until the next round has done better or failed
+            if let old = previous { try? FileManager.default.removeItem(at: old.file) }
+            let aside = destination.deletingLastPathComponent().appendingPathComponent(".bokki-previous-\(UUID().uuidString).\(destination.pathExtension)")
+            try FileManager.default.moveItem(at: destination, to: aside)
+            previous = (aside, extra, report, usedOptions)
             used = next
             round += 1
         }
@@ -636,14 +670,19 @@ public enum CutExporter {
         if let gridRate {
             // on the frame grid the picture is the source's own picture at each grid time: the cut's verifier checks the
             // frame count and the grid times, so the piece is not compared frame by frame here
-            let frames = try await Reencoder.renderOnGrid(asset: source, range: head, to: url, bitrateScale: Reencoder.bitrateLadder[0], frameRate: gridRate, frameCount: gridFrames)
+            let frames: Int
+            do { frames = try await Reencoder.renderOnGrid(asset: source, range: head, to: url, bitrateScale: Reencoder.bitrateLadder[0], frameRate: gridRate, frameCount: gridFrames) }
+            catch { try? FileManager.default.removeItem(at: url); throw error }
             return (url, QualityVerifier.Stats(frames: frames, averagePSNR: .nan, minimumPSNR: .nan), Reencoder.bitrateLadder[0])
         }
         var last: QualityVerifier.Stats?
         for scale in Reencoder.bitrateLadder {
-            try await Reencoder.render(asset: source, range: head, to: url, bitrateScale: scale)
-            let stats = try await QualityVerifier.psnr(source: source, sourceRange: head,
-                                                      output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: head.duration))
+            let stats: QualityVerifier.Stats
+            do {
+                try await Reencoder.render(asset: source, range: head, to: url, bitrateScale: scale)
+                stats = try await QualityVerifier.psnr(source: source, sourceRange: head,
+                                                       output: AVURLAsset(url: url), outputRange: CMTimeRange(start: .zero, duration: head.duration))
+            } catch { try? FileManager.default.removeItem(at: url); throw error }
             last = stats
             if QualityVerifier.passes(stats) { return (url, stats, scale) }
         }
