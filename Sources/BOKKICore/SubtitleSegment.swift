@@ -58,9 +58,13 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
     public var bold: Bool
     /// A font family of the device (nil: the system's).
     public var font: String?
+    /// Slanted letters (from an SRT file's `<i>`).
+    public var italic: Bool
+    /// The letters' colour as `#RRGGBB` (nil: white), from an SRT file's `<font color>`.
+    public var color: String?
 
     public init(size: Double = 0.045, atTop: Bool = false, centerX: Double = 0.5, centerY: Double? = nil, background: Bool = true,
-                outline: Double = 0, bold: Bool = false, font: String? = nil) {
+                outline: Double = 0, bold: Bool = false, font: String? = nil, italic: Bool = false, color: String? = nil) {
         self.size = min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
         self.atTop = atTop
         self.centerX = min(max(centerX, 0), 1)
@@ -69,9 +73,26 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
         self.outline = min(max(outline, Self.outlineRange.lowerBound), Self.outlineRange.upperBound)
         self.bold = bold
         self.font = font
+        self.italic = italic
+        self.color = color.flatMap(Self.normalizedColor)
     }
 
-    private enum CodingKeys: String, CodingKey { case size, atTop, centerX, centerY, background, outline, bold, font }
+    /// `#RRGGBB` for `#RGB`, `#RRGGBB` or `RRGGBB` (any case); nil for anything else.
+    public static func normalizedColor(_ text: String) -> String? {
+        var hex = text.trimmingCharacters(in: .whitespaces).uppercased()
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+        guard hex.count == 6, hex.allSatisfy(\.isHexDigit) else { return nil }
+        return "#" + hex
+    }
+
+    /// The colour as red, green and blue from 0 to 1 (white without one).
+    public var rgb: (red: Double, green: Double, blue: Double) {
+        guard let color, let value = UInt32(color.dropFirst(), radix: 16) else { return (1, 1, 1) }
+        return (Double(value >> 16 & 0xFF) / 255, Double(value >> 8 & 0xFF) / 255, Double(value & 0xFF) / 255)
+    }
+
+    private enum CodingKeys: String, CodingKey { case size, atTop, centerX, centerY, background, outline, bold, font, italic, color }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let atTop = try c.decodeIfPresent(Bool.self, forKey: .atTop) ?? false
@@ -81,7 +102,9 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
                   background: try c.decodeIfPresent(Bool.self, forKey: .background) ?? true,
                   outline: try c.decodeIfPresent(Double.self, forKey: .outline) ?? 0,
                   bold: try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false,
-                  font: try c.decodeIfPresent(String.self, forKey: .font))
+                  font: try c.decodeIfPresent(String.self, forKey: .font),
+                  italic: try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false,
+                  color: try c.decodeIfPresent(String.self, forKey: .color))
     }
 }
 

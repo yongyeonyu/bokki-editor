@@ -56,6 +56,8 @@ final class EditorModel {
     var showDeletedCuts = true
     /// Set while the album picker is open for an empty segment: the picked video fills it (its length and where it starts).
     var pendingEmptySeconds: Double?
+    /// An SRT file waiting for the owner to say what happens to the subtitles it runs into: (text, how many).
+    var pendingSRT: (text: String, overlaps: Int)?
     var pendingEmptyStart: Double?
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?

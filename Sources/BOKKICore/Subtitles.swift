@@ -88,35 +88,159 @@ extension EditProject {
         return try addSubtitle(text: text, atTimeline: start, length: CMTime(seconds: length, preferredTimescale: 600))
     }
 
-    /// Reads SubRip text: (start, end, text) in seconds.
+    /// One cue of an SRT file: times in seconds, the text without its tags, and the look the tags asked for.
+    public struct SRTCue: Equatable, Sendable {
+        public var start: Double, end: Double, text: String
+        public var bold = false, italic = false
+        /// `#RRGGBB` from `<font color>`, nil without one.
+        public var color: String?
+    }
+
+    /// Reads SubRip text: (start, end, text) in seconds, with the formatting tags taken out of the text.
     public static func parseSRT(_ text: String) -> [(start: Double, end: Double, text: String)] {
+        parseSRTCues(text).map { ($0.start, $0.end, $0.text) }
+    }
+
+    /// Reads SubRip text with its formatting. `<b>`, `<i>` and `<font color>` (and the `{\\b1}` / `{\\i1}` of ASS-style
+    /// files) are taken out of the text and become the look of the whole subtitle, since a subtitle here has one look; `<u>`,
+    /// `<font face/size>` and other `{\\…}` codes are only taken out.
+    public static func parseSRTCues(_ text: String) -> [SRTCue] {
         func seconds(_ s: Substring) -> Double? {
             let parts = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".").split(separator: ":")
             guard parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let sec = Double(parts[2]) else { return nil }
             return h * 3600 + m * 60 + sec
         }
-        var result: [(Double, Double, String)] = []
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{FEFF}", with: "")
-        for block in normalized.components(separatedBy: "\n\n") {
+        var result: [SRTCue] = []
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\u{FEFF}", with: "")
+        // a line with only spaces still ends a block
+        let blocks = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "" : String($0) }
+            .joined(separator: "\n").components(separatedBy: "\n\n")
+        for block in blocks {
             let lines = block.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
             guard let at = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
             let times = lines[at].components(separatedBy: "-->")
             guard times.count == 2, let a = seconds(Substring(times[0])), let b = seconds(Substring(times[1].split(separator: " ").first ?? "")), b > a else { continue }
-            let body = lines[(at + 1)...].joined(separator: "\n")
-            if !body.isEmpty { result.append((a, b, body)) }
+            var cue = SRTCue(start: a, end: b, text: "")
+            let body = styled(lines[(at + 1)...].joined(separator: "\n"), into: &cue)
+            cue.text = body
+            if !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(cue) }
         }
         return result
     }
 
-    /// Puts the subtitles of an SRT file on the timeline at the times in the file. Ones that overlap another subtitle are skipped.
-    /// Returns (added, skipped).
-    public mutating func importSRT(_ text: String) -> (added: Int, skipped: Int) {
-        var added = 0, skipped = 0
-        for cue in Self.parseSRT(text) {
-            let start = CMTime(seconds: cue.start, preferredTimescale: 600), length = CMTime(seconds: cue.end - cue.start, preferredTimescale: 600)
-            if (try? addSubtitle(text: cue.text, atTimeline: start, length: length)) != nil { added += 1 } else { skipped += 1 }
+    /// The text without its tags; the tags' look goes into `cue`.
+    private static func styled(_ body: String, into cue: inout SRTCue) -> String {
+        var out = ""
+        var rest = Substring(body)
+        while let open = rest.firstIndex(where: { $0 == "<" || $0 == "{" }) {
+            out += rest[..<open]
+            let closer: Character = rest[open] == "<" ? ">" : "}"
+            guard let close = rest[open...].firstIndex(of: closer) else { out += rest[open...]; rest = ""; break }
+            let inside = rest[rest.index(after: open)..<close]
+            let tag = inside.lowercased().trimmingCharacters(in: .whitespaces)
+            if closer == ">" {
+                // only things that look like tags are taken out; "a < b > c" stays as it is
+                let name = tag.drop { $0 == "/" }.prefix { $0.isLetter }
+                guard inside.first?.isWhitespace == false, ["b", "i", "u", "s", "font"].contains(String(name)) else { out += rest[open...close]; rest = rest[rest.index(after: close)...]; continue }
+                if tag == "b" { cue.bold = true }
+                if tag == "i" { cue.italic = true }
+                if name == "font", !tag.hasPrefix("/"), let color = fontColor(tag) { cue.color = cue.color ?? color }
+            } else if tag.hasPrefix("\\") {
+                if tag.contains("\\b1") { cue.bold = true }
+                if tag.contains("\\i1") { cue.italic = true }
+            } else {
+                out += rest[open...close]
+            }
+            rest = rest[rest.index(after: close)...]
         }
-        return (added, skipped)
+        out += rest
+        return out
+    }
+
+    /// The colour of a `font color="…"` tag as `#RRGGBB`: hex, or one of the common colour names.
+    private static func fontColor(_ tag: String) -> String? {
+        guard let range = tag.range(of: "color") else { return nil }
+        let value = tag[range.upperBound...].drop { $0 == " " || $0 == "=" || $0 == "\"" || $0 == "'" }
+            .prefix { $0 != "\"" && $0 != "'" && $0 != " " }
+        let names = ["white": "#FFFFFF", "black": "#000000", "red": "#FF0000", "green": "#00FF00", "lime": "#00FF00", "blue": "#0000FF",
+                     "yellow": "#FFFF00", "cyan": "#00FFFF", "aqua": "#00FFFF", "magenta": "#FF00FF", "fuchsia": "#FF00FF",
+                     "orange": "#FFA500", "gray": "#808080", "grey": "#808080", "silver": "#C0C0C0", "pink": "#FFC0CB", "purple": "#800080"]
+        return names[String(value)] ?? SubtitleStyle.normalizedColor(String(value))
+    }
+
+    /// What to do with subtitles already on the timeline that an imported SRT cue runs into.
+    public enum SRTOverlap: Sendable { case keepExisting, replaceExisting }
+
+    /// The text of an SRT file: UTF-16 when it starts with a byte-order mark, otherwise UTF-8, otherwise the Korean code
+    /// page (CP949 / EUC-KR, what Korean subtitle sites and older tools write). nil when none of them reads it.
+    public static func decodeSRT(_ data: Data) -> String? {
+        let bytes = [UInt8](data.prefix(2))
+        if bytes == [0xFF, 0xFE] || bytes == [0xFE, 0xFF] { return String(data: data, encoding: .utf16) }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        let cp949 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0422)))
+        return String(data: data, encoding: cp949)
+    }
+
+    /// The full-timeline position of a time in the exported video, as SRT files give it: `timelineTime(forKept:)`, and past the
+    /// end of the kept footage the time runs on from the end of the timeline (a subtitle may outlast the picture).
+    func timelineTime(forSRT t: CMTime) -> CMTime {
+        let keptEnd = keptTime(forTimeline: timelineDuration)
+        guard CMTimeCompare(t, keptEnd) >= 0 else { return timelineTime(forKept: t) }
+        return CMTimeAdd(timelineDuration, CMTimeSubtract(t, keptEnd))
+    }
+
+    /// The SRT cues on the full timeline: times in the file are output times, mapped past the deleted cuts.
+    func srtCues(_ text: String) -> [(range: CMTimeRange, text: String, cue: SRTCue)] {
+        Self.parseSRTCues(text).compactMap { cue in
+            let start = timelineTime(forSRT: CMTime(seconds: cue.start, preferredTimescale: 600))
+            let end = timelineTime(forSRT: CMTime(seconds: cue.end, preferredTimescale: 600))
+            guard CMTimeCompare(end, start) > 0 else { return nil }
+            return (CMTimeRange(start: start, end: end), cue.text, cue)
+        }
+    }
+
+    /// How many subtitles already on the timeline an import of `text` would run into.
+    public func srtOverlapCount(_ text: String) -> Int {
+        let cues = srtCues(text)
+        return resolvedSubtitles().filter { existing in
+            cues.contains { CMTimeCompare(existing.start, $0.range.end) < 0 && CMTimeCompare($0.range.start, existing.end) < 0 }
+        }.count
+    }
+
+    /// Puts the subtitles of an SRT file on the timeline at the times in the file (output times, see `timelineTime(forKept:)`).
+    /// With `.keepExisting` a cue that runs into a subtitle already there is skipped; with `.replaceExisting` those subtitles
+    /// are removed first. Cues that overlap an earlier cue of the same file are skipped either way.
+    /// Returns (added, skipped, replaced).
+    @discardableResult
+    public mutating func importSRT(_ text: String, overlap: SRTOverlap = .keepExisting) -> (added: Int, skipped: Int, replaced: Int) {
+        let cues = srtCues(text)
+        var replaced = 0
+        if overlap == .replaceExisting {
+            let hit = Set(resolvedSubtitles().filter { existing in
+                cues.contains { CMTimeCompare(existing.start, $0.range.end) < 0 && CMTimeCompare($0.range.start, existing.end) < 0 }
+            }.map(\.id))
+            if !hit.isEmpty {
+                subtitles = subtitleList.filter { !hit.contains($0.id) }
+                if subtitles?.isEmpty == true { subtitles = nil }
+                replaced = hit.count
+                touchModified()
+            }
+        }
+        var added = 0, skipped = 0
+        for cue in cues {
+            guard let id = try? addSubtitle(text: cue.text, atTimeline: cue.range.start, length: cue.range.duration) else { skipped += 1; continue }
+            added += 1
+            // the file's formatting becomes this subtitle's own look, on top of the project's default
+            if cue.cue.bold || cue.cue.italic || cue.cue.color != nil {
+                var style = effectiveSubtitleStyle
+                style.bold = style.bold || cue.cue.bold
+                style.italic = style.italic || cue.cue.italic
+                if let color = cue.cue.color { style.color = color }
+                try? setSubtitleStyle(id: id, style: style)
+            }
+        }
+        return (added, skipped, replaced)
     }
 
     /// Adds a subtitle of `length` at full-timeline position `t`, attached to the footage there (if any).

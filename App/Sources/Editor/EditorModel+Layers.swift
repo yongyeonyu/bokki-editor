@@ -585,10 +585,22 @@ extension EditorModel {
     func importSRT(from url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }
-        var result = (added: 0, skipped: 0)
-        perform { result = $0.importSRT(text) }
-        flash(tr("Imported \(result.added) subtitles, skipped \(result.skipped)", "자막 \(result.added)개를 가져왔고 \(result.skipped)개는 겹쳐서 건너뛰었습니다"))
+        guard let data = try? Data(contentsOf: url), let text = EditProject.decodeSRT(data) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }
+        guard !EditProject.parseSRT(text).isEmpty else { flash(tr("No subtitles in this file", "이 파일에는 자막이 없습니다")); return }
+        let overlaps = project.srtOverlapCount(text)
+        // subtitles already in the way: the editor asks whether to keep them or put the file's in their place
+        if overlaps > 0 { pendingSRT = (text, overlaps); return }
+        finishSRTImport(text, overlap: .keepExisting)
+    }
+
+    func finishSRTImport(_ text: String, overlap: EditProject.SRTOverlap) {
+        pendingSRT = nil
+        var result = (added: 0, skipped: 0, replaced: 0)
+        perform { result = $0.importSRT(text, overlap: overlap) }
+        var message = tr("Imported \(result.added) subtitles", "자막 \(result.added)개를 가져왔습니다")
+        if result.replaced > 0 { message += tr(", replaced \(result.replaced)", ", 기존 \(result.replaced)개를 바꿨습니다") }
+        if result.skipped > 0 { message += tr(", skipped \(result.skipped) that overlap", ", 겹치는 \(result.skipped)개는 건너뛰었습니다") }
+        flash(message)
     }
 
     func applySubtitle(text: String, style: SubtitleStyle) {

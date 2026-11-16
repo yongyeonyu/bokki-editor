@@ -365,6 +365,11 @@ struct SubtitleSheet: View {
                         BKChip(title: tr("Background", "배경"), style: .solid, isSelected: style.background) { style.background.toggle() }
                         BKChip(title: tr("Outline", "테두리"), style: .solid, isSelected: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
                         BKChip(title: tr("Bold", "진하게"), style: .solid, isSelected: style.bold) { style.bold.toggle() }
+                        BKChip(title: tr("Italic", "기울임"), style: .solid, isSelected: style.italic) { style.italic.toggle() }
+                        if style.color != nil {
+                            // a colour comes only from an SRT file; this takes it back to white
+                            BKChip(title: tr("White", "흰색으로"), style: .solid, isSelected: false) { style.color = nil }
+                        }
                         Spacer()
                     }
                     if style.outline > 0 {

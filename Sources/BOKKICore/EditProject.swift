@@ -559,52 +559,91 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Moves the start or end of a cut to `sourceTime` (snapped to a frame by `snap`).
-    /// The cut that owns the neighbouring footage keeps tiling the clip with it, wherever it sits in the timeline: a
-    /// deleted piece gives up (or takes back) the length and may be swallowed whole, a kept one only shrinks — so a
-    /// clip that has been moved grows and shrinks against its own footage, not against whatever happens to be next to
-    /// it on the timeline. At the outer edge of the clip the footage that is trimmed off stays on the timeline as a
-    /// deleted piece, dimmed like a deletion, so the clip's real length stays visible and the edge can be dragged back
-    /// out. Returns false when nothing changed.
+    /// Shortening a cut leaves the footage it gave up on the timeline as a deleted piece next to it, dimmed like a deletion,
+    /// so the cuts around it do not move or change (owner's call after build 84: "a hatched piece appears", not the
+    /// neighbour taking the footage back). Lengthening takes footage from the piece that holds it, wherever it sits in the
+    /// timeline: deleted pieces are swallowed first, then the kept cut after them shrinks (it keeps at least one frame), so
+    /// the boundary is pushed along. At the outer edge of the clip there is nothing more to take. Returns false when
+    /// nothing changed.
     @discardableResult
     public mutating func trim(cutID: UUID, edge: Edge, to sourceTime: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> Bool {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), let clip = clip(cuts[i].clipID) else { throw EditError.cutNotFound }
         let cut = cuts[i]
         let target = snap(clip, sourceTime)
-        switch edge {
-        case .end:
-            if CMTimeCompare(target, cut.end.cmTime) == 0 { return false }
-            let nextIndex = neighbourInFootage(of: i, edge: .end)
-            let next = nextIndex.map { cuts[$0] }
-            let upper = next?.end.cmTime ?? clip.duration.cmTime
-            // a kept neighbour keeps at least one frame; a deleted one may be swallowed whole
-            let mayReach = next?.isDeleted ?? true
-            guard CMTimeCompare(target, cut.start.cmTime) > 0, mayReach ? CMTimeCompare(target, upper) <= 0 : CMTimeCompare(target, upper) < 0 else { throw EditError.onBoundary }
-            cuts[i].end = RationalTime(target)
-            if let nextIndex {
-                if CMTimeCompare(target, upper) == 0 { cuts.remove(at: nextIndex) } else { cuts[nextIndex].start = RationalTime(target) }
-            } else if CMTimeCompare(target, cut.end.cmTime) < 0 {
-                // trimmed off the end of the clip: the footage it gave up stays on the timeline, deleted
-                var off = cut; off.id = UUID(); off.start = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
-                cuts.insert(off, at: i + 1)
+        let current = edge == .end ? cut.end.cmTime : cut.start.cmTime
+        if CMTimeCompare(target, current) == 0 { return false }
+        // the cut keeps at least one frame of its own
+        guard edge == .end ? CMTimeCompare(target, cut.start.cmTime) > 0 : CMTimeCompare(target, cut.end.cmTime) < 0 else { throw EditError.onBoundary }
+        let shrinking = edge == .end ? CMTimeCompare(target, current) < 0 : CMTimeCompare(target, current) > 0
+
+        if shrinking {
+            if let n = neighbourInFootage(of: i, edge: edge), cuts[n].isDeleted {
+                // a deleted piece already holds the footage next to it: it grows
+                if edge == .end { cuts[n].start = RationalTime(target) } else { cuts[n].end = RationalTime(target) }
+            } else {
+                var off = cut; off.id = UUID(); off.isDeleted = true; off.transitionOut = nil; off.fadeIn = 0; off.fadeOut = 0
+                if edge == .end {
+                    off.start = RationalTime(target); off.gapBefore = nil
+                    cuts.insert(off, at: i + 1)
+                } else {
+                    off.end = RationalTime(target)            // the gap before the cut now sits before the piece
+                    cuts[i].gapBefore = nil
+                    cuts.insert(off, at: i)
+                }
             }
-        case .start:
-            if CMTimeCompare(target, cut.start.cmTime) == 0 { return false }
-            let prevIndex = neighbourInFootage(of: i, edge: .start)
-            let prev = prevIndex.map { cuts[$0] }
-            let lower = prev?.start.cmTime ?? .zero
-            let mayReach = prev?.isDeleted ?? true
-            guard CMTimeCompare(target, cut.end.cmTime) < 0, mayReach ? CMTimeCompare(target, lower) >= 0 : CMTimeCompare(target, lower) > 0 else { throw EditError.onBoundary }
-            cuts[i].start = RationalTime(target)
-            if let prevIndex {
-                if CMTimeCompare(target, lower) == 0 { cuts.remove(at: prevIndex) } else { cuts[prevIndex].end = RationalTime(target) }
-            } else if CMTimeCompare(target, cut.start.cmTime) > 0 {
-                // trimmed off the start of the clip: the footage it gave up stays on the timeline, deleted
-                var off = cut; off.id = UUID(); off.end = RationalTime(target); off.isDeleted = true; off.transitionOut = nil
-                cuts.insert(off, at: i)
-            }
+            let at = cuts.firstIndex { $0.id == cutID }!
+            if edge == .end { cuts[at].end = RationalTime(target) } else { cuts[at].start = RationalTime(target) }
+            touch()
+            return true
         }
+
+        // lengthening: walk the footage past the edge, swallowing deleted pieces, until the target is reached
+        var edgeAt = current
+        var index = i
+        var removed: [UUID] = []
+        var besideAllTheWay = true                    // every piece walked so far sits right beside the one before it
+        var shorten: (UUID, RationalTime)?
+        while CMTimeCompare(edgeAt, target) != 0 {
+            guard let n = neighbourInFootage(of: index, edge: edge) else {
+                // the outer edge of the clip
+                let limit = edge == .end ? clip.duration.cmTime : .zero
+                guard edge == .end ? CMTimeCompare(target, limit) <= 0 : CMTimeCompare(target, limit) >= 0 else { throw EditError.onBoundary }
+                break
+            }
+            let piece = cuts[n]
+            let far = edge == .end ? piece.end.cmTime : piece.start.cmTime
+            let beyond = edge == .end ? CMTimeCompare(target, far) : CMTimeCompare(far, target)   // > 0: the target is past this piece
+            let beside = abs(n - index) == 1
+            if piece.isDeleted && beyond >= 0 {
+                removed.append(piece.id); edgeAt = far; index = n; besideAllTheWay = besideAllTheWay && beside
+                continue
+            }
+            // a kept cut keeps at least one frame; a deleted one that is not reached keeps the rest
+            guard beyond < 0 else { throw EditError.onBoundary }
+            // past a swallowed deleted piece, a kept cut is pushed only when the whole stretch sits together on the timeline;
+            // footage of a cut that was moved elsewhere is not eaten into from afar
+            if !piece.isDeleted, !removed.isEmpty, !(besideAllTheWay && beside) { throw EditError.onBoundary }
+            shorten = (piece.id, RationalTime(target))
+            break
+        }
+        if let (id, to) = shorten, let k = cuts.firstIndex(where: { $0.id == id }) {
+            if edge == .end { cuts[k].start = to } else { cuts[k].end = to }
+        }
+        for id in removed { removeKeepingGap(id) }
+        let at = cuts.firstIndex { $0.id == cutID }!
+        if edge == .end { cuts[at].end = RationalTime(target) } else { cuts[at].start = RationalTime(target) }
         touch()
         return true
+    }
+
+    /// Removes a cut; the gap before it goes with the cut after it so the rest of its track stays where it is.
+    private mutating func removeKeepingGap(_ id: UUID) {
+        guard let index = cuts.firstIndex(where: { $0.id == id }) else { return }
+        if index + 1 < cuts.count, let gap = cuts[index].gapBefore, CMTimeCompare(gap.cmTime, .zero) > 0 {
+            let next = cuts[index + 1].gapBefore?.cmTime ?? .zero
+            cuts[index + 1].gapBefore = RationalTime(CMTimeAdd(next, gap.cmTime))
+        }
+        cuts.remove(at: index)
     }
 
     /// Moves a cut so it ends up at `index` in the cut list (the index it has once it is removed from its old place).

@@ -305,16 +305,18 @@ struct SubtitleText: View {
         let font: Font = style.font.map { Font.custom($0, size: size) } ?? .system(size: size)
         let weight: Font.Weight = style.bold ? .bold : .semibold
         let outline = CGFloat(style.outline) * size
+        let rgb = style.rgb
+        let color = Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
         ZStack {
             if outline > 0 {
                 // the outline: the same text in black, offset around the letters
                 ForEach(0..<8, id: \.self) { k in
                     let angle = Double(k) * .pi / 4
-                    Text(text).font(font).fontWeight(weight).multilineTextAlignment(.center).foregroundStyle(.black)
+                    Text(text).font(font).fontWeight(weight).italic(style.italic).multilineTextAlignment(.center).foregroundStyle(.black)
                         .offset(x: outline * CGFloat(cos(angle)), y: outline * CGFloat(sin(angle)))
                 }
             }
-            Text(text).font(font).fontWeight(weight).multilineTextAlignment(.center).foregroundStyle(.white)
+            Text(text).font(font).fontWeight(weight).italic(style.italic).multilineTextAlignment(.center).foregroundStyle(color)
         }
         .padding(.horizontal, size * 0.5).padding(.vertical, size * 0.25)
         .background(style.background ? Color.black.opacity(0.6) : Color.clear, in: RoundedRectangle(cornerRadius: size * 0.25))

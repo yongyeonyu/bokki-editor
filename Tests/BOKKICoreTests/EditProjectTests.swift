@@ -252,6 +252,45 @@ final class EditProjectTests: XCTestCase {
         XCTAssertThrowsError(try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(-60), snap: { _, x in x }), "before the start of the clip")
     }
 
+    /// The owner's case after build 84: two pieces of one clip side by side. Dragging the first one's end left leaves the
+    /// footage it gave up as a deleted (hatched) piece, and the cut after it stays as it was; dragging it right fills
+    /// that piece first and then pushes the boundary into the next cut.
+    func testShorteningLeavesADeletedPieceAndLengtheningPushesTheBoundary() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)                      // 0-5 | 5-10
+        XCTAssertTrue(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(2400), snap: snap60))   // end -> 4 s
+        XCTAssertEqual(ranges(p), ["0.0-4.0", "4.0-5.0x", "5.0-10.0"], "the second piece keeps its footage")
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0, "nothing after it moves")
+        XCTAssertEqual(CMTimeCompare(p.keptDuration, t(5400)), 0)
+        XCTAssertTrue(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(1800), snap: snap60))   // further, 3 s: the piece grows
+        XCTAssertEqual(ranges(p), ["0.0-3.0", "3.0-5.0x", "5.0-10.0"])
+        XCTAssertTrue(try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3600), snap: snap60))   // right to 6 s: fill, then push
+        XCTAssertEqual(ranges(p), ["0.0-6.0", "6.0-10.0"])
+        XCTAssertEqual(CMTimeCompare(p.timelineDuration, t(6000)), 0)
+        // the start edge works the same way
+        XCTAssertTrue(try p.trim(cutID: p.cuts[1].id, edge: .start, to: t(4200), snap: snap60)) // 6 -> 7 s
+        XCTAssertEqual(ranges(p), ["0.0-6.0", "6.0-7.0x", "7.0-10.0"])
+        XCTAssertTrue(try p.trim(cutID: p.cuts[2].id, edge: .start, to: t(3000), snap: snap60)) // back left to 5 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-10.0"])
+        XCTAssertThrowsError(try p.trim(cutID: p.cuts[1].id, edge: .start, to: t(0), snap: snap60), "the cut before keeps a frame")
+    }
+
+    /// Shortening the cut after a gap keeps the gap in front of the deleted piece, so the cut does not move.
+    func testShorteningTheStartKeepsTheGapInFront() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(3000), snap: snap60)
+        p.cuts[1].gapBefore = RationalTime(t(1200))                                             // 2 s gap before 5-10
+        let before = p.timelineStart(ofCutAt: 1)
+        XCTAssertTrue(try p.trim(cutID: p.cuts[1].id, edge: .start, to: t(3600), snap: snap60)) // 5 -> 6 s
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-6.0x", "6.0-10.0"])
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9)
+        XCTAssertNil(p.cuts[2].gapBefore)
+        XCTAssertEqual(CMTimeCompare(p.timelineStart(ofCutAt: 2), CMTimeAdd(before, t(600))), 0, "the kept part stays in place")
+        XCTAssertTrue(try p.trim(cutID: p.cuts[2].id, edge: .start, to: t(3000), snap: snap60)) // back to 5 s: the piece goes
+        XCTAssertEqual(ranges(p), ["0.0-5.0", "5.0-10.0"])
+        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9, "the gap goes back to the cut")
+    }
+
     func testTrimCannotCrossTheOppositeEdgeOrANeighbour() throws {
         var p = project(clip("a"))
         try p.split(atTimeline: t(3000), snap: snap60)

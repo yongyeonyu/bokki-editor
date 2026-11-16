@@ -79,6 +79,19 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
    and image file are tools in the main row; transitions, screen, join, to-overlay and detach in the clip row).
    Undo and redo sit at the right end of every row and no longer in the transport row. Main row seen on a simulator;
    the clip, lane and gap rows only built.
+   **Trim after build 84 (owner's call)**: shortening a cut leaves the footage it gave up as a deleted (hatched) piece
+   beside it, so the next cut keeps its footage and nothing after it moves (before, a kept neighbour of the same clip took
+   the footage back). Lengthening fills deleted pieces first, then pushes the boundary into the kept cut right beside them;
+   a cut that was moved elsewhere on the timeline is not eaten into from afar. `EditProject.trim`; tests
+   `testShorteningLeavesADeletedPieceAndLengtheningPushesTheBoundary`, `testShorteningTheStartKeepsTheGapInFront`. Engine
+   suite 173 passed; not tried on a simulator or a device.
+   **SRT import after build 84 (owner's picks 1–4)**: the "자막 파일" tool now reads UTF-8, UTF-16 with a byte-order mark
+   and CP949/EUC-KR; takes `<b>`, `<i>`, `<font color>` (and ASS `{\b1}` / `{\i1}`) out of the text and makes them the
+   subtitle's own look (one look per subtitle; the new `SubtitleStyle.italic` and `color` are drawn in the preview and
+   the burn-in, with an 기울임 chip and a 흰색으로 chip in the subtitle sheet); reads the file's times as output times
+   (deleted cuts closed up), so an SRT exported from here comes back where it was; and when cues run into subtitles
+   already there, asks "파일 자막으로 바꾸기 / 기존 자막 유지". Engine tests in `SubtitleFittingTests`; the app compiles;
+   the dialog, the preview drawing and a real Korean file are not tried on a simulator or a device.
 6. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
    no progress while videos are being inserted, the transport row on an iPhone SE and with long labels, fixed-height
    sheets without scrolling at large text sizes, a language switch rebuilds the root view, deleting the project that
@@ -97,7 +110,7 @@ join losslessly. Results can be sent on to FINALiER. Portfolio: BOKKI Cam → BO
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor
 
-# engine (166 tests); only ** TEST SUCCEEDED ** counts
+# engine (173 tests); only ** TEST SUCCEEDED ** counts
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
 
 # app UI tests on a simulator

@@ -3,7 +3,7 @@
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (166개, macOS)
+# 엔진·모델·타임라인 (173개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
   -derivedDataPath /Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
@@ -30,6 +30,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | 테스트 | 결과 | 언제 |
 |---|---|---|
 | 엔진 전체, 2026-11-16 두 번째 리뷰 수정(취소·임시 파일·오버레이 페이드·소리 섞기 검증 스트리밍·재시도 라운드) 포함, `EngineReviewTests` 3건 추가 | **166/166**, 0 failures, 218초 | 2026-11-16 |
+| 엔진 전체, 빌드 84 뒤 핸들 길이 조정(빗금 조각·경계 밀기)과 SRT 가져오기(인코딩·서식·출력 시간·바꾸기) 포함 | **173/173**, 0 failures, 54초 | 2026-11-16 |
 | 엔진 전체, 2026-11-16 리뷰 수정 포함 | **163/163**, 0 failures, 1474초(다른 세션 빌드 4개와 동시) | 2026-11-16 |
 | `SampleVideosUITests` (iPhone 17 Pro 시뮬레이터, iOS 27, 빈 앨범과 테스트 클립 3개 앨범 각각) | **통과** 2회 | 2026-11-16 |
 | `TimelineGestureUITests` 15건, 같은 시뮬레이터, 앨범은 `Tests/Fixtures/clips` 3개 | 첫 실행 10 통과 · 5 실패. 실패 중 3건(`testASwipe…`, `testDissolveCanBeAddedAtTheBoundary…`, `testTrimDragging…`)은 재실행에서 **통과**(첫 실행은 "editor never appeared" — 맥 부하). `testSpeedAdjust…`는 **변경 전 HEAD 빌드에서도 같은 실패**(탭으로 컷이 선택되지 않음). `testPreviewFiveVideosAtOnceForProfiling`은 영상 5개가 필요해 러너가 범위 오류로 멈춤(환경) | 2026-11-16 |

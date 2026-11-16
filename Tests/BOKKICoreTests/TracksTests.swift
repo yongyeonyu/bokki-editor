@@ -200,11 +200,13 @@ final class TracksTests: XCTestCase {
         let after = p.cuts[1].id
         try p.trim(cutID: p.cuts[0].id, edge: .end, to: t(3), snap: snap)    // cut0 now 0-3
         let i = p.cuts.firstIndex { $0.id == after }!
-        XCTAssertEqual(p.timelineStart(ofCutAt: i).seconds, 3 + 2, accuracy: 1e-9, "the 2 s gap follows the shortened cut")
+        // the second trimmed off stays as a deleted piece after cut0, so the gap and the cut after it do not move
+        XCTAssertTrue(p.cuts[1].isDeleted)
+        XCTAssertEqual(p.timelineStart(ofCutAt: i).seconds, 3 + 1 + 2, accuracy: 1e-9, "the 2 s gap stays where it was")
         // splitting the cut after the gap leaves the gap before its first piece
-        try p.split(atTimeline: t(7.5), snap: snap)
-        XCTAssertEqual(p.cuts[1].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9)
-        XCTAssertNil(p.cuts[2].gapBefore)
+        try p.split(atTimeline: t(8.5), snap: snap)
+        XCTAssertEqual(p.cuts[2].gapBefore?.seconds ?? 0, 2, accuracy: 1e-9)
+        XCTAssertNil(p.cuts[3].gapBefore)
     }
 
     func testAGapBlocksDissolves() throws {
@@ -523,6 +525,96 @@ final class SubtitleFittingTests: XCTestCase {
         var p = project()
         let r = p.importSRT("1\n00:00:01,000 --> 00:00:02,500\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\noverlap\n\n3\n00:00:04,000 --> 00:00:05,000\nlast\nline\n")
         XCTAssertEqual(r.added, 2); XCTAssertEqual(r.skipped, 1)
+    }
+
+    private func s(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+    private func edited() throws -> EditProject {
+        let clip = ClipRef(assetIdentifier: "a", filename: "a", creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: 6000, timescale: 600))
+        var p = EditProject(name: "t"); p.addClip(clip)
+        try p.split(atTimeline: s(2), snap: { _, t in t }); try p.split(atTimeline: s(4), snap: { _, t in t })
+        try p.setDeleted(true, cutID: p.cuts[1].id)                       // 0-2 kept, 2-4 deleted, 4-10 kept
+        return p
+    }
+
+    /// SRT times are times in the exported video; with 2 s deleted at 2-4 s, 00:00:03 is 5 s on the timeline.
+    func testSRTTimesAreOutputTimes() throws {
+        var p = try edited()
+        XCTAssertEqual(p.timelineTime(forKept: s(1)).seconds, 1, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineTime(forKept: s(3)).seconds, 5, accuracy: 1e-6)
+        XCTAssertEqual(p.timelineTime(forSRT: s(9)).seconds, 11, accuracy: 1e-6, "past the end the time runs on")
+        let r = p.importSRT("1\n00:00:03,000 --> 00:00:04,000\nafter the cut\n")
+        XCTAssertEqual(r.added, 1)
+        XCTAssertEqual(p.resolvedSubtitles()[0].start.seconds, 5, accuracy: 1e-3)
+        // what srt() writes comes back where it was
+        let written = p.srt()
+        var again = try edited()
+        again.importSRT(written)
+        XCTAssertEqual(again.resolvedSubtitles().map { $0.start.seconds }, p.resolvedSubtitles().map { $0.start.seconds })
+        XCTAssertEqual(again.srt(), written)
+    }
+
+    func testSRTImportCanReplaceTheSubtitlesItRunsInto() throws {
+        var p = try edited()
+        _ = try p.addSubtitle(text: "old", atTimeline: s(0.5), length: s(1))       // 0.5-1.5
+        _ = try p.addSubtitle(text: "stays", atTimeline: s(7), length: s(1))       // 7-8, output 5-6
+        let file = "1\n00:00:01,000 --> 00:00:02,000\nnew\n"
+        XCTAssertEqual(p.srtOverlapCount(file), 1)
+        var kept = p
+        XCTAssertEqual(kept.importSRT(file, overlap: .keepExisting).skipped, 1)
+        XCTAssertEqual(kept.subtitleList.map(\.text).sorted(), ["old", "stays"])
+        let r = p.importSRT(file, overlap: .replaceExisting)
+        XCTAssertEqual(r.added, 1); XCTAssertEqual(r.replaced, 1)
+        XCTAssertEqual(p.subtitleList.map(\.text).sorted(), ["new", "stays"])
+    }
+
+    func testSRTFormattingBecomesTheSubtitlesLook() throws {
+        let file = """
+        1
+        00:00:01,000 --> 00:00:02,000
+        <b>굵게</b> 그리고 <i>기울임</i>
+
+        2
+        00:00:03,000 --> 00:00:04,000
+        <font color="#ff8800">주황</font> <u>밑줄</u>
+
+        3
+        00:00:05,000 --> 00:00:06,000
+        {\\an8}{\\i1}위쪽{\\i0} a < b > c
+
+        4
+        00:00:07,000 --> 00:00:08,000
+        <font color=red>plain</font>
+        """
+        let cues = EditProject.parseSRTCues(file)
+        XCTAssertEqual(cues.map(\.text), ["굵게 그리고 기울임", "주황 밑줄", "위쪽 a < b > c", "plain"])
+        XCTAssertEqual(cues.map(\.bold), [true, false, false, false])
+        XCTAssertEqual(cues.map(\.italic), [true, false, true, false])
+        XCTAssertEqual(cues.map(\.color), [nil, "#FF8800", nil, "#FF0000"])
+
+        var p = SubtitleFittingTests().project()
+        p.importSRT(file)
+        let styles = p.resolvedSubtitles().map { p.subtitleStyle(for: $0.segment) }
+        XCTAssertEqual(styles.map(\.bold), [true, false, false, false])
+        XCTAssertEqual(styles.map(\.italic), [true, false, true, false])
+        XCTAssertEqual(styles.map(\.color), [nil, "#FF8800", nil, "#FF0000"])
+        XCTAssertEqual(styles[1].rgb.red, 1, accuracy: 1e-9); XCTAssertEqual(styles[1].rgb.green, 0x88 / 255.0, accuracy: 1e-9)
+        // the look survives saving
+        let again = try JSONDecoder().decode(SubtitleStyle.self, from: JSONEncoder().encode(styles[1]))
+        XCTAssertEqual(again, styles[1])
+        // a burned-in picture draws with it
+        XCTAssertNotNil(SubtitleBurn.image(text: "주황", style: styles[1], size: CGSize(width: 320, height: 180)))
+        XCTAssertNotNil(SubtitleBurn.image(text: "위쪽", style: styles[2], size: CGSize(width: 320, height: 180)))
+    }
+
+    func testSRTFilesInKoreanCodePageAreRead() throws {
+        let text = "1\n00:00:01,000 --> 00:00:02,000\n안녕하세요\n"
+        let cp949 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0422)))
+        let data = try XCTUnwrap(text.data(using: cp949))
+        XCTAssertNil(String(data: data, encoding: .utf8), "the fixture really is not UTF-8")
+        XCTAssertEqual(EditProject.decodeSRT(data), text)
+        XCTAssertEqual(EditProject.decodeSRT(Data(text.utf8)), text)
+        XCTAssertEqual(EditProject.decodeSRT(try XCTUnwrap(text.data(using: .utf16))), text, "UTF-16 with its byte-order mark")
+        XCTAssertEqual(EditProject.parseSRT(EditProject.decodeSRT(data)!).first?.text, "안녕하세요")
     }
 }
 

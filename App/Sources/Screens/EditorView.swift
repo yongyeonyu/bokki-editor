@@ -81,6 +81,15 @@ struct EditorView: View {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
         } message: { Text(tr("Every video goes back to its full length. Undo brings the edits back.", "모든 영상이 원래 길이로 돌아갑니다. 되돌리기로 편집을 다시 불러올 수 있습니다.")) }
+        .confirmationDialog(tr("Some subtitles are already there", "겹치는 자막이 있습니다"),
+                            isPresented: Binding(get: { model.pendingSRT != nil }, set: { if !$0 { model.pendingSRT = nil } }),
+                            titleVisibility: .visible, presenting: model.pendingSRT) { pending in
+            Button(tr("Replace them with the file's", "파일 자막으로 바꾸기")) { model.finishSRTImport(pending.text, overlap: .replaceExisting) }
+            Button(tr("Keep them, skip the file's", "기존 자막 유지 (겹치는 것 건너뛰기)")) { model.finishSRTImport(pending.text, overlap: .keepExisting) }
+            Button(tr("Cancel", "취소"), role: .cancel) { model.pendingSRT = nil }
+        } message: { pending in
+            Text(tr("\(pending.overlaps) subtitles on the timeline overlap the file's.", "타임라인의 자막 \(pending.overlaps)개가 파일의 자막과 겹칩니다."))
+        }
         .confirmationDialog(tr("Discard changes?", "변경 사항을 버릴까요?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button(tr("Discard Changes", "변경 사항 버리기"), role: .destructive, action: onClose)
             Button(tr("Keep Editing", "계속 편집"), role: .cancel) {}

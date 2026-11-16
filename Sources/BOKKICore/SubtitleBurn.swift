@@ -66,20 +66,29 @@ enum SubtitleBurn {
             let outline = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: stroked))
             CTFrameDraw(CTFramesetterCreateFrame(outline, CFRange(location: 0, length: 0), path, nil), context)
         }
-        attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = CGColor(gray: 1, alpha: 1)
+        let rgb = style.rgb
+        attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
         CTFrameDraw(frame, context)
         return context.makeImage()
     }
 
-    /// The style's font at `size`: the named family (bold when asked) or the system's.
+    /// The style's font at `size`: the named family or the system's, bold and slanted when asked.
     static func font(_ style: SubtitleStyle, size: CGFloat) -> CTFont {
+        let base: CTFont
         if let name = style.font, !name.isEmpty {
-            let base = CTFontCreateWithName(name as CFString, size, nil)
-            if style.bold, let bold = CTFontCreateCopyWithSymbolicTraits(base, size, nil, .boldTrait, .boldTrait) { return bold }
-            return base
+            base = CTFontCreateWithName(name as CFString, size, nil)
+            if style.bold, !style.italic, let bold = CTFontCreateCopyWithSymbolicTraits(base, size, nil, .boldTrait, .boldTrait) { return bold }
+        } else {
+            base = CTFontCreateWithName((style.bold ? "HelveticaNeue-Bold" : "HelveticaNeue-Medium") as CFString, size, nil)
         }
-        return CTFontCreateWithName((style.bold ? "HelveticaNeue-Bold" : "HelveticaNeue-Medium") as CFString, size, nil)
+        guard style.italic else { return base }
+        var traits: CTFontSymbolicTraits = .italicTrait
+        if style.bold { traits.insert(.boldTrait) }
+        if let slanted = CTFontCreateCopyWithSymbolicTraits(base, size, nil, traits, traits) { return slanted }
+        // a family without an italic face: slant the upright letters
+        var skew = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+        return CTFontCreateWithFontDescriptor(CTFontCopyFontDescriptor(base), size, &skew)
     }
 
     /// One overlay per cue (on lane 3, above the user's overlays), with its picture written to a temporary movie.
