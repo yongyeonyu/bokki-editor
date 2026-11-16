@@ -72,10 +72,13 @@ struct SettingsView: View {
                         LabeledContent(tr("Open-source notices", "오픈소스 고지"), value: "FFmpeg")
                     }
                     .accessibilityIdentifier("openNotices")
+                    #if DEBUG
+                    // a developer's page (its component gallery has demo buttons); not in the App Store build
                     NavigationLink { DesignSystemView() } label: {
                         LabeledContent(tr("Design system", "디자인 시스템"), value: tr("Tokens", "토큰"))
                     }
                     .accessibilityIdentifier("openDesignSystem")
+                    #endif
                     LabeledContent(tr("Version", "버전"), value: Self.version)
                 } header: {
                     Text(tr("About", "정보"))

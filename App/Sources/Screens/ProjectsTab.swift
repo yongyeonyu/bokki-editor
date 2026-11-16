@@ -38,7 +38,7 @@ struct ProjectsTab: View {
             Group {
                 if store.projects.isEmpty {
                     ContentUnavailableView(tr("No projects yet", "편집한 프로젝트가 없습니다"), systemImage: "scissors",
-                                           description: Text(tr("Pick a video in Albums to start editing. Your originals stay untouched in your library.", "앨범에서 영상을 골라 편집을 시작하면 여기에 저장돼요. 원본은 앨범에 그대로 남습니다.")))
+                                           description: Text(tr("Projects you edit are kept here. Your originals stay untouched in your library.", "편집한 프로젝트가 여기에 저장돼요. 원본은 앨범에 그대로 남습니다.")))
                 } else {
                     List {
                         ForEach(store.projects) { project in

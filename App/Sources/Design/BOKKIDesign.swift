@@ -8,7 +8,7 @@ import UIKit
 //   • The **stage** (editor): always dark, pure black. The video floats in a void, so nothing
 //     competes with the picture. White text, yellow for the selection, cyan for the magnet,
 //     orange for anything that gets re-encoded.
-//   • The **library** (album, projects, settings, paywall): follows the system appearance.
+//   • The **library** (album, projects, settings): follows the system appearance.
 //     Material capsules over the content, system colours, the brand blue for actions.
 //
 // Every colour below is semantic: it says what it means, not what it looks like. A screen
@@ -113,9 +113,9 @@ enum BKColor {
 /// Eleven steps, and that is the whole scale. Weights are part of the step, so a screen
 /// never picks a size and a weight separately.
 enum BKFont {
-    /// Decorative only: the mark on an empty screen or a paywall.
+    /// Decorative only: the mark on an empty screen.
     static let hero = Font.system(size: 44, weight: .light)
-    /// A screen's own headline (a paywall title, an empty state).
+    /// A screen's own headline (an empty state).
     static let display = Font.system(size: 28, weight: .bold)
     /// A sheet's title.
     static let title = Font.system(size: 22, weight: .semibold)

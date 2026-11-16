@@ -331,6 +331,9 @@ cp "$SWIFTMODULE" "$STAGE_DIR/BOKKI.swiftmodule"
 xcode_version="$(xcodebuild -version 2>/dev/null | paste -sd ' ' - || echo 'not recorded')"
 sdk_version="$(xcrun --sdk iphoneos --show-sdk-platform-version 2>/dev/null || echo 'not recorded')"
 target_line="$(grep -o -- '-target [a-z0-9_-]*apple-ios[0-9.]*' "$TEMP_DIR/link-command.txt" | head -1 || true)"
+# the deployment target the link really used (e.g. "-target arm64-apple-ios18.0" -> 18.0), not a constant
+minimum_os="${target_line##*apple-ios}"
+[ -n "$minimum_os" ] && [ "$minimum_os" != "$target_line" ] || minimum_os="unknown"
 git_commit="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo 'not recorded')"
 
 cat >"$STAGE_DIR/RELINK_README.txt" <<EOF
@@ -379,7 +382,7 @@ cat >"$STAGE_DIR/relink-metadata.json" <<EOF
   "marketingVersion": "${MARKETING_VERSION}",
   "buildVersion": "${BUILD_VERSION}",
   "architecture": "arm64",
-  "minimumOS": "17.0",
+  "minimumOS": "${minimum_os}",
   "objectCount": ${object_count},
   "xcodeVersion": "${xcode_version}",
   "sdkPlatformVersion": "${sdk_version}",

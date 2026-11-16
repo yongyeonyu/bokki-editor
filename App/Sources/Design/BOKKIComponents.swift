@@ -685,7 +685,7 @@ struct BKEmptyState: View {
 
 // MARK: Content blocks
 
-/// A line of a list that leads with an icon in the brand colour (the paywall's benefits).
+/// A line of a list that leads with an icon in the brand colour (a short list of benefits or steps).
 struct BKFeatureRow: View {
     let systemImage: String
     let text: String

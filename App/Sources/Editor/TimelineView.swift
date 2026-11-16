@@ -43,6 +43,10 @@ struct TimelineView: View {
     var onDissolve: ((EditorModel.DissolveSpot) -> Void)?
 
     @State private var touching = false
+    /// Where the finger was last seen on the strip, and whether the drag is still alive: a drag the system cancels
+    /// (a pinch taking over, a call, a sheet) never reports an end, so the touch is ended when this turns false.
+    @State private var lastTouchX: Double = 0
+    @GestureState private var stripDragAlive = false
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
     @State private var laneTouching = false
@@ -95,15 +99,21 @@ struct TimelineView: View {
             .gesture(
                 // One drag gesture feeds the touch state machine: scrub, trim a boundary, long-press to reorder, tap to select.
                 DragGesture(minimumDistance: 0)
+                    .updating($stripDragAlive) { _, alive, _ in alive = true }
                     .onChanged { value in
                         if !touching { touching = true; model.touchBegan(x: Double(value.startLocation.x)) }
-                        model.touchMoved(x: Double(value.location.x))
+                        lastTouchX = Double(value.location.x)
+                        model.touchMoved(x: lastTouchX)
                     }
                     .onEnded { value in
+                        guard touching else { return }
                         touching = false
                         model.touchEnded(x: Double(value.location.x))
                     }
             )
+            .onChange(of: stripDragAlive) { _, alive in
+                if !alive, touching { touching = false; model.touchEnded(x: lastTouchX) }
+            }
             .simultaneousGesture(
                 // Notices a resting finger even before it moves (the drag gesture above only starts with movement on a real screen).
                 LongPressGesture(minimumDuration: 0.45, maximumDistance: TimelineInteraction.dragThreshold)
@@ -197,14 +207,19 @@ struct TimelineView: View {
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($rulerDragAlive) { _, alive, _ in alive = true }
                 .onChanged { value in
                     if !rulerTouching { rulerTouching = true; model.rulerTouchBegan(x: Double(value.startLocation.x)) }
                     model.laneTouchMoved(x: Double(value.location.x))
                 }
-                .onEnded { _ in rulerTouching = false; model.laneTouchEnded() }
+                .onEnded { _ in guard rulerTouching else { return }; rulerTouching = false; model.laneTouchEnded() }
         )
+        // a cancelled drag never reports an end (see `stripDragAlive`)
+        .onChange(of: rulerDragAlive) { _, alive in if !alive, rulerTouching { rulerTouching = false; model.laneTouchEnded() } }
     }
     @State private var rulerTouching = false
+    @GestureState private var rulerDragAlive = false
+    @GestureState private var laneDragAlive = false
     @State private var emptyMoving = false
 
     static let overlayLaneHeight: CGFloat = BKLayout.laneOverlay
@@ -370,12 +385,15 @@ struct TimelineView: View {
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($laneDragAlive) { _, alive, _ in alive = true }
                 .onChanged { value in
                     if !laneTouching { laneTouching = true; model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
                     model.laneTouchMoved(x: Double(value.location.x))
                 }
-                .onEnded { _ in laneTouching = false; model.laneTouchEnded() }
+                .onEnded { _ in guard laneTouching else { return }; laneTouching = false; model.laneTouchEnded() }
         )
+        // a cancelled drag never reports an end (see `stripDragAlive`)
+        .onChange(of: laneDragAlive) { _, alive in if !alive, laneTouching { laneTouching = false; model.laneTouchEnded() } }
         .accessibilityIdentifier("lane-\(kind)-\(lane)")
     }
 

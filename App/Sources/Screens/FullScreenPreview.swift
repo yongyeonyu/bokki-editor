@@ -48,6 +48,9 @@ struct FullScreenPreview: View {
                 .transition(.opacity)
             }
         }
+        // VoiceOver: the two-finger scrub closes it, and the controls never hide while VoiceOver runs (a hidden close
+        // button would leave no way out)
+        .accessibilityAction(.escape) { onClose() }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
@@ -67,7 +70,7 @@ struct FullScreenPreview: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
-            guard !Task.isCancelled, model.isPlaying else { return }
+            guard !Task.isCancelled, model.isPlaying, !UIAccessibility.isVoiceOverRunning else { return }
             withAnimation(.easeInOut(duration: 0.3)) { controlsVisible = false }
         }
     }

@@ -1,0 +1,655 @@
+import AVFoundation
+import UserNotifications
+import BOKKIVerifyKit
+import BOKKICore
+import Observation
+import Photos
+import UIKit
+
+// MARK: - Audio track (music and sound of videos)
+
+extension EditorModel {
+    static var audioFolder: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Audio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func musicURL(for clip: AudioClip) -> URL? { clip.fileName.map { Self.audioFolder.appendingPathComponent($0) } }
+
+    var selectedAudio: AudioClip? { selectedAudioID.flatMap { id in project.audioList.first { $0.id == id } } }
+
+    /// Reads the sound track of the music files the project uses (the preview needs them as tracks).
+    func loadMusicTracks() async {
+        for clip in project.audioList where clip.fileName != nil && musicTracks[clip.id] == nil {
+            guard let url = musicURL(for: clip) else { continue }
+            let asset = AVURLAsset(url: url)
+            musicAssets[clip.id] = asset
+            musicTracks[clip.id] = try? await asset.loadTracks(withMediaType: .audio).first
+        }
+    }
+
+    /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
+    func addMusic(from url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let stored = "\(UUID().uuidString)-\(url.lastPathComponent)"
+            let target = Self.audioFolder.appendingPathComponent(stored)
+            try FileManager.default.copyItem(at: url, to: target)
+            let asset = AVURLAsset(url: target)
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+                try? FileManager.default.removeItem(at: target)
+                throw PhotoError.unsupported(tr("That file has no sound.", "그 파일에는 소리가 없습니다."))
+            }
+            let length = try await asset.load(.duration)
+            let clip = AudioClip(fileName: stored, displayName: url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
+                                 timelineStart: RationalTime(time))
+            musicAssets[clip.id] = asset
+            musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
+            guard perform({ try $0.addAudio(clip) }) else { return }
+            selectedAudioID = clip.id; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+            flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
+    func addVideoSounds(_ assets: [PHAsset]) async {
+        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
+            }
+            var ids: [UUID] = []
+            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
+            // a failed edit keeps nothing: no selection, thumbnails or "added" message for pieces that are not there
+            let addedOK = perform { p in
+                for (clip, _) in added {
+                    let id = try p.addVideoSound(clip: clip, atTimeline: at, range: emptyRange(for: clip))
+                    ids.append(id)
+                    if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
+                }
+            }
+            guard addedOK else { return }
+            for (clip, _) in added { startWaveform(for: clip) }   // a video's sound shows as a waveform only: no thumbnails to decode
+            selectedAudioID = ids.last; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+            flash(tr("Added the sound of \(added.count) video\(added.count == 1 ? "" : "s")", "영상 \(added.count)개의 소리를 추가했습니다"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Takes the sound off the selected (or playhead's) cut and puts it on the audio track.
+    func detachTargetCutSound() {
+        guard let id = targetCut?.id else { return }
+        var newID: UUID?
+        perform { newID = try $0.detachSound(cutID: id) }
+        if let newID { selectedAudioID = newID; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil; flash(tr("Sound moved to the audio track", "소리를 오디오 트랙으로 옮겼습니다")) }
+    }
+
+    func applyAudioLook(volume: Double, fadeIn: Double, fadeOut: Double) {
+        guard let id = selectedAudioID else { return }
+        liveEdit { try $0.setAudioLook(audioID: id, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
+    }
+
+    func removeSelectedAudio() {
+        guard let id = selectedAudioID else { return }
+        guard perform({ try $0.removeAudio(audioID: id) }) else { return }
+        selectedAudioID = nil
+        flash(tr("Sound removed", "소리를 삭제했습니다"))
+    }
+
+    private func audioSourceDuration(_ clip: AudioClip) -> CMTime {
+        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
+        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
+    }
+}
+
+// MARK: - Overlays (the second video track)
+
+extension EditorModel {
+    var selectedOverlay: OverlayClip? { selectedOverlayID.flatMap { id in project.overlayList.first { $0.id == id } } }
+
+    /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
+    func addOverlays(_ assets: [PHAsset]) async {
+        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
+            }
+            var ids: [UUID] = []
+            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
+            // a failed edit keeps nothing: no selection, thumbnails or "added" message for pieces that are not there
+            let addedOK = perform { p in
+                for (clip, _) in added {
+                    let id = try p.addOverlay(clip, atTimeline: at, range: emptyRange(for: clip))
+                    ids.append(id)
+                    if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
+                }
+            }
+            guard addedOK else { return }
+            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
+            selectedOverlayID = ids.last; selectedCutID = nil; selectedGapCutID = nil
+            flash(tr("Added \(added.count) overlay\(added.count == 1 ? "" : "s"). Drag it on the top lane to move it.", "오버레이 \(added.count)개를 추가했습니다. 위쪽 줄에서 끌어 옮길 수 있습니다."))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Moves the selected (or playhead's) base cut to the overlay track where it is on the timeline.
+    func moveTargetCutToOverlay() {
+        guard let id = targetCut?.id else { return }
+        var newID: UUID?
+        perform { newID = try $0.moveCutToOverlay(cutID: id) }
+        if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
+    }
+
+    /// The picture frame everything is drawn in: the first base video's display size (its natural size with its rotation).
+    var canvasDisplaySize: CGSize? {
+        if let spec = outputSpec { return spec.size }
+        guard let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID else { return nil }
+        return displaySize(of: reference)
+    }
+
+    func displaySize(of clipID: UUID) -> CGSize? {
+        guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
+        let rect = CGRect(origin: .zero, size: size).applying(t)
+        return CGSize(width: abs(rect.width), height: abs(rect.height))
+    }
+
+    /// Sets only the look of the selected overlay (the preview's drag and pinch end here: one undo step).
+    func applyOverlayStyle(_ style: OverlayStyle) {
+        guard let id = selectedOverlayID else { return }
+        perform { try $0.setOverlayStyle(style, overlayID: id) }
+    }
+
+    func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
+        guard let id = selectedOverlayID else { return }
+        liveEdit { p in
+            try p.setOverlayStyle(style, overlayID: id)
+            try p.setOverlayAudio(muted: muted, volume: volume, overlayID: id)
+        }
+    }
+
+    func removeSelectedOverlay() {
+        guard let id = selectedOverlayID else { return }
+        perform { try $0.removeOverlay(overlayID: id) }
+        selectedOverlayID = nil
+        flash(tr("Overlay removed", "오버레이를 삭제했습니다"))
+    }
+}
+
+// MARK: - Layer lanes (overlays and images above the clip, sound and subtitles below it)
+
+enum LaneKind { case overlay, audio, subtitle }
+
+extension EditorModel {
+    struct LaneItem: Identifiable {
+        var id: UUID
+        var start: Double
+        var end: Double
+        var lane: Int
+        var label: String
+    }
+
+    /// The pieces of a kind as the timeline draws them (the drag preview included).
+    func laneItems(_ kind: LaneKind) -> [LaneItem] {
+        let p = displayProject
+        switch kind {
+        case .overlay:
+            return p.overlayList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane,
+                                                label: (p.clip($0.clipID).map { ($0.isImage ? "🖼 " : "") + $0.filename } ?? "") + ($0.isMuted ? "" : "  🔊")) }
+        case .audio:
+            return p.audioList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane, label: $0.displayName) }
+        case .subtitle:
+            return p.resolvedSubtitles().map { LaneItem(id: $0.id, start: $0.start.seconds, end: $0.end.seconds, lane: 0, label: $0.segment.text) }
+        }
+    }
+
+    func laneCount(_ kind: LaneKind) -> Int {
+        (laneItems(kind).map(\.lane).max() ?? -1) + 1
+    }
+
+    /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Text and music are
+    /// what this editor is for, so their rows invite; an overlay is the rare case and gets a row only once there is one.
+    func emptyRowCount(_ kind: LaneKind) -> Int { kind == .overlay || project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
+
+    var selectedLayer: (kind: LaneKind, id: UUID)? {
+        if let id = selectedOverlayID { return (.overlay, id) }
+        if let id = selectedAudioID { return (.audio, id) }
+        if let id = selectedSubtitleID { return (.subtitle, id) }
+        return nil
+    }
+
+    /// Lets go of every selected piece — cut, empty stretch, overlay, sound, subtitle. An add flow starts here: the
+    /// piece being edited is released *before* its picker or text sheet covers the editor, so the tools row behind the
+    /// sheet is the plain one and a dismissed sheet never comes back to another segment's half-finished selection.
+    /// (`selectLayer(nil)` is not this: it keeps the cut selection on purpose, for the clip row's own back arrow.)
+    func clearSelection() {
+        selectedCutID = nil
+        selectedGapCutID = nil
+        selectedOverlayID = nil
+        selectedAudioID = nil
+        selectedSubtitleID = nil
+        tappedEmpty = nil
+    }
+
+    func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
+        selectedOverlayID = kind == .overlay ? id : nil
+        selectedAudioID = kind == .audio ? id : nil
+        selectedSubtitleID = kind == .subtitle ? id : nil
+        if kind != nil { selectedCutID = nil; selectedGapCutID = nil; tappedEmpty = nil }
+    }
+
+    func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
+        lastSnap = nil
+        laneHandle = nil; laneHandleHold?.cancel()
+        if isPlaying { pause() }
+        laneTouch = nil
+        laneScrub = nil
+        let items = laneItems(kind)
+        // the handles of the selected piece come first: a touch near an end trims it. The grab zone is a finger wide (28 pt,
+        // a third of the piece on a short one) so a trim is not mistaken for a move; only the middle of the piece moves it.
+        if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
+            let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
+            let grab = min(28, max((right - left) / 3, 8))
+            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 1); return }
+            if abs(x - right) <= grab { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 2); return }
+        }
+        let seconds = geometry.seconds(forX: x)
+        let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
+        if let hit, selectedLayer?.kind == kind, selectedLayer?.id == hit.id {
+            // the selected piece: a drag moves it
+            laneTouch = (kind, hit.id, x, hit.start, false, 0)
+            return
+        }
+        // anything else: a tap selects (or clears the selection on empty space), a drag scrubs
+        pendingLaneTap = hit.map { (kind, $0.id) }
+        laneScrub = (x, time.seconds, false)
+    }
+
+    /// A lane handle trims once the finger has rested on it for half a second (a haptic buzz marks the moment).
+    private func armLaneHandle(kind: LaneKind, id: UUID, x: Double, start: Double, mode: Int) {
+        laneHandle = (kind, id, x, start, mode)
+        laneHandleHold?.cancel()
+        laneHandleHold = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self, let handle = self.laneHandle else { return }
+            self.laneHandle = nil
+            self.laneTouch = (handle.kind, handle.id, handle.startX, handle.originStart, false, handle.mode)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
+    /// Scrubbing from the ruler: the same as from an empty part of a lane.
+    func rulerTouchBegan(x: Double) {
+        if isPlaying { pause() }
+        laneTouch = nil
+        pendingLaneTap = nil
+        lastLaneTap = nil
+        laneScrub = (x, time.seconds, false)
+    }
+
+    func laneTouchMoved(x: Double) {
+        // a handle still waiting for its hold: a move before the hold scrubs, as the strip does
+        if let handle = laneHandle {
+            guard abs(x - handle.startX) > TimelineInteraction.dragThreshold else { return }
+            laneHandle = nil
+            laneHandleHold?.cancel()
+            laneScrub = (handle.startX, time.seconds, false)
+        }
+        if var drag = laneScrub {
+            if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
+            drag.moved = true
+            laneScrub = drag
+            scrub(to: CMTime(seconds: scrubbedTime(origin: drag.origin, delta: x - drag.startX), preferredTimescale: 600))
+            return
+        }
+        guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
+        // the preview shows the item where it would land; the real item is read from `project`, not the preview
+        let original = project
+        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
+        touch.moved = true
+        laneTouch = touch
+        let length = item.end - item.start
+        let originalEnd = touch.originStart + length
+        let delta = (x - touch.startX) / pointsPerSecond
+        var copy = original
+        // the magnet buzzes once when it takes hold of a point, not on every move while it holds (see `nearestStick`)
+        snapIndicator = nil
+        switch touch.mode {
+        case 0:
+            let proposed = max(touch.originStart + delta, 0)
+            let target = snapped(start: proposed, length: length, excluding: touch.id)
+            apply(&copy, move: touch, to: target)
+        case 1:
+            let edge = snapped(edge: touch.originStart + delta, excluding: touch.id)
+            apply(&copy, trim: touch, edge: .start, by: edge - touch.originStart)
+        default:
+            let edge = snapped(edge: originalEnd + delta, excluding: touch.id)
+            apply(&copy, trim: touch, edge: .end, by: edge - originalEnd)
+        }
+        previewProject = copy
+    }
+
+    /// A tap on a lane piece: the first one selects it, the second one within `Self.doubleTapWindow` opens its sheet.
+    /// (A double tap has to be read here rather than with a `TapGesture(count: 2)`: the lane's drag gesture takes every
+    /// touch, so a separate tap recognizer never sees one.)
+    private func laneTapped(_ kind: LaneKind, _ id: UUID) {
+        let now = Date()
+        let isDouble = lastLaneTap.map { $0.kind == kind && $0.id == id && now.timeIntervalSince($0.at) <= Self.doubleTapWindow } ?? false
+        lastLaneTap = isDouble ? nil : (kind: kind, id: id, at: now)
+        selectLayer(kind, id)
+        guard isDouble else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        propertiesRequest = kind
+    }
+
+    func laneTouchEnded() {
+        let releasedHandle = laneHandle
+        laneHandle = nil; laneHandleHold?.cancel()
+        if let scrub = laneScrub {
+            laneScrub = nil
+            if !scrub.moved {
+                // a tap: select the piece under the finger, or clear every selection on empty space
+                if let tap = pendingLaneTap { laneTapped(tap.kind, tap.id) }
+                else { clearSelection(); lastLaneTap = nil }
+            }
+            pendingLaneTap = nil
+            return
+        }
+        defer { laneTouch = nil; previewProject = nil; snapIndicator = nil; lastSnap = nil }
+        // a handle touched but released without a trim (the finger rested on the end of a selected piece) is still a tap
+        if laneTouch == nil, let handle = releasedHandle { laneTapped(handle.kind, handle.id); return }
+        if let touch = laneTouch, !touch.moved, touch.mode == 0 { laneTapped(touch.kind, touch.id); return }   // tap on the selected piece
+        guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
+        undoStack.append(project)
+        redoStack.removeAll()
+        commit(preview)
+    }
+
+    private func apply(_ p: inout EditProject, move touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), to start: Double) {
+        let at = CMTime(seconds: start, preferredTimescale: 600)
+        switch touch.kind {
+        case .overlay: try? p.moveOverlay(overlayID: touch.id, toTimeline: at)
+        case .audio: try? p.moveAudio(audioID: touch.id, toTimeline: at)
+        case .subtitle: try? p.moveSubtitle(id: touch.id, toTimeline: at)
+        }
+    }
+
+    private func apply(_ p: inout EditProject, trim touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), edge: EditProject.Edge, by delta: Double) {
+        switch touch.kind {
+        case .overlay:
+            if let overlay = p.overlayList.first(where: { $0.id == touch.id }), let clip = p.clip(overlay.clipID) {
+                try? p.trimOverlayEdge(overlayID: touch.id, edge: edge, bySeconds: delta, clipDuration: clip.duration.cmTime)
+            }
+        case .audio:
+            if let clip = p.audioList.first(where: { $0.id == touch.id }) { try? p.trimAudioEdge(audioID: touch.id, edge: edge, bySeconds: delta, sourceDuration: audioSourceLength(clip)) }
+        case .subtitle:
+            try? p.trimSubtitleEdge(id: touch.id, edge: edge, bySeconds: delta)
+        }
+    }
+
+    /// How far a dragged edge reaches for something to stick to: ten screen points at any zoom (the same finger feel zoomed in
+    /// or out), never under a tenth of a second — the magnet BOKKI Studio uses for its clip and subtitle edges.
+    var snapReach: Double { max(10 / pointsPerSecond, 0.1) }
+
+    /// The nearest sticking point (a cut boundary, the playhead, a layer's start or end, the timeline's ends) within reach of a
+    /// time; `nil` when none is near. At the same distance a cut boundary wins over the playhead, the playhead over a layer.
+    private func nearestStick(to seconds: Double, excluding id: UUID?, hold: Double? = nil) -> Double? {
+        let reach = snapReach
+        // the point the edge already holds keeps it until the finger is well outside the reach: no flicker at the edge
+        if let hold, abs(hold - seconds) <= reach * Self.releaseFactor { return hold }
+        var best: (distance: Double, rank: Int, value: Double)?
+        for point in project.snapCandidates(excluding: id) + [(time.seconds, 2)] {
+            let distance = abs(point.seconds - seconds)
+            guard distance <= reach else { continue }
+            if best == nil || distance < best!.distance - 0.0001 || (abs(distance - best!.distance) <= 0.0001 && point.rank > best!.rank) {
+                best = (distance, point.rank, point.seconds)
+            }
+        }
+        return best?.value
+    }
+
+    /// How far beyond its reach a held point lets go (1.6: a finger has to leave the boundary clearly to release it).
+    static let releaseFactor = 1.6
+
+    /// A moved piece sticks by its start or its end, whichever is closer to a point.
+    private func snapped(start proposed: Double, length: Double, excluding id: UUID?) -> Double {
+        let a = nearestStick(to: proposed, excluding: id, hold: lastSnap), b = nearestStick(to: proposed + length, excluding: id, hold: lastSnap)
+        var chosen: (value: Double, point: Double)?
+        if let a { chosen = (a, a) }
+        if let b, chosen == nil || abs(b - (proposed + length)) < abs(a! - proposed) { chosen = (b - length, b) }
+        if let chosen, chosen.value >= 0 {
+            if lastSnap != chosen.point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = chosen.point; lastSnap = chosen.point
+            return chosen.value
+        }
+        lastSnap = nil
+        return proposed
+    }
+
+    private func snapped(edge proposed: Double, excluding id: UUID?) -> Double {
+        if let point = nearestStick(to: proposed, excluding: id, hold: lastSnap) {
+            if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapIndicator = point; lastSnap = point
+            return point
+        }
+        lastSnap = nil
+        return proposed
+    }
+
+
+
+    fileprivate func audioSourceLength(_ clip: AudioClip) -> CMTime {
+        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
+        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
+    }
+}
+
+// MARK: - Images and subtitles
+
+extension EditorModel {
+    /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
+    func addImageOverlay(data: Data, name: String) async {
+        do {
+            guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
+            let file = try await StillMovie.make(from: image)
+            let video = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
+            let ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: name, creationDate: nil, pixelWidth: image.width, pixelHeight: image.height,
+                              duration: RationalTime(value: 60, timescale: 1))
+            videos[ref.id] = video
+            grids[ref.id] = try await FrameGrid.load(video.url)
+            videoTracks[ref.id] = try await video.loadTracks(withMediaType: .video).first
+            audioTracks[ref.id] = nil
+            try await recordGeometry(of: ref)
+            var newID: UUID?
+            let at = time
+            perform { p in
+                newID = try p.addOverlay(ref, atTimeline: at, range: CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600)),
+                                         style: OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.5, centerY: 0.5))
+            }
+            startThumbnails(for: ref)
+            if let newID { selectLayer(.overlay, newID); flash(tr("Picture added. Drag its ends to change how long it shows.", "사진을 추가했습니다. 양끝을 끌어 표시 시간을 바꿀 수 있습니다.")) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
+
+    /// The playhead in the edit: the time with the deleted footage taken out.
+    var editTime: CMTime { project.keptTime(forTimeline: time) }
+    /// The length of the edit (deleted footage and dissolve overlaps taken out).
+    var editDuration: CMTime { project.keptDuration }
+
+    /// A stretch of a lane's timeline where no piece of that kind lies (seconds).
+    struct EmptyGap: Identifiable {
+        var start: Double
+        var end: Double
+        var id: Double { start }
+        var length: Double { end - start }
+    }
+
+    /// The empty stretches of a kind, from the start of the timeline to its end: the whole timeline while the lane is empty.
+    func emptyGaps(_ kind: LaneKind) -> [EmptyGap] {
+        let total = displayProject.timelineDuration.seconds
+        guard total.isFinite, total > 0.05 else { return [] }
+        var gaps: [EmptyGap] = []
+        var cursor = 0.0
+        for item in laneItems(kind).sorted(by: { $0.start < $1.start }) {
+            if item.start > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: min(item.start, total))) }
+            cursor = max(cursor, item.end)
+        }
+        if total > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: total)) }
+        return gaps
+    }
+
+    /// The part of a picked video an empty overlay or sound takes: from its start, as long as the empty stretch (nil = the whole video).
+    func emptyRange(for clip: ClipRef) -> CMTimeRange? {
+        guard let seconds = pendingEmptySeconds else { return nil }
+        return CMTimeRange(start: .zero, duration: CMTime(seconds: min(seconds, clip.duration.seconds), preferredTimescale: 600))
+    }
+
+    /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
+    /// video, which fills the stretch. Returns the new subtitle, if one was added.
+    ///
+    /// The selection is let go *here*, in the same turn as the tap, not in the view that reacts to `showAlbumForEmpty`:
+    /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
+    /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
+    @discardableResult
+    /// A tap on an empty stretch's + pill. The first tap only selects the stretch — whatever was selected is let go, and
+    /// nothing opens, so a tap that was meant to move on from a cut does not land in the album. A tap on the stretch
+    /// that is already selected is the one that adds to it.
+    func tapEmptySegment(_ kind: LaneKind, gap: EmptyGap) {
+        if let chosen = selectedEmpty, chosen.kind == kind, abs(chosen.start - gap.start) < 0.0005 {
+            _ = insertEmptySegment(kind, gap: gap)
+            return
+        }
+        if isPlaying { pause() }
+        clearSelection()
+        tappedEmpty = (kind, gap.start)
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
+        clearSelection()
+        switch kind {
+        case .subtitle:
+            let id = insertSubtitle(maxLength: gap.length, at: gap.start)
+            // the stretch was pressed to put text in it, so the text sheet follows the insert (the same request a double
+            // tap on a lane piece makes); without it the cue sat there named "Subtitle" until the Subtitle tool was tapped
+            if id != nil { propertiesRequest = .subtitle }
+            return id
+        case .overlay, .audio:
+            pendingEmptySeconds = gap.length
+            pendingEmptyStart = gap.start
+            showAlbumForEmpty = kind
+            return nil
+        }
+    }
+
+    /// A new subtitle at the playhead (3 s), selected. Its sheet is opened by the Subtitle tool — the empty stretch's +
+    /// asks for it itself (`insertEmptySegment`), because that press already meant "put text here".
+    func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3, at: time.seconds) }
+
+    /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.
+    private func insertSubtitle(maxLength: Double, at seconds: Double) -> UUID? {
+        var newID: UUID?
+        let at = CMTime(seconds: seconds, preferredTimescale: 600)
+        let saved = Self.savedSubtitleDefault
+        perform { p in
+            if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
+            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: maxLength)
+        }
+        if let newID { selectLayer(.subtitle, newID) }
+        return newID
+    }
+
+    func importSRT(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }
+        var result = (added: 0, skipped: 0)
+        perform { result = $0.importSRT(text) }
+        flash(tr("Imported \(result.added) subtitles, skipped \(result.skipped)", "자막 \(result.added)개를 가져왔고 \(result.skipped)개는 겹쳐서 건너뛰었습니다"))
+    }
+
+    func applySubtitle(text: String, style: SubtitleStyle) {
+        guard let id = selectedSubtitleID else { return }
+        // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
+        liveEdit(rebuild: false) { p in
+            try p.setSubtitleText(id: id, text: text)
+            // a look equal to the one the subtitle already has stays unpinned, so later changes to the default still reach it
+            if let segment = p.subtitleList.first(where: { $0.id == id }), style != p.subtitleStyle(for: segment) {
+                try p.setSubtitleStyle(id: id, style: style)
+            }
+        }
+    }
+
+    /// The look of the selected subtitle after a drag or pinch on the preview (one undo step).
+    func applySubtitleStyle(_ style: SubtitleStyle) {
+        guard let id = selectedSubtitleID else { return }
+        perform(rebuild: false) { try $0.setSubtitleStyle(id: id, style: style) }
+    }
+
+    /// The look of one subtitle: its own, or the project's default.
+    func subtitleStyle(for segment: SubtitleSegment) -> SubtitleStyle { project.subtitleStyle(for: segment) }
+
+    /// Makes `style` the default: for this project's subtitles without a look of their own, for the subtitles added later, and
+    /// (kept on the device) for the next edits too.
+    func saveSubtitleDefault(_ style: SubtitleStyle) {
+        liveEdit(rebuild: false) { $0.setDefaultSubtitleStyle(style) }
+        if let data = try? JSONEncoder().encode(style) { UserDefaults.standard.set(data, forKey: Self.subtitleDefaultKey) }
+        flash(tr("Saved as the default subtitle look", "자막 기본값으로 저장했습니다"))
+    }
+
+    static let subtitleDefaultKey = "subtitleDefaultStyle"
+    /// The default look kept on the device (from "save as default"), for a project that has none yet.
+    static var savedSubtitleDefault: SubtitleStyle? {
+        UserDefaults.standard.data(forKey: subtitleDefaultKey).flatMap { try? JSONDecoder().decode(SubtitleStyle.self, from: $0) }
+    }
+
+    /// The grid drawn over the preview (off, thirds, quarters, sixths, centre cross); the subtitle drag sticks to its lines.
+    enum GridKind: String, CaseIterable { case off, thirds, quarters, sixths, cross }
+    func cycleGrid() { let all = GridKind.allCases; grid = all[(all.firstIndex(of: grid)! + 1) % all.count] }
+    /// The grid's lines as fractions of the canvas (x and y), for drawing and for sticking to.
+    var gridLines: [Double] {
+        switch grid {
+        case .off: []
+        case .thirds: [1.0 / 3, 2.0 / 3]
+        case .quarters: [0.25, 0.5, 0.75]
+        case .sixths: [1.0 / 6, 2.0 / 6, 0.5, 4.0 / 6, 5.0 / 6]
+        case .cross: [0.5]
+        }
+    }
+
+    func removeSelectedSubtitle() {
+        guard let id = selectedSubtitleID else { return }
+        perform { try $0.removeSubtitle(id: id) }
+        selectedSubtitleID = nil
+        flash(tr("Subtitle removed", "자막을 삭제했습니다"))
+    }
+
+    /// The subtitle shown at the playhead, if any (the preview draws it).
+    var subtitleAtPlayhead: SubtitleSegment? {
+        let t = time
+        return project.resolvedSubtitles().first { CMTimeCompare(t, $0.start) >= 0 && CMTimeCompare(t, $0.end) < 0 }?.segment
+    }
+}

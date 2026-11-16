@@ -42,7 +42,9 @@ while [ $# -gt 0 ]; do
 done
 
 STAMP=$(date +%Y%m%d-%H%M%S)
-LOGS="$ROOT/build/testflight/$STAMP"
+# Archive, derived data, IPA and logs go here. BOKKI_BUILD_ROOT points it off the Mac's disk (the external drive).
+OUT=${BOKKI_BUILD_ROOT:-$ROOT/build}
+LOGS="$OUT/testflight/$STAMP"
 mkdir -p "$LOGS"
 SUMMARY="$LOGS/summary.txt"
 : > "$SUMMARY"
@@ -156,17 +158,17 @@ fi
 ok "project regenerated, CURRENT_PROJECT_VERSION = $BUILD"
 
 step "4/7  archive ($BUILD)"
-ARCHIVE="$ROOT/build/BOKKI-$BUILD.xcarchive"
+ARCHIVE="$OUT/BOKKI-$BUILD.xcarchive"
 rm -rf "$ARCHIVE"
 run_marked "** ARCHIVE SUCCEEDED **" "$LOGS/archive.log" \
   xcodebuild archive -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
-    -derivedDataPath "$ROOT/build/dd-archive" -allowProvisioningUpdates \
+    -derivedDataPath "$OUT/dd-archive" -allowProvisioningUpdates \
     OTHER_SWIFT_FLAGS="-disable-sandbox" \
   || fail "archive failed (log: $LOGS/archive.log)"
 
 step "5/7  export IPA"
-EXPORT_DIR="$ROOT/build/export-$BUILD"
+EXPORT_DIR="$OUT/export-$BUILD"
 OPTS="$LOGS/ExportOptions.plist"
 rm -rf "$EXPORT_DIR"
 cat > "$OPTS" <<PLIST

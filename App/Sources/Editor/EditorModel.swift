@@ -66,7 +66,7 @@ final class EditorModel {
     struct UnverifiedExport { var url: URL; var notes: [String]; var failures: [String]; var audio: [AudioSegment] }
     var unverifiedExport: UnverifiedExport? { didSet { if let old = oldValue, old.url != unverifiedExport?.url { try? FileManager.default.removeItem(at: old.url) } } }
     var canSaveUnverified: Bool { unverifiedExport != nil }
-    @ObservationIgnored private var exportTask: Task<Void, Never>?
+    @ObservationIgnored var exportTask: Task<Void, Never>?
     var toast: String?
     /// The toast is a problem (a refused edit), not a confirmation: drawn as a warning and kept longer.
     var toastIsError = false
@@ -76,19 +76,19 @@ final class EditorModel {
     /// What the current touch is doing (for highlighting handles and the lifted cut).
     var dragMode: TimelineInteraction.Mode = .idle
     var viewportWidth: Double = 0
-    private(set) var hasUnsavedChanges = false
+    var hasUnsavedChanges = false
     /// True once the user actually changed something (a fresh, untouched video is "unsaved" but has no edits worth keeping).
     var hasEdits: Bool { !undoStack.isEmpty || (!isNewProject && hasUnsavedChanges) }
 
     let player = AVPlayer()
-    @ObservationIgnored private let library: PhotoLibrary
+    @ObservationIgnored let library: PhotoLibrary
     @ObservationIgnored private let store: ProjectStore
-    @ObservationIgnored private var videos: [UUID: AVURLAsset] = [:]
-    @ObservationIgnored private var grids: [UUID: FrameGrid] = [:]
-    @ObservationIgnored private var videoTracks: [UUID: AVAssetTrack] = [:]
-    @ObservationIgnored private var audioTracks: [UUID: AVAssetTrack] = [:]
+    @ObservationIgnored var videos: [UUID: AVURLAsset] = [:]
+    @ObservationIgnored var grids: [UUID: FrameGrid] = [:]
+    @ObservationIgnored var videoTracks: [UUID: AVAssetTrack] = [:]
+    @ObservationIgnored var audioTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored private var transform: CGAffineTransform = .identity
-    @ObservationIgnored private var naturalSizes: [UUID: CGSize] = [:]
+    @ObservationIgnored var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
     struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String; var bitsPerSecond: Double = 0 }
     private(set) var clipInfo: [UUID: ClipInfo] = [:]
@@ -98,10 +98,10 @@ final class EditorModel {
         if let cut = cutAtPlayhead, let info = clipInfo[cut.clipID] { return info }
         return project.clips.first.flatMap { clipInfo[$0.id] }
     }
-    @ObservationIgnored private var clipTransforms: [UUID: CGAffineTransform] = [:]
+    @ObservationIgnored var clipTransforms: [UUID: CGAffineTransform] = [:]
     // Observed: the Undo and Redo buttons follow the stacks even when nothing else changes (a sheet's Done only adds an undo entry).
-    private var undoStack: [EditProject] = []
-    private var redoStack: [EditProject] = []
+    var undoStack: [EditProject] = []
+    var redoStack: [EditProject] = []
     @ObservationIgnored private var fullItem: AVPlayerItem?
     @ObservationIgnored private var keptItem: AVPlayerItem?
     @ObservationIgnored private var timeObserver: Any?
@@ -110,29 +110,29 @@ final class EditorModel {
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var isNewProject: Bool
-    @ObservationIgnored private var touch = TimelineInteraction()
-    @ObservationIgnored private var musicAssets: [UUID: AVURLAsset] = [:]
-    @ObservationIgnored private var musicTracks: [UUID: AVAssetTrack] = [:]
-    @ObservationIgnored fileprivate var laneTouch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
+    @ObservationIgnored var touch = TimelineInteraction()
+    @ObservationIgnored var musicAssets: [UUID: AVURLAsset] = [:]
+    @ObservationIgnored var musicTracks: [UUID: AVAssetTrack] = [:]
+    @ObservationIgnored var laneTouch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int)?
     /// A touch on a lane (or the ruler) that is not on the selected piece scrubs the whole timeline, like the strip.
-    @ObservationIgnored fileprivate var laneScrub: (startX: Double, origin: Double, moved: Bool)?
+    @ObservationIgnored var laneScrub: (startX: Double, origin: Double, moved: Bool)?
     /// The piece under a lane touch that was not selected yet: selected if the touch ends as a tap.
-    @ObservationIgnored fileprivate var pendingLaneTap: (kind: LaneKind, id: UUID)?
+    @ObservationIgnored var pendingLaneTap: (kind: LaneKind, id: UUID)?
     /// The last tap that landed on a lane piece: a second tap on the same piece within `doubleTapWindow` opens it.
-    @ObservationIgnored private var lastLaneTap: (kind: LaneKind, id: UUID, at: Date)?
+    @ObservationIgnored var lastLaneTap: (kind: LaneKind, id: UUID, at: Date)?
     /// How close two taps on the same lane piece must be to count as a double tap (the system's own is 0.3–0.5 s).
     static let doubleTapWindow: TimeInterval = 0.4
-    @ObservationIgnored private var holdTask: Task<Void, Never>?
+    @ObservationIgnored var holdTask: Task<Void, Never>?
     /// A lane's handle touched and waiting for its hold (half a second) before it trims.
-    @ObservationIgnored fileprivate var laneHandle: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, mode: Int)?
-    @ObservationIgnored private var laneHandleHold: Task<Void, Never>?
+    @ObservationIgnored var laneHandle: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, mode: Int)?
+    @ObservationIgnored var laneHandleHold: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
     var longPressArmed = false
     /// The empty stretch of a lane that was tapped once (its + pill): the next tap on it opens the picker or the text sheet.
     /// It only counts while nothing else is selected (`selectedEmpty`), so every other selection replaces it without
     /// having to know about it.
-    private var tappedEmpty: (kind: LaneKind, start: Double)?
+    var tappedEmpty: (kind: LaneKind, start: Double)?
     var selectedEmpty: (kind: LaneKind, start: Double)? {
         selectedCutID == nil && selectedGapCutID == nil && selectedLayer == nil ? tappedEmpty : nil
     }
@@ -143,8 +143,8 @@ final class EditorModel {
     @ObservationIgnored private let touchClock = Date()
     func touchLogMark(_ s: String) { logTouch(s) }
     func noteLongPress(_ armed: Bool) { longPressArmed = armed; logTouch(armed ? "LP" : "LPend") }
-    private func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
-    @ObservationIgnored private let exportOptions: @MainActor () -> ExportOptions
+    func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
+    @ObservationIgnored let exportOptions: @MainActor () -> ExportOptions
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
          exportOptions: @escaping @MainActor () -> ExportOptions = { ExportOptions() }) {
@@ -185,7 +185,7 @@ final class EditorModel {
     // MARK: - Loading
 
     /// Size and rotation of a clip, for placing clips of different formats in one preview frame.
-    private func recordGeometry(of clip: ClipRef) async throws {
+    func recordGeometry(of clip: ClipRef) async throws {
         guard let track = videoTracks[clip.id] else { return }
         naturalSizes[clip.id] = try await track.load(.naturalSize)
         clipTransforms[clip.id] = try await track.load(.preferredTransform)
@@ -193,7 +193,7 @@ final class EditorModel {
 
     /// Dissolves are measured in whole frames of the video the join is matched to (the one with the most pixels), as the
     /// export renders them.
-    private func updateDissolveFrame() async {
+    func updateDissolveFrame() async {
         guard let reference = project.clips.enumerated().max(by: { a, b in
             let pa = a.element.pixelWidth * a.element.pixelHeight, pb = b.element.pixelWidth * b.element.pixelHeight
             return pa != pb ? pa < pb : a.offset > b.offset          // equal pixels: the earlier clip
@@ -203,7 +203,7 @@ final class EditorModel {
     }
 
     /// Reads the figures the info line shows (from the file's tracks, so they are the video's own, not the album's).
-    private func recordInfo(of clip: ClipRef) async {
+    func recordInfo(of clip: ClipRef) async {
         guard let video = videoTracks[clip.id] else { return }
         let natural = (try? await video.load(.naturalSize)) ?? .zero
         let transform = (try? await video.load(.preferredTransform)) ?? .identity
@@ -295,8 +295,13 @@ final class EditorModel {
                 self.time = self.project.timelineTime(forKept: playerTime).clamped(.zero, self.duration)
             }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.playbackReachedEnd() }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
+            // only this editor's own player: another player item ending (full screen, a skim) must not stop it
+            let item = note.object as AnyObject?
+            MainActor.assumeIsolated {
+                guard let self, item == nil || item === self.player.currentItem else { return }
+                self.playbackReachedEnd()
+            }
         }
     }
 
@@ -573,7 +578,7 @@ final class EditorModel {
             // An overlay longer than what is left of the picture (a 4 s video dropped at 1.6 s of a 4 s timeline) puts video
             // on a stretch no instruction covers, and a video composition has to cover its own duration. The export lays
             // black under that tail (`editPlan` ends with a gap segment), so the preview draws the same black here.
-            // (The overlay preview fails in the simulator for a different reason — `test.md`, "오버레이 미리보기 실패".)
+            // (The overlay preview fails in the simulator for a different reason — `docs/TESTING.md`, "오버레이 미리보기 실패".)
             if let covered = instructions.map(\.timeRange.end).max(), CMTimeCompare(window.range.end, covered) > 0 {
                 let tail = AVMutableVideoCompositionInstruction()
                 tail.timeRange = CMTimeRange(start: covered, end: window.range.end)
@@ -629,7 +634,7 @@ final class EditorModel {
     }
 
     /// Frame-accurate seeks; only the newest request is kept while one is in flight.
-    private func seekFull(_ t: CMTime) {
+    func seekFull(_ t: CMTime) {
         seekTarget = t
         guard !isSeeking else { return }
         chaseSeek()
@@ -708,7 +713,7 @@ final class EditorModel {
 
     /// Fits again once the length is known (the first fit can run before the videos have loaded, when the timeline is still empty
     /// and would be fitted to a fraction of a second, which is extremely zoomed in). Does nothing after a manual zoom.
-    private func refitIfNotZoomed() {
+    func refitIfNotZoomed() {
         guard !userZoomed, let width = fitWidth, duration.seconds > 0 else { return }
         pointsPerSecond = min(max(Double(width) / max(timelineMapping.displayDuration, 0.1), 8), 900)
     }
@@ -982,7 +987,7 @@ final class EditorModel {
         }
     }
 
-    /// Adds an empty stretch (black, silent) of `seconds` at the playhead; what follows moves later. Pro (timeline editing).
+    /// Adds an empty stretch (black, silent) of `seconds` at the playhead; what follows moves later.
     func addGap(seconds: Double) {
         let length = CMTime(seconds: seconds, preferredTimescale: 600)
         var newID: UUID?
@@ -993,7 +998,7 @@ final class EditorModel {
     /// Closes the selected empty stretch.
     func removeSelectedGap() {
         guard let id = selectedGapCutID else { return }
-        perform { try $0.removeGap(beforeCutID: id) }
+        guard perform({ try $0.removeGap(beforeCutID: id) }) else { return }
         selectedGapCutID = nil
         flash(tr("Empty space removed", "빈 구간을 삭제했습니다"))
     }
@@ -1015,27 +1020,48 @@ final class EditorModel {
         apply(next)
     }
 
-    private func perform(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
-        if isPlaying { pause() }
+    /// Makes one undoable edit. Returns false (after showing why) when the edit threw and nothing changed, so a
+    /// caller never carries on with ids from the discarded copy.
+    @discardableResult
+    func perform(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) -> Bool {
         var copy = project
         do { try edit(&copy) } catch {
             flash(error.localizedDescription, error: true)
-            return
+            return false
+        }
+        // a properties sheet is open: its visit becomes one undo step when it closes, so an edit made meanwhile
+        // (a drag on the preview) joins that visit instead of stacking under the sheet's snapshot
+        if sheetSnapshot != nil {
+            apply(copy, rebuild: rebuild)
+            return true
         }
         undoStack.append(project)
         redoStack.removeAll()
         apply(copy, rebuild: rebuild)
+        return true
     }
 
     /// Applies a project change that already has its undo entry.
-    fileprivate func commit(_ newProject: EditProject) { apply(newProject) }
+    func commit(_ newProject: EditProject) { apply(newProject) }
 
     private func apply(_ newProject: EditProject, rebuild: Bool = true, haptic: Bool = true) {
+        // every change (an edit, undo, redo) stops playback: the playing item is only replaced while paused, and an
+        // old item playing under a new project maps its time through the wrong cuts
+        if isPlaying { pause() }
+        let wasEmpty = project.clips.isEmpty
         project = newProject
+        // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): whatever puts the
+        // first videos in (the + flows, the samples, an undo) fits it again, or the timeline opens on a tenth of a second
+        if wasEmpty && !project.clips.isEmpty { refitIfNotZoomed() }
         hasUnsavedChanges = true
         scheduleAutosave()
         scheduleKinds()
+        // a selection whose piece is gone (deleted, or undone away) would leave its tool row acting on nothing
         if let id = selectedCutID, !project.cuts.contains(where: { $0.id == id }) { selectedCutID = nil }
+        if let id = selectedGapCutID, !project.cuts.contains(where: { $0.id == id && $0.gapBefore != nil }) { selectedGapCutID = nil }
+        if let id = selectedOverlayID, !project.overlayList.contains(where: { $0.id == id }) { selectedOverlayID = nil }
+        if let id = selectedAudioID, !project.audioList.contains(where: { $0.id == id }) { selectedAudioID = nil }
+        if let id = selectedSubtitleID, !project.subtitleList.contains(where: { $0.id == id }) { selectedSubtitleID = nil }
         time = snapped(time)
         // a cut deleted under the playhead leaves it in footage the compressed timeline does not show
         keepPlayheadInKept()
@@ -1054,7 +1080,7 @@ final class EditorModel {
     }
 
     /// A change made in an open sheet: applied at once, with no undo entry of its own.
-    private func liveEdit(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
+    func liveEdit(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) {
         guard sheetSnapshot != nil else { perform(edit); return }
         var copy = project
         do { try edit(&copy) } catch { flash(error.localizedDescription, error: true); return }
@@ -1127,11 +1153,14 @@ final class EditorModel {
 
     private func refreshKinds() async {
         guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil && grids[$0.id] != nil }) else { cutKinds = [:]; return }
+        let measured = project
         do {
             let (plan, segmentOfCut) = try project.editPlanWithMap(source: { SourceRef(url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
             var known: [SourceRef: FrameGrid] = [:]
             for clip in project.clips { if let video = videos[clip.id], let grid = grids[clip.id] { known[SourceRef(url: video.url)] = grid } }
             let kinds = try await CutExporter.segmentKinds(plan: plan, options: await options(for: plan), grids: known)
+            // an edit landed while this ran: its own refresh follows, and these kinds belong to the old cut list
+            guard !Task.isCancelled, measured == project else { return }
             var result: [UUID: CutExporter.SegmentKind] = [:]
             for (index, cut) in project.cuts.enumerated() {
                 guard let segment = segmentOfCut[index], kinds.indices.contains(segment) else { continue }
@@ -1151,11 +1180,13 @@ final class EditorModel {
     // MARK: - Export care (awake, background time, notification, estimates)
 
     /// When the running export started, and about how big the file will be (the kept footage at its own bit rates).
-    private(set) var exportStartedAt: Date?
-    private(set) var estimatedExportBytes: Int64 = 0
+    var exportStartedAt: Date?
+    var estimatedExportBytes: Int64 = 0
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    /// Counts export runs (see `export()`).
+    @ObservationIgnored var exportRun = 0
 
-    private func estimateExportBytes(spec: OutputSpec? = nil) -> Int64 {
+    func estimateExportBytes(spec: OutputSpec? = nil) -> Int64 {
         let kept = project.cuts.filter { !$0.isDeleted }
         var bits = kept.reduce(0.0) { sum, cut in sum + cut.timelineDuration.seconds * (clipInfo[cut.clipID]?.bitsPerSecond ?? 0) }
         if let spec {
@@ -1191,15 +1222,15 @@ final class EditorModel {
         didSet { UserDefaults.standard.set(outputContainer.rawValue, forKey: Self.containerKey) }
     }
     /// How long the last finished export took, and the file it saved, for the done screen.
-    private(set) var exportElapsed: TimeInterval?
-    private(set) var exportedContainer: OutputContainer = .mov
+    var exportElapsed: TimeInterval?
+    var exportedContainer: OutputContainer = .mov
 
     var showOutputOptions = false
     /// A new edit starts by asking for the frame (shape, size) or to match the first video.
     var showStartCanvas = false
     /// A new edit asks for its frame once the first videos are in (there is no first video to match before that).
     @ObservationIgnored private var startCanvasPending = false
-    private func noteFirstVideos(wasEmpty: Bool) {
+    func noteFirstVideos(wasEmpty: Bool) {
         guard wasEmpty, !project.clips.isEmpty, startCanvasPending else { return }
         startCanvasPending = false
         showStartCanvas = true
@@ -1280,7 +1311,8 @@ final class EditorModel {
     var burnSubtitlesChosen = false
 
     /// The screen stays on while the export runs, and the app asks the system for the extra minutes a backgrounded app gets.
-    private func beginExportCare() {
+    func beginExportCare() {
+        endExportCare()                     // never leave an earlier export's background task running unended
         UIApplication.shared.isIdleTimerDisabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "bokki.export") { [weak self] in
@@ -1290,13 +1322,13 @@ final class EditorModel {
         }
     }
 
-    private func endExportCare() {
+    func endExportCare() {
         UIApplication.shared.isIdleTimerDisabled = false
         if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask); backgroundTask = .invalid }
     }
 
     /// A local notification, only when the app is not on screen.
-    private func notifyIfAway(title: String, body: String) {
+    func notifyIfAway(title: String, body: String) {
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = title; content.body = body; content.sound = .default
@@ -1310,7 +1342,7 @@ final class EditorModel {
     @ObservationIgnored private var autosaveTask: Task<Void, Never>?
 
     /// Every edit is saved a moment later (and when the app leaves the screen): nothing is lost if the app is closed.
-    private func scheduleAutosave() {
+    func scheduleAutosave() {
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
@@ -1339,1297 +1371,5 @@ final class EditorModel {
         hasUnsavedChanges = false
         isNewProject = false
         return true
-    }
-
-    // MARK: - Export (lossless, verified before it reaches the album)
-
-    /// "Save as video" starts the export right away; what is copied and what is re-encoded is shown while it runs
-    /// and in the report at the end, not as a question first.
-    func requestExport() async {
-        guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
-        if isPlaying { pause() }
-        do {
-            let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
-            // the preview is estimated without rendering the dissolves (that happens in the export itself)
-            exportPreview = try await CutExporter.preview(plan: plan, options: await options(for: plan))
-            canFallBack = false
-            startExport()
-        } catch {
-            flash(error.localizedDescription)
-        }
-    }
-
-    /// Runs the export in a task the user can cancel.
-    func startExport(fallback: Bool = false) {
-        exportTask?.cancel()
-        unverifiedExport = nil
-        exportTask = Task { await export(fallback: fallback) }
-    }
-
-    /// Stops a running export; nothing is saved to the library.
-    func cancelExport() {
-        exportTask?.cancel()
-        exportTask = nil
-        unverifiedExport = nil
-        exportStage = .idle
-    }
-
-    /// Closes the export sheet after a failure; a kept unverified file is thrown away.
-    func dismissExport() {
-        unverifiedExport = nil
-        exportStage = .idle
-    }
-
-    /// Saves the export that failed verification as it is (the user's choice): the sound layers are mixed in without the
-    /// mix check, the library record says it was not verified, and the result lists what the verification found.
-    func saveUnverifiedExport() {
-        guard let kept = unverifiedExport else { return }
-        exportTask?.cancel()
-        exportTask = Task {
-            exportStage = .saving
-            var mixedFiles: [URL] = []
-            defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
-            do {
-                var saved = kept.url
-                var notes = kept.notes
-                if !kept.audio.isEmpty {
-                    let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).\(kept.url.pathExtension)")
-                    mixedFiles.append(mixedURL)
-                    let mix = try await AudioMix.apply(exported: kept.url, audio: kept.audio, to: mixedURL, container: kept.url.pathExtension == "mp4" ? .mp4 : .mov)
-                    notes += mix.notes
-                    if mix.mixed { saved = mixedURL }
-                }
-                let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
-                let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
-                let id = try await library.saveVideo(at: saved, like: original)
-                exportElapsed = nil
-                project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: false)
-                save()
-                notes.append(tr("Saved without verification. What the check found:", "검증하지 않고 저장했습니다. 검증에서 발견한 것:") + "\n" + kept.failures.joined(separator: "\n"))
-                unverifiedExport = nil
-                exportStage = .done(notes: notes)
-                AppLog.shared.log("export saved UNVERIFIED: \(project.clips.count) clips, failures: \(kept.failures.joined(separator: " | "))")
-                UserDefaults.standard.removeObject(forKey: Self.restoreKey)
-                notifyIfAway(title: tr("Export saved", "내보내기 저장"), body: tr("Saved without verification.", "검증 없이 저장했습니다."))
-            } catch is CancellationError {
-                exportStage = .idle
-            } catch {
-                exportStage = .failed(error.localizedDescription)
-                AppLog.shared.log("unverified save failed: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    func export(fallback: Bool = false) async {
-        guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
-        if isPlaying { pause() }
-        exportStage = .exporting(0)
-        canFallBack = false
-        exportStartedAt = Date()
-        beginExportCare()
-        defer { endExportCare() }
-        let container = outputContainer
-        exportedContainer = container
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString).\(container.fileExtension)")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        do {
-            // dissolves are rendered first, as short clips the rest of the export copies like any other footage
-            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade,
-                                              audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
-            // Timing of every export goes to the app log (a few lines per cut), so an uploaded log shows where a slow export
-            // spent its time; the -export harness also writes them to Documents/export-perf.log.
-            let started = Date()
-            let perfPath = CommandLine.arguments.contains("-export")
-                ? (try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appendingPathComponent("export-perf.log") : nil
-            if let perfPath { try? "".write(to: perfPath, atomically: true, encoding: .utf8) }
-            CutExporter.perfTrace = { line in
-                let stamped = String(format: "[%7.1f s] %@", Date().timeIntervalSince(started), line)
-                AppLog.shared.log("perf " + stamped)
-                guard let perfPath, let h = try? FileHandle(forWritingTo: perfPath) else { return }
-                h.seekToEndOfFile(); h.write(Data((stamped + "\n").utf8)); try? h.close()
-            }
-            defer { CutExporter.perfTrace = nil }
-            var options = await options(for: wanted)
-            estimatedExportBytes = estimateExportBytes(spec: options.output)
-            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
-            defer { prepared.cleanup() }
-            let plan = prepared.plan
-            if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
-            exportPreview = try await CutExporter.preview(plan: plan, options: options)
-            // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
-            // the cuts that verified stay exact copies.
-            let (exportNotes, report, _) = try await CutExporter.exportVerified(
-                plan: plan, destination: temp, container: container, options: options,
-                onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
-                progress: { [weak self] p in
-                    Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
-                },
-                verifyProgress: { [weak self] p in
-                    Task { @MainActor in if let self, self.exportStage != .idle, self.exportStage != .saving { self.exportStage = .verifying(p) } }
-                })
-            var notes = prepared.notes + exportNotes
-            var mixedFiles: [URL] = []
-            try Task.checkCancellation()
-            guard report.ok else {
-                canFallBack = !fallback
-                // the file stays (the export's own temp file is removed on the way out) so the user can save it unverified
-                let keep = FileManager.default.temporaryDirectory.appendingPathComponent("export-unverified-\(UUID().uuidString).\(container.fileExtension)")
-                try? FileManager.default.removeItem(at: keep)
-                if (try? FileManager.default.copyItem(at: temp, to: keep)) != nil {
-                    unverifiedExport = UnverifiedExport(url: keep, notes: notes + report.notes, failures: report.failures, audio: await AudioMix.mixable(plan.audio).segments)
-                }
-                throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
-            }
-            try Task.checkCancellation()
-            // sound laid over the picture (music, a video's sound): mixed into a copy of the verified export and checked again
-            var saved = temp
-            var mixNotes: [String] = []
-            let mixable = await AudioMix.mixable(plan.audio)
-            mixNotes = mixable.notes
-            if !mixable.segments.isEmpty {
-                exportStage = .verifying(0)
-                let mixedURL = FileManager.default.temporaryDirectory.appendingPathComponent("export-mixed-\(UUID().uuidString).\(container.fileExtension)")
-                mixedFiles.append(mixedURL)
-                let mix = try await AudioMix.apply(exported: temp, audio: mixable.segments, to: mixedURL, container: container)
-                mixNotes += mix.notes
-                if mix.mixed {
-                    let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
-                    guard mixReport.ok else {
-                        throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
-                    }
-                    mixNotes += mixReport.details
-                    saved = mixedURL
-                }
-            }
-            defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
-            try Task.checkCancellation()
-            exportStage = .saving
-            let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
-            let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
-            let id = try await library.saveVideo(at: saved, like: original)
-            exportElapsed = exportStartedAt.map { Date().timeIntervalSince($0) }
-            project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
-            save()
-            notes += mixNotes
-            exportStage = .done(notes: notes + report.notes)
-            AppLog.shared.log("export ok: \(project.clips.count) clips, verified \(report.ok), notes: \((notes + report.notes).joined(separator: " | "))")
-            UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
-            notifyIfAway(title: tr("Export finished", "내보내기 완료"), body: tr("The video is in your library.", "영상을 앨범에 저장했습니다."))
-            if CommandLine.arguments.contains("-export") {
-                var text = "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)"
-                // read the saved video back from Photos and look at its content (frame numbers and tone bursts of the test clips)
-                if let saved = library.asset(id: id), let url = try? await library.localVideo(for: saved).url, let result = try? await ContentAnalyzer.analyze(url) {
-                    text += "\nREAD BACK FROM PHOTOS: " + ContentAnalyzer.summary(result)
-                }
-                writeDebug("export.log", text)
-            }
-        } catch is CancellationError {
-            exportStage = .idle
-        } catch {
-            exportStage = .failed(error.localizedDescription)
-            AppLog.shared.log("export failed: \(error.localizedDescription)")
-            notifyIfAway(title: tr("Export failed", "내보내지 못했습니다"), body: error.localizedDescription)
-            if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT FAILED: \(error.localizedDescription)") }
-        }
-    }
-
-    // MARK: - Thumbnails and waveform
-
-    private func startThumbnails(for clip: ClipRef) {
-        guard let video = videos[clip.id] else { return }
-        let seconds = clip.duration.seconds
-        let count = max(8, min(150, Int(seconds / 0.35)))
-        let times = (0..<count).map { CMTime(seconds: seconds * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
-        thumbnails[clip.id] = ThumbnailSet(times: times, images: Array(repeating: nil, count: count))
-        let id = clip.id
-        Task.detached(priority: .utility) { [weak self] in
-            AppLog.shared.crumb("thumbnails: start (\(count))")
-            let generator = AVAssetImageGenerator(asset: video)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 200, height: 200)
-            let slack = CMTime(seconds: 0.4, preferredTimescale: 600)
-            generator.requestedTimeToleranceBefore = slack
-            generator.requestedTimeToleranceAfter = slack
-            var batch: [(Int, UIImage)] = []
-            for await result in generator.images(for: times) {
-                guard case .success(let requested, let image, _) = result,
-                      let index = times.firstIndex(where: { CMTimeCompare($0, requested) == 0 }) else { continue }
-                batch.append((index, UIImage(cgImage: image)))
-                if batch.count >= 6 {
-                    let chunk = batch; batch = []
-                    await MainActor.run { self?.applyThumbnails(chunk, clipID: id) }
-                }
-            }
-            let rest = batch
-            AppLog.shared.crumb("thumbnails: done")
-            await MainActor.run { self?.applyThumbnails(rest, clipID: id) }
-        }
-    }
-
-    private func applyThumbnails(_ batch: [(Int, UIImage)], clipID: UUID) {
-        guard var set = thumbnails[clipID] else { return }
-        for (i, image) in batch where i < set.images.count { set.images[i] = image }
-        thumbnails[clipID] = set
-    }
-
-    private func startWaveform(for clip: ClipRef) {
-        guard let video = videos[clip.id] else { return }
-        let id = clip.id
-        Task.detached(priority: .utility) { [weak self] in
-            AppLog.shared.crumb("waveform: start")
-            let result = await Waveform.peaks(of: video)
-            AppLog.shared.crumb("waveform: done")
-            await MainActor.run { self?.peaks[id] = result }
-        }
-    }
-}
-
-extension EditorModel {
-    var isExporting: Bool {
-        switch exportStage {
-        case .exporting, .verifying, .saving: true
-        default: false
-        }
-    }
-
-    func rename(_ name: String) {
-        project.name = name.trimmingCharacters(in: .whitespaces)
-        hasUnsavedChanges = true
-    }
-
-    /// Appends videos to the timeline. Everything is checked first: clips that cannot be joined without
-    /// re-encoding are refused with the reasons, and nothing changes.
-    /// Takes a video (with all its cuts) out of the edit. Undoable; the last video stays.
-    func removeClip(_ id: UUID) {
-        guard project.clips.count > 1 else { return }
-        perform { $0.removeClip(id) }
-        flash(tr("Video removed. Undo brings it back.", "영상을 삭제했습니다. 실행 취소로 되돌릴 수 있습니다."))
-    }
-
-    func addClips(_ assets: [PHAsset]) async {
-        do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
-            let existing = project.clips.compactMap { videos[$0.id]?.url }
-            let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
-            guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
-            if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
-            for (clip, video) in added {
-                videos[clip.id] = video
-                grids[clip.id] = try await FrameGrid.load(video.url)
-                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
-                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
-                try await recordGeometry(of: clip)
-                await recordInfo(of: clip)
-            }
-            let clips = added.map(\.0)
-            let wasEmpty = project.clips.isEmpty
-            perform { p in clips.forEach { p.addClip($0) } }
-            noteFirstVideos(wasEmpty: wasEmpty)
-            if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
-            else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
-            refitIfNotZoomed()
-            for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
-            lastAddedClipID = clips.last?.id
-            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
-            flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-}
-
-// MARK: - Audio track (music and sound of videos)
-
-extension EditorModel {
-    static var audioFolder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Audio", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    func musicURL(for clip: AudioClip) -> URL? { clip.fileName.map { Self.audioFolder.appendingPathComponent($0) } }
-
-    var selectedAudio: AudioClip? { selectedAudioID.flatMap { id in project.audioList.first { $0.id == id } } }
-
-    /// Reads the sound track of the music files the project uses (the preview needs them as tracks).
-    func loadMusicTracks() async {
-        for clip in project.audioList where clip.fileName != nil && musicTracks[clip.id] == nil {
-            guard let url = musicURL(for: clip) else { continue }
-            let asset = AVURLAsset(url: url)
-            musicAssets[clip.id] = asset
-            musicTracks[clip.id] = try? await asset.loadTracks(withMediaType: .audio).first
-        }
-    }
-
-    /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
-    func addMusic(from url: URL) async {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let stored = "\(UUID().uuidString)-\(url.lastPathComponent)"
-            let target = Self.audioFolder.appendingPathComponent(stored)
-            try FileManager.default.copyItem(at: url, to: target)
-            let asset = AVURLAsset(url: target)
-            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-                try? FileManager.default.removeItem(at: target)
-                throw PhotoError.unsupported(tr("That file has no sound.", "그 파일에는 소리가 없습니다."))
-            }
-            let length = try await asset.load(.duration)
-            let clip = AudioClip(fileName: stored, displayName: url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
-                                 timelineStart: RationalTime(time))
-            musicAssets[clip.id] = asset
-            musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
-            perform { try $0.addAudio(clip) }
-            selectedAudioID = clip.id; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
-            flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Puts the sound of videos from the album on the audio track, one after another from the playhead.
-    func addVideoSounds(_ assets: [PHAsset]) async {
-        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
-        do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
-            for (clip, video) in added {
-                videos[clip.id] = video
-                grids[clip.id] = try await FrameGrid.load(video.url)
-                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
-                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
-                try await recordGeometry(of: clip)
-                await recordInfo(of: clip)
-            }
-            var ids: [UUID] = []
-            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
-            perform { p in
-                for (clip, _) in added {
-                    let id = try p.addVideoSound(clip: clip, atTimeline: at, range: emptyRange(for: clip))
-                    ids.append(id)
-                    if let audio = p.audioList.first(where: { $0.id == id }) { at = audio.timelineEnd }
-                }
-            }
-            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
-            selectedAudioID = ids.last; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
-            flash(tr("Added the sound of \(added.count) video\(added.count == 1 ? "" : "s")", "영상 \(added.count)개의 소리를 추가했습니다"))
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Takes the sound off the selected (or playhead's) cut and puts it on the audio track.
-    func detachTargetCutSound() {
-        guard let id = targetCut?.id else { return }
-        var newID: UUID?
-        perform { newID = try $0.detachSound(cutID: id) }
-        if let newID { selectedAudioID = newID; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil; flash(tr("Sound moved to the audio track", "소리를 오디오 트랙으로 옮겼습니다")) }
-    }
-
-    func applyAudioLook(volume: Double, fadeIn: Double, fadeOut: Double) {
-        guard let id = selectedAudioID else { return }
-        liveEdit { try $0.setAudioLook(audioID: id, volume: volume, fadeIn: fadeIn, fadeOut: fadeOut) }
-    }
-
-    func removeSelectedAudio() {
-        guard let id = selectedAudioID else { return }
-        perform { try $0.removeAudio(audioID: id) }
-        selectedAudioID = nil
-        flash(tr("Sound removed", "소리를 삭제했습니다"))
-    }
-
-    private func audioSourceDuration(_ clip: AudioClip) -> CMTime {
-        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
-        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
-    }
-}
-
-// MARK: - Overlays (the second video track)
-
-extension EditorModel {
-    var selectedOverlay: OverlayClip? { selectedOverlayID.flatMap { id in project.overlayList.first { $0.id == id } } }
-
-    /// Adds videos on the overlay track, one after another from the playhead. No format check: the export re-encodes what is under them.
-    func addOverlays(_ assets: [PHAsset]) async {
-        defer { pendingEmptySeconds = nil; pendingEmptyStart = nil }
-        do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
-            for (clip, video) in added {
-                videos[clip.id] = video
-                grids[clip.id] = try await FrameGrid.load(video.url)
-                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
-                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
-                try await recordGeometry(of: clip)
-                await recordInfo(of: clip)
-            }
-            var ids: [UUID] = []
-            var at = pendingEmptyStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? time
-            perform { p in
-                for (clip, _) in added {
-                    let id = try p.addOverlay(clip, atTimeline: at, range: emptyRange(for: clip))
-                    ids.append(id)
-                    if let overlay = p.overlayList.first(where: { $0.id == id }) { at = overlay.timelineEnd }
-                }
-            }
-            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
-            selectedOverlayID = ids.last; selectedCutID = nil; selectedGapCutID = nil
-            flash(tr("Added \(added.count) overlay\(added.count == 1 ? "" : "s"). Drag it on the top lane to move it.", "오버레이 \(added.count)개를 추가했습니다. 위쪽 줄에서 끌어 옮길 수 있습니다."))
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Moves the selected (or playhead's) base cut to the overlay track where it is on the timeline.
-    func moveTargetCutToOverlay() {
-        guard let id = targetCut?.id else { return }
-        var newID: UUID?
-        perform { newID = try $0.moveCutToOverlay(cutID: id) }
-        if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
-    }
-
-    /// The picture frame everything is drawn in: the first base video's display size (its natural size with its rotation).
-    var canvasDisplaySize: CGSize? {
-        if let spec = outputSpec { return spec.size }
-        guard let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID else { return nil }
-        return displaySize(of: reference)
-    }
-
-    func displaySize(of clipID: UUID) -> CGSize? {
-        guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
-        let rect = CGRect(origin: .zero, size: size).applying(t)
-        return CGSize(width: abs(rect.width), height: abs(rect.height))
-    }
-
-    /// Sets only the look of the selected overlay (the preview's drag and pinch end here: one undo step).
-    func applyOverlayStyle(_ style: OverlayStyle) {
-        guard let id = selectedOverlayID else { return }
-        perform { try $0.setOverlayStyle(style, overlayID: id) }
-    }
-
-    func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
-        guard let id = selectedOverlayID else { return }
-        liveEdit { p in
-            try p.setOverlayStyle(style, overlayID: id)
-            try p.setOverlayAudio(muted: muted, volume: volume, overlayID: id)
-        }
-    }
-
-    func removeSelectedOverlay() {
-        guard let id = selectedOverlayID else { return }
-        perform { try $0.removeOverlay(overlayID: id) }
-        selectedOverlayID = nil
-        flash(tr("Overlay removed", "오버레이를 삭제했습니다"))
-    }
-}
-
-// MARK: - Debug scripting (launch arguments), used to capture UI states without touch input
-
-extension EditorModel {
-    func runDemo() async {
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        let d = duration.seconds
-        func at(_ f: Double) -> CMTime { CMTime(seconds: d * f, preferredTimescale: 600) }
-        scrub(to: at(0.30)); split()
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        scrub(to: at(0.62)); split()
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        scrub(to: at(0.46)); selectedCutID = nil; selectCut(atTimeline: time)
-        toggleDeleteOfTarget()
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        scrub(to: at(0.50))
-    }
-}
-
-extension EditorModel {
-    /// `-layers`: a subtitle over the first fifth, the next library video as a PiP from 40 %, the sound of the one after from 10 %
-    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music`, or a comma list of them,
-    /// adds only those.
-    func addDemoLayers(library: PhotoLibrary) async {
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let spec = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
-        let which = spec == "all" ? ["pip", "music", "sub"] : spec.split(separator: ",").map(String.init)
-        let d = duration.seconds
-        func at(_ f: Double) -> CMTime { CMTime(seconds: d * f, preferredTimescale: 600) }
-        let own = Set(project.clips.map(\.assetIdentifier))
-        var others: [PHAsset] = []
-        library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= 3 { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
-        if which.contains("pip"), let pip = others.first {
-            scrub(to: at(0.4))
-            // the demo overlay is cut at the end of the picture: one that runs past it makes the movie longer (see
-            // `editPlan`), which is its own case and not what a demo of "every layer at once" is for
-            pendingEmptySeconds = max(0, d - d * 0.4)
-            await addOverlays([pip])
-        }
-        if which.contains("music"), others.count > 1 { scrub(to: at(0.1)); await addVideoSounds([others[1]]) }
-        if which.contains("sub") {
-            scrub(to: at(0.2))
-            // `-subtitle=...` puts the text on it (store screenshots); the default names what the run is for
-            let text = CommandLine.arguments.first { $0.hasPrefix("-subtitle=") }.map { String($0.dropFirst("-subtitle=".count)) } ?? "BOKKI 자막 burn-in test"
-            if let id = addSubtitle() { perform { try $0.setSubtitleText(id: id, text: text) } }
-            burnSubtitles = true
-        }
-        selectLayer(nil)
-        AppLog.shared.log("demo layers (\(spec)): overlays \(project.overlayList.count), sounds \(project.audioList.count), subtitles \(project.subtitleList.count)")
-    }
-
-    /// `-speed2`: first kept cut at 2x, the last kept cut at half volume (export test of the re-encode path).
-    func applyDemoAdjustments() {
-        let kept = project.cuts.filter { !$0.isDeleted }
-        guard let first = kept.first, let last = kept.last else { return }
-        selectedCutID = first.id
-        adjustTarget(speed: 2, volume: 1, muted: false)
-        selectedCutID = last.id
-        adjustTarget(speed: 1, volume: 0.5, muted: false)
-    }
-
-    /// Plays from the start and logs the playhead; a jump over the deleted cut proves playback skips it.
-    func runPlayTest() async {
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        scrub(to: .zero)
-        var lines = ["playtest: timeline \(String(format: "%.3f", duration.seconds))s kept \(String(format: "%.3f", project.keptDuration.seconds))s"]
-        for (i, c) in project.cuts.enumerated() {
-            lines.append(String(format: "  cut %d: %.3f..%.3f deleted=%@", i, project.timelineStart(ofCutAt: i).seconds, project.timelineStart(ofCutAt: i).seconds + c.timelineDuration.seconds, c.isDeleted ? "Y" : "N"))
-        }
-        play()
-        var last = time.seconds, maxJump = 0.0, jumpFrom = 0.0, jumpTo = 0.0
-        var inDeleted = 0, samples = 0
-        for _ in 0..<130 {
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            let t = time.seconds; samples += 1
-            if t - last > maxJump { maxJump = t - last; jumpFrom = last; jumpTo = t }
-            last = t
-            if project.cuts.enumerated().contains(where: { i, c in c.isDeleted && t > project.timelineStart(ofCutAt: i).seconds + 0.02 && t < project.timelineStart(ofCutAt: i).seconds + c.timelineDuration.seconds - 0.02 }) { inDeleted += 1 }
-            if !isPlaying { break }
-        }
-        lines.append(String(format: "samples=%d, playhead inside a deleted cut: %d samples, biggest jump %.3fs (%.3f -> %.3f), still playing=%@, end time=%.3f", samples, inDeleted, maxJump, jumpFrom, jumpTo, isPlaying ? "Y" : "N", time.seconds))
-        writeDebug("playtest.log", lines.joined(separator: "\n"))
-    }
-
-    func writeDebug(_ name: String, _ text: String) {
-        guard let dir = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return }
-        try? text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
-    }
-}
-
-
-// MARK: - Timeline touches (scrub, trim, reorder, tap)
-
-extension EditorModel {
-    /// What the timeline draws: the live drag preview when there is one.
-    var displayProject: EditProject { previewProject ?? project }
-
-    /// How the timeline is drawn right now: everything, or only what plays (deleted footage closed up).
-    /// It comes from the committed project, not from a drag preview, so a trim or a reorder does not make the
-    /// whole timeline jump under the finger while it is being dragged.
-    var timelineMapping: TimelineMapping { project.timelineMapping(compressDeleted: !showDeletedCuts) }
-
-    var geometry: TimelineGeometry {
-        TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds, mapping: timelineMapping)
-    }
-
-    /// Switches the timeline between "only what plays" and "deleted cuts shown in place". The playhead stays on
-    /// the same footage; when the deleted cuts come back into view it is only pushed out of one if it was sitting
-    /// in one (which the compressed timeline never allows).
-    func setShowDeletedCuts(_ value: Bool) {
-        let changed = showDeletedCuts != value
-        showDeletedCuts = value
-        if changed { refitIfNotZoomed() }
-        guard !value else { return }
-        let before = time
-        keepPlayheadInKept()
-        if time != before { seekFull(time) }
-    }
-
-    /// A playhead moved by dragging `delta` points from `origin` (timeline seconds), on the drawn timeline.
-    func scrubbedTime(origin: Double, delta: Double) -> Double {
-        let mapping = timelineMapping
-        guard mapping.isCompressed else { return origin - delta / pointsPerSecond }
-        return mapping.timeline(mapping.display(origin) - delta / pointsPerSecond)
-    }
-
-    /// Keeps the playhead out of deleted footage while the timeline does not show it: a snap, a jump or a cut
-    /// deleted under the playhead must not park it where nothing plays.
-    func keepPlayheadInKept() {
-        guard !showDeletedCuts, let playable = project.playableTime(from: time), playable != time else { return }
-        time = playable
-    }
-
-    func touchBegan(x: Double) {
-        lastSnap = nil
-        lastLaneTap = nil
-        logTouch("B\(Int(x))")
-        if isPlaying { pause() }
-        touch = TimelineInteraction()
-        touch.begin(x: x, geometry: geometry, project: project, selected: selectedCutID)
-        dragMode = touch.mode
-        holdTask?.cancel()
-        holdTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !Task.isCancelled else { return }
-            self?.touchHeld()
-        }
-        if longPressArmed { touchHeld() }
-    }
-
-    private func touchHeld() {
-        logTouch("H")
-        // with nothing selected the strip only scrubs: a cut has to be selected (tap) before it can be picked up
-        guard selectedCutID != nil, touch.longPress() else { logTouch("Hfail"); return }
-        dragMode = touch.mode
-        if case .reorder(let i) = touch.mode { selectedCutID = project.cuts[i].id }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    }
-
-    func touchMoved(x: Double) {
-        if touchLog.last?.hasPrefix("M") != true { logTouch("M\(Int(x))") }
-        if touch.update(x: x) { holdTask?.cancel(); logTouch("S\(Int(x))") }
-        guard touch.moved || { if case .reorder = touch.mode { return true }; return false }() else { return }
-        switch touch.mode {
-        case .scrub:
-            if let seconds = touch.scrubbedPlayhead(x: x, pointsPerSecond: pointsPerSecond, mapping: timelineMapping) {
-                scrub(to: CMTime(seconds: seconds, preferredTimescale: 600))
-            }
-        case .trim(let i, let edge, _):
-            guard let seconds = touch.trimmedSource(x: x, pointsPerSecond: pointsPerSecond), project.cuts.indices.contains(i) else { return }
-            var copy = project
-            if (try? copy.trim(cutID: project.cuts[i].id, edge: edge, to: CMTime(seconds: seconds, preferredTimescale: 600), snap: snapToGrid)) != nil { previewProject = copy }
-        case .reorder(let i):
-            guard project.cuts.indices.contains(i) else { return }
-            let destination = project.reorderDestination(draggingIndex: i, x: x, geometry: geometry)
-            var copy = project
-            _ = try? copy.moveCut(cutID: project.cuts[i].id, toIndex: destination)
-            previewProject = copy
-        case .idle: break
-        }
-    }
-
-    func touchEnded(x: Double) {
-        holdTask?.cancel()
-        defer { touch.end(); dragMode = .idle; previewProject = nil }
-        switch touch.mode {
-        case .scrub:
-            if touch.isTap { selectCut(atTimeline: CMTime(seconds: geometry.seconds(forX: x), preferredTimescale: 600)) }
-        case .trim, .reorder:
-            if let preview = previewProject, preview != project {
-                undoStack.append(project)
-                redoStack.removeAll()
-                commit(preview)
-            }
-        case .idle: break
-        }
-    }
-
-    // MARK: Insert at the playhead, save frame
-
-    /// Adds videos, either after the last cut or at the playhead (splitting the cut under it).
-    func insertClips(_ assets: [PHAsset], atPlayhead: Bool) async {
-        guard atPlayhead else { await addClips(assets); return }
-        // the first video of an empty project is plain editing (the app starts empty), more videos are a join
-        let firstOnly = project.clips.isEmpty && assets.count == 1
-        do {
-            var added: [(ClipRef, AVURLAsset)] = []
-            for asset in assets { added.append(try await library.makeClip(for: asset)) }
-            let existing = project.clips.compactMap { videos[$0.id]?.url }
-            let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
-            guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
-            if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
-            for (clip, video) in added {
-                videos[clip.id] = video
-                grids[clip.id] = try await FrameGrid.load(video.url)
-                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
-                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
-                try await recordGeometry(of: clip)
-                await recordInfo(of: clip)
-            }
-            var at = time
-            perform { p in
-                for (clip, _) in added {
-                    let id = try p.insertClip(clip, atTimeline: at, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t })
-                    if let i = p.cuts.firstIndex(where: { $0.id == id }) { at = p.timelineStart(ofCutAt: i) + p.cuts[i].timelineDuration }
-                }
-            }
-            // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): the first videos
-            // put in here must fit it again, as `addClips` does, or the timeline opens on a tenth of a second
-            refitIfNotZoomed()
-            for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
-            await updateDissolveFrame()
-            lastAddedClipID = added.last?.0.id
-            let addedID = added.last?.0.id
-            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
-            flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
-            noteFirstVideos(wasEmpty: project.clips.count == added.count)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Saves the frame under the playhead as a photo (exact frame of the source video).
-    func saveCurrentFrame() async {
-        guard let loc = project.location(atTimeline: time) else { return }
-        let cut = project.cuts[loc.index]
-        guard let video = videos[cut.clipID] else { return }
-        let generator = AVAssetImageGenerator(asset: video)
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        do {
-            let (image, _) = try await generator.image(at: loc.sourceTime)
-            let original = project.clip(cut.clipID).flatMap { library.asset(id: $0.assetIdentifier) }
-            try await library.savePhoto(UIImage(cgImage: image), like: original)
-            flash(tr("Frame saved to your library", "현재 프레임을 사진으로 저장했습니다"))
-        } catch {
-            flash(tr("Couldn't save the frame", "프레임을 저장하지 못했습니다"))
-        }
-    }
-
-    var accessibilitySummary: String {
-        let p = project
-        let deleted = p.cuts.filter(\.isDeleted).count
-        return tr("Playhead \(formatTime(time)) of \(formatTime(duration)), \(p.cuts.count) cuts, \(deleted) deleted",
-                  "재생헤드 \(formatTime(time)) / \(formatTime(duration)), 컷 \(p.cuts.count)개, 삭제 \(deleted)개")
-    }
-
-    private func snapToGrid(_ clip: ClipRef, _ t: CMTime) -> CMTime { grids[clip.id]?.nearest(t) ?? t }
-}
-
-
-// MARK: - Debug: replay touch events through the same entry points the timeline gesture uses
-
-extension EditorModel {
-    func runTouchTest() async {
-        var out: [String] = []
-        func log(_ text: String) { out.append(text) }
-        func edges() -> String { project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: " | ") }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let d = duration.seconds
-        scrub(to: CMTime(seconds: d * 0.3, preferredTimescale: 600)); split()
-        scrub(to: CMTime(seconds: d * 0.62, preferredTimescale: 600)); split()
-        log("viewport \(viewportWidth) pps \(String(format: "%.1f", pointsPerSecond)) cuts: \(edges())")
-
-        // 1) tap selects
-        scrub(to: .zero)
-        var spans = displayProject.cutSpans(geometry)
-        let mid = (spans[1].lowerBound + spans[1].upperBound) / 2
-        touchBegan(x: mid); touchEnded(x: mid)
-        log("tap on cut 1 -> selected cut index \(project.cuts.firstIndex { $0.id == selectedCutID } ?? -1)")
-
-        // 2) drag the end handle of the selected cut 60 pt to the right
-        spans = displayProject.cutSpans(geometry)
-        let handleX = spans[1].upperBound - 2
-        let before = edges()
-        touchBegan(x: handleX)
-        log("touch on handle -> mode \(dragMode)")
-        for step in stride(from: 10.0, through: 60.0, by: 10.0) { touchMoved(x: handleX + step); try? await Task.sleep(nanoseconds: 30_000_000) }
-        let live = displayProject.cuts.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: " | ")
-        touchEnded(x: handleX + 60)
-        log("trim end handle +60pt\n   before: \(before)\n   live:   \(live)\n   after:  \(edges())  total \(String(format: "%.3f", duration.seconds)) s (unchanged)")
-        undo()
-        log("undo -> \(edges()) (== before: \(edges() == before))")
-
-        // 3) long press then drag the first cut to the far right = reorder
-        spans = displayProject.cutSpans(geometry)
-        let firstX = (spans[0].lowerBound + spans[0].upperBound) / 2
-        touchBegan(x: firstX)
-        try? await Task.sleep(nanoseconds: 700_000_000)
-        log("held 0.7 s -> mode \(dragMode)")
-        let farRight = spans[2].upperBound + 80
-        touchMoved(x: firstX + 40); touchMoved(x: farRight)
-        touchEnded(x: farRight)
-        log("reorder first cut to the end -> \(edges())")
-        undo()
-        log("undo -> \(edges())")
-
-        // 4) a plain drag scrubs
-        let t0 = time.seconds
-        selectedCutID = nil; touchBegan(x: 120); touchMoved(x: 70); touchMoved(x: 20); touchEnded(x: 20)
-        log(String(format: "drag 100 pt left -> playhead %.3f s -> %.3f s (expected about +%.2f s)", t0, time.seconds, 100 / pointsPerSecond))
-        log("accessibility value: \(accessibilitySummary)")
-        writeDebug("touchtest.log", out.joined(separator: "\n"))
-    }
-}
-
-
-extension EditorModel {
-    /// What is selected, as one word: none, cut, gap, overlay, audio or subtitle. Only one lane can be selected at a
-    /// time, so the order of these checks is the order of precedence, not a priority.
-    var selectionKind: String {
-        if selectedCutID != nil { return "cut" }
-        if selectedGapCutID != nil { return "gap" }
-        if selectedOverlayID != nil { return "overlay" }
-        if selectedAudioID != nil { return "audio" }
-        if selectedSubtitleID != nil { return "subtitle" }
-        if selectedEmpty != nil { return "empty" }
-        return "none"
-    }
-
-    /// "pps=48.3;playhead=2.07;sel=none;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
-    var uiTestState: String {
-        let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
-        let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
-        let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
-        // which video is where, by the start of its id: the lengths alone cannot tell two videos of the same length apart
-        let order = clipOrder.map { String($0.uuidString.prefix(6)) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, cuts)
-    }
-}
-
-// MARK: - Layer lanes (overlays and images above the clip, sound and subtitles below it)
-
-enum LaneKind { case overlay, audio, subtitle }
-
-extension EditorModel {
-    struct LaneItem: Identifiable {
-        var id: UUID
-        var start: Double
-        var end: Double
-        var lane: Int
-        var label: String
-    }
-
-    /// The pieces of a kind as the timeline draws them (the drag preview included).
-    func laneItems(_ kind: LaneKind) -> [LaneItem] {
-        let p = displayProject
-        switch kind {
-        case .overlay:
-            return p.overlayList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane,
-                                                label: (p.clip($0.clipID).map { ($0.isImage ? "🖼 " : "") + $0.filename } ?? "") + ($0.isMuted ? "" : "  🔊")) }
-        case .audio:
-            return p.audioList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane, label: $0.displayName) }
-        case .subtitle:
-            return p.resolvedSubtitles().map { LaneItem(id: $0.id, start: $0.start.seconds, end: $0.end.seconds, lane: 0, label: $0.segment.text) }
-        }
-    }
-
-    func laneCount(_ kind: LaneKind) -> Int {
-        (laneItems(kind).map(\.lane).max() ?? -1) + 1
-    }
-
-    /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Text and music are
-    /// what this editor is for, so their rows invite; an overlay is the rare case and gets a row only once there is one.
-    func emptyRowCount(_ kind: LaneKind) -> Int { kind == .overlay || project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
-
-    var selectedLayer: (kind: LaneKind, id: UUID)? {
-        if let id = selectedOverlayID { return (.overlay, id) }
-        if let id = selectedAudioID { return (.audio, id) }
-        if let id = selectedSubtitleID { return (.subtitle, id) }
-        return nil
-    }
-
-    /// Lets go of every selected piece — cut, empty stretch, overlay, sound, subtitle. An add flow starts here: the
-    /// piece being edited is released *before* its picker or text sheet covers the editor, so the tools row behind the
-    /// sheet is the plain one and a dismissed sheet never comes back to another segment's half-finished selection.
-    /// (`selectLayer(nil)` is not this: it keeps the cut selection on purpose, for the clip row's own back arrow.)
-    func clearSelection() {
-        selectedCutID = nil
-        selectedGapCutID = nil
-        selectedOverlayID = nil
-        selectedAudioID = nil
-        selectedSubtitleID = nil
-        tappedEmpty = nil
-    }
-
-    func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
-        selectedOverlayID = kind == .overlay ? id : nil
-        selectedAudioID = kind == .audio ? id : nil
-        selectedSubtitleID = kind == .subtitle ? id : nil
-        if kind != nil { selectedCutID = nil; selectedGapCutID = nil; tappedEmpty = nil }
-    }
-
-    func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
-        lastSnap = nil
-        laneHandle = nil; laneHandleHold?.cancel()
-        if isPlaying { pause() }
-        laneTouch = nil
-        laneScrub = nil
-        let items = laneItems(kind)
-        // the handles of the selected piece come first: a touch near an end trims it. The grab zone is a finger wide (28 pt,
-        // a third of the piece on a short one) so a trim is not mistaken for a move; only the middle of the piece moves it.
-        if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
-            let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
-            let grab = min(28, max((right - left) / 3, 8))
-            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 1); return }
-            if abs(x - right) <= grab { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 2); return }
-        }
-        let seconds = geometry.seconds(forX: x)
-        let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
-        if let hit, selectedLayer?.kind == kind, selectedLayer?.id == hit.id {
-            // the selected piece: a drag moves it
-            laneTouch = (kind, hit.id, x, hit.start, false, 0)
-            return
-        }
-        // anything else: a tap selects (or clears the selection on empty space), a drag scrubs
-        pendingLaneTap = hit.map { (kind, $0.id) }
-        laneScrub = (x, time.seconds, false)
-    }
-
-    /// A lane handle trims once the finger has rested on it for half a second (a haptic buzz marks the moment).
-    private func armLaneHandle(kind: LaneKind, id: UUID, x: Double, start: Double, mode: Int) {
-        laneHandle = (kind, id, x, start, mode)
-        laneHandleHold?.cancel()
-        laneHandleHold = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !Task.isCancelled, let self, let handle = self.laneHandle else { return }
-            self.laneHandle = nil
-            self.laneTouch = (handle.kind, handle.id, handle.startX, handle.originStart, false, handle.mode)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-    }
-
-    /// Scrubbing from the ruler: the same as from an empty part of a lane.
-    func rulerTouchBegan(x: Double) {
-        if isPlaying { pause() }
-        laneTouch = nil
-        pendingLaneTap = nil
-        lastLaneTap = nil
-        laneScrub = (x, time.seconds, false)
-    }
-
-    func laneTouchMoved(x: Double) {
-        // a handle still waiting for its hold: a move before the hold scrubs, as the strip does
-        if let handle = laneHandle {
-            guard abs(x - handle.startX) > TimelineInteraction.dragThreshold else { return }
-            laneHandle = nil
-            laneHandleHold?.cancel()
-            laneScrub = (handle.startX, time.seconds, false)
-        }
-        if var drag = laneScrub {
-            if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
-            drag.moved = true
-            laneScrub = drag
-            scrub(to: CMTime(seconds: scrubbedTime(origin: drag.origin, delta: x - drag.startX), preferredTimescale: 600))
-            return
-        }
-        guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
-        // the preview shows the item where it would land; the real item is read from `project`, not the preview
-        let original = project
-        if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
-        touch.moved = true
-        laneTouch = touch
-        let length = item.end - item.start
-        let originalEnd = touch.originStart + length
-        let delta = (x - touch.startX) / pointsPerSecond
-        var copy = original
-        // the magnet buzzes once when it takes hold of a point, not on every move while it holds (see `nearestStick`)
-        snapIndicator = nil
-        switch touch.mode {
-        case 0:
-            let proposed = max(touch.originStart + delta, 0)
-            let target = snapped(start: proposed, length: length, excluding: touch.id)
-            apply(&copy, move: touch, to: target)
-        case 1:
-            let edge = snapped(edge: touch.originStart + delta, excluding: touch.id)
-            apply(&copy, trim: touch, edge: .start, by: edge - touch.originStart)
-        default:
-            let edge = snapped(edge: originalEnd + delta, excluding: touch.id)
-            apply(&copy, trim: touch, edge: .end, by: edge - originalEnd)
-        }
-        previewProject = copy
-    }
-
-    /// A tap on a lane piece: the first one selects it, the second one within `Self.doubleTapWindow` opens its sheet.
-    /// (A double tap has to be read here rather than with a `TapGesture(count: 2)`: the lane's drag gesture takes every
-    /// touch, so a separate tap recognizer never sees one.)
-    private func laneTapped(_ kind: LaneKind, _ id: UUID) {
-        let now = Date()
-        let isDouble = lastLaneTap.map { $0.kind == kind && $0.id == id && now.timeIntervalSince($0.at) <= Self.doubleTapWindow } ?? false
-        lastLaneTap = isDouble ? nil : (kind: kind, id: id, at: now)
-        selectLayer(kind, id)
-        guard isDouble else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        propertiesRequest = kind
-    }
-
-    func laneTouchEnded() {
-        let releasedHandle = laneHandle
-        laneHandle = nil; laneHandleHold?.cancel()
-        if let scrub = laneScrub {
-            laneScrub = nil
-            if !scrub.moved {
-                // a tap: select the piece under the finger, or clear every selection on empty space
-                if let tap = pendingLaneTap { laneTapped(tap.kind, tap.id) }
-                else { clearSelection(); lastLaneTap = nil }
-            }
-            pendingLaneTap = nil
-            return
-        }
-        defer { laneTouch = nil; previewProject = nil; snapIndicator = nil; lastSnap = nil }
-        // a handle touched but released without a trim (the finger rested on the end of a selected piece) is still a tap
-        if laneTouch == nil, let handle = releasedHandle { laneTapped(handle.kind, handle.id); return }
-        if let touch = laneTouch, !touch.moved, touch.mode == 0 { laneTapped(touch.kind, touch.id); return }   // tap on the selected piece
-        guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
-        undoStack.append(project)
-        redoStack.removeAll()
-        commit(preview)
-    }
-
-    private func apply(_ p: inout EditProject, move touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), to start: Double) {
-        let at = CMTime(seconds: start, preferredTimescale: 600)
-        switch touch.kind {
-        case .overlay: try? p.moveOverlay(overlayID: touch.id, toTimeline: at)
-        case .audio: try? p.moveAudio(audioID: touch.id, toTimeline: at)
-        case .subtitle: try? p.moveSubtitle(id: touch.id, toTimeline: at)
-        }
-    }
-
-    private func apply(_ p: inout EditProject, trim touch: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, moved: Bool, mode: Int), edge: EditProject.Edge, by delta: Double) {
-        switch touch.kind {
-        case .overlay:
-            if let overlay = p.overlayList.first(where: { $0.id == touch.id }), let clip = p.clip(overlay.clipID) {
-                try? p.trimOverlayEdge(overlayID: touch.id, edge: edge, bySeconds: delta, clipDuration: clip.duration.cmTime)
-            }
-        case .audio:
-            if let clip = p.audioList.first(where: { $0.id == touch.id }) { try? p.trimAudioEdge(audioID: touch.id, edge: edge, bySeconds: delta, sourceDuration: audioSourceLength(clip)) }
-        case .subtitle:
-            try? p.trimSubtitleEdge(id: touch.id, edge: edge, bySeconds: delta)
-        }
-    }
-
-    /// How far a dragged edge reaches for something to stick to: ten screen points at any zoom (the same finger feel zoomed in
-    /// or out), never under a tenth of a second — the magnet BOKKI Studio uses for its clip and subtitle edges.
-    var snapReach: Double { max(10 / pointsPerSecond, 0.1) }
-
-    /// The nearest sticking point (a cut boundary, the playhead, a layer's start or end, the timeline's ends) within reach of a
-    /// time; `nil` when none is near. At the same distance a cut boundary wins over the playhead, the playhead over a layer.
-    private func nearestStick(to seconds: Double, excluding id: UUID?, hold: Double? = nil) -> Double? {
-        let reach = snapReach
-        // the point the edge already holds keeps it until the finger is well outside the reach: no flicker at the edge
-        if let hold, abs(hold - seconds) <= reach * Self.releaseFactor { return hold }
-        var best: (distance: Double, rank: Int, value: Double)?
-        for point in project.snapCandidates(excluding: id) + [(time.seconds, 2)] {
-            let distance = abs(point.seconds - seconds)
-            guard distance <= reach else { continue }
-            if best == nil || distance < best!.distance - 0.0001 || (abs(distance - best!.distance) <= 0.0001 && point.rank > best!.rank) {
-                best = (distance, point.rank, point.seconds)
-            }
-        }
-        return best?.value
-    }
-
-    /// How far beyond its reach a held point lets go (1.6: a finger has to leave the boundary clearly to release it).
-    static let releaseFactor = 1.6
-
-    /// A moved piece sticks by its start or its end, whichever is closer to a point.
-    private func snapped(start proposed: Double, length: Double, excluding id: UUID?) -> Double {
-        let a = nearestStick(to: proposed, excluding: id, hold: lastSnap), b = nearestStick(to: proposed + length, excluding: id, hold: lastSnap)
-        var chosen: (value: Double, point: Double)?
-        if let a { chosen = (a, a) }
-        if let b, chosen == nil || abs(b - (proposed + length)) < abs(a! - proposed) { chosen = (b - length, b) }
-        if let chosen, chosen.value >= 0 {
-            if lastSnap != chosen.point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            snapIndicator = chosen.point; lastSnap = chosen.point
-            return chosen.value
-        }
-        lastSnap = nil
-        return proposed
-    }
-
-    private func snapped(edge proposed: Double, excluding id: UUID?) -> Double {
-        if let point = nearestStick(to: proposed, excluding: id, hold: lastSnap) {
-            if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            snapIndicator = point; lastSnap = point
-            return point
-        }
-        lastSnap = nil
-        return proposed
-    }
-
-
-
-    fileprivate func audioSourceLength(_ clip: AudioClip) -> CMTime {
-        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
-        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
-    }
-}
-
-// MARK: - Images and subtitles
-
-extension EditorModel {
-    /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
-    func addImageOverlay(data: Data, name: String) async {
-        do {
-            guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
-            let file = try await StillMovie.make(from: image)
-            let video = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
-            let ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: name, creationDate: nil, pixelWidth: image.width, pixelHeight: image.height,
-                              duration: RationalTime(value: 60, timescale: 1))
-            videos[ref.id] = video
-            grids[ref.id] = try await FrameGrid.load(video.url)
-            videoTracks[ref.id] = try await video.loadTracks(withMediaType: .video).first
-            audioTracks[ref.id] = nil
-            try await recordGeometry(of: ref)
-            var newID: UUID?
-            let at = time
-            perform { p in
-                newID = try p.addOverlay(ref, atTimeline: at, range: CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600)),
-                                         style: OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.5, centerY: 0.5))
-            }
-            startThumbnails(for: ref)
-            if let newID { selectLayer(.overlay, newID); flash(tr("Picture added. Drag its ends to change how long it shows.", "사진을 추가했습니다. 양끝을 끌어 표시 시간을 바꿀 수 있습니다.")) }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
-
-    /// The playhead in the edit: the time with the deleted footage taken out.
-    var editTime: CMTime { project.keptTime(forTimeline: time) }
-    /// The length of the edit (deleted footage and dissolve overlaps taken out).
-    var editDuration: CMTime { project.keptDuration }
-
-    /// A stretch of a lane's timeline where no piece of that kind lies (seconds).
-    struct EmptyGap: Identifiable {
-        var start: Double
-        var end: Double
-        var id: Double { start }
-        var length: Double { end - start }
-    }
-
-    /// The empty stretches of a kind, from the start of the timeline to its end: the whole timeline while the lane is empty.
-    func emptyGaps(_ kind: LaneKind) -> [EmptyGap] {
-        let total = displayProject.timelineDuration.seconds
-        guard total.isFinite, total > 0.05 else { return [] }
-        var gaps: [EmptyGap] = []
-        var cursor = 0.0
-        for item in laneItems(kind).sorted(by: { $0.start < $1.start }) {
-            if item.start > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: min(item.start, total))) }
-            cursor = max(cursor, item.end)
-        }
-        if total > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: total)) }
-        return gaps
-    }
-
-    /// The part of a picked video an empty overlay or sound takes: from its start, as long as the empty stretch (nil = the whole video).
-    func emptyRange(for clip: ClipRef) -> CMTimeRange? {
-        guard let seconds = pendingEmptySeconds else { return nil }
-        return CMTimeRange(start: .zero, duration: CMTime(seconds: min(seconds, clip.duration.seconds), preferredTimescale: 600))
-    }
-
-    /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
-    /// video, which fills the stretch. Returns the new subtitle, if one was added.
-    ///
-    /// The selection is let go *here*, in the same turn as the tap, not in the view that reacts to `showAlbumForEmpty`:
-    /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
-    /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
-    @discardableResult
-    /// A tap on an empty stretch's + pill. The first tap only selects the stretch — whatever was selected is let go, and
-    /// nothing opens, so a tap that was meant to move on from a cut does not land in the album. A tap on the stretch
-    /// that is already selected is the one that adds to it.
-    func tapEmptySegment(_ kind: LaneKind, gap: EmptyGap) {
-        if let chosen = selectedEmpty, chosen.kind == kind, abs(chosen.start - gap.start) < 0.0005 {
-            _ = insertEmptySegment(kind, gap: gap)
-            return
-        }
-        if isPlaying { pause() }
-        clearSelection()
-        tappedEmpty = (kind, gap.start)
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
-
-    func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
-        clearSelection()
-        switch kind {
-        case .subtitle:
-            let id = insertSubtitle(maxLength: gap.length, at: gap.start)
-            // the stretch was pressed to put text in it, so the text sheet follows the insert (the same request a double
-            // tap on a lane piece makes); without it the cue sat there named "Subtitle" until the Subtitle tool was tapped
-            if id != nil { propertiesRequest = .subtitle }
-            return id
-        case .overlay, .audio:
-            pendingEmptySeconds = gap.length
-            pendingEmptyStart = gap.start
-            showAlbumForEmpty = kind
-            return nil
-        }
-    }
-
-    /// A new subtitle at the playhead (3 s), selected. Its sheet is opened by the Subtitle tool — the empty stretch's +
-    /// asks for it itself (`insertEmptySegment`), because that press already meant "put text here".
-    func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3, at: time.seconds) }
-
-    /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.
-    private func insertSubtitle(maxLength: Double, at seconds: Double) -> UUID? {
-        var newID: UUID?
-        let at = CMTime(seconds: seconds, preferredTimescale: 600)
-        let saved = Self.savedSubtitleDefault
-        perform { p in
-            if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
-            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: maxLength)
-        }
-        if let newID { selectLayer(.subtitle, newID) }
-        return newID
-    }
-
-    func importSRT(from url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else { flash(tr("Couldn't read the file", "파일을 읽지 못했습니다")); return }
-        var result = (added: 0, skipped: 0)
-        perform { result = $0.importSRT(text) }
-        flash(tr("Imported \(result.added) subtitles, skipped \(result.skipped)", "자막 \(result.added)개를 가져왔고 \(result.skipped)개는 겹쳐서 건너뛰었습니다"))
-    }
-
-    func applySubtitle(text: String, style: SubtitleStyle) {
-        guard let id = selectedSubtitleID else { return }
-        // subtitles are drawn by the preview view, not the player: no player rebuild per keystroke
-        liveEdit(rebuild: false) { p in
-            try p.setSubtitleText(id: id, text: text)
-            // a look equal to the one the subtitle already has stays unpinned, so later changes to the default still reach it
-            if let segment = p.subtitleList.first(where: { $0.id == id }), style != p.subtitleStyle(for: segment) {
-                try p.setSubtitleStyle(id: id, style: style)
-            }
-        }
-    }
-
-    /// The look of the selected subtitle after a drag or pinch on the preview (one undo step).
-    func applySubtitleStyle(_ style: SubtitleStyle) {
-        guard let id = selectedSubtitleID else { return }
-        perform(rebuild: false) { try $0.setSubtitleStyle(id: id, style: style) }
-    }
-
-    /// The look of one subtitle: its own, or the project's default.
-    func subtitleStyle(for segment: SubtitleSegment) -> SubtitleStyle { project.subtitleStyle(for: segment) }
-
-    /// Makes `style` the default: for this project's subtitles without a look of their own, for the subtitles added later, and
-    /// (kept on the device) for the next edits too.
-    func saveSubtitleDefault(_ style: SubtitleStyle) {
-        liveEdit(rebuild: false) { $0.setDefaultSubtitleStyle(style) }
-        if let data = try? JSONEncoder().encode(style) { UserDefaults.standard.set(data, forKey: Self.subtitleDefaultKey) }
-        flash(tr("Saved as the default subtitle look", "자막 기본값으로 저장했습니다"))
-    }
-
-    static let subtitleDefaultKey = "subtitleDefaultStyle"
-    /// The default look kept on the device (from "save as default"), for a project that has none yet.
-    static var savedSubtitleDefault: SubtitleStyle? {
-        UserDefaults.standard.data(forKey: subtitleDefaultKey).flatMap { try? JSONDecoder().decode(SubtitleStyle.self, from: $0) }
-    }
-
-    /// The grid drawn over the preview (off, thirds, quarters, sixths, centre cross); the subtitle drag sticks to its lines.
-    enum GridKind: String, CaseIterable { case off, thirds, quarters, sixths, cross }
-    func cycleGrid() { let all = GridKind.allCases; grid = all[(all.firstIndex(of: grid)! + 1) % all.count] }
-    /// The grid's lines as fractions of the canvas (x and y), for drawing and for sticking to.
-    var gridLines: [Double] {
-        switch grid {
-        case .off: []
-        case .thirds: [1.0 / 3, 2.0 / 3]
-        case .quarters: [0.25, 0.5, 0.75]
-        case .sixths: [1.0 / 6, 2.0 / 6, 0.5, 4.0 / 6, 5.0 / 6]
-        case .cross: [0.5]
-        }
-    }
-
-    func removeSelectedSubtitle() {
-        guard let id = selectedSubtitleID else { return }
-        perform { try $0.removeSubtitle(id: id) }
-        selectedSubtitleID = nil
-        flash(tr("Subtitle removed", "자막을 삭제했습니다"))
-    }
-
-    /// The subtitle shown at the playhead, if any (the preview draws it).
-    var subtitleAtPlayhead: SubtitleSegment? {
-        let t = time
-        return project.resolvedSubtitles().first { CMTimeCompare(t, $0.start) >= 0 && CMTimeCompare(t, $0.end) < 0 }?.segment
     }
 }

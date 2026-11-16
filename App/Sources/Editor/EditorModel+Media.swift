@@ -1,0 +1,117 @@
+import AVFoundation
+import UserNotifications
+import BOKKIVerifyKit
+import BOKKICore
+import Observation
+import Photos
+import UIKit
+
+/// Thumbnails and waveforms for the timeline, built in the background per clip.
+extension EditorModel {
+    // MARK: - Thumbnails and waveform
+
+    func startThumbnails(for clip: ClipRef) {
+        guard let video = videos[clip.id] else { return }
+        let seconds = clip.duration.seconds
+        // bounded per clip (about 100 small images): many long clips must not add up to hundreds of MB
+        let count = max(8, min(100, Int(seconds / 0.5)))
+        let times = (0..<count).map { CMTime(seconds: seconds * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
+        thumbnails[clip.id] = ThumbnailSet(times: times, images: Array(repeating: nil, count: count))
+        let id = clip.id
+        Task.detached(priority: .utility) { [weak self] in
+            AppLog.shared.crumb("thumbnails: start (\(count))")
+            let generator = AVAssetImageGenerator(asset: video)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 140, height: 140)
+            let slack = CMTime(seconds: 0.4, preferredTimescale: 600)
+            generator.requestedTimeToleranceBefore = slack
+            generator.requestedTimeToleranceAfter = slack
+            var batch: [(Int, UIImage)] = []
+            for await result in generator.images(for: times) {
+                guard case .success(let requested, let image, _) = result,
+                      let index = times.firstIndex(where: { CMTimeCompare($0, requested) == 0 }) else { continue }
+                batch.append((index, UIImage(cgImage: image)))
+                if batch.count >= 6 {
+                    let chunk = batch; batch = []
+                    await MainActor.run { self?.applyThumbnails(chunk, clipID: id) }
+                }
+            }
+            let rest = batch
+            AppLog.shared.crumb("thumbnails: done")
+            await MainActor.run { self?.applyThumbnails(rest, clipID: id) }
+        }
+    }
+
+    private func applyThumbnails(_ batch: [(Int, UIImage)], clipID: UUID) {
+        guard var set = thumbnails[clipID] else { return }
+        for (i, image) in batch where i < set.images.count { set.images[i] = image }
+        thumbnails[clipID] = set
+    }
+
+    func startWaveform(for clip: ClipRef) {
+        guard let video = videos[clip.id] else { return }
+        let id = clip.id
+        Task.detached(priority: .utility) { [weak self] in
+            AppLog.shared.crumb("waveform: start")
+            let result = await Waveform.peaks(of: video)
+            AppLog.shared.crumb("waveform: done")
+            await MainActor.run { self?.peaks[id] = result }
+        }
+    }
+}
+
+extension EditorModel {
+    var isExporting: Bool {
+        switch exportStage {
+        case .exporting, .verifying, .saving: true
+        default: false
+        }
+    }
+
+    func rename(_ name: String) {
+        project.name = name.trimmingCharacters(in: .whitespaces)
+        hasUnsavedChanges = true
+        scheduleAutosave()
+    }
+
+    /// Appends videos to the timeline. Everything is checked first: clips that cannot be joined without
+    /// re-encoding are refused with the reasons, and nothing changes.
+    /// Takes a video (with all its cuts) out of the edit. Undoable; the last video stays.
+    func removeClip(_ id: UUID) {
+        guard project.clips.count > 1 else { return }
+        perform { $0.removeClip(id) }
+        flash(tr("Video removed. Undo brings it back.", "영상을 삭제했습니다. 실행 취소로 되돌릴 수 있습니다."))
+    }
+
+    func addClips(_ assets: [PHAsset]) async {
+        do {
+            var added: [(ClipRef, AVURLAsset)] = []
+            for asset in assets { added.append(try await library.makeClip(for: asset)) }
+            let existing = project.clips.compactMap { videos[$0.id]?.url }
+            let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
+            guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
+            if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
+            for (clip, video) in added {
+                videos[clip.id] = video
+                grids[clip.id] = try await FrameGrid.load(video.url)
+                videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
+                audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
+                try await recordGeometry(of: clip)
+                await recordInfo(of: clip)
+            }
+            let clips = added.map(\.0)
+            let wasEmpty = project.clips.isEmpty
+            perform { p in clips.forEach { p.addClip($0) } }
+            noteFirstVideos(wasEmpty: wasEmpty)
+            if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
+            else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
+            refitIfNotZoomed()
+            for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
+            lastAddedClipID = clips.last?.id
+            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
+            flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
