@@ -177,10 +177,14 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
    gestures, subtitle time and cursor split, recent projects, preview sound under a dissolve), MP4 on a TV, iPad and
    landscape, the sample flow on a real library.
 8. Store screenshots for the current UI: uploaded (item 1).
-9. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
-   this round's build and in the build before it alike. `testSpeedAdjust…` and `testAddingVideosLetsGoOfTheSelectedCutFirst`
-   fail on it every time, `testEmptyLanePills…` now and then (`docs/TESTING.md`, 2026-11-16). Find out whether the tap
-   lands before the clip starts (the playhead is in the middle) or the selection really is lost.
+9. **UI tests on the simulator, a tap that selects nothing** (looked into 2026-11-17). The tests now tap inside the film
+   (`cutPoint()`), so neither guess was right: in the two failures out of ten (`testAddingVideosLetsGoOfTheSelectedCutFirst`
+   once, `testEmptyLanePills…` once) the tap landed about 2 pt right of the playhead, inside the cut, and never reached
+   `touchBegan` (`dragMode` unchanged, `sel=none`). Whether XCUITest's tap never arrived or SwiftUI's drag never started
+   is not known. Kept as a diagnostic (owner, 2026-11-18): the two tests print the whole probe on failure, and under
+   `-ui-test` every logged touch redraws the probe (`touchLogVersion`), so the next failure shows whether the finger
+   landed (D). With it, 21 of 21 taps selected the cut at load 98 to 615; that redraw may itself hide the failure.
+   `testSpeedAdjust…` passes (it taps up to four times). Not seen on a device.
 
 ## Commands
 

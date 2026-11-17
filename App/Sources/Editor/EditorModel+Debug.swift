@@ -166,6 +166,7 @@ extension EditorModel {
 
     /// "pps=48.3;playhead=2.07;sel=none;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
+        _ = touchLogVersion
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
         let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
         let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")

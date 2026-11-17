@@ -29,6 +29,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| `SelectionBeforeAddUITests` 탭 선택 2건(5회·6회·10회 반복), `testSpeedAdjust…`, BOKKI-Editor-rows 시뮬레이터, 맥 부하 98~615 | 진단 변경 전 10회 중 2회 실패 — 탭은 컷 안(재생헤드 오른쪽 약 2pt)인데 `touchBegan`까지 오지 않음. 진단 변경(`touchLogVersion`) 후 21/21 통과. 실패 2건은 "editor never appeared"(맥 부하). `testSpeedAdjust…` 통과(STATUS 9) | 2026-11-17 |
 | 엔진 전체, 빌드 86 소스(`a8325cf`: 곡선 속도·전환 스타일·자막 시간·엔진 남은 항목 5개·B프레임 개인정보 컷 꼬리) | **198건**, 0 failures, 1 skipped, 214초 | 2026-11-17 |
 | `SubtitleTimeTests` 5 · `TransitionStyleTests` 3 · `SpeedCurveTests` 4 · `EngineOpenItemsTests` 11 | 모두 통과(엔진 전체에 포함) | 2026-11-16~17 |
 | UI, 빌드 86 소스, BOKKI-Editor-rows 시뮬레이터(iOS 27): `testTimePopupChangesTheLength`, `testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos`, `testMediaOpensItsOwnRow`, `testZoomedInRulerShowsFrameLines` | **통과**(자막 시간 팝업·프레임 눈금은 스크린샷으로도 확인) | 2026-11-17 |

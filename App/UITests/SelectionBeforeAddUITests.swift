@@ -86,7 +86,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     func testAddingVideosLetsGoOfTheSelectedCutFirst() {
         waitForTimeline()
         cutPoint().tap()                                   // tap the picture track: the cut under it is selected
-        XCTAssertTrue(waitForSelection("cut"), "tapping the timeline selects the cut (sel=\(selection()))")
+        XCTAssertTrue(waitForSelection("cut"), "tapping the timeline selects the cut: \(cutlist.label)")
         XCTAssertTrue(app.buttons["Transition"].firstMatch.exists, "the clip tool row is up")
 
         tapAddVideosAndWaitForPicker()
@@ -163,7 +163,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         waitForTimeline()
         for lane in ["audio"] {                                             // an empty overlay row is not drawn any more
             cutPoint().tap()                                        // select the cut under the playhead
-            XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected (sel=\(selection()))")
+            XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected: \(cutlist.label)")
 
             let pill = app.buttons["emptySegment-\(lane)"].firstMatch
             XCTAssertTrue(pill.waitForExistence(timeout: 10), "\(lane): the empty lane offers its +")

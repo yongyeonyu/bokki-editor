@@ -168,7 +168,13 @@ final class EditorModel {
         longPressArmed = false
         if CommandLine.arguments.contains("-ui-test") { touchLog.removeAll(); touchLogMark("D") }
     }
-    func logTouch(_ s: String) { if touchLog.count < 14 { touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock))) } }
+    func logTouch(_ s: String) {
+        guard touchLog.count < 14 else { return }
+        touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock)))
+        if CommandLine.arguments.contains("-ui-test") { touchLogVersion &+= 1 }
+    }
+    /// Bumped with every logged touch in UI tests, so the "cutlist" probe redraws even when a touch changed nothing else.
+    var touchLogVersion = 0
     @ObservationIgnored let exportOptions: @MainActor () -> ExportOptions
 
     init(project: EditProject, isNew: Bool, library: PhotoLibrary, store: ProjectStore, prefetched: [UUID: AVURLAsset] = [:],
