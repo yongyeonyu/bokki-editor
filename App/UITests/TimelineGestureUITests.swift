@@ -214,9 +214,12 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testSpeedAdjustShortensTheTimelineAndUndoRestoresIt() {
         waitForTimeline()
-        cutPoint().tap()                         // select the cut
+        // select the cut; a busy simulator sometimes drops the tap, so it is tapped until the clip row is up
+        let clip = app.buttons["Clip"]
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(clip.exists, "the cut is selected and its row offers Clip: \(cutlist.label)")
         let before = state().total
-        app.buttons["Clip"].tap()
+        clip.tap()
         XCTAssertTrue(app.buttons["speedPicker"].waitForExistence(timeout: 10))
         app.buttons["speedPicker"].tap()
         XCTAssertTrue(app.buttons["2×"].waitForExistence(timeout: 5))

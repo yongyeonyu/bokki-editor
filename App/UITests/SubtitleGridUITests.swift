@@ -139,8 +139,8 @@ final class SubtitleGridUITests: XCTestCase {
         field.typeText("Hello World")
         let split = app.buttons["subtitleSplitAtCursor"].firstMatch
         XCTAssertTrue(split.waitForExistence(timeout: 5), "the split button is in the text sheet")
-        // put the cursor inside the words (they start at the field's left edge)
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 50, dy: 0)).tap()
+        // put the cursor inside the words: back over the last eight characters with the arrow key (a tap snaps to a word edge)
+        field.typeText(String(repeating: XCUIKeyboardKey.leftArrow.rawValue, count: 8))
         XCTAssertTrue(split.waitForEnabled(timeout: 5), "with the cursor inside the words the split is offered")
         split.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "the sheet closes")

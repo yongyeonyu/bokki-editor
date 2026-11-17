@@ -30,6 +30,10 @@ final class AppSettings {
     /// Very short sound fades at cut joins against clicks (re-encodes the sound at those joins), off by default.
     var smoothJoins: Bool { didSet { UserDefaults.standard.set(smoothJoins, forKey: Self.smoothKey) } }
 
+    private static let hintsKey = "BOKKI.showHints"
+    /// The line of guidance above the editor's tools (docs/UX-MODEL.md). On until it is turned off in Settings.
+    var showHints: Bool { didSet { UserDefaults.standard.set(showHints, forKey: Self.hintsKey) } }
+
     /// The language actually in use.
     var language: AppLanguage {
         switch languageChoice {
@@ -43,6 +47,7 @@ final class AppSettings {
         let saved = UserDefaults.standard.string(forKey: Self.languageKey).flatMap(LanguageChoice.init(rawValue:))
         languageChoice = saved ?? .system
         smoothJoins = UserDefaults.standard.bool(forKey: Self.smoothKey)
+        showHints = UserDefaults.standard.object(forKey: Self.hintsKey) as? Bool ?? true
         // Debug: `-lang en|ko` forces a language for this launch without saving it.
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "-lang"), i + 1 < args.count, let forced = LanguageChoice(rawValue: args[i + 1]) {

@@ -16,6 +16,21 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink {
+                        HelpContent().navigationTitle(tr("How to use", "사용법")).navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label(tr("How to use", "사용법"), systemImage: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("openHelpFromSettings")
+                    Toggle(tr("Show hints while editing", "편집 화면에 안내 표시"), isOn: $settings.showHints)
+                        .accessibilityIdentifier("showHintsToggle")
+                } header: {
+                    Text(tr("Help", "도움말"))
+                } footer: {
+                    BKSectionFooter(text: tr("One line above the tools says what you can do next.", "메뉴 위 한 줄로, 지금 할 수 있는 다음 행동을 알려 줍니다."))
+                }
+
+                Section {
                     Picker(tr("Language", "언어"), selection: $settings.languageChoice) {
                         Text(tr("Automatic (device language)", "자동 (기기 언어)")).tag(AppSettings.LanguageChoice.system)
                         Text(AppLanguage.en.displayName).tag(AppSettings.LanguageChoice.en)

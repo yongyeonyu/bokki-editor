@@ -46,7 +46,8 @@
 | `BKChip` | 필터, 프레임 칩, 체험 배지 | `solid/material/quiet`, `isSelected`, 아이콘 앞/뒤 |
 | `BKPrimaryButton` | 화면의 단 하나의 주요 액션 | `regular/compact`, `isLoading`, `isEnabled` |
 | `BKSecondaryButton` | 주요 액션 옆의 조용한 액션 | |
-| `BKToolItem` / `BKToolRow` / `BKBackTool` / `BKToolRowDivider` | 편집기 하단 | `isOn` = 지금 타임라인을 움직이는 도구 |
+| `BKToolItem` / `BKToolRow` / `BKBackTool` / `BKToolRowDivider` | 편집기 하단 | `isOn` = 지금 타임라인을 움직이는 도구. `onDisabledTap` = 꺼진 채 눌리면 이유를 말함(버튼은 꺼진 그대로, 위에 덮은 투명 층이 탭을 받음) |
+| `BKHintBar` | 편집기 메뉴 바로 위 안내 줄 (`docs/UX-MODEL.md`) | 줄 전체가 사용법을 여는 버튼 하나. `stateID` = 상태 이름, 테스트가 값으로 읽음 |
 | `BKTransportRow` / `BKTransportButton` | 미리보기 아래 트랜스포트 행 | `kind`(`jump`/`step`/`play`/`action`)가 너비와 글리프 크기를 정합니다 — 화면은 숫자를 고르지 않습니다 |
 | `BKSheetBar` | 무대 위 시트의 상단 바 | 취소 · 제목 · 완료(유일한 채움 액션) |
 | `BKStageField` | 자막 입력 | 포커스 상태는 시트가 소유(줄바꿈 뒤 다시 포커스) |

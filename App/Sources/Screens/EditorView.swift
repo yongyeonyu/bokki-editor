@@ -48,6 +48,8 @@ struct EditorView: View {
     @State private var showSRTImport = false
     @State private var dissolveSpot: EditorModel.DissolveSpot?
     @State private var confirmRevert = false
+    /// The guide (how to use the app), from the start screen, the More menu and the hint bar.
+    @State private var showHelp = false
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
 
@@ -240,6 +242,7 @@ struct EditorView: View {
                     .presentationBackground(Color(white: 0.11))
             }
         }
+        .sheet(isPresented: $showHelp) { HelpView(onClose: { showHelp = false }) }
         .sheet(isPresented: $model.showStartCanvas) { CanvasStartSheet(model: model) }
         .sheet(isPresented: $model.showOutputOptions) {
             OutputSheet(model: model) { model.showOutputOptions = false; Task { await model.requestExport() } }
@@ -251,14 +254,71 @@ struct EditorView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            topBar
-            preview
-            controlsRow
-            ClipStrip(model: model, onAdd: nil)
-            timelineArea
-            toolbar
+            if model.project.clips.isEmpty {
+                // nothing to edit yet: the start screen (docs/UX-MODEL.md), not the editor's empty bars and rows
+                startTopBar
+                StartScreen(library: library, recentProjects: recentProjects, addingSamples: addingSamples,
+                            onChoose: { addFlow { showAddClips = true } },
+                            onSamples: { addFlow { trySamples() } },
+                            onOpenProject: onOpenProject, onProjects: onProjects,
+                            onHelp: { showHelp = true })
+                    .overlay { ZStack { statusOverlays } }
+                    .overlay(alignment: .topLeading) { uiTestProbe }
+                    .animation(.easeInOut(duration: 0.2), value: model.toast)
+            } else {
+                topBar
+                preview
+                controlsRow
+                ClipStrip(model: model, onAdd: nil)
+                timelineArea
+                if settings.showHints { hintBar }
+                toolbar
+            }
         }
         .background(Color.black.ignoresSafeArea())
+    }
+
+    /// The start screen's bar: only the way to the projects, the settings and the guide. Close and Export come with the first video.
+    private var startTopBar: some View {
+        HStack(spacing: BKSpacing.sm) {
+            Spacer()
+            Menu {
+                if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
+                if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
+                Button { showHelp = true } label: { Label(tr("How to use", "사용법"), systemImage: "questionmark.circle") }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .medium))
+                    .frame(width: BKHit.icon, height: BKHit.icon)
+            }
+            .tint(.white)
+            .accessibilityLabel(tr("More", "더 보기"))
+        }
+        .padding(.horizontal, BKSpacing.sm)
+        .frame(height: BKLayout.topBar)
+    }
+
+    /// One sentence about what can be done right now, above the tools; a tap opens the guide.
+    private var hintBar: some View {
+        let hint = EditorGuide.hint(for: model, mediaMenu: mediaMenu)
+        return BKHintBar(symbol: hint.symbol, text: hint.text, stateID: hint.id, accessibilityID: "editorHint") { showHelp = true }
+            .animation(BKMotion.quick, value: hint.id)
+    }
+
+    /// Laid over the picture, or over the start screen while the first videos come in: the adding card and the toast.
+    @ViewBuilder private var statusOverlays: some View {
+        if let p = model.addProgress {
+            BKProgressCard(title: tr("Adding videos \(min(p.done + 1, p.total))/\(p.total)", "영상 넣는 중 \(min(p.done + 1, p.total))/\(p.total)"),
+                           detail: Self.progressDetail(p), cancelTitle: tr("Cancel", "취소"),
+                           onCancel: { model.cancelAdding() }, accessibilityID: "addProgress")
+        }
+        if let toast = model.toast {
+            VStack {
+                Spacer()
+                BKToast(text: toast, isError: model.toastIsError)
+                    .padding(.bottom, 10)
+            }
+            .transition(.opacity)
+        }
     }
 
     /// True while the second-level tool row (split, speed, delete…) is shown instead of the main one: exactly while something
@@ -305,6 +365,7 @@ struct EditorView: View {
                 Divider()
                 if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                 if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
+                Button { showHelp = true } label: { Label(tr("How to use", "사용법"), systemImage: "questionmark.circle") }
                 Divider()
                 Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
                     .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
@@ -369,61 +430,13 @@ struct EditorView: View {
     private var preview: some View {
         ZStack {
             Color.black
-            if model.project.clips.isEmpty {
-                // nothing added yet: the + adds videos (the app starts here); without videos of your own, the samples
-                VStack(spacing: recentProjects.isEmpty ? 18 : 12) {
-                    Button { addFlow { showAddClips = true } } label: {
-                        VStack(spacing: 10) {
-                            Image(systemName: "plus").font(.system(size: 44, weight: .light))
-                            Text(tr("Add videos", "영상 추가")).font(.subheadline.weight(.semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .frame(width: recentProjects.isEmpty ? 170 : 130, height: recentProjects.isEmpty ? 170 : 110)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 26))
-                    }
-                    .accessibilityIdentifier("addFirstVideos")
-                    Button { addFlow { trySamples() } } label: {
-                        HStack(spacing: 6) {
-                            if addingSamples { ProgressView().tint(.white) } else { Image(systemName: "sparkles") }
-                            Text(tr("Try with sample videos", "샘플 영상으로 해 보기"))
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                    }
-                    .disabled(addingSamples)
-                    .accessibilityHint(tr("Adds six short sample videos to Photos and opens them here.",
-                                          "샘플 영상 6개를 사진 앱에 넣고 여기서 엽니다."))
-                    .accessibilityIdentifier("trySamples")
-                    if !recentProjects.isEmpty, let onOpenProject {
-                        RecentProjectsStrip(library: library, projects: recentProjects, onOpen: onOpenProject, onAll: onProjects)
-                    }
-                }
-            } else {
-                PlayerView(player: model.player)
-                    .modifier(PictureTwoFingerGesture(model: model))
-                SubtitleOverlay(model: model)
-                OverlayHandles(model: model)
-                PictureCropOverlay(model: model)
-            }
-            if let p = model.addProgress {
-                BKProgressCard(title: tr("Adding videos \(min(p.done + 1, p.total))/\(p.total)", "영상 넣는 중 \(min(p.done + 1, p.total))/\(p.total)"),
-                               detail: Self.progressDetail(p), cancelTitle: tr("Cancel", "취소"),
-                               onCancel: { model.cancelAdding() }, accessibilityID: "addProgress")
-            }
-            if let toast = model.toast {
-                VStack {
-                    Spacer()
-                    BKToast(text: toast, isError: model.toastIsError)
-                        .padding(.bottom, 10)
-                }
-                .transition(.opacity)
-            }
+            PlayerView(player: model.player)
+                .modifier(PictureTwoFingerGesture(model: model))
+            SubtitleOverlay(model: model)
+            OverlayHandles(model: model)
+            PictureCropOverlay(model: model)
         }
-        .overlay(alignment: .trailing) {
-            if !model.project.clips.isEmpty { VolumeBar(volume: deviceVolume, muted: $model.isMuted).padding(.trailing, 8) }
-        }
+        .overlay(alignment: .trailing) { VolumeBar(volume: deviceVolume, muted: $model.isMuted).padding(.trailing, 8) }
         .background(HiddenVolumeView(volume: deviceVolume).frame(width: 1, height: 1))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .offset(x: pageOffset)
@@ -457,10 +470,9 @@ struct EditorView: View {
                     }
                 }
         )
-        // Empty, the preview holds two buttons (the + and the samples). Accessibility actions or an identifier on the
-        // container would fold it into one element and hide both buttons, so the preview gets them only once it
-        // shows a video.
-        .previewAccessibility(!model.project.clips.isEmpty, next: { _ = model.stepClip(1) }, previous: { _ = model.stepClip(-1) })
+        .previewAccessibility(true, next: { _ = model.stepClip(1) }, previous: { _ = model.stepClip(-1) })
+        // after the preview's accessibility: the toast and the progress card stay their own elements (a container id would fold them in)
+        .overlay { ZStack { statusOverlays } }
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
     }
 
@@ -617,10 +629,10 @@ struct EditorView: View {
                     tool("character.cursor.ibeam", tr("Text", "텍스트"), disabled: false, label: tr("Subtitle", "자막")) { subtitleSheetPart = .text; showSubtitleSheet = true }
                     tool("paintbrush", tr("Style", "스타일"), disabled: false, label: tr("Subtitle style", "자막 스타일"), id: "subtitleStyleTool") { subtitleSheetPart = .style; showSubtitleSheet = true }
                     tool("clock", tr("Time", "시간"), disabled: false, label: tr("Subtitle time", "자막 시간"), id: "subtitleTimeTool") { openSubtitleTime() }
-                    tool("scissors", tr("Split", "분할"), disabled: model.subtitleSplitTime() == nil) { openSubtitleSplit() }
+                    tool("scissors", tr("Split", "분할"), disabled: model.subtitleSplitTime() == nil, why: EditorGuide.Why.subtitleTooShort) { openSubtitleSplit() }
                     tool("list.bullet.rectangle", tr("List", "목록"), disabled: false, label: tr("Subtitle list", "자막 목록"), id: "subtitleListTool") { showSubtitleList = true }
                     tool("plus.bubble", tr("New", "새 자막"), disabled: false, label: tr("New subtitle", "새 자막"), id: "newSubtitleTool") { addFlow { _ = model.addSubtitle() } }
-                    tool("captions.bubble", "SRT", disabled: false, label: tr("Import SRT subtitles", "SRT 자막 불러오기"), id: "importSRTTool") { addFlow { showSRTImport = true } }
+                    tool("captions.bubble", tr("Subtitle file", "자막 파일"), disabled: false, label: tr("Import SRT subtitles", "SRT 자막 불러오기"), id: "importSRTTool") { addFlow { showSRTImport = true } }
                     tool("trash", tr("Delete", "삭제"), disabled: false) { model.removeSelectedSubtitle() }
                 } else if model.selectedAudioID != nil {
                     tool("slider.horizontal.3", tr("Volume·Fade", "볼륨·페이드"), disabled: false, label: tr("Sound", "소리")) { showAudioSheet = true }
@@ -637,14 +649,17 @@ struct EditorView: View {
                     // the most used first; the rare ones (join, to overlay, detach sound) are further along the row
                     tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
                     // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
-                    tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, label: tr("Clip", "클립")) { showAdjust = true }
+                    tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true,
+                         why: offReason, label: tr("Clip", "클립")) { showAdjust = true }
                     tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
-                         model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+                         model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil,
+                         why: EditorGuide.Why.noCutHere) { model.toggleDeleteOfTarget() }
                     // the dissolve into the next cut: the same sheet the bow tie above the strip opens
-                    tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil) { dissolveSpot = targetDissolveSpot }
+                    tool("square.righthalf.filled", tr("Transition", "전환"), disabled: targetDissolveSpot == nil,
+                         why: model.targetCut?.isDeleted == true ? EditorGuide.Why.deletedPiece : EditorGuide.Why.noNextPiece) { dissolveSpot = targetDissolveSpot }
                     // crop, turn, mirror, fit/fill on the preview itself (two fingers there turn and zoom the picture)
-                    tool("crop.rotate", tr("Crop", "자르기"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, id: "cropTool") { model.beginCrop() }
-                    tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead) { model.joinAtPlayhead() }
+                    tool("crop.rotate", tr("Crop", "자르기"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true, why: offReason, id: "cropTool") { model.beginCrop() }
+                    tool("arrow.triangle.merge", tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead, why: EditorGuide.Why.notOnASplit) { model.joinAtPlayhead() }
                     if canOverlay {
                         tool("arrow.up.square", tr("To overlay", "오버레이로"), disabled: false) { model.moveTargetCutToOverlay() }
                     }
@@ -663,12 +678,13 @@ struct EditorView: View {
                 // stays in place, hatched, and comes back with Restore), then media, music, subtitles and overlay
                 tool("scissors", tr("Split", "분할"), disabled: empty) { model.split() }
                 tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
-                     model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil) { model.toggleDeleteOfTarget() }
+                     model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil,
+                     why: EditorGuide.Why.noCutHere) { model.toggleDeleteOfTarget() }
                 tool("photo.on.rectangle", tr("Media", "미디어"), disabled: false, id: "mediaTool") { model.clearSelection(); mediaMenu = true }
                 tool("music.note", tr("Music", "음악"), disabled: empty) { addFlow { showAudioMenu = true } }
                 // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
                 tool("textformat", tr("Text", "자막"), disabled: empty, label: tr("Text", "자막 추가")) { addFlow { _ = model.addSubtitle() } }
-                tool("captions.bubble", "SRT", disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { showSRTImport = true } }
+                tool("captions.bubble", tr("Subtitle file", "자막 파일"), disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { showSRTImport = true } }
                 if !model.project.subtitleList.isEmpty {
                     tool("list.bullet.rectangle", tr("Subtitles", "자막 목록"), disabled: false, label: tr("Subtitle list", "자막 목록"), id: "subtitleListMainTool") { showSubtitleList = true }
                 }
@@ -679,8 +695,10 @@ struct EditorView: View {
         } trailing: {
             BKToolRowDivider()
             // undo and redo never scroll away: the same place on every row
-            BKToolItem(systemImage: "arrow.uturn.backward", title: tr("Undo", "되돌리기"), isEnabled: model.canUndo, action: model.undo).frame(width: 50)
-            BKToolItem(systemImage: "arrow.uturn.forward", title: tr("Redo", "다시 실행"), isEnabled: model.canRedo, action: model.redo).frame(width: 50)
+            BKToolItem(systemImage: "arrow.uturn.backward", title: tr("Undo", "되돌리기"), isEnabled: model.canUndo,
+                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToUndo) }, action: model.undo).frame(width: 50)
+            BKToolItem(systemImage: "arrow.uturn.forward", title: tr("Redo", "다시 실행"), isEnabled: model.canRedo,
+                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToRedo) }, action: model.redo).frame(width: 50)
         }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
@@ -750,8 +768,15 @@ struct EditorView: View {
         model.clearSelection()
     }
 
-    private func tool(_ symbol: String, _ title: String, disabled: Bool, label: String? = nil, id: String? = nil, action: @escaping () -> Void) -> some View {
-        BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, accessibilityID: id, action: action)
+    /// Why the clip tools that need a kept piece (speed, crop) are off.
+    private var offReason: String {
+        model.targetCut?.isDeleted == true ? EditorGuide.Why.deletedPiece : EditorGuide.Why.noCutHere
+    }
+
+    /// `why` is said in a toast when the tool is tapped while it is off (EditorGuide.Why).
+    private func tool(_ symbol: String, _ title: String, disabled: Bool, why: String? = nil, label: String? = nil, id: String? = nil, action: @escaping () -> Void) -> some View {
+        BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, accessibilityID: id,
+                   onDisabledTap: why.map { text in { model.flash(text) } }, action: action)
             .frame(width: BKLayout.scrollTool)
     }
 }

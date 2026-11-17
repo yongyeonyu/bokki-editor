@@ -184,6 +184,8 @@ enum BKHit {
 enum BKLayout {
     static let topBar: CGFloat = 48
     static let toolRow: CGFloat = 64
+    /// The line of guidance above the tools (two short lines of caption text fit).
+    static let hintBar: CGFloat = 36
     static let tool: CGFloat = 56
     /// The width of one tool in a row that scrolls sideways: about four and a half fit beside the fixed ends on a
     /// phone, and the one cut off at the edge says there are more.

@@ -18,20 +18,22 @@ FONT_TEXT = "/Library/Fonts/Pretendard-Medium.ttf"
 # exactly (the export sheet says so); only the parts with a dissolve, text burned in or a speed change are re-encoded.
 COPY = {
     "en": [
-        ("1-pick", "Pick your clips,\nin the order they play", "Straight from your iPhone's Photos"),
-        ("2-joined", "Join them into\none movie", "Every clip as a tile — drag to reorder"),
-        ("3-cut", "Cut with one tap", "Split, delete, bring back. No timeline skills needed"),
-        ("4-text-music", "Add a title\nand your music", "A line of text and a song from Files"),
-        ("5-dissolve", "Soft dissolves\nbetween scenes", "Pick a length, done"),
-        ("7-done", "Save in seconds.\nWatch it on your TV", "MP4 for the TV. Unchanged footage is copied as-is"),
+        ("1-start", "Start editing\nin seconds", "Your videos from Photos, or the samples"),
+        ("2-joined", "Join them into\none movie", "Every clip in one timeline"),
+        ("3-cut", "Cut with one tap", "Split, delete, bring back. Cut parts stay visible"),
+        ("4-speed", "Speed curves\nin one tap", "Montage, Hero, Bullet — or shape your own"),
+        ("5-transition", "Transitions\nbetween scenes", "Dissolve, fade, push, zoom and wipe"),
+        ("6-text", "Add a title", "Type it, time it, split it where you want"),
+        ("7-done", "Save to Photos.\nWatch it on your TV", "MP4 for the TV. Unchanged footage is copied as-is"),
     ],
     "ko": [
-        ("1-pick", "찍은 영상을\n순서대로 고르세요", "아이폰 사진 앱에서 바로"),
-        ("2-joined", "한 번에 이어 붙여\n한 편의 영상으로", "영상마다 타일 하나, 끌어서 순서 바꾸기"),
-        ("3-cut", "탭 한 번으로 자르기", "나누고, 지우고, 되살리기까지 쉽게"),
-        ("4-text-music", "자막과 음악도\n간단하게", "한 줄 자막, 파일 앱의 음악"),
-        ("5-dissolve", "장면 사이는\n부드럽게 디졸브", "길이만 고르면 끝"),
-        ("7-done", "몇 초 만에 저장,\nTV로 함께 보세요", "TV용 MP4. 손대지 않은 부분은 원본 그대로"),
+        ("1-start", "몇 초 만에\n편집 시작", "사진 앱의 내 영상, 또는 샘플 영상으로"),
+        ("2-joined", "한 번에 이어 붙여\n한 편의 영상으로", "모든 영상을 한 타임라인에"),
+        ("3-cut", "탭 한 번으로 자르기", "나누고, 지우고, 되살리기. 자른 부분도 보여요"),
+        ("4-speed", "곡선 속도도\n탭 한 번", "몽타주, 히어로, 불릿 — 직접 그려도 돼요"),
+        ("5-transition", "장면 사이\n전환 효과", "디졸브, 페이드, 밀기, 확대, 와이프"),
+        ("6-text", "자막 넣기", "입력하고, 시간 맞추고, 원하는 곳에서 나누기"),
+        ("7-done", "앨범에 저장하고\nTV로 함께 보세요", "TV용 MP4. 손대지 않은 부분은 원본 그대로"),
     ],
 }
 

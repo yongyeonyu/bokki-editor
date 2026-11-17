@@ -29,6 +29,10 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 엔진 전체, 빌드 86 소스(`a8325cf`: 곡선 속도·전환 스타일·자막 시간·엔진 남은 항목 5개·B프레임 개인정보 컷 꼬리) | **198건**, 0 failures, 1 skipped, 214초 | 2026-11-17 |
+| `SubtitleTimeTests` 5 · `TransitionStyleTests` 3 · `SpeedCurveTests` 4 · `EngineOpenItemsTests` 11 | 모두 통과(엔진 전체에 포함) | 2026-11-16~17 |
+| UI, 빌드 86 소스, BOKKI-Editor-rows 시뮬레이터(iOS 27): `testTimePopupChangesTheLength`, `testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos`, `testMediaOpensItsOwnRow`, `testZoomedInRulerShowsFrameLines` | **통과**(자막 시간 팝업·프레임 눈금은 스크린샷으로도 확인) | 2026-11-17 |
+| 같은 실행: `testSplitAtTheCursorMakesTwoSubtitles`, `testSpeedAdjust…`, `RecentProjectsUITests` | 실패 — 탭이 커서를 단어 끝으로 붙임 / 탭으로 컷이 선택 안 됨(STATUS 9) / "editor never appeared"(맥 부하 80~186). 테스트를 고쳐 다시 돌림: 아래 줄 | 2026-11-17 |
 | 엔진 전체, 2026-11-16 두 번째 리뷰 수정(취소·임시 파일·오버레이 페이드·소리 섞기 검증 스트리밍·재시도 라운드) 포함, `EngineReviewTests` 3건 추가 | **166/166**, 0 failures, 218초 | 2026-11-16 |
 | 엔진 전체, 빌드 84 뒤 핸들 길이 조정(빗금 조각·경계 밀기)과 SRT 가져오기(인코딩·서식·출력 시간·바꾸기) 포함 | **173/173**, 0 failures, 54초 | 2026-11-16 |
 | 엔진 전체, 2026-11-16 리뷰 수정 포함 | **163/163**, 0 failures, 1474초(다른 세션 빌드 4개와 동시) | 2026-11-16 |
@@ -85,6 +89,13 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 마지막 두 행이 그 이유입니다. 해제를 통째로 빼면 테스트가 `sel=cut`으로 잡아내지만, 해제를 뷰의 `onChange`로 되돌린 빌드 74 모양은 **통과**합니다 — 모델 상태는 결국 같아지고 한 렌더 차이는 `cutlist` 라벨에 나타나지 않기 때문입니다. 즉 이 테스트는 "해제가 아예 없음"을 잡는 그물이고, "화면이 뜨기 전에 해제"라는 순서 자체는 코드 모양(`addFlow` 하나 + `insertEmptySegment` 첫 줄)이 보장합니다.
 
 `emptySegment-*` 알약은 이번에 처음 접근성 요소가 됐습니다(라벨 + `.isButton` + 기본 액션). 그전에는 식별자만 붙은 도형이라 VoiceOver에도, XCUITest의 `app.buttons[...]`에도 잡히지 않았습니다.
+
+## LGPL §6 자료, 빌드 86 (2026-11-17)
+
+`prepare_source_bundle.sh` · `prepare_relink_materials.sh --build-version 86`: **61개 오브젝트**, `relinkedBinaryMatchesBuild=true`
+(UUID 정규화 `b731988c…`). `BOKKIEditor-1.0-86-Source.tar.xz` 11.7MB `737222fa…` ·
+`BOKKIEditor-1.0-86-RelinkMaterials.tar.xz` 5.0MB `4a2226dd…`. `build/opensource/`에 두고 커밋하지 않는다. 사이트 오픈소스
+페이지에 해시를 올렸다(사이트 커밋, 2026-11-17).
 
 ## LGPL §6 자료 (2026-10-25, 76용으로 재생성·통과)
 

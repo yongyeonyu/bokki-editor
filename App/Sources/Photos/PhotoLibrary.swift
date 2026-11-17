@@ -206,6 +206,28 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return id
     }
 
+    /// A copy of a saved video as a plain file in a temporary folder, for the share sheet (the Photos library only hands
+    /// out its videos through PhotoKit). The caller deletes the returned file's folder when the sheet closes.
+    func shareableCopy(of assetID: String) async throws -> URL {
+        guard let asset = asset(id: assetID) else { throw PhotoError.notFound }
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let resource = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else {
+            throw PhotoError.notFound
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent(resource.originalFilename)
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        do {
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: target, options: options)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        return target
+    }
+
     /// Adds a still image as a NEW photo, keeping the video's date and location.
     func savePhoto(_ image: UIImage, like original: PHAsset?) async throws {
         try await PHPhotoLibrary.shared().performChanges {

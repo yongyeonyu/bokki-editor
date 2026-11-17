@@ -287,6 +287,7 @@ struct TimelineView: View {
     private func emptyPills(kind: LaneKind, _ p: TimelineProjection) -> some View {
         let height = Self.laneHeight(kind)
         let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
+        let rowLabel: String = switch kind { case .overlay: tr("Overlay", "오버레이"); case .audio: tr("Music", "음악"); case .subtitle: tr("Subtitle", "자막") }
         let name: String = switch kind {
         case .overlay: tr("Add overlay here", "여기에 오버레이 추가")
         case .audio: tr("Add sound here", "여기에 소리 추가")
@@ -301,6 +302,8 @@ struct TimelineView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 10, weight: .bold))
                         if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+                        // wide enough: the row says what it takes, in the tool's own word
+                        if w > 130 { Text(rowLabel).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize() }
                     }
                     .foregroundStyle(.white.opacity(chosen ? 1 : 0.8))
                     .padding(.leading, 6)

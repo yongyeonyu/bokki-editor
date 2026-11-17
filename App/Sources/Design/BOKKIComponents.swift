@@ -197,6 +197,8 @@ struct BKToolItem: View {
     /// A shorter name for VoiceOver and the tests, when the visible label is abbreviated.
     var spokenTitle: String?
     var accessibilityID: String?
+    /// Called when the tool is tapped while it is off, so the screen can say why (a dimmed tool never swallows a tap in silence).
+    var onDisabledTap: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -217,6 +219,49 @@ struct BKToolItem: View {
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : BKColor.disabled)
         .accessibilityLabel(spokenTitle ?? title)
+        .accessibilityIdentifier(accessibilityID ?? "")
+        // the button itself stays disabled (VoiceOver and the tests read it as dimmed); a clear layer over it takes the tap
+        .overlay {
+            if !isEnabled, let onDisabledTap {
+                Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDisabledTap).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// One line of guidance above the tools: what can be done in the state the edit is in (docs/UX-MODEL.md). The whole bar
+/// is one button that opens the guide, so its hit area is the bar, not the small question mark.
+struct BKHintBar: View {
+    let symbol: String
+    let text: String
+    /// The name of the state, read by the tests as the element's value.
+    var stateID = ""
+    var accessibilityID: String?
+    let onHelp: () -> Void
+
+    var body: some View {
+        Button(action: onHelp) {
+            HStack(spacing: BKSpacing.sm) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(BKColor.onMediaSecondary)
+                    .frame(width: 18)
+                Text(text).font(BKFont.caption).foregroundStyle(BKColor.onMediaSecondary)
+                    .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "questionmark.circle").font(.system(size: 15)).foregroundStyle(BKColor.onMediaTertiary)
+            }
+            .padding(.horizontal, BKSpacing.md)
+            .frame(height: BKLayout.hintBar)
+            .background(BKColor.stageField, in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, BKSpacing.sm)
+        .padding(.bottom, BKSpacing.xs)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .accessibilityValue(stateID)
+        .accessibilityHint(tr("Opens the guide", "사용법을 엽니다"))
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(accessibilityID ?? "")
     }
 }

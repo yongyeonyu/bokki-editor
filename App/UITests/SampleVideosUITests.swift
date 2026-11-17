@@ -27,7 +27,7 @@ final class SampleVideosUITests: XCTestCase {
 
         let cutlist = app.descendants(matching: .any)["cutlist"].firstMatch
         XCTAssertTrue(cutlist.waitForExistence(timeout: 60))
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(150)   // six videos into Photos and through the add: slow on a busy Mac
         func order() -> [Substring] {
             cutlist.label.split(separator: ";").first { $0.hasPrefix("order=") }?.dropFirst("order=".count).split(separator: ",") ?? []
         }

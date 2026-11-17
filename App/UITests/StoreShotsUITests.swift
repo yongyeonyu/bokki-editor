@@ -5,7 +5,7 @@ import XCTest
 /// marketing frames are made from those outside the app.
 ///
 /// Not a test of anything: it runs only when asked (`SHOT_LANG` set, through `TEST_RUNNER_SHOT_LANG=en|ko`), in a
-/// simulator whose Photos holds the store clips and whose Files holds "Summer Day.m4a".
+/// simulator; the videos are the six bundled samples ("Try with sample videos"), so nothing has to be prepared.
 final class StoreShotsUITests: XCTestCase {
     var app: XCUIApplication!
     var lang = "en"
@@ -41,38 +41,25 @@ final class StoreShotsUITests: XCTestCase {
     }
 
     func testStoreScreenshots() throws {
-        // 1. the album, five videos picked in the order they will play
-        let first = app.descendants(matching: .any)["addFirstVideos"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 60))
-        first.tap()
-        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 30))
-        Thread.sleep(forTimeInterval: 2)
-        // the six 5-second store clips, newest first in the album (movies saved by earlier runs are longer); picked
-        // oldest first, which is the order the day happened in
-        var clips: [XCUIElement] = []
-        for i in 0..<cells.count where cells.element(boundBy: i).label.hasSuffix("0:05") { clips.append(cells.element(boundBy: i)) }
-        XCTAssertEqual(clips.count, 6, "the six store clips are in Photos")
-        for cell in clips.reversed() { cell.tap(); Thread.sleep(forTimeInterval: 0.5) }
-        shot("1-pick")
+        // 1. the first screen: add your own videos, or try the six bundled samples (no store clips needed)
+        let samples = app.descendants(matching: .any)["trySamples"].firstMatch
+        XCTAssertTrue(samples.waitForExistence(timeout: 60), "the empty first screen")
+        shot("1-start")
 
-        // 2. joined: the editor with every video as a tile above the timeline
-        app.buttons["mergeVideos"].tap()
-        let start = button("Start", "시작")
-        if start.waitForExistence(timeout: 20) {
-            let mp4 = app.buttons["MP4"].firstMatch
-            if mp4.exists { mp4.tap() }
-            start.tap()
-        }
-        XCTAssertTrue(timeline.waitForExistence(timeout: 90))
-        // all six joined before the picture (a busy simulator can take a while to load them)
+        // 2. the samples joined: every video in one timeline
+        samples.tap()
+        // the first run asks for Photos access to add the samples; the prompt is the system's
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let access = springboard.alerts.firstMatch
+        if access.waitForExistence(timeout: 5) { access.buttons.element(boundBy: access.buttons.count > 1 ? 1 : 0).tap() }
+        XCTAssertTrue(timeline.waitForExistence(timeout: 120))
         let cutlist = app.descendants(matching: .any)["cutlist"].firstMatch
         func joined() -> Int {
             cutlist.label.split(separator: ";").first { $0.hasPrefix("order=") }?.dropFirst("order=".count).split(separator: ",").count ?? 0
         }
-        let loaded = Date().addingTimeInterval(120)
+        let loaded = Date().addingTimeInterval(180)
         while Date() < loaded && joined() < 6 { Thread.sleep(forTimeInterval: 0.5) }
-        XCTAssertEqual(joined(), 6, "the six clips are joined")
+        XCTAssertEqual(joined(), 6, "the six samples are joined")
         Thread.sleep(forTimeInterval: 4)
         let width = Double(timeline.frame.width)
         timeline.pinch(withScale: 2.2, velocity: 2)                                            // closer, so the cuts read
@@ -81,84 +68,77 @@ final class StoreShotsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("2-joined")
 
-        // 3. a cut: split at the playhead, then the piece after it picked with its tools
+        // 3. a cut: split at the playhead, then the piece after it picked with its own row
         button("Split", "분할").tap()
         Thread.sleep(forTimeInterval: 0.6)
-        // a tap toggles the selection; in the simulator it sometimes lands twice, so tap until the tools stay up
-        for _ in 0..<6 where !button("Transition", "전환").exists {
-            point(width * 0.6).tap()
-            Thread.sleep(forTimeInterval: 1.5)
-        }
-        XCTAssertTrue(button("Transition", "전환").exists)
+        let clip = button("Clip", "클립")
+        for _ in 0..<6 where !clip.waitForExistence(timeout: 2) { point(width * 0.6).tap() }
+        XCTAssertTrue(clip.exists, "the piece is selected")
         shot("3-cut")
 
-
-        app.buttons[t("Back", "뒤로")].firstMatch.tap()
-        Thread.sleep(forTimeInterval: 0.6)
-
-        // 6, 7. exported as MP4 for the TV, right after the cut: nothing is re-encoded, so it is a copy and fast
-        button("Export", "내보내기").tap()
-        let container = app.descendants(matching: .any)["outputContainer"].firstMatch
-        if container.waitForExistence(timeout: 10) { container.buttons["MP4"].tap() }
-        shot("6-export-options")
-        app.buttons["startExport"].tap()
-        let facts = app.descendants(matching: .any)["exportFacts"].firstMatch
-        XCTAssertTrue(facts.waitForExistence(timeout: 480), "the export finishes")
-        // the first save asks for notifications; the prompt is the system's, not the app's, and is not in the picture
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let prompt = springboard.alerts.firstMatch
-        if prompt.waitForExistence(timeout: 4) { prompt.buttons.element(boundBy: 0).tap() }
-        shot("7-done")
-        let ok = app.buttons[t("OK", "확인")].firstMatch
-        if ok.waitForExistence(timeout: 5) { ok.tap() }
+        // 4. a speed curve: the clip panel, Curve, the Montage preset
+        clip.tap()
+        let curve = app.buttons["speedCurveMode"].firstMatch
+        XCTAssertTrue(curve.waitForExistence(timeout: 10), "the clip panel opens")
+        curve.tap()
+        let montage = app.buttons["curvePreset-montage"].firstMatch
+        if montage.waitForExistence(timeout: 5) { montage.tap() }
+        Thread.sleep(forTimeInterval: 1)
+        shot("4-speed")
+        button("Cancel", "취소").tap()
         Thread.sleep(forTimeInterval: 1)
 
-        // 4. music from Files and a line of text (before the dissolve: the simulator cannot draw a preview with one)
-        button("Music", "음악").tap()
-        button("Add music from Files…", "파일 앱에서 음악 추가…").tap()
-        let song = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Summer Day'")).firstMatch
-        if !song.waitForExistence(timeout: 8) {
-            for name in ["Browse", "둘러보기"] where app.buttons[name].exists { app.buttons[name].tap() }
-            for name in ["On My iPhone", "나의 iPhone", "iPhone에"] {
-                let place = app.descendants(matching: .any)[name].firstMatch
-                if place.waitForExistence(timeout: 3) { place.tap(); break }
-            }
-        }
-        XCTAssertTrue(song.waitForExistence(timeout: 15), "the music file is in Files")
-        song.tap()
-        let open = app.buttons[t("Open", "열기")].firstMatch
-        if open.waitForExistence(timeout: 3) { open.tap() }
-        Thread.sleep(forTimeInterval: 2)
+        // 5. a transition into the next piece: the tiles are the picture, then it is cancelled
+        let transition = button("Transition", "전환")
+        for _ in 0..<6 where !transition.waitForExistence(timeout: 2) { point(width * 0.6).tap() }
+        transition.tap()
+        XCTAssertTrue(app.buttons["applyDissolve"].firstMatch.waitForExistence(timeout: 10))
+        let wipe = app.buttons["transition-zoomIn"].firstMatch
+        if wipe.exists { wipe.tap() }
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("5-transition")
+        button("Cancel", "취소").tap()
+        Thread.sleep(forTimeInterval: 0.8)
         let back = app.buttons[t("Back", "뒤로")].firstMatch
-        if back.waitForExistence(timeout: 5) { back.tap() }
+        if back.waitForExistence(timeout: 3) { back.tap() }
 
-        button("Text", "텍스트").tap()
-        button("Subtitle", "자막").tap()
+        // 6. a title: Text on the main row adds one at the playhead, typed in its own small sheet
+        button("Text", "자막 추가").tap()
+        let subtitleTool = button("Subtitle", "자막")
+        XCTAssertTrue(subtitleTool.waitForExistence(timeout: 10))
+        subtitleTool.tap()
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))      // the placeholder text goes
-        field.typeText(t("Summer by the sea", "우리 가족 여름 바다"))
-        // applied and closed; a busy simulator sometimes drops the tap, so it is tapped until the editor is gone
+        // the placeholder text goes: select all and type over it, checked, because arrow keys get lost under load
+        let title = t("Summer by the sea", "우리 가족 여름 바다")
+        for _ in 0..<3 {
+            field.typeKey("a", modifierFlags: .command)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            field.typeText(title)
+            if (field.value as? String) == title { break }
+        }
+        XCTAssertEqual(field.value as? String, title, "only the title is in the field")
         for _ in 0..<5 where field.exists {
             app.buttons["applySubtitle"].firstMatch.tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
         XCTAssertFalse(field.exists, "the subtitle editor closed")
         if back.waitForExistence(timeout: 3) { back.tap() }
-        shot("4-text-music")
+        Thread.sleep(forTimeInterval: 1)
+        shot("6-text")
 
-        // 5. a dissolve into the next piece: the sheet is the picture, and it is cancelled
-        for _ in 0..<6 where !button("Transition", "전환").exists {
-            point(width * 0.6).tap()
-            Thread.sleep(forTimeInterval: 1.5)
-        }
-        button("Transition", "전환").tap()
-        XCTAssertTrue(app.buttons["applyDissolve"].firstMatch.waitForExistence(timeout: 10))
-        shot("5-dissolve")
-        button("Cancel", "취소").tap()
-        Thread.sleep(forTimeInterval: 0.8)
-        if back.waitForExistence(timeout: 3) { back.tap() }
-
+        // 7. exported as MP4 for the TV
+        button("Export", "내보내기").tap()
+        // the second of the three ways to save: an MP4 for the TV
+        let tv = app.buttons["exportChoice-tv"].firstMatch
+        XCTAssertTrue(tv.waitForExistence(timeout: 10), "the export sheet offers the TV choice")
+        tv.tap()
+        app.buttons["startExport"].tap()
+        let facts = app.descendants(matching: .any)["exportFacts"].firstMatch
+        XCTAssertTrue(facts.waitForExistence(timeout: 600), "the export finishes")
+        let prompt = springboard.alerts.firstMatch
+        if prompt.waitForExistence(timeout: 4) { prompt.buttons.element(boundBy: 0).tap() }
+        shot("7-done")
     }
 }

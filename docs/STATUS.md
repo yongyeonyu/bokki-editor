@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-11-16)
+# BOKKI Editor — status (2026-11-17)
 
 This is the one current-state document. It replaces `docs/NEXT-SESSION-PROMPT.md` and `temp.md`. Engine history is in
 `docs/ENGINE.md`, test records in `docs/TESTING.md`, what the store submission still needs in
@@ -34,6 +34,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 83 | `068dd8a` | Engine review round 2 (cancel, temp files, fades under overlays, mix check memory, fallback round), a long press no longer carries into the next swipe. TestFlight only, VALID. |
 | 84 | `096ee14` | Handle tap-select trims at once; bottom bar scrolls sideways, More menus gone, undo/redo at its right end. TestFlight only, VALID. |
 | 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
+| 86 | `a8325cf` | Cut-editor round (plan phases 1–5): clip panel, speed curves, transition styles, crop and turn on the preview, subtitle time popup and cursor split, recent projects, add progress and iCloud, engine leftovers. TestFlight only, VALID. LGPL pair made. |
 
 ## After build 85 (2026-11-16, `docs/PLAN-cut-editor.md` phases 1–5)
 
@@ -76,7 +77,11 @@ Decisions are in the plan ("대표 결정").
   `RecentProjectsUITests`. Results are in `docs/TESTING.md`.
 - Site: the BOKKI Editor product, support and privacy pages on bokkiyaw.com now say "paid once, no trial, no in-app
   purchase" and list the new features (site commit `fbfe6a9`, owner's word, 2026-11-16).
-- Still open: the store screenshots; owner item 1 below.
+- Store screenshots (2026-11-17): seven EN and seven KO, made from the sample videos on a clean iPhone 17 Pro Max
+  simulator (iOS 27.0) and framed at 1320x2868 into `build/store-shots/` (not in git). Shots: start, joined, cut,
+  speed curve, transition, title, saved. Shot 7's headline no longer promises "seconds": on the loaded Mac the
+  simulator's export took 39 s to 5 min, and the picture shows that time. Not uploaded to App Store Connect.
+- Still open: uploading the screenshots; owner item 1 below.
 
 ## This round (2026-11-16)
 
@@ -98,6 +103,27 @@ Decisions are in the plan ("대표 결정").
   `tools/store_creatives.py`).
 - Test clips moved from `--help/` to `Tests/Fixtures/clips/`.
 
+## Beginner UX round (2026-11-17, not in a build yet)
+
+Owner: "상용프로그램에 준하는 ui ux 모델, 대상은 동영상 편집을 모르는 초보"; the structure may change, the hatched deleted
+footage stays, the advanced tools stay with guidance added. The model is `docs/UX-MODEL.md`.
+
+- **Start screen** (`StartScreen.swift`) replaces the empty editor: the job in three steps, "영상 고르기", "샘플 영상으로
+  연습하기", recent projects, "사용법 보기". The tool rows and Export appear with the first video.
+- **Hint bar** above the tools (`EditorGuide.hint`, `BKHintBar`): one sentence for the state of the edit (split → delete →
+  hatched/save, and for a selected piece, subtitle, sound, overlay, empty stretch, crop). A tap opens the guide. It can be
+  turned off in Settings ("편집 화면에 안내 표시").
+- **A dimmed tool says why** when tapped (`BKToolItem.onDisabledTap`, `EditorGuide.Why`), e.g. "되돌릴 편집이 아직 없습니다."
+- **Guide** (`HelpView.swift`): the order of the job, ten recipes, what the marks and tools mean. From the start screen,
+  the hint bar, More → 사용법, and Settings.
+- **Export** asks "어떻게 저장할까요?" first: 원본 그대로 (MOV), TV·다른 기기용 (MP4), 작은 용량; the old pickers sit under
+  "자세한 설정". The progress names its step (n / 3); the done screen says where the video went.
+- The toast and add-progress card are no longer folded into the preview's accessibility element.
+- Tests: `GuideUITests` (4) plus `SampleVideosUITests`, `RecentProjectsUITests`, `TimelineGestureUITests` (20) passed on
+  the simulator. Screens checked in EN and KO on an iPhone simulator. Not checked: large text, iPhone SE width, a device.
+- Waiting for the owner (`docs/UX-MODEL.md`, last section): whether to stop opening the canvas sheet on the first add, a
+  share button on the done screen, plainer menu names.
+
 ## Open, in order
 
 1. **Owner, App Store Connect**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, attach a
@@ -105,13 +131,11 @@ Decisions are in the plan ("대표 결정").
    answer the App Privacy questionnaire ("Data Not Collected"), Paid Applications agreement.
 2. **Site**: the product, support, privacy and open-source pages answer 200 (checked 2026-11-16). The open-source page
    still lists build 76's hashes; update it with the next relink pair.
-3. **LGPL**: the relink materials were made for build 76. Each shipped build needs its own pair
-   (`Vendor/OpenSourceCompliance/bokki/README.md`). The relink script now reads `minimumOS` from the link command (it was
-   hard-coded to 17); it does not include `bokki-encoder-kit` yet. Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.
-4. **Engine, still open from the review**: reference-frame memory; ProRes can't be re-encoded (a failing fallback round
-   now keeps the earlier file); the free-space estimate; a decode check across a B-frame join; fades inside a dissolve.
-   Fixed on 2026-11-16 (second round, `docs/ENGINE.md`): cancel, temporary files, fades under overlays, the mix check's
-   memory, the fallback round. Not checked on a device.
+3. **LGPL**: the relink pair for build 86 is made (`docs/TESTING.md`) and its hashes are on the site. Each shipped build
+   needs its own pair (`Vendor/OpenSourceCompliance/bokki/README.md`); the pair does not include `bokki-encoder-kit` yet.
+   Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.
+4. **Engine review items**: all closed on 2026-11-16/17 (`docs/ENGINE.md`, third round). Checked on the Mac only: no
+   iPhone ProRes or HEVC B-frame footage, ProRes 4444 not end to end, the free-space estimate not on a full device.
 5. **Timeline drag picked the cut up (owner's recording, build 82, 2026-11-16)**: a long press stayed armed into the next
    touch, so a quick swipe lifted the selected cut (blue) instead of moving the film. Every finger-down now clears it
    (`EditorModel.fingerDown`, via `RawTouchProbe`, which now runs outside UI tests too). The new UI test
@@ -140,13 +164,12 @@ Decisions are in the plan ("대표 결정").
    (deleted cuts closed up), so an SRT exported from here comes back where it was; and when cues run into subtitles
    already there, asks "파일 자막으로 바꾸기 / 기존 자막 유지". Engine tests in `SubtitleFittingTests`; the app compiles;
    the dialog, the preview drawing and a real Korean file are not tried on a simulator or a device.
-6. **Editor, still open**: offline (iCloud-only) clips in a saved project, iCloud download progress and cancel,
-   no progress while videos are being inserted, the transport row on an iPhone SE and with long labels, fixed-height
-   sheets without scrolling at large text sizes, a language switch rebuilds the root view, deleting the project that
-   is open.
-7. **Not checked on a device**: the new picture (turn/crop) sheet and MP4 choice, MP4 on a TV, iPad and landscape,
-   the sample flow on a real library.
-8. Store screenshots show an older UI; regenerate with `StoreShotsUITests` and `tools/store_frames.py`.
+6. **Editor items from the earlier list**: handled in build 86 (see "After build 85"). Not seen on a device: the add
+   progress card with a real iCloud download, the offline message, large-text sheets, an iPhone SE.
+7. **Not checked on a device**: everything in build 86 (clip panel and curves, transitions, crop/turn and two-finger
+   gestures, subtitle time and cursor split, recent projects, preview sound under a dissolve), MP4 on a TV, iPad and
+   landscape, the sample flow on a real library.
+8. Store screenshots for the current UI are in `build/store-shots/` (2026-11-17); uploading them to App Store Connect is the owner's.
 9. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
    this round's build and in the build before it alike. `testSpeedAdjust…` and `testAddingVideosLetsGoOfTheSelectedCutFirst`
    fail on it every time, `testEmptyLanePills…` now and then (`docs/TESTING.md`, 2026-11-16). Find out whether the tap
