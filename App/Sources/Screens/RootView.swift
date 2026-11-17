@@ -106,6 +106,7 @@ struct RootView: View {
         .task(id: library.revision) {
             let args = CommandLine.arguments
             #if DEBUG
+            if args.contains("-mixcheck"), !didCorpus { didCorpus = true; await MixCheck.run(library: library); return }
             if args.contains("-recordslomo"), library.hasAccess, !didCorpus { didCorpus = true; await SlowMoRecorder().run(library: library); return }
             if args.contains("-corpus-timelapse"), library.hasAccess, !didCorpus {
                 didCorpus = true

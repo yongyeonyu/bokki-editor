@@ -523,6 +523,15 @@ final class LanesTests: XCTestCase {
         XCTAssertTrue(p.snapPoints().contains { abs($0 - 25) < 1e-9 })
     }
 
+    func testADraggedPieceDoesNotStickToItsOwnOldEnd() throws {
+        var p = EditProject(name: "own end")
+        p.addClip(clip("base", 10))
+        let s = try p.addSubtitle(text: "late", atTimeline: t(11), length: t(3))   // 11-14, past the base
+        XCTAssertTrue(p.snapPoints().contains { abs($0 - 14) < 1e-9 })
+        XCTAssertFalse(p.snapPoints(excluding: s).contains { abs($0 - 14) < 1e-9 }, "its own end is where it started, not a place to stick to")
+        XCTAssertTrue(p.snapPoints(excluding: s).contains { abs($0 - 10) < 1e-9 }, "the base's end still is")
+    }
+
     func testOlderOverlayJSONWithoutLaneDecodes() throws {
         var p = EditProject(name: "old")
         p.addClip(clip("base", 10))

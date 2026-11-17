@@ -53,7 +53,12 @@ extension EditProject {
     /// What a dragged edge sticks to, with a rank for ties: a cut boundary (3) beats the start or end of a layer (1) and the
     /// timeline's own ends (0); the playhead (2) is added by the editor. Same list, same ranks, for every drag.
     public func snapCandidates(excluding id: UUID? = nil) -> [(seconds: Double, rank: Int)] {
-        var points: [(seconds: Double, rank: Int)] = [(0, 0), (extendedDuration.seconds, 0)]
+        // the timeline's end without the dragged piece: its own end is where it started, not a place to stick to
+        var end = timelineDuration
+        for overlay in overlayList where overlay.id != id { end = CMTimeMaximum(end, overlay.timelineEnd) }
+        for clip in audioList where clip.id != id { end = CMTimeMaximum(end, clip.timelineEnd) }
+        for subtitle in resolvedSubtitles() where subtitle.id != id { end = CMTimeMaximum(end, subtitle.end) }
+        var points: [(seconds: Double, rank: Int)] = [(0, 0), (end.seconds, 0)]
         for place in placements() { points.append((place.start.seconds, 3)); points.append((place.end.seconds, 3)) }
         for overlay in overlayList where overlay.id != id { points.append((overlay.timelineStart.seconds, 1)); points.append((overlay.timelineEnd.seconds, 1)) }
         for clip in audioList where clip.id != id { points.append((clip.timelineStart.seconds, 1)); points.append((clip.timelineEnd.seconds, 1)) }

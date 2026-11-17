@@ -419,7 +419,7 @@ final class EditorModel {
                     if let nextAudio = audioTracks[nextCut.clipID] {
                         if overlayAudio == nil, let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                             overlayAudio = track; overlayAudioGain = AVMutableAudioMixInputParameters(track: track)
-                            overlayAudioGain?.setVolume(0, at: .zero)
+                            if at > .zero { overlayAudioGain?.setVolumeRamp(fromStartVolume: 0, toEndVolume: 0, timeRange: CMTimeRange(start: .zero, duration: at)) } else { overlayAudioGain?.setVolume(0, at: .zero) }
                         }
                         if let track = overlayAudio, let headGain = overlayAudioGain, (try? track.insertTimeRange(head, of: nextAudio, at: at)) != nil {
                             if nextCut.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: headDuration), toDuration: length) }
@@ -475,7 +475,7 @@ final class EditorModel {
                 let level = Float(clip.volume)
                 let length = range.duration.seconds
                 let fadeIn = k == 0 ? min(clip.fadeIn, length / 2) : 0, fadeOut = k == pieces.count - 1 ? min(clip.fadeOut, length / 2) : 0
-                if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolume(level, at: at) }
+                if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: range.duration)) }
                 if fadeOut > 0 {
                     let from = CMTimeAdd(at, CMTime(seconds: length - fadeOut, preferredTimescale: 600))
                     parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
@@ -499,6 +499,11 @@ final class EditorModel {
         }
         return item
     }
+
+    #if DEBUG
+    /// The preview item exactly as playback builds it, for `-mixcheck`.
+    func previewItemForCheck(kept: Bool) -> AVPlayerItem? { makeItem(kept: kept) }
+    #endif
 
     /// A one-line description of what a preview item was built from, for the log when one of them fails to load.
     private func signature(of item: AVPlayerItem, kept: Bool) -> String {

@@ -349,9 +349,11 @@ extension EditorModel {
         case 1:
             let edge = snapped(edge: touch.originStart + delta, excluding: touch.id)
             apply(&copy, trim: touch, edge: .start, by: edge - touch.originStart)
+            showReachedEdge(touch.kind, id: touch.id, edge: .start, in: copy, wanted: edge)
         default:
             let edge = snapped(edge: originalEnd + delta, excluding: touch.id)
             apply(&copy, trim: touch, edge: .end, by: edge - originalEnd)
+            showReachedEdge(touch.kind, id: touch.id, edge: .end, in: copy, wanted: edge)
         }
         previewProject = copy
     }
@@ -429,6 +431,15 @@ extension EditorModel {
         case .subtitle:
             try? p.trimSubtitleEdge(id: touch.id, edge: edge, bySeconds: delta)
         }
+    }
+
+    /// A subtitle edge stops short of the point it was snapped to (the 0.2 s minimum, a neighbour in the way) or does not move
+    /// at all: the cyan line then goes where the edge really is, so it never shows a point the piece did not reach.
+    private func showReachedEdge(_ kind: LaneKind, id: UUID, edge: EditProject.Edge, in project: EditProject, wanted: Double) {
+        guard kind == .subtitle, snapIndicator != nil,
+              let item = project.resolvedSubtitles().first(where: { $0.id == id }) else { return }
+        let reached = (edge == .start ? item.start : item.end).seconds
+        if abs(reached - wanted) > 0.002 { snapIndicator = reached }
     }
 
     /// How far a dragged edge reaches for something to stick to: ten screen points at any zoom (the same finger feel zoomed in

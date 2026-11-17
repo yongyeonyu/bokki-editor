@@ -103,8 +103,9 @@ public enum FadeEnvelope {
             let from = value(a), to = value(b)
             let range = CMTimeRange(start: at(a), end: at(b))
             guard CMTimeCompare(range.duration, .zero) > 0 else { continue }
-            if from == to { parameters.setVolume(from, at: range.start) }
-            else { parameters.setVolumeRamp(fromStartVolume: from, toEndVolume: to, timeRange: range) }
+            // a flat stretch is written as a ramp from the value to itself: AVFoundation's mixers do not hold a plain
+            // `setVolume` until the next command, they glide to the next one (see VolumeHoldTests)
+            parameters.setVolumeRamp(fromStartVolume: from, toEndVolume: to, timeRange: range)
         }
     }
 }
