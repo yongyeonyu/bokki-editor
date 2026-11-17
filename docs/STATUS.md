@@ -133,8 +133,8 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
    screens added, EN keywords cut to 97 characters), seven EN and seven KO screenshots uploaded (`shots`, all COMPLETE).
    **Still the owner's, on the web**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, answer
    the App Privacy questionnaire ("Data Not Collected"), the Paid Applications agreement, then submit.
-2. **Site**: the open-source page lists build 86's hashes; build 87 is the one attached, so it needs build 87's pair
-   (below). Changing the site waits for the owner's word.
+2. **Site**: the open-source page lists build 87's pair above 86 and 76 (site commit `efb34bb`, deployed to production on
+   the owner's word, 2026-11-17; the product, support and privacy pages answer 200).
 3. **LGPL** (owner's pick, 2026-11-17: relink pair with the encoder kit in it). The build 86 pair already carried
    `BokkiEncoderCore.o`; the note that it did not was wrong. Build 87's pair, made from a clean worktree at `78da908`
    on the Mac disk (on the exFAT drive the relink came out 16 bytes off and was refused): 64 objects,
