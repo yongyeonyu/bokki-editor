@@ -35,6 +35,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 84 | `096ee14` | Handle tap-select trims at once; bottom bar scrolls sideways, More menus gone, undo/redo at its right end. TestFlight only, VALID. |
 | 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
 | 86 | `a8325cf` | Cut-editor round (plan phases 1–5): clip panel, speed curves, transition styles, crop and turn on the preview, subtitle time popup and cursor split, recent projects, add progress and iCloud, engine leftovers. TestFlight only, VALID. LGPL pair made. |
+| 87 | `78da908` (built dirty: only the verification session's debug files) | Beginner UX round: start screen, hint bar, guide, reasons for dimmed tools, three save choices, share on the done screen. TestFlight only, VALID. |
 
 ## After build 85 (2026-11-16, `docs/PLAN-cut-editor.md` phases 1–5)
 
@@ -103,7 +104,7 @@ Decisions are in the plan ("대표 결정").
   `tools/store_creatives.py`).
 - Test clips moved from `--help/` to `Tests/Fixtures/clips/`.
 
-## Beginner UX round (2026-11-17, not in a build yet)
+## Beginner UX round (2026-11-17, build 87)
 
 Owner: "상용프로그램에 준하는 ui ux 모델, 대상은 동영상 편집을 모르는 초보"; the structure may change, the hatched deleted
 footage stays, the advanced tools stay with guidance added. The model is `docs/UX-MODEL.md`.
@@ -121,8 +122,8 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
 - The toast and add-progress card are no longer folded into the preview's accessibility element.
 - Tests: `GuideUITests` (4) plus `SampleVideosUITests`, `RecentProjectsUITests`, `TimelineGestureUITests` (20) passed on
   the simulator. Screens checked in EN and KO on an iPhone simulator. Not checked: large text, iPhone SE width, a device.
-- Waiting for the owner (`docs/UX-MODEL.md`, last section): whether to stop opening the canvas sheet on the first add, a
-  share button on the done screen, plainer menu names.
+- Owner decided (2026-11-17): the canvas sheet still opens on the first add; a share button on the done screen (added, copies the
+  saved video out of Photos to a temp file for the share sheet); menu names unchanged.
 
 ## Open, in order
 
