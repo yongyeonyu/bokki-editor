@@ -17,12 +17,14 @@ BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encode
 • Picture in picture — put a video or a photo over the film and drag or pinch it into place.
 • Music and sound — add music from Files, or detach a clip's own sound and place it where you want it.
 • Canvas 9:16, 1:1 or 16:9, a frame rate from 24 to 60, and fit or fill per clip.
-• Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage folds away, so the timeline is exactly what plays.
+• Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage stays in place, hatched, so you can see what you cut and bring it back.
+• Transitions — dissolve, fade through black or white, push, zoom or wipe, with their length; speed curves; crop, turn and mirror each clip right on the preview.
+• Made for first-timers — a start screen in three steps, sample videos to practise on, a one-line hint for what to do next and a built-in guide.
 • Private by design — no account, no ads, no tracking. BOKKI Editor never uploads your videos; editing happens on your iPhone.
 
 Buy it once and every feature is yours. No subscription and no in-app purchases.
 
-**Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,clip,mp4,mov,subtitle,music
+**Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,mp4,mov,subtitle,music
 
 **What's new (1.0):** First release.
 

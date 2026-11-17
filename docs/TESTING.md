@@ -90,6 +90,14 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 `emptySegment-*` 알약은 이번에 처음 접근성 요소가 됐습니다(라벨 + `.isButton` + 기본 액션). 그전에는 식별자만 붙은 도형이라 VoiceOver에도, XCUITest의 `app.buttons[...]`에도 잡히지 않았습니다.
 
+## LGPL §6 자료, 빌드 87 (2026-11-17)
+
+`78da908` 깨끗한 워크트리(맥 디스크)에서 `prepare_source_bundle.sh` · `prepare_relink_materials.sh --build-version 87`:
+**64개 오브젝트**(`BokkiEncoderCore.o` 포함), `relinkedBinaryMatchesBuild=true` (UUID 정규화 `2b85faac…`).
+`BOKKIEditor-1.0-87-Source.tar.xz` 11.7MB `a963d3c7389441d41142d5be3f58d918e5466676c20fb6400095522fe5ab5081` ·
+`BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` 5.2MB `650fb3e155b8e7df172837954853832624e6346939886858eee0fd03b56592b4`.
+외장 exFAT 드라이브의 워크트리에서는 다시 링크한 바이너리가 16바이트 달라 스크립트가 거부했다. 사이트에는 아직 안 올림.
+
 ## LGPL §6 자료, 빌드 86 (2026-11-17)
 
 `prepare_source_bundle.sh` · `prepare_relink_materials.sh --build-version 86`: **61개 오브젝트**, `relinkedBinaryMatchesBuild=true`

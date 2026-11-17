@@ -35,7 +35,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 84 | `096ee14` | Handle tap-select trims at once; bottom bar scrolls sideways, More menus gone, undo/redo at its right end. TestFlight only, VALID. |
 | 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
 | 86 | `a8325cf` | Cut-editor round (plan phases 1–5): clip panel, speed curves, transition styles, crop and turn on the preview, subtitle time popup and cursor split, recent projects, add progress and iCloud, engine leftovers. TestFlight only, VALID. LGPL pair made. |
-| 87 | `78da908` (built dirty: only the verification session's debug files) | Beginner UX round: start screen, hint bar, guide, reasons for dimmed tools, three save choices, share on the done screen. TestFlight only, VALID. |
+| 87 | `78da908` (built dirty: only the verification session's debug files) | Beginner UX round: start screen, hint bar, guide, reasons for dimmed tools, three save choices, share on the done screen. VALID. **Attached to version 1.0** (2026-11-17). LGPL pair made. |
 
 ## After build 85 (2026-11-16, `docs/PLAN-cut-editor.md` phases 1–5)
 
@@ -82,7 +82,7 @@ Decisions are in the plan ("대표 결정").
   simulator (iOS 27.0) and framed at 1320x2868 into `build/store-shots/` (not in git). Shots: start, joined, cut,
   speed curve, transition, title, saved. Shot 7's headline no longer promises "seconds": on the loaded Mac the
   simulator's export took 39 s to 5 min, and the picture shows that time. Not uploaded to App Store Connect.
-- Still open: uploading the screenshots; owner item 1 below.
+- Screenshots uploaded to App Store Connect on 2026-11-17 (item 1 below).
 
 ## This round (2026-11-16)
 
@@ -127,14 +127,20 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
 
 ## Open, in order
 
-1. **Owner, App Store Connect**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, attach a
-   current build (82 or later) to version 1.0, push the review notes (`tools/asc.py review`) and the listing text,
-   answer the App Privacy questionnaire ("Data Not Collected"), Paid Applications agreement.
-2. **Site**: the product, support, privacy and open-source pages answer 200 (checked 2026-11-16). The open-source page
-   still lists build 76's hashes; update it with the next relink pair.
-3. **LGPL**: the relink pair for build 86 is made (`docs/TESTING.md`) and its hashes are on the site. Each shipped build
-   needs its own pair (`Vendor/OpenSourceCompliance/bokki/README.md`); the pair does not include `bokki-encoder-kit` yet.
-   Whether a written offer alone satisfies LGPL 2.1 §6 is the owner's legal call.
+1. **Owner, App Store Connect** (owner's picks, 2026-11-17). Done by `tools/asc.py`: build 87 attached to version 1.0
+   (`attach`, replacing 76), review notes rewritten for build 87's start screen and tools and pushed (`review`), EN and
+   KO listing text pushed (`listing`; the stale "deleted footage folds away" line replaced, transitions and the beginner
+   screens added, EN keywords cut to 97 characters), seven EN and seven KO screenshots uploaded (`shots`, all COMPLETE).
+   **Still the owner's, on the web**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, answer
+   the App Privacy questionnaire ("Data Not Collected"), the Paid Applications agreement, then submit.
+2. **Site**: the open-source page lists build 86's hashes; build 87 is the one attached, so it needs build 87's pair
+   (below). Changing the site waits for the owner's word.
+3. **LGPL** (owner's pick, 2026-11-17: relink pair with the encoder kit in it). The build 86 pair already carried
+   `BokkiEncoderCore.o`; the note that it did not was wrong. Build 87's pair, made from a clean worktree at `78da908`
+   on the Mac disk (on the exFAT drive the relink came out 16 bytes off and was refused): 64 objects,
+   `relinkedBinaryMatchesBuild=true`, `BOKKIEditor-1.0-87-Source.tar.xz` 11.7 MB `a963d3c7…`,
+   `BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` 5.2 MB `650fb3e1…`, in `build/opensource/`. Whether a written offer alone
+   satisfies LGPL 2.1 §6 is still the owner's legal call.
 4. **Engine review items**: all closed on 2026-11-16/17 (`docs/ENGINE.md`, third round). Checked on the Mac only: no
    iPhone ProRes or HEVC B-frame footage, ProRes 4444 not end to end, the free-space estimate not on a full device.
 5. **Timeline drag picked the cut up (owner's recording, build 82, 2026-11-16)**: a long press stayed armed into the next
@@ -170,7 +176,7 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
 7. **Not checked on a device**: everything in build 86 (clip panel and curves, transitions, crop/turn and two-finger
    gestures, subtitle time and cursor split, recent projects, preview sound under a dissolve), MP4 on a TV, iPad and
    landscape, the sample flow on a real library.
-8. Store screenshots for the current UI are in `build/store-shots/` (2026-11-17); uploading them to App Store Connect is the owner's.
+8. Store screenshots for the current UI: uploaded (item 1).
 9. **UI tests on the simulator**: tapping the picture strip at 30 % of its width does not always select the cut, in
    this round's build and in the build before it alike. `testSpeedAdjust…` and `testAddingVideosLetsGoOfTheSelectedCutFirst`
    fail on it every time, `testEmptyLanePills…` now and then (`docs/TESTING.md`, 2026-11-16). Find out whether the tap

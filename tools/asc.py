@@ -18,6 +18,11 @@ Commands:
                             upload the PNGs in DIR (default docs/store/shots) as the version's
                             screenshots: a name starting 69-/67-/65-/61-/ipad- picks the display
                             type, and the files go up in name order
+  attach --build N [--version V] [--dry-run]
+                            attach build N (must be VALID) to the editable App Store version
+  listing --file F --locale L [--version V] [--dry-run]
+                            put a listing markdown (docs/store/listing-*.md) on the version's localization
+                            (description, keywords, promotional text) and the app info (name, subtitle)
   review [--file F] [--version V] [--dry-run]
                             put the markdown in F (default docs/store/review-notes.md) into App Review
                             Information as plain text; the field is limited to 4000 characters
@@ -322,6 +327,123 @@ def shots(c, rest):
     return 0
 
 
+def flag(rest, name, default=None):
+    if name in rest:
+        i = rest.index(name)
+        if i + 1 >= len(rest):
+            die(f"{name} needs a value")
+        return rest[i + 1]
+    return default
+
+
+def editable_version(c, want_version=None):
+    app_id = c.app["id"]
+    versions = c.get(f"/v1/apps/{app_id}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=10"
+                     "&fields%5BappStoreVersions%5D=versionString,appStoreState")["data"]
+    if want_version:
+        versions = [v for v in versions if v["attributes"]["versionString"] == want_version]
+    editable = [v for v in versions if v["attributes"].get("appStoreState") in EDITABLE]
+    if not editable:
+        die("no App Store version that is still being edited" + (f" ({want_version})" if want_version else ""))
+    return editable[0]
+
+
+def attach(c, rest):
+    """Attach a processed build to the version being prepared, replacing the build that was there."""
+    if "--build" not in rest:
+        die("attach needs --build N")
+    want, dry = int(flag(rest, "--build")), "--dry-run" in rest
+    version = editable_version(c, flag(rest, "--version"))
+    match = next((b for b in c.builds(30) if b["version"] == want), None)
+    if not match:
+        die(f"build {want} is not on App Store Connect")
+    if match["state"] != "VALID":
+        die(f"build {want} is {match['state']}, not VALID")
+    current = c.get(f"/v1/appStoreVersions/{version['id']}/build?fields%5Bbuilds%5D=version")["data"]
+    now = current["attributes"]["version"] if current else "none"
+    print(f"version {version['attributes']['versionString']}: build {now} -> {want}")
+    if dry:
+        print("dry run — nothing was changed")
+        return 0
+    c.request("PATCH", f"/v1/appStoreVersions/{version['id']}/relationships/build",
+              {"data": {"type": "builds", "id": match["id"]}})
+    back = c.get(f"/v1/appStoreVersions/{version['id']}/build?fields%5Bbuilds%5D=version")["data"]
+    got = back["attributes"]["version"] if back else "none"
+    print(f"attached; read back build {got}")
+    return 0 if str(got) == str(want) else 2
+
+
+# listing markdown label -> (where, attribute, limit)
+LISTING_FIELDS = {
+    "name": ("info", "name", 30), "이름": ("info", "name", 30),
+    "subtitle": ("info", "subtitle", 30), "부제": ("info", "subtitle", 30),
+    "promotional text": ("version", "promotionalText", 170), "프로모션 텍스트": ("version", "promotionalText", 170),
+    "keywords": ("version", "keywords", 100), "키워드": ("version", "keywords", 100),
+}
+
+
+def parse_listing(md):
+    """The **Label:** value lines and the block under **Description** / **설명**, as plain text."""
+    import re
+    out, lines, i = {}, md.splitlines(), 0
+    while i < len(lines):
+        s = lines[i].strip()
+        m = re.match(r"\*\*(.+?)(?:\s*\(\d+(?:자)?\))?:\*\*\s*(.*)$", s)
+        if m and m.group(1).strip().lower() in LISTING_FIELDS:
+            out[LISTING_FIELDS[m.group(1).strip().lower()][1]] = m.group(2).strip()
+        elif s in ("**Description**", "**설명**"):
+            body, i = [], i + 1
+            while i < len(lines) and not lines[i].strip().startswith("**"):
+                body.append(lines[i].rstrip())
+                i += 1
+            out["description"] = "\n".join(body).strip()
+            continue
+        i += 1
+    if "keywords" in out:
+        out["keywords"] = out["keywords"].replace(", ", ",")
+    return out
+
+
+def listing(c, rest):
+    path, locale, dry = flag(rest, "--file"), flag(rest, "--locale"), "--dry-run" in rest
+    if not path or not locale:
+        die("listing needs --file F --locale L")
+    fields = parse_listing(open(path, encoding="utf-8").read())
+    limits = {a: n for (_, a, n) in LISTING_FIELDS.values()}
+    limits["description"] = 4000
+    for k, v in fields.items():
+        if len(v) > limits[k]:
+            die(f"{k} is {len(v)} characters; the limit is {limits[k]}")
+    version = editable_version(c, flag(rest, "--version"))
+    locs = c.get(f"/v1/appStoreVersions/{version['id']}/appStoreVersionLocalizations?limit=50")["data"]
+    loc = next((l for l in locs if l["attributes"]["locale"] == locale), None)
+    if not loc:
+        die(f"version has no {locale} localization (has: {', '.join(l['attributes']['locale'] for l in locs)})")
+    infos = c.get(f"/v1/apps/{c.app['id']}/appInfos")["data"]
+    info = next((x for x in infos if x["attributes"].get("appStoreState", x["attributes"].get("state")) in EDITABLE), infos[0])
+    ilocs = c.get(f"/v1/appInfos/{info['id']}/appInfoLocalizations?limit=50")["data"]
+    iloc = next((l for l in ilocs if l["attributes"]["locale"] == locale), None)
+
+    vattrs = {k: fields[k] for k in ("description", "keywords", "promotionalText") if k in fields}
+    iattrs = {k: fields[k] for k in ("name", "subtitle") if k in fields}
+    print(f"version {version['attributes']['versionString']}  locale {locale}")
+    for k, v in {**vattrs, **iattrs}.items():
+        src = (loc if k in vattrs else (iloc or {"attributes": {}}))["attributes"].get(k) or ""
+        print(f"  {k:<16} {len(src):>4} -> {len(v):>4} chars{'  (same)' if src == v else ''}")
+    if dry:
+        print("dry run — nothing was written")
+        return 0
+    c.request("PATCH", f"/v1/appStoreVersionLocalizations/{loc['id']}",
+              {"data": {"type": "appStoreVersionLocalizations", "id": loc["id"], "attributes": vattrs}})
+    if iattrs:
+        if not iloc:
+            die(f"app info has no {locale} localization; name and subtitle were not written")
+        c.request("PATCH", f"/v1/appInfoLocalizations/{iloc['id']}",
+                  {"data": {"type": "appInfoLocalizations", "id": iloc["id"], "attributes": iattrs}})
+    print("written")
+    return 0
+
+
 def plain_notes(md):
     """Markdown in, the plain text App Review reads out.
 
@@ -468,6 +590,12 @@ def main(argv):
 
     if cmd == "review":
         return review(c, rest)
+
+    if cmd == "attach":
+        return attach(c, rest)
+
+    if cmd == "listing":
+        return listing(c, rest)
 
     die(f"unknown command {cmd!r}")
 
