@@ -173,7 +173,7 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
    the dialog, the preview drawing and a real Korean file are not tried on a simulator or a device.
 6. **Editor items from the earlier list**: handled in build 86 (see "After build 85"). Not seen on a device: the add
    progress card with a real iCloud download, the offline message, large-text sheets, an iPhone SE.
-7. **Not checked on a device**: everything in build 86 (clip panel and curves, transitions, crop/turn and two-finger
+7. **Not checked on a device** (all of it, as a checklist: `docs/DEVICE-CHECKLIST.md`): everything in build 86 (clip panel and curves, transitions, crop/turn and two-finger
    gestures, subtitle time and cursor split, recent projects, preview sound under a dissolve), MP4 on a TV, iPad and
    landscape, the sample flow on a real library.
 8. Store screenshots for the current UI: uploaded (item 1).

@@ -23,6 +23,7 @@ export is checked against its sources frame by frame before it reaches the photo
 | `docs/STATUS.md` | **Current state**: what the product is, builds, this round, what is open. Start here. |
 | `docs/ENGINE.md` | How the engine works and why, with dated sections for each change. |
 | `docs/TESTING.md` | Test commands, results by date, device commands. |
+| `docs/DEVICE-CHECKLIST.md` | What still has to be seen on a real device, as a checklist (Korean). |
 | `docs/store/` | Listing text (EN/KO), review notes, privacy policy, release checklist, screenshots. |
 | `docs/design/` | Design system, accessibility audit, design notes. |
 | `docs/site/` | Copies of the website pages (the real site is a separate repository). |
