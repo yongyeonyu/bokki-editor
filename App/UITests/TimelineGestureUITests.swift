@@ -59,7 +59,7 @@ final class TimelineGestureUITests: XCTestCase {
     var width: Double { Double(timeline.frame.width) }
 
     /// A point on the picture track a little left of the playhead, but always inside the film. A fixed 30 % misses the
-    /// film whenever the playhead is near 0: the film then starts at the middle of the timeline (STATUS "Open" 9).
+    /// film whenever the playhead is near 0: the film then starts at the middle of the timeline (test.md 2-2).
     func cutPoint() -> XCUICoordinate {
         var pps = 0.0, playhead = 0.0, total = 0.0
         for part in cutlist.label.split(separator: ";") {

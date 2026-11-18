@@ -1,8 +1,9 @@
-# BOKKI Editor — status (2026-11-17)
+# BOKKI Editor — status (2026-11-18)
 
-This is the one current-state document. It replaces `docs/NEXT-SESSION-PROMPT.md` and `temp.md`. Engine history is in
-`docs/ENGINE.md`, test records in `docs/TESTING.md`, what the store submission still needs in
-`docs/store/release-checklist.md`, working rules in `CLAUDE.md`.
+This is the one current-state document: what the product is, the builds, and what each round changed. **What is left
+to do, and every device check, is in `test.md`** at the repository root. Engine design is in `docs/ENGINE.md`, test
+commands and results in `docs/TESTING.md`, the store submission in `docs/store/release-checklist.md`, working rules in
+`CLAUDE.md`. Superseded plans and notes are in `docs/archive/`.
 
 ## What the product is (owner's decision, 2026-11-14)
 
@@ -36,8 +37,64 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 85 | `118d281` | Trim leaves a hatched deleted piece and pushes the boundary; SRT import: Korean code page, <b>/<i>/colour, output times, keep or replace. TestFlight only, VALID. |
 | 86 | `a8325cf` | Cut-editor round (plan phases 1–5): clip panel, speed curves, transition styles, crop and turn on the preview, subtitle time popup and cursor split, recent projects, add progress and iCloud, engine leftovers. TestFlight only, VALID. LGPL pair made. |
 | 87 | `78da908` (built dirty: only the verification session's debug files) | Beginner UX round: start screen, hint bar, guide, reasons for dimmed tools, three save choices, share on the done screen. VALID. **Attached to version 1.0** (2026-11-17). LGPL pair made. |
+| — | `56d89f6` and later | Not built yet: preview sound holds its level (flat ramps in `FadeEnvelope` and the preview mix, `VolumeHoldTests`, Debug `-mixcheck`); a dragged subtitle edge snaps to real points; the UI-test tap diagnostic (`da86b56`). |
 
-## After build 85 (2026-11-16, `docs/PLAN-cut-editor.md` phases 1–5)
+## Build 82 round (2026-11-16)
+
+- **Sample videos**: the empty editor offers "Try with sample videos". Six bundled clips go into Photos once (an
+  album "BOKKI Samples" with full access; only added with limited access) and open joined. A sample deleted from Photos is
+  added again on its own. Access denied says so instead of doing nothing.
+- **Review fixes, editor**: edits that throw no longer leave a half-applied state, selections of deleted pieces are
+  cleared, playback pauses before an edit, an export can't be started twice or cancelled while saving to Photos,
+  closing the editor stops its export, "Save without verifying" can't save twice, the end-of-playback observer only
+  reacts to the current item, drags cancelled by the system end the touch, the preview's accessibility element no
+  longer swallows the empty editor's buttons, the full-screen preview has a VoiceOver escape, the seconds unit is
+  localized, the design-system page is Debug-only.
+- **Review fixes, engine**: listed in `docs/ENGINE.md`, "Review fixes (2026-11-16)".
+- **Refactors**: `EditorView.swift` split into `EditorSheets.swift`, `ExportViews.swift`, `PreviewOverlays.swift`;
+  `EditorModel.swift` split into `EditorModel+Layers.swift`, `+Touches.swift`, `+Debug.swift`. No behaviour change.
+- **Release copy**: the listings no longer promise "nothing is saved" or "videos never leave your device"; the review
+  notes lead with the sample button; paywall remnants removed from the README and comments.
+- **Store creatives**: iOS 27 header and search-result images are on App Store Connect (EN and KO, made with
+  `tools/store_creatives.py`).
+- Test clips moved from `--help/` to `Tests/Fixtures/clips/`.
+
+## After build 82 (2026-11-16, builds 83–85)
+
+**Timeline drag picked the cut up (owner's recording, build 82, 2026-11-16)**: a long press stayed armed into the next
+touch, so a quick swipe lifted the selected cut (blue) instead of moving the film. Every finger-down now clears it
+(`EditorModel.fingerDown`, via `RawTouchProbe`, which now runs outside UI tests too). The new UI test
+`testASwipeAfterALongPressMovesTheFilmAndNotTheCut` passed once; it was not run on the old build, and the reorder
+and swipe tests could not start (the Mac's load average was 50 to 125). **Not checked on a device.**
+
+**Handles (owner's idea, after build 83)**: a tap on a yellow handle of the selected cut selects it (drawn white and
+larger); a drag that starts on the selected handle trims at once, without the half-second hold. The other handle and
+a handle that was not tapped still wait for the hold, so a swipe near a boundary still moves the film. A second tap
+lets go. Lane pieces (overlay, sound, subtitle) still use the hold. Unit test `testASelectedHandleTrimsAtOnce`;
+not tried on a simulator or a device.
+
+**Bottom bar (owner's plan A, after build 83)**: every tool row scrolls sideways with fixed 66 pt tools, so the fifth
+tool is cut at the edge as a hint that there is more; the More menus are gone (overlay, photo, gap, subtitle file
+and image file are tools in the main row; transitions, screen, join, to-overlay and detach in the clip row).
+Undo and redo sit at the right end of every row and no longer in the transport row. Main row seen on a simulator;
+the clip, lane and gap rows only built.
+
+**Trim after build 84 (owner's call)**: shortening a cut leaves the footage it gave up as a deleted (hatched) piece
+beside it, so the next cut keeps its footage and nothing after it moves (before, a kept neighbour of the same clip took
+the footage back). Lengthening fills deleted pieces first, then pushes the boundary into the kept cut right beside them;
+a cut that was moved elsewhere on the timeline is not eaten into from afar. `EditProject.trim`; tests
+`testShorteningLeavesADeletedPieceAndLengtheningPushesTheBoundary`, `testShorteningTheStartKeepsTheGapInFront`. Engine
+suite 173 passed; not tried on a simulator or a device.
+
+**SRT import after build 84 (owner's picks 1–4)**: the "자막 파일" tool now reads UTF-8, UTF-16 with a byte-order mark
+and CP949/EUC-KR; takes `<b>`, `<i>`, `<font color>` (and ASS `{\b1}` / `{\i1}`) out of the text and makes them the
+subtitle's own look (one look per subtitle; the new `SubtitleStyle.italic` and `color` are drawn in the preview and
+the burn-in, with an 기울임 chip and a 흰색으로 chip in the subtitle sheet); reads the file's times as output times
+(deleted cuts closed up), so an SRT exported from here comes back where it was; and when cues run into subtitles
+already there, asks "파일 자막으로 바꾸기 / 기존 자막 유지". Engine tests in `SubtitleFittingTests`; the app compiles;
+the dialog, the preview drawing and a real Korean file are not tried on a simulator or a device.
+
+## After build 85 (2026-11-16, build 86; plan in `docs/archive/PLAN-cut-editor.md`, phases 1–5)
 
 The owner's direction: a beginner cut editor like Edits / CapCut / VLLO, essentials only, cut footage kept visible.
 Decisions are in the plan ("대표 결정").
@@ -82,27 +139,7 @@ Decisions are in the plan ("대표 결정").
   simulator (iOS 27.0) and framed at 1320x2868 into `build/store-shots/` (not in git). Shots: start, joined, cut,
   speed curve, transition, title, saved. Shot 7's headline no longer promises "seconds": on the loaded Mac the
   simulator's export took 39 s to 5 min, and the picture shows that time. Not uploaded to App Store Connect.
-- Screenshots uploaded to App Store Connect on 2026-11-17 (item 1 below).
-
-## This round (2026-11-16)
-
-- **Sample videos**: the empty editor offers "Try with sample videos". Six bundled clips go into Photos once (an
-  album "BOKKI Samples" with full access; only added with limited access) and open joined. A sample deleted from Photos is
-  added again on its own. Access denied says so instead of doing nothing.
-- **Review fixes, editor**: edits that throw no longer leave a half-applied state, selections of deleted pieces are
-  cleared, playback pauses before an edit, an export can't be started twice or cancelled while saving to Photos,
-  closing the editor stops its export, "Save without verifying" can't save twice, the end-of-playback observer only
-  reacts to the current item, drags cancelled by the system end the touch, the preview's accessibility element no
-  longer swallows the empty editor's buttons, the full-screen preview has a VoiceOver escape, the seconds unit is
-  localized, the design-system page is Debug-only.
-- **Review fixes, engine**: listed in `docs/ENGINE.md`, "Review fixes (2026-11-16)".
-- **Refactors**: `EditorView.swift` split into `EditorSheets.swift`, `ExportViews.swift`, `PreviewOverlays.swift`;
-  `EditorModel.swift` split into `EditorModel+Layers.swift`, `+Touches.swift`, `+Debug.swift`. No behaviour change.
-- **Release copy**: the listings no longer promise "nothing is saved" or "videos never leave your device"; the review
-  notes lead with the sample button; paywall remnants removed from the README and comments.
-- **Store creatives**: iOS 27 header and search-result images are on App Store Connect (EN and KO, made with
-  `tools/store_creatives.py`).
-- Test clips moved from `--help/` to `Tests/Fixtures/clips/`.
+- Screenshots uploaded to App Store Connect on 2026-11-17 (see "Open").
 
 ## Beginner UX round (2026-11-17, build 87)
 
@@ -125,79 +162,43 @@ footage stays, the advanced tools stay with guidance added. The model is `docs/U
 - Owner decided (2026-11-17): the canvas sheet still opens on the first add; a share button on the done screen (added, copies the
   saved video out of Photos to a temp file for the share sheet); menu names unchanged.
 
-## Open, in order
+## Open
 
-1. **Owner, App Store Connect** (owner's picks, 2026-11-17). Done by `tools/asc.py`: build 87 attached to version 1.0
-   (`attach`, replacing 76), review notes rewritten for build 87's start screen and tools and pushed (`review`), EN and
-   KO listing text pushed (`listing`; the stale "deleted footage folds away" line replaced, transitions and the beginner
-   screens added, EN keywords cut to 97 characters), seven EN and seven KO screenshots uploaded (`shots`, all COMPLETE).
-   **Still the owner's, on the web**: set the price to $0.99, remove the in-app purchase `com.bokki.editor.pro`, answer
-   the App Privacy questionnaire ("Data Not Collected"), the Paid Applications agreement, then submit.
-2. **Site**: the open-source page lists build 87's pair above 86 and 76 (site commit `efb34bb`, deployed to production on
-   the owner's word, 2026-11-17; the product, support and privacy pages answer 200).
-3. **LGPL** (owner's pick, 2026-11-17: relink pair with the encoder kit in it). The build 86 pair already carried
-   `BokkiEncoderCore.o`; the note that it did not was wrong. Build 87's pair, made from a clean worktree at `78da908`
-   on the Mac disk (on the exFAT drive the relink came out 16 bytes off and was refused): 64 objects,
-   `relinkedBinaryMatchesBuild=true`, `BOKKIEditor-1.0-87-Source.tar.xz` 11.7 MB `a963d3c7…`,
-   `BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` 5.2 MB `650fb3e1…`, in `build/opensource/`. Whether a written offer alone
-   satisfies LGPL 2.1 §6 is still the owner's legal call.
-4. **Engine review items**: all closed on 2026-11-16/17 (`docs/ENGINE.md`, third round). Checked on the Mac only: no
-   iPhone ProRes or HEVC B-frame footage, ProRes 4444 not end to end, the free-space estimate not on a full device.
-5. **Timeline drag picked the cut up (owner's recording, build 82, 2026-11-16)**: a long press stayed armed into the next
-   touch, so a quick swipe lifted the selected cut (blue) instead of moving the film. Every finger-down now clears it
-   (`EditorModel.fingerDown`, via `RawTouchProbe`, which now runs outside UI tests too). The new UI test
-   `testASwipeAfterALongPressMovesTheFilmAndNotTheCut` passed once; it was not run on the old build, and the reorder
-   and swipe tests could not start (the Mac's load average was 50 to 125). **Not checked on a device.**
-   **Handles (owner's idea, after build 83)**: a tap on a yellow handle of the selected cut selects it (drawn white and
-   larger); a drag that starts on the selected handle trims at once, without the half-second hold. The other handle and
-   a handle that was not tapped still wait for the hold, so a swipe near a boundary still moves the film. A second tap
-   lets go. Lane pieces (overlay, sound, subtitle) still use the hold. Unit test `testASelectedHandleTrimsAtOnce`;
-   not tried on a simulator or a device.
-   **Bottom bar (owner's plan A, after build 83)**: every tool row scrolls sideways with fixed 66 pt tools, so the fifth
-   tool is cut at the edge as a hint that there is more; the More menus are gone (overlay, photo, gap, subtitle file
-   and image file are tools in the main row; transitions, screen, join, to-overlay and detach in the clip row).
-   Undo and redo sit at the right end of every row and no longer in the transport row. Main row seen on a simulator;
-   the clip, lane and gap rows only built.
-   **Trim after build 84 (owner's call)**: shortening a cut leaves the footage it gave up as a deleted (hatched) piece
-   beside it, so the next cut keeps its footage and nothing after it moves (before, a kept neighbour of the same clip took
-   the footage back). Lengthening fills deleted pieces first, then pushes the boundary into the kept cut right beside them;
-   a cut that was moved elsewhere on the timeline is not eaten into from afar. `EditProject.trim`; tests
-   `testShorteningLeavesADeletedPieceAndLengtheningPushesTheBoundary`, `testShorteningTheStartKeepsTheGapInFront`. Engine
-   suite 173 passed; not tried on a simulator or a device.
-   **SRT import after build 84 (owner's picks 1–4)**: the "자막 파일" tool now reads UTF-8, UTF-16 with a byte-order mark
-   and CP949/EUC-KR; takes `<b>`, `<i>`, `<font color>` (and ASS `{\b1}` / `{\i1}`) out of the text and makes them the
-   subtitle's own look (one look per subtitle; the new `SubtitleStyle.italic` and `color` are drawn in the preview and
-   the burn-in, with an 기울임 chip and a 흰색으로 chip in the subtitle sheet); reads the file's times as output times
-   (deleted cuts closed up), so an SRT exported from here comes back where it was; and when cues run into subtitles
-   already there, asks "파일 자막으로 바꾸기 / 기존 자막 유지". Engine tests in `SubtitleFittingTests`; the app compiles;
-   the dialog, the preview drawing and a real Korean file are not tried on a simulator or a device.
-6. **Editor items from the earlier list**: handled in build 86 (see "After build 85"). Not seen on a device: the add
-   progress card with a real iCloud download, the offline message, large-text sheets, an iPhone SE.
-7. **Not checked on a device** (all of it, as a checklist: `docs/DEVICE-CHECKLIST.md`): everything in build 86 (clip panel and curves, transitions, crop/turn and two-finger
-   gestures, subtitle time and cursor split, recent projects, preview sound under a dissolve), MP4 on a TV, iPad and
-   landscape, the sample flow on a real library.
-8. Store screenshots for the current UI: uploaded (item 1).
-9. **UI tests on the simulator, a tap that selects nothing** (looked into 2026-11-17). The tests now tap inside the film
-   (`cutPoint()`), so neither guess was right: in the two failures out of ten (`testAddingVideosLetsGoOfTheSelectedCutFirst`
-   once, `testEmptyLanePills…` once) the tap landed about 2 pt right of the playhead, inside the cut, and never reached
-   `touchBegan` (`dragMode` unchanged, `sel=none`). Whether XCUITest's tap never arrived or SwiftUI's drag never started
-   is not known. Kept as a diagnostic (owner, 2026-11-18): the two tests print the whole probe on failure, and under
-   `-ui-test` every logged touch redraws the probe (`touchLogVersion`), so the next failure shows whether the finger
-   landed (D). With it, 21 of 21 taps selected the cut at load 98 to 615; that redraw may itself hide the failure.
-   `testSpeedAdjust…` passes (it taps up to four times). Not seen on a device.
+Everything still to do is in **`test.md`**: the owner's App Store Connect steps and legal call (§1), development work
+(§2), and every device check (§3). In short, as of 2026-11-18:
+
+- **Submission** waits on the owner, on the web: price $0.99, delete the in-app purchase `com.bokki.editor.pro`, the
+  App Privacy answers, the Paid Applications agreement, then submit. Done by `tools/asc.py` on 2026-11-17: build 87
+  attached to version 1.0 (replacing 76), review notes, EN/KO listing text, seven EN and seven KO screenshots.
+- **Site**: the open-source page lists build 87's pair above 86 and 76 (site commit `efb34bb`, deployed on the owner's
+  word, 2026-11-17; product, support and privacy pages answer 200).
+- **LGPL**: build 87's pair, made from a clean worktree at `78da908` on the Mac disk (on the exFAT drive the relink came
+  out 16 bytes off and was refused): 64 objects, `relinkedBinaryMatchesBuild=true`, `BOKKIEditor-1.0-87-Source.tar.xz`
+  11.7 MB `a963d3c7…`, `BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` 5.2 MB `650fb3e1…`, in `build/opensource/`. The
+  build 86 pair already carried `BokkiEncoderCore.o`. Whether a written offer alone satisfies §6 is the owner's call.
+- **Engine review items**: all closed (`docs/ENGINE.md`, third round). Checked on the Mac only.
+- **Not seen on a device**: everything from build 83 on. `test.md` §3 lists it item by item.
+- **Simulator UI tests, a tap that selects nothing** (looked into 2026-11-17). The tests tap inside the film
+  (`cutPoint()`), so neither old guess was right: in two failures out of ten the tap landed about 2 pt right of the
+  playhead, inside the cut, and never reached `touchBegan` (`dragMode` unchanged, `sel=none`). Whether XCUITest's tap
+  never arrived or SwiftUI's drag never started is not known. Kept as a diagnostic (owner, 2026-11-18): the two
+  `SelectionBeforeAddUITests` print the whole probe on failure, and under `-ui-test` every logged touch redraws the
+  probe (`touchLogVersion`), so the next failure shows whether the finger landed (`D`). With it, 21 of 21 taps selected
+  the cut at load 98 to 615; the redraw may itself hide the failure. `testSpeedAdjust…` passes (it taps up to four times).
 
 ## Commands
 
 ```bash
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
 X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor
+SIM=0C68E331-E75D-4B85-9A25-0203AB96AB04   # BOKKI-Editor-rows, this project's simulator
 
-# engine (173 tests); only ** TEST SUCCEEDED ** counts
+# engine (about 200 tests); only ** TEST SUCCEEDED ** counts
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
 
 # app UI tests on a simulator
-xcodebuild build-for-testing -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=<UDID> -derivedDataPath $X/dd
-xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=<UDID> \
+xcodebuild build-for-testing -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=$SIM -derivedDataPath $X/dd
+xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=$SIM \
   -derivedDataPath $X/dd -only-testing:BOKKIUITests/SampleVideosUITests
 
 # TestFlight (only when the owner says so)

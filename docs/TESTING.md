@@ -1,39 +1,46 @@
-# BOKKI Editor — 테스트 현황 (2026-11-16 갱신. 아래 괄호는 11-15 기록: 2026-11-15, 저장소 빌드 번호 81. 79가 11-14 이후 변경을 담은 첫 빌드, 80은 영상 타일 끌기와 + 칸 탭 수정(iPhone 11 Pro UI 테스트 23건 통과), 81은 타일이 넘쳐도 바로 끌기(TouchScenarioUITests 6건과 타일 테스트 2건 통과). 엔진 테스트는 다시 돌리지 않음)
+# BOKKI Editor — 테스트 명령과 결과 기록 (2026-11-18 갱신)
+
+명령, 결과 기록, 기기 명령을 둡니다. **아직 안 한 테스트와 기기 확인 목록은 저장소 맨 위 `test.md`**에 있습니다.
 
 ## 지금 돌리는 명령
 
 ```bash
-# 엔진·모델·타임라인 (173개, macOS)
 cd "/Users/u_mo_c/Documents/BOKKI Editor"
-xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
-  -derivedDataPath /Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox"
+X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor          # 빌드 폴더는 외장 드라이브에(맥 디스크가 거의 참)
+SIM=0C68E331-E75D-4B85-9A25-0203AB96AB04             # BOKKI-Editor-rows, 이 프로젝트의 시뮬레이터 (iOS 27)
+
+# 엔진·모델·타임라인 (약 200개, macOS)
+xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
 
 # 한 클래스만
-xcodebuild test -scheme BOKKICore -destination 'platform=macOS' \
-  -derivedDataPath /Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
+xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core \
   -only-testing:BOKKICoreTests/TimelineInteractionTests
 
-# 실제 터치 (시뮬레이터 또는 기기)
-cd App
-xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
-  -destination 'platform=iOS Simulator,id=<UDID>' \
-  -derivedDataPath ..//Volumes/외장형HDD/dev-scratch/BOKKI-Editor/dd OTHER_SWIFT_FLAGS="-disable-sandbox" \
-  -only-testing:BOKKIUITests
+# 실제 터치 (시뮬레이터): 한 번 빌드하고 필요한 것만 돌린다
+xcodebuild build-for-testing -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=$SIM -derivedDataPath $X/dd
+xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=$SIM -derivedDataPath $X/dd \
+  -only-testing:BOKKIUITests/SelectionBeforeAddUITests/testAddingVideosLetsGoOfTheSelectedCutFirst
+
+# 가끔 실패하는 테스트는 반복해서 본다
+xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 ```
 
 - `swift test`는 이 저장소에서 **매니페스트 단계에 막힙니다**(샌드박스). `xcodebuild test`를 쓰세요.
 - `-scheme BOKKICore`는 저장소에 들어 있는 공유 스킴(`.swiftpm/xcode/xcshareddata/xcschemes/`)이 test 액션을 제공합니다. 그 파일이 없으면 "not configured for the test action"으로 죽습니다.
-- 종료 코드는 믿지 마세요. 샌드박스 stderr 때문에 성공해도 `failed`로 보입니다. `** TEST SUCCEEDED **` 줄이 유일한 신호입니다.
+- 종료 코드는 믿지 마세요. `** TEST SUCCEEDED **` / `** TEST BUILD SUCCEEDED **` 줄과 `Test Case ... passed/failed` 줄만 봅니다.
+- 맥 부하(`uptime`)가 50을 넘으면 "the editor never appeared"(실행 60초 초과)로 실패하는 일이 잦습니다. 테스트 실패가 아니라 실행 실패로 적고 다시 돌립니다.
+- 시뮬레이터 앨범에 영상이 있어야 합니다. 샘플 영상 버튼이나 `xcrun simctl addmedia $SIM Tests/Fixtures/clips/*.mov`, 사진 권한은 `xcrun simctl privacy $SIM grant photos com.bokki.editor`.
+- `-ui-test` 인자일 때만 앱이 `cutlist` 접근성 요소를 내놓습니다. 라벨에 `pps`, `playhead`, `total`, `mode`, `sel=cut|gap|overlay|audio|subtitle|empty|none`, `touches=`(D 손가락 닿음, B 터치 시작, M 이동, S 끌기 시작, H 길게 누름, LP 길게 누름 인식)가 들어 있습니다. 실패 메시지에 이 라벨 전체를 넣으면 원인을 바로 볼 수 있습니다.
 
 ## 최근 결과
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
-| `SelectionBeforeAddUITests` 탭 선택 2건(5회·6회·10회 반복), `testSpeedAdjust…`, BOKKI-Editor-rows 시뮬레이터, 맥 부하 98~615 | 진단 변경 전 10회 중 2회 실패 — 탭은 컷 안(재생헤드 오른쪽 약 2pt)인데 `touchBegan`까지 오지 않음. 진단 변경(`touchLogVersion`) 후 21/21 통과. 실패 2건은 "editor never appeared"(맥 부하). `testSpeedAdjust…` 통과(STATUS 9) | 2026-11-17 |
+| `SelectionBeforeAddUITests` 탭 선택 2건(5회·6회·10회 반복), `testSpeedAdjust…`, BOKKI-Editor-rows 시뮬레이터, 맥 부하 98~615 | 진단 변경 전 10회 중 2회 실패 — 탭은 컷 안(재생헤드 오른쪽 약 2pt)인데 `touchBegan`까지 오지 않음. 진단 변경(`touchLogVersion`) 후 21/21 통과. 실패 2건은 "editor never appeared"(맥 부하). `testSpeedAdjust…` 통과(test.md 2-2) | 2026-11-17 |
 | 엔진 전체, 빌드 86 소스(`a8325cf`: 곡선 속도·전환 스타일·자막 시간·엔진 남은 항목 5개·B프레임 개인정보 컷 꼬리) | **198건**, 0 failures, 1 skipped, 214초 | 2026-11-17 |
 | `SubtitleTimeTests` 5 · `TransitionStyleTests` 3 · `SpeedCurveTests` 4 · `EngineOpenItemsTests` 11 | 모두 통과(엔진 전체에 포함) | 2026-11-16~17 |
 | UI, 빌드 86 소스, BOKKI-Editor-rows 시뮬레이터(iOS 27): `testTimePopupChangesTheLength`, `testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos`, `testMediaOpensItsOwnRow`, `testZoomedInRulerShowsFrameLines` | **통과**(자막 시간 팝업·프레임 눈금은 스크린샷으로도 확인) | 2026-11-17 |
-| 같은 실행: `testSplitAtTheCursorMakesTwoSubtitles`, `testSpeedAdjust…`, `RecentProjectsUITests` | 실패 — 탭이 커서를 단어 끝으로 붙임 / 탭으로 컷이 선택 안 됨(STATUS 9) / "editor never appeared"(맥 부하 80~186). 테스트를 고쳐 다시 돌림: 아래 줄 | 2026-11-17 |
+| 같은 실행: `testSplitAtTheCursorMakesTwoSubtitles`, `testSpeedAdjust…`, `RecentProjectsUITests` | 실패 — 탭이 커서를 단어 끝으로 붙임 / 탭으로 컷이 선택 안 됨(test.md 2-2) / "editor never appeared"(맥 부하 80~186). 테스트를 고쳐 다시 돌림: 아래 줄 | 2026-11-17 |
 | 엔진 전체, 2026-11-16 두 번째 리뷰 수정(취소·임시 파일·오버레이 페이드·소리 섞기 검증 스트리밍·재시도 라운드) 포함, `EngineReviewTests` 3건 추가 | **166/166**, 0 failures, 218초 | 2026-11-16 |
 | 엔진 전체, 빌드 84 뒤 핸들 길이 조정(빗금 조각·경계 밀기)과 SRT 가져오기(인코딩·서식·출력 시간·바꾸기) 포함 | **173/173**, 0 failures, 54초 | 2026-11-16 |
 | 엔진 전체, 2026-11-16 리뷰 수정 포함 | **163/163**, 0 failures, 1474초(다른 세션 빌드 4개와 동시) | 2026-11-16 |
@@ -75,17 +82,15 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 | iPhone 11 Pro, 앱 강제 재실행 후 `-lang ko` (비정상 종료 후 복사 묻기, 미커밋 코드의 Debug 빌드) | **창 표시 확인** — "나중에"·"복사" 버튼. 두 버튼은 누르지 않았다 | 2026-11-03 |
 | iPhone 11 Pro `-lang ko -open 0 -layers=pip` (오버레이 미리보기) | **실패 없음** — `preview failed` 줄 0건, 기기 캡처에 오버레이 합성 확인 | 2026-10-25 |
 
-`AllLayersRepro`는 `--help/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
+`AllLayersRepro`는 `Tests/Fixtures/clips/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
 
 `settings.json`은 이제 **finalier-kit이 소유합니다**. `BOKKICore`가 `../finalier-kit`(products `FinalierProjectFormatKit`·`FinalierPackageIO`)에 의존하고, 키 이름은 `FinalierSettingsKeys`, 조립은 `FinalierSettingsBuilder.make`, 검사는 `FinalierSettingsContract.validate`가 맡습니다. `FinalierTemplates`에 남은 것은 BOKKI의 **값**뿐입니다. 이 변경으로 테스트가 141 → **146**이 됐습니다(`FinalierTemplatesTests` 5건).
 
 대가가 둘 있습니다. (1) 경로 의존이라 `../finalier-kit`이 체크아웃 옆에 없으면 해석이 안 됩니다 — 신선한 클론과 거기서 만든 아카이브 둘 다. (2) 킷 매니페스트가 iOS 18 / macOS 15라 `Package.swift`와 `App/generate_xcodeproj.py`가 **iOS 18**로 올라갔습니다. 앱 자체는 iOS 17 API만 쓰므로 하한은 킷에서 온 것이고, 1.0은 아직 출시 전이라 기존 설치를 버리지는 않습니다. 이 상태에서 iOS 17 앱 빌드는 `compiling for iOS 17.0, but module 'BOKKICore' has a minimum deployment target of iOS 18.0`으로 죽습니다 — 실제로 그 오류를 보고 하한을 올렸습니다.
 
-체험 관련 디버그 인자(`-trial-days=N`, `-trial-expired`)는 **테스트로 덮지 않았습니다** — `#if DEBUG` 안에서 `CommandLine.arguments`를 읽는 몇 줄이고, 제품 경로(Release)에서는 컴파일조차 되지 않습니다. 실기기에서 `-trial-days=30`으로 한 번, `-trial-days=0`으로 한 번 띄워 확인하는 것이 검증입니다.
-
 `-ui-test`의 `cutlist` 라벨에는 `sel=cut|gap|overlay|audio|subtitle|none`이 들어 있습니다. 선택 상태를 직접 단언할 수 있게 하려고 넣었고, `SelectionBeforeAddUITests`가 이 값으로 "추가 화면이 뜨기 전에 선택이 해제됐는지"를 검사합니다. 마지막 행은 그 검사가 실제로 회귀를 잡는지 확인한 기록입니다 — 픽스를 빼면 같은 테스트가 `sel=cut`으로 떨어집니다.
 
-선택이 하나라도 있으면 하단 줄은 그 조각의 줄로 **바뀝니다**(`EditorView.clipTools`, 205행). 그래서 "선택된 상태에서 누를 수 있는 추가 항목"은 타임라인의 빈 구간 알약(`emptySegment-audio|overlay|subtitle`)과 영상 `+`(`addVideosTile`)뿐이고, Audio·Text·Overlay·Space 탭은 선택이 없을 때만 존재합니다. 알약 경로의 해제는 `EditorModel.insertEmptySegment`가 `showAlbumForEmpty`를 세우기 **전에** 하도록 옮겼습니다(빌드 74까지는 뷰의 `onChange`가 반응해서 했습니다).
+선택이 하나라도 있으면 하단 줄은 그 조각의 줄로 **바뀝니다**(`EditorView.clipTools`). 그래서 "선택된 상태에서 누를 수 있는 추가 항목"은 타임라인의 빈 구간 알약(`emptySegment-audio|overlay|subtitle`)과 영상 `+`(`addVideosTile`)뿐이고, Audio·Text·Overlay·Space 탭은 선택이 없을 때만 존재합니다. 알약 경로의 해제는 `EditorModel.insertEmptySegment`가 `showAlbumForEmpty`를 세우기 **전에** 하도록 옮겼습니다(빌드 74까지는 뷰의 `onChange`가 반응해서 했습니다).
 
 마지막 두 행이 그 이유입니다. 해제를 통째로 빼면 테스트가 `sel=cut`으로 잡아내지만, 해제를 뷰의 `onChange`로 되돌린 빌드 74 모양은 **통과**합니다 — 모델 상태는 결국 같아지고 한 렌더 차이는 `cutlist` 라벨에 나타나지 않기 때문입니다. 즉 이 테스트는 "해제가 아예 없음"을 잡는 그물이고, "화면이 뜨기 전에 해제"라는 순서 자체는 코드 모양(`addFlow` 하나 + `insertEmptySegment` 첫 줄)이 보장합니다.
 
@@ -169,14 +174,7 @@ xcodebuild test -project BOKKI.xcodeproj -scheme BOKKI \
 
 ## 아직 검증 안 된 것
 
-- ~~iPhone 11에서 "자막 넣고 출력 안 됨"~~ — **해결된 문제**(사용자 확인, 2026-10-24).
-- ~~무음 영상의 소리를 추가하고 내보내면 "섞을 수 있는 소리가 없습니다"로 실패~~ — 고침(`AudioMix.MixResult`, `AudioMixTests` 3건). 앱 경로는 2026-10-21에 이미 `mixable()`로 막혀 있었고, 남아 있던 CLI·검증 키트 경로와 API 계약을 정리했습니다. **iPhone 18 Pro Max에서 `-layers=all`·`-layers=music` 재실행 완료** — 무음 레이어는 안내 후 제외, 소리 있는 레이어는 믹스·검증 통과(위 표).
-- iPhone 18 Pro Max 슬로모 코퍼스 완주(기기 연결 끊김으로 중단된 기록).
-- 실카메라 슬로모(아이폰 18)로 `Flattener` 재검증 — 지금은 생성 240fps 클립으로만 확인.
-- 공간 오디오(`apac`) 실클립 검증 — `docs/design/spatial-audio-rendered-cuts.md`.
-- 삭제된 컷을 담은 `.finalier`(timeline v2)를 FINALiER 앱에서 직접 여는 것, 그리고 이 흐름의 실기기 실행 — 지금은 엔진 테스트로만 확인됐습니다(`FinalierExportTests`).
-- iPad·가로 모드, 5클립 프로파일링 UI 테스트(기기에서 21분).
-- `bkPill`/`BKProgressCard`의 VoiceOver 낭독.
+`test.md` §2와 §3으로 옮겼습니다(2026-11-18).
 
 ## 알려진 제약
 

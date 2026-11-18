@@ -10,22 +10,29 @@ bundle plus object files and the link command — not a dynamic framework.
 
 ## What to run for each release
 
-After the build has been uploaded (the build number must be final), from the repository root:
+After the build has been uploaded (the build number must be final), make a **clean worktree at the commit the build
+was made from, on the Mac disk**, and run the two scripts there. On the external exFAT drive the relinked binary came
+out 16 bytes off and the script refused it (build 87, 2026-11-17); a dirty tree would package files the build did not
+have. The worktree must sit next to `finalier-kit` and `bokki-encoder-kit` or the package does not resolve.
+Remove it afterwards (`git worktree remove`); keep only the pair.
 
 ```sh
+git worktree add ../bokki-lgpl-87 78da908   # the build's commit; beside ../finalier-kit and ../bokki-encoder-kit
+cd ../bokki-lgpl-87
 Vendor/OpenSourceCompliance/bokki/prepare_source_bundle.sh \
-    --marketing-version 1.0 --build-version 75
-
+    --marketing-version 1.0 --build-version 87
 Vendor/OpenSourceCompliance/bokki/prepare_relink_materials.sh \
-    --marketing-version 1.0 --build-version 75
+    --marketing-version 1.0 --build-version 87
 ```
 
-Both write into `build/opensource/` (not committed — they are release artefacts, not source):
+Both write into `build/opensource/` (not committed — they are release artefacts, not source). Copy the pair into the
+main checkout's `build/opensource/`, record the SHA-256 values in `docs/TESTING.md` ("LGPL §6 자료, 빌드 N"), and
+list them on the site's open-source page (owner's word before a production deploy).
 
-| File | Size, build 75 | What it is |
+| File | Size, build 87 | What it is |
 |---|---|---|
-| `BOKKIEditor-1.0-75-Source.tar.xz` | 11.7 MB | FFmpeg 8.1.1 tarball (SHA-256 checked against the pinned value), the bridge source, the build script, the configure flags, the licence texts |
-| `BOKKIEditor-1.0-75-RelinkMaterials.tar.xz` | 4.0 MB | 46 object files in link order, `BOKKI.LinkFileList`, `BOKKI.swiftmodule`, the normalised link command, metadata |
+| `BOKKIEditor-1.0-87-Source.tar.xz` | 11.7 MB | FFmpeg 8.1.1 tarball (SHA-256 checked against the pinned value), the bridge source, the build script, the configure flags, the licence texts |
+| `BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` | 5.2 MB | 64 object files in link order (with `BokkiEncoderCore.o` from `../bokki-encoder-kit`), `BOKKI.LinkFileList`, `BOKKI.swiftmodule`, the normalised link command, metadata |
 
 Do not upload them (owner's decision, 2026-11-03). The relink materials carry a local path, so
 the site's page, `https://bokkiyaw.com/products/editor/opensource/`, makes a written offer and
