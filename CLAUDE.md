@@ -9,6 +9,8 @@ A beginner's cut editor: join videos, cut, a transition, simple text, music; the
 2. `test.md`: what is left, the owner's steps, every device check. "남은 작업 확인" means: read these two, then report.
 3. `git status` and `git log --oneline -5`: other sessions share this working tree and may have changes in it.
 
+`docs/NEXT-PROMPT.md` holds the prompt this project's next session starts from; keep it current (skill `bokki-docs-sync`).
+
 ## Where each fact goes
 
 | What | Where |
@@ -19,10 +21,21 @@ A beginner's cut editor: join videos, cut, a transition, simple text, music; the
 | How the engine works and why | `docs/ENGINE.md`, a dated section per change |
 | App structure, launch arguments, behaviour rules | `App/README.md` |
 | Store submission | `docs/store/release-checklist.md` |
-| A plan or note that is finished | `docs/archive/` (move it, do not delete it) |
+| The prompt to start the next session with | `docs/NEXT-PROMPT.md` |
+| A plan, note or finished round | `docs/archive/` (move it, do not delete it) |
 
-When a change lands: tick or add the `test.md` item, add a line to STATUS, add the TESTING row if tests ran. Docs cite
-function and file names, not line numbers. Do not copy one fact into several docs; point to the one that holds it.
+When a change lands: tick or add the `test.md` item, add a line to STATUS, add the TESTING row if tests ran, refresh
+NEXT-PROMPT. Delete finished items; do not let `test.md` or STATUS grow a history (it goes to `docs/archive/`). Docs
+cite function and file names, not line numbers. Do not copy one fact into several docs; point to the one that holds it.
+
+## Skills (`.claude/skills/`)
+
+| Skill | Use it for |
+|---|---|
+| `bokki-ui-test` | running simulator UI or engine tests and recording the result |
+| `bokki-testflight` | a TestFlight upload (only on "빌드업" / "테스트플라이트 올려") |
+| `bokki-lgpl-pair` | the per-build LGPL source and relink pair |
+| `bokki-docs-sync` | updating test.md, STATUS, TESTING and NEXT-PROMPT after a round |
 
 ## Talking to the owner
 
@@ -109,4 +122,5 @@ xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -des
 - `AVAssetWriterInput.append` returning false means the writer failed and will never ask for data again: finish the
   input there or the pump waits forever.
 - PhotoKit limited access cannot see or create albums. Check `authorizationStatus(for: .readWrite) == .authorized`.
-- Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit messages end with the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` line the session's attribution
+  reminder gives (it names the model actually running); with no reminder, `Co-Authored-By: Claude <noreply@anthropic.com>`.
