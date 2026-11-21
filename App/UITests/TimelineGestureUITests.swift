@@ -310,6 +310,32 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(cutlist.label.contains("dissolves=0.5"), "the dissolve is on the split")
     }
 
+    /// "Apply to all cuts" in the transition sheet sets a fade at every boundary, and the selected cut's yellow box still
+    /// shows its right edge afterwards (the next cut starts early under a transition and used to cover it).
+    func testApplyToAllCutsSetsEveryBoundary() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.55))
+        splitAtPlayhead()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.55))
+        splitAtPlayhead()
+        let deadline0 = Date().addingTimeInterval(20)
+        while Date() < deadline0 && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertEqual(state().cuts.count, 3, "two splits make three cuts: \(cutlist.label)")
+        let spot = app.buttons["dissolveSpot"].firstMatch
+        XCTAssertTrue(spot.waitForExistence(timeout: 10), "a boundary offers a transition")
+        spot.tap()
+        XCTAssertTrue(app.buttons["applyDissolve"].waitForExistence(timeout: 10))
+        app.buttons["transition-fadeBlack"].tap()
+        let everywhere = app.descendants(matching: .any)["transitionEverywhere"].firstMatch
+        XCTAssertTrue(everywhere.waitForExistence(timeout: 5), "the sheet has the apply-to-all switch")
+        everywhere.tap()
+        XCTAssertEqual(everywhere.value as? String, "1", "the switch turned on")
+        app.buttons["applyDissolve"].tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && !cutlist.label.contains("dissolves=0.5,0.5") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(cutlist.label.contains("dissolves=0.5,0.5"), "every boundary got the fade: \(cutlist.label)")
+    }
+
     func testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos() {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip

@@ -294,6 +294,15 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
                 HStack(spacing: 0) { tools }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            // the tool cut off at the right edge fades out instead of showing a sliver of its label; at the end of the
+            // row the margin keeps the last tool clear of the fade
+            .contentMargins(.trailing, BKLayout.toolFade, for: .scrollContent)
+            .mask(
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: BKLayout.toolFade)
+                }
+            )
             trailing
         }
         .padding(.horizontal, BKSpacing.xs + 2)

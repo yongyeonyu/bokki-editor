@@ -71,9 +71,21 @@ struct DissolveSheet: View {
                         .accessibilityIdentifier("dissolveLength")
                 }
             }
-            Toggle(tr("Apply to all cuts", "모든 컷에 적용"), isOn: $everywhere)
-                .font(.subheadline)
-                .accessibilityIdentifier("transitionEverywhere")
+            // the whole row is the button: a plain Toggle only answers to its small switch, and a tap on the words did nothing
+            Button { everywhere.toggle() } label: {
+                HStack {
+                    Text(tr("Apply to all cuts", "모든 컷에 적용")).font(.subheadline)
+                    Spacer()
+                    Image(systemName: everywhere ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22)).foregroundStyle(everywhere ? Color.accentColor : .secondary)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityValue(everywhere ? "1" : "0")
+            .accessibilityIdentifier("transitionEverywhere")
             Text(tr("Only the stretch where the two cuts meet is re-encoded.", "두 컷이 만나는 구간만 재인코딩됩니다."))
                 .font(.caption).foregroundStyle(.secondary)
         }

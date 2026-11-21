@@ -597,6 +597,7 @@ struct TimelineView: View {
         let originY = (size.height - h) / 2
         drawGaps(&context, p: p, project: project, selectedGap: selectedGap, originY: originY, height: h)
         drawSourceGroups(&context, p: p, project: project, originY: originY, height: h)
+        var selectedOutlines: [CGRect] = []
         for (index, cut) in project.cuts.enumerated() {
             let start = project.timelineStart(ofCutAt: index).seconds
             let startX = p.x(start)
@@ -645,23 +646,25 @@ struct TimelineView: View {
             } else if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
 
             let isSelected = cut.id == selected || (run != nil && run!.count > 1 && selected.flatMap { id in project.cuts[run!].first { $0.id == id } } != nil)
-            // a run's outline and handles are drawn once, with its first piece
-            if isSelected, run == nil || run!.count == 1 || index == run!.lowerBound {
-                let inner = outline
-                var lifted = false
-                // a selected (tapped) handle is drawn like one being dragged: white and larger
-                var activeEdge: EditProject.Edge? = armedEdge
-                if case .reorder = dragMode { lifted = true; activeEdge = nil }
-                if case .trim(_, let edge, _) = dragMode { activeEdge = edge }
-                let color: Color = lifted ? .accentColor : .yellow
-                context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(color), lineWidth: lifted ? 4 : 3)
-                for (edge, x) in [(EditProject.Edge.start, inner.minX + 1.5), (.end, inner.maxX - 1.5)] {
-                    let active = activeEdge == edge
-                    let size = CGSize(width: active ? 10 : 6, height: active ? 34 : 22)
-                    context.fill(Path(roundedRect: CGRect(x: x - size.width / 2, y: originY + h / 2 - size.height / 2, width: size.width, height: size.height), cornerRadius: 3),
-                                 with: .color(active ? .white : color))
-                    if active { context.stroke(Path(roundedRect: CGRect(x: x - size.width / 2, y: originY + h / 2 - size.height / 2, width: size.width, height: size.height), cornerRadius: 3), with: .color(.black.opacity(0.4)), lineWidth: 0.5) }
-                }
+            // a run's outline and handles are drawn once, with its first piece, and after every cut: a transition makes
+            // the next cut start early, so drawn in place the box's right edge and handle would sit under that cut
+            if isSelected, run == nil || run!.count == 1 || index == run!.lowerBound { selectedOutlines.append(outline) }
+        }
+        for outline in selectedOutlines {
+            let inner = outline
+            var lifted = false
+            // a selected (tapped) handle is drawn like one being dragged: white and larger
+            var activeEdge: EditProject.Edge? = armedEdge
+            if case .reorder = dragMode { lifted = true; activeEdge = nil }
+            if case .trim(_, let edge, _) = dragMode { activeEdge = edge }
+            let color: Color = lifted ? .accentColor : .yellow
+            context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(color), lineWidth: lifted ? 4 : 3)
+            for (edge, x) in [(EditProject.Edge.start, inner.minX + 1.5), (.end, inner.maxX - 1.5)] {
+                let active = activeEdge == edge
+                let size = CGSize(width: active ? 10 : 6, height: active ? 34 : 22)
+                let handle = Path(roundedRect: CGRect(x: x - size.width / 2, y: originY + h / 2 - size.height / 2, width: size.width, height: size.height), cornerRadius: 3)
+                context.fill(handle, with: .color(active ? .white : color))
+                if active { context.stroke(handle, with: .color(.black.opacity(0.4)), lineWidth: 0.5) }
             }
         }
     }
