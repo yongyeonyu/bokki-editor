@@ -191,7 +191,7 @@ enum BKLayout {
     /// phone, and the one cut off at the edge says there are more.
     static let scrollTool: CGFloat = 66
     /// Width of the fade at the right end of a scrolling tool row: the tool cut off there fades out, it shows no sliver.
-    static let toolFade: CGFloat = 26
+    static let toolFade: CGFloat = 32
     /// The bar at the top of a stage sheet (cancel / title / done).
     static let sheetBar: CGFloat = 52
     static let ruler: CGFloat = 18

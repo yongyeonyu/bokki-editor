@@ -300,7 +300,8 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
             .mask(
                 HStack(spacing: 0) {
                     Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: BKLayout.toolFade)
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.55)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: BKLayout.toolFade)
                 }
             )
             trailing

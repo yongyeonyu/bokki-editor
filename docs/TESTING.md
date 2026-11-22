@@ -36,6 +36,9 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 엔진 전체 + `VolumeHoldTests/testTwoStretchesInARowNeverOverlap`(새 시험), 맥 | 고치기 전: 실제 오디오 트랙, 꼬리 길이 300가지에서 AVFoundation `NSInvalidArgumentException`(램프 겹침)으로 **재현(빨강)**. `FadeEnvelope` 꼬리 2/96000 + 두 번째 구간 시작을 96000 단위로 고친 뒤 4/4 통과, 엔진 **203건**, 0 failures, 1 skipped | 2026-11-22 |
+| UI 테스트 전체 46건, BOKKI-Editor-rows, 맥 부하 5~37 | **3건 실패**: `testSaveCurrentFrameShowsConfirmation`, `testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`(각 3/3 실패, 원인 미조사, 이전 빌드 기준선 미확인), 탭 선택 1건 간헐 실패(2-2 재발) | 2026-11-22 |
+| 시뮬레이터 수동: 분할 → 전환(디졸브 0.5초) 적용 → 왼쪽 컷 선택 | 앱 종료 없음. 선택 컷 노란 박스 오른쪽 끝과 핸들이 보임. "미리보기를 만들지 못했습니다 -11800"은 오버레이가 있을 때 시뮬레이터만의 알려진 증상(ENGINE.md). 소리가 있는 컷 | 2026-11-22 |
 | `TimelineGestureUITests/testApplyToAllCutsSetsEveryBoundary`(새 시험), BOKKI-Editor-rows, 맥 부하 약 10 | 고치기 전: 토글 줄의 글자를 눌러도 안 켜져 `dissolves=0.5` 하나만 들어감(재현). 줄 전체를 누르게 고친 뒤 **1회 통과**(`dissolves=0.5,0.5`). 선택 박스가 가려지는 것과 도구 줄 글자 조각은 시뮬레이터에서 눈으로 확인하지 못함 | 2026-11-21 |
 | `SelectionBeforeAddUITests` 탭 선택 2건(5회·6회·10회 반복), `testSpeedAdjust…`, BOKKI-Editor-rows 시뮬레이터, 맥 부하 98~615 | 진단 변경 전 10회 중 2회 실패 — 탭은 컷 안(재생헤드 오른쪽 약 2pt)인데 `touchBegan`까지 오지 않음. 진단 변경(`touchLogVersion`) 후 21/21 통과. 실패 2건은 "editor never appeared"(맥 부하). `testSpeedAdjust…` 통과(test.md 2-2) | 2026-11-17 |
 | 엔진 전체, 빌드 86 소스(`a8325cf`: 곡선 속도·전환 스타일·자막 시간·엔진 남은 항목 5개·B프레임 개인정보 컷 꼬리) | **198건**, 0 failures, 1 skipped, 214초 | 2026-11-17 |

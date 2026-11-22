@@ -400,7 +400,7 @@ final class EditorModel {
                                    at: cursor, length: tailStart - skip.seconds)
                 if out > 0 {
                     FadeEnvelope.apply(FadeEnvelope.slice(envelope, from: tailStart, to: whole), volume: level, to: gain,
-                                       at: CMTimeAdd(cursor, CMTime(seconds: tailStart - skip.seconds, preferredTimescale: 600)),
+                                       at: CMTimeAdd(cursor, CMTime(seconds: tailStart - skip.seconds, preferredTimescale: 96_000)),   // where the first part's last ramp ends
                                        length: out, extra: { t in 1 - t / out })
                 }
             }

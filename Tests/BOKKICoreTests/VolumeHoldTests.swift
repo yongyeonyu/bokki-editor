@@ -158,4 +158,30 @@ final class VolumeHoldTests: XCTestCase {
         XCTAssertEqual(lateQuiet / lateLevel, 1, accuracy: 0.1, "the first cut keeps its own volume near its end (\(lateQuiet) vs \(lateLevel))")
         XCTAssertEqual(secondQuiet / secondLevel, 0.25, accuracy: 0.05, "the second cut plays at a quarter (\(secondQuiet) vs \(secondLevel))")
     }
+
+    /// Two stretches written one after the other for the same input must not overlap when the second starts where the first
+    /// ends on the 96 000 clock. The preview wrote a cut's sound in two parts (before and under a dissolve) and started the
+    /// second at a time rounded to 1/600 s: that began inside the first one's last ramp and AVFoundation threw
+    /// ("The timeRange of a ramp must not overlap the timeRange of an existing ramp"), ending the app (build 88, found
+    /// 2026-11-22 when a dissolve was applied to a cut with sound).
+    func testTwoStretchesInARowNeverOverlap() {
+        let composition = AVMutableComposition()
+        let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        // a cut of 7.542 s whose dissolve takes the last 0.5 s: the sound is written as the part before it and the part under it
+        let whole = 7.542, out = 0.5, tailStart = whole - out
+        let parameters = AVMutableAudioMixInputParameters(track: track)
+        let cursor = CMTime(seconds: 3.1, preferredTimescale: 600)
+        FadeEnvelope.apply([], volume: 1, to: parameters, at: cursor, length: tailStart)
+        let second = CMTimeAdd(cursor, CMTime(seconds: tailStart, preferredTimescale: 96_000))   // exactly where the first part ends
+        FadeEnvelope.apply([], volume: 0.8, to: parameters, at: second, length: out, extra: { 1 - $0 / out })
+        // many lengths: some round up, some down at 1/600
+        for k in 0..<300 {
+            let tail = 2 + Double(k) * 0.0137
+            let p = AVMutableAudioMixInputParameters(track: track)
+            let at = CMTime(seconds: Double(k) * 0.31, preferredTimescale: 600)
+            FadeEnvelope.apply([], volume: 1, to: p, at: at, length: tail)
+            FadeEnvelope.apply([], volume: 0.8, to: p, at: CMTimeAdd(at, CMTime(seconds: tail, preferredTimescale: 96_000)), length: 0.5, extra: { 1 - $0 / 0.5 })
+        }
+        XCTAssertEqual(track.trackID, parameters.trackID)
+    }
 }

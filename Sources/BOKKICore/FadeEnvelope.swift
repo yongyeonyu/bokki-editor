@@ -81,8 +81,13 @@ public enum FadeEnvelope {
         return piece
     }
 
+    /// How far short of its end the last ramp of a stretch stops (see `apply`).
+    static let tail = CMTime(value: 2, timescale: 96_000)
+
     /// Applies `volume` × `points` (+ `extra(t)`, a factor such as a dissolve's cross-fade) to `parameters`, starting at `offset`
-    /// on the mix's clock. A factor that is not linear is followed in steps of at most `step` seconds.
+    /// on the mix's clock. A factor that is not linear is followed in steps of at most `step` seconds. The next stretch for
+    /// the same `parameters` must start at or after this one's end, computed on the same fine clock (96 000 per second):
+    /// a start rounded to a coarser timescale can fall inside the last ramp and AVFoundation then throws.
     public static func apply(_ points: [FadePoint], volume: Float, to parameters: AVMutableAudioMixInputParameters, at offset: CMTime,
                       length: Double, extra: ((Double) -> Double)? = nil, step: Double = 0.02) {
         func value(_ t: Double) -> Float { volume * Float(gain(points, at: t) * (extra?(t) ?? 1)) }
@@ -101,7 +106,11 @@ public enum FadeEnvelope {
         func at(_ t: Double) -> CMTime { CMTimeAdd(offset, CMTime(seconds: t, preferredTimescale: 96_000)) }
         for (a, b) in zip(times, times.dropFirst()) where b - a > 1e-6 {
             let from = value(a), to = value(b)
-            let range = CMTimeRange(start: at(a), end: at(b))
+            // the last ramp stops two ticks short of the end: the next stretch (another call, a setVolume) starts at a time
+            // computed elsewhere and rounded in another timescale, and AVFoundation throws, ending the app, when a new
+            // point falls inside an existing ramp (the preview's cut-plus-dissolve sound did, build 88)
+            let isLast = b == times.last
+            let range = CMTimeRange(start: at(a), end: isLast ? CMTimeSubtract(at(b), Self.tail) : at(b))
             guard CMTimeCompare(range.duration, .zero) > 0 else { continue }
             // a flat stretch is written as a ramp from the value to itself: AVFoundation's mixers do not hold a plain
             // `setVolume` until the next command, they glide to the next one (see VolumeHoldTests)
