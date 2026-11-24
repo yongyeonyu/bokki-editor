@@ -21,7 +21,7 @@ Vendor/OpenSourceCompliance/bokki/prepare_relink_materials.sh --marketing-versio
 ```
 
 1. Success means `relinkedBinaryMatchesBuild=true` (UUID-normalised) and zero `/Users/` left in the link command.
-2. Copy the two `.tar.xz` into the main checkout's `build/opensource/` (not committed), `git worktree remove` the worktree.
+2. Copy the two `.tar.xz` to `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/` (not committed; the Mac disk stays clean), `git worktree remove` the worktree.
 3. Record sizes, object count and SHA-256 in `docs/TESTING.md` ("LGPL §6 자료, 빌드 N"); tick `test.md` 2-1.
 4. Listing the hashes on the site's open-source page (`~/Documents/bokkiyaw-site`) and deploying: owner's word first;
    never rewrite that repo's history.

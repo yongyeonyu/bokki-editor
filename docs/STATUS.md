@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-11-21)
+# BOKKI Editor — status (2026-11-24)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -35,7 +35,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 88 | `0a40631` | VALID (2026-11-18, delivery `60b7aeeb`). Over 87: preview sound holds its level (flat ramps in `FadeEnvelope` and the preview mix, `VolumeHoldTests`, Debug `-mixcheck`); a dragged subtitle edge snaps to real points; the UI-test tap diagnostic. **Not attached to 1.0, no LGPL pair, not seen on a device.** **Known bug: applying a dissolve to a cut with sound can crash the app (audio-mix ramp overlap in `FadeEnvelope`); fixed in 89.** |
 | 89 | `cd28924` | Latest on TestFlight, VALID (2026-11-22, delivery `0a5efcfe`). Over 88: dissolve + sound crash fixed (`FadeEnvelope`, `VolumeHoldTests`); transition "apply to all" row taps anywhere; selected cut's box drawn above the next cut; tool row fades its cut-off tool. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 
-Which build goes to review (87 as attached, or 88) is the owner's call: test.md §1.
+Which build goes to review (87 as attached, or 89; not 88) is the owner's call: test.md §1.
 
 ## Decisions in force
 
@@ -49,6 +49,12 @@ Which build goes to review (87 as attached, or 88) is the owner's call: test.md 
   Whether that satisfies §6 is the owner's legal call (test.md 1-5).
 - Site (`bokkiyaw.com`): product, support, privacy and open-source pages say "paid once, no trial, no in-app purchase";
   the open-source page lists the pairs for 87, 86 and 76.
+
+## Disk (owner, 2026-11-24)
+
+Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
+remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives}` and `mac-build/opensource/` (the build 87
+LGPL pair only). Build folders `dd`, `dd-core` are gone, so the next build starts from scratch. LGPL materials are made on the Mac disk.
 
 ## Open
 

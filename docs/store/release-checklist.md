@@ -11,7 +11,7 @@ other open task, are in `test.md` §1.
 2. **Owner — remove the in-app purchase** `com.bokki.editor.pro` ("BOKKI Editor Unlock", `READY_TO_SUBMIT`). The code
    has had no StoreKit since build 79; submitting the purchase with such a build would be rejected.
 3. **Owner — App Privacy questionnaire**: "Data Not Collected" (web only). EU trader status if distributing in the EU.
-4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair (`build/opensource/`,
+4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair (`/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`,
    SHA-256 values in `docs/TESTING.md`). Whether that is enough is the owner's legal call.
 5. **Owner — submit** version 1.0 with build 87.
 
@@ -25,7 +25,7 @@ review notes and screenshots still match the screens.
 - Review notes pushed (`review`, from `review-notes.md`; it refuses over 4000 characters and reads the field back).
 - EN and KO description, promotional text and keywords pushed (`listing`, from `listing-en.md` / `listing-ko.md`).
 - Seven EN and seven KO screenshots uploaded (`shots`, all COMPLETE), made from the sample videos with
-  `StoreShotsUITests` and `tools/store_frames.py` (files in `build/store-shots/`, not in git).
+  `StoreShotsUITests` and `tools/store_frames.py` (files in `build/store-shots/` (regenerated, not kept), not in git).
 - Site: product, support, privacy and open-source pages answer 200; the open-source page lists build 87's pair
   (site commit `efb34bb`, deployed on the owner's word).
 
