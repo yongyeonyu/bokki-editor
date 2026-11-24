@@ -26,9 +26,12 @@
 - [ ] 2-2. **시뮬레이터 UI 테스트의 빠지는 탭**: 컷 안을 탭해도 `touchBegan`까지 오지 않는 일이 10번 중
       2번 있었음. 진단(`touchLogVersion`, 실패 메시지에 probe 전체)을 넣은 뒤 21/21 통과(진단이 실패를 가렸을 수도 있음). 다음에 실패하면 메시지의
       `touches=`에 `D`가 있는지 본다: 없으면 XCUITest 쪽, 있고 `B`가 없으면 SwiftUI 드래그가 시작되지 않은 것.
-- [ ] 2-3. **UI 테스트 3건 실패**(2026-11-22, 46건 중, TESTING 참고): `testSaveCurrentFrameShowsConfirmation`과
-      `testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`는 3/3 실패라 결정적이다. 원인 조사가 먼저(빌드 88 소스에서도
-      실패하는지 기준선 확인). 고친 뒤 묶음을 다시 돌린다. "editor never appeared"(실행 시간 초과)는 다시 돌린다.
+- [ ] 2-3. **UI 테스트 실패**(2026-11-22, 46건 중 3건). 결정적 2건을 2026-11-25에 조사(TESTING).
+      클립 줄(`testTilesThatDoNotFit…`)은 같은 날 고침: 타일을 누르면 그 영상으로 스크롤(`ClipStrip`), 시뮬레이터에서 통과.
+      남은 것: `testSaveCurrentFrameShowsConfirmation`. XCUITest에서 편집 화면 More 메뉴의 항목(Save frame, How to use)을 눌러도
+      메뉴가 안 닫힘. 대기 3초·좌표 탭·0.2초 누르기도 같음, 시스템 알림 없음. 시뮬레이터를 직접 눌렀을 때는 사진이 저장됨. 근본
+      원인 미확인(시작 화면 More 메뉴 테스트는 통과). 기기에서 메뉴 항목이 눌리는지 확인(G0).
+      셋째(빠지는 탭)는 2-2. UI 묶음 전체를 다시 돌린다. "editor never appeared"(실행 시간 초과)는 다시 돌린다.
 - [ ] 2-4. `testPreviewFiveVideosAtOnceForProfiling`: 영상 5개가 있는 앨범이 필요(시뮬레이터 앨범에 클립 추가)
 - [ ] 2-5. **공용 인코더 코어**: BOKKI Encoder와 FINALiER의 `encoder-core-kit` 브랜치는 각자 worktree에 있고 병합 전.
       병합은 그 프로젝트들의 일이지만, `../bokki-encoder-kit`을 바꾸면 세 앱 모두 다시 확인해야 한다.
@@ -96,6 +99,7 @@
 
 ### G. 저장과 공유
 
+- [ ] G0. 편집 화면 ⋯ 메뉴의 항목("현재 프레임을 사진으로 저장", "사용법")이 눌리고, 사진 앱에 프레임이 저장됨 (2-3)
 - [ ] G1. "어떻게 저장할까요?" 세 가지(원본 그대로 MOV, TV·다른 기기용 MP4, 작은 용량)가 모두 저장되고 검증됨
 - [ ] G2. 진행 단계(n / 3)가 보이고, 완료 화면이 저장 위치를 알려 줌
 - [ ] G3. 완료 화면의 공유 버튼으로 다른 앱(메시지, 파일)에 보낼 수 있음

@@ -36,6 +36,8 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 클립 줄 수정(타일 누르면 스크롤) 뒤, BOKKI-Editor-rows. 첫 실행 맥 부하 113~135, 재시도 25~107, 반복 16~23 | `testTilesThatDoNotFit…` 6/6 통과(재시도 1 + 반복 5), `testTilesThatFitFollowATapASlipAndADrag` 6/6(첫 실행 1 + 반복 5), `testPlusTileAtTheEndOfTheClipStripAddsVideos` 1/1(재시도). 첫 실행에서 두 건은 "the editor never appeared"(부하, 실행 실패). UI 묶음 전체는 안 돌림 | 2026-11-25 |
+| 실패 2건 원인 조사, BOKKI-Editor-rows, 맥 부하 14~34, 새 `dd` 빌드 | 둘 다 재현(프레임 저장은 임시로 고친 테스트로 3/3 더 실패). 클립 줄: 추가 뒤 1번 타일을 눌러도 줄이 처음으로 안 감. 프레임 저장: XCUITest에서 편집 화면 메뉴 항목 탭이 안 먹음, 손으로는 저장됨(사진 DB에서 확인). 임시 테스트 수정은 되돌림(test.md 2-3) | 2026-11-25 |
 | 엔진 전체 + `VolumeHoldTests/testTwoStretchesInARowNeverOverlap`(새 시험), 맥 | 고치기 전: 실제 오디오 트랙, 꼬리 길이 300가지에서 AVFoundation `NSInvalidArgumentException`(램프 겹침)으로 **재현(빨강)**. `FadeEnvelope` 꼬리 2/96000 + 두 번째 구간 시작을 96000 단위로 고친 뒤 4/4 통과, 엔진 **203건**, 0 failures, 1 skipped | 2026-11-22 |
 | UI 테스트 전체 46건, BOKKI-Editor-rows, 맥 부하 5~37 | **3건 실패**: `testSaveCurrentFrameShowsConfirmation`, `testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`(각 3/3 실패, 원인 미조사, 이전 빌드 기준선 미확인), 탭 선택 1건 간헐 실패(2-2 재발) | 2026-11-22 |
 | 시뮬레이터 수동: 분할 → 전환(디졸브 0.5초) 적용 → 왼쪽 컷 선택 | 앱 종료 없음. 선택 컷 노란 박스 오른쪽 끝과 핸들이 보임. "미리보기를 만들지 못했습니다 -11800"은 오버레이가 있을 때 시뮬레이터만의 알려진 증상(ENGINE.md). 소리가 있는 컷 | 2026-11-22 |

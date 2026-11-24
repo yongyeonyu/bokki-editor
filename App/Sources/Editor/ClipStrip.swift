@@ -134,7 +134,11 @@ struct ClipStrip: View {
         let allDeleted = project.cuts.filter { $0.clipID == id }.allSatisfy(\.isDeleted)
         let fresh = model.lastAddedClipID == id
         let duration = formatDuration(clip?.duration.seconds ?? 0)
-        return Button { model.jumpToClip(id) } label: {
+        return Button {
+            model.jumpToClip(id)
+            // the playhead may already be in this video, and then `current` does not change: move the strip here too
+            withAnimation(BKMotion.standard) { position.scrollTo(id: id, anchor: .center) }
+        } label: {
             BKClipTile(number: index + 1, duration: duration, isCurrent: isCurrent, isDeleted: allDeleted, isFresh: fresh) {
                 if let image = model.thumbnails[id]?.images.compactMap({ $0 }).first {
                     Image(uiImage: image).resizable().scaledToFill()

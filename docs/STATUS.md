@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-11-24)
+# BOKKI Editor — status (2026-11-25)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -54,13 +54,16 @@ Which build goes to review (87 as attached, or 89; not 88) is the owner's call: 
 
 Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
 remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives}` and `mac-build/opensource/` (the build 87
-LGPL pair only). Build folders `dd`, `dd-core` are gone, so the next build starts from scratch. LGPL materials are made on the Mac disk.
+LGPL pair only). Build folders were deleted then; `dd` (UI tests) was rebuilt on 2026-11-25, `dd-core` is still gone. LGPL materials are made on the Mac disk.
 
 ## Open
 
 All in **`test.md`**: the owner's App Store Connect steps and legal call (§1), development work (§2), device checks (§3).
 Nothing has been seen on a device since build 82. Engine review items are all closed (`docs/ENGINE.md`, third round);
 those were checked on the Mac only.
+
+2026-11-25, after build 89 and in no build yet: tapping a clip tile scrolls the clip strip to that video even when the
+playhead is already in it (`ClipStrip`). Simulator UI tests only.
 
 ## Commands
 
