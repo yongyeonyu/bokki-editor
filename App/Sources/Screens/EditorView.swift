@@ -28,6 +28,7 @@ struct EditorView: View {
     /// Adding the bundled sample videos (they go into Photos first, which takes a moment).
     @State private var addingSamples = false
     @State private var showAdjust = false
+    @State private var showTimelapse = false
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
     @State private var showOverlaySheet = false
@@ -227,6 +228,14 @@ struct EditorView: View {
             GapSheet { seconds in model.addGap(seconds: seconds) }
                 .bkSheetHeight(250)
         }
+        .sheet(isPresented: $showTimelapse, onDismiss: { leaveClipTools() }) {
+            if let cut = model.targetCut {
+                TimelapsePanel(cut: cut, sourceFPS: model.frameRate(of: cut.clipID),
+                               isLossless: { model.timelapseIsLossless($0, for: cut) },
+                               apply: { model.applyTimelapse($0) })
+                    .bkSheetHeight(380)
+            }
+        }
         .sheet(isPresented: $showAdjust, onDismiss: { model.endSheetEdit(keep: true); leaveClipTools() }) {
             // the clip panel sits low, like the editors' bottom panel: the preview stays in view and keeps playing changes
             if let cut = model.targetCut, let run = model.project.speedGroupRange(ofCut: cut.id) {
@@ -310,6 +319,11 @@ struct EditorView: View {
             BKProgressCard(title: tr("Adding videos \(min(p.done + 1, p.total))/\(p.total)", "영상 넣는 중 \(min(p.done + 1, p.total))/\(p.total)"),
                            detail: Self.progressDetail(p), cancelTitle: tr("Cancel", "취소"),
                            onCancel: { model.cancelAdding() }, accessibilityID: "addProgress")
+        }
+        if let p = model.timelapseProgress {
+            BKProgressCard(title: String(format: tr("Making the timelapse %d%%", "타임랩스 만드는 중 %d%%"), Int(p * 100)),
+                           detail: tr("You can keep editing.", "편집은 계속할 수 있습니다."), cancelTitle: tr("Stop", "멈추기"),
+                           onCancel: { model.stopMakingTimelapses() }, accessibilityID: "timelapseProgress")
         }
         if let toast = model.toast {
             VStack {
@@ -649,8 +663,11 @@ struct EditorView: View {
                     // the most used first; the rare ones (join, to overlay, detach sound) are further along the row
                     tool("scissors", tr("Split", "분할"), disabled: false) { model.split() }
                     // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
-                    tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true,
-                         why: offReason, label: tr("Clip", "클립")) { showAdjust = true }
+                    tool("gauge.with.needle", tr("Speed/Volume", "속도·볼륨"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true || model.targetCut?.timelapse != nil,
+                         why: model.targetCut?.timelapse != nil ? tr("A timelapse has its own speed: change it in Timelapse.", "타임랩스 컷의 속도는 타임랩스에서 바꿉니다.") : offReason,
+                         label: tr("Clip", "클립")) { showAdjust = true }
+                    tool("timelapse", tr("Timelapse", "타임랩스"), disabled: model.targetCut == nil || model.targetCut?.isDeleted == true,
+                         why: offReason, id: "timelapseTool") { showTimelapse = true }
                     tool(model.targetCut?.isDeleted == true ? "arrow.uturn.backward.circle" : "trash",
                          model.targetCut?.isDeleted == true ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: model.targetCut == nil,
                          why: EditorGuide.Why.noCutHere) { model.toggleDeleteOfTarget() }

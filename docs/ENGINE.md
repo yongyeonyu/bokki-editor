@@ -373,3 +373,34 @@ the B-frame join decode check, ProRes re-encoding, fades inside a dissolve.
   end without the piece being dragged (cuts, other overlays, sound clips and subtitles), and the snap line is drawn where
   a subtitle edge actually stopped.
 - Not heard on a device (`test.md` D3, E6).
+
+## Timelapse cuts (2026-11-28, `Timelapse.swift`, `TimelapseBaker.swift`, `TimelapseTests`)
+
+A cut can be a timelapse: `Cut.timelapse = Timelapse(interval:, fps:)`. One picture is taken every `interval` of footage
+(⌊length / interval⌋ pictures, at least one) and they play at `fps`, so the cut's timeline length is exactly
+`frames / fps` and it runs `interval × fps` times faster. It is not a speed: speeds stop at 16× and are previewed by
+`scaleTimeRange`, which a decoder cannot play at 30–1800×. Instead the pictures are **made once into a file**, and the
+preview and the export both use that file.
+
+- `EditProject.setTimelapse(_:cutID:)` is one undo step. Speed goes back to 1 (group and curve cleared), the dissolve on
+  either side of the cut is removed (`canDissolve` is false next to a timelapse), the cut's sound is off
+  (`effectiveVolume` 0). Subtitles on the cut shrink with the footage and the ones after it move up by what the cut
+  lost; overlays move only their start; music is untouched. Times snap to `DissolveFrame.duration`.
+- `split` of a timelapse cut snaps to a multiple of the interval, so both halves keep every picture.
+- `TimelapseBaker.losslessPicks`: when every wanted time has a clean key frame (`FrameGrid.cleanSyncTimes`) within a
+  quarter of the interval, picks strictly increasing, those samples are **copied** (passthrough, new PTS/DTS `k/fps`).
+  Otherwise the first frame at or after each wanted time is decoded and re-encoded (`VideoEncoderConfig`).
+- Reading: a 1/1200 s sliver at each wanted time, from a `supportsRandomAccess` track output. **One sliver per
+  `reset(forReadingTimeRanges:)`**: given several ranges at once, a decoding output hands out the first and then blocks in
+  `copyNextSampleBuffer` forever (passthrough does not). A one-hour file is never read whole.
+- Silence in the footage's audio format is written in step with the pictures (`feedSound`), so the made clip joins cuts
+  with sound as a copy and the writer never holds pictures waiting for sound.
+- Cache: `Caches/BOKKI-timelapse/tl-<fnv64>.mov`, keyed by source id, range, interval, fps and a version. Written to
+  `making-*.mov` and moved in place. A trim changes the key, so it is made again.
+- Export: `DissolvePlan.prepare` first calls `TimelapseBaker.substitute`, which swaps each timelapse segment for a plain
+  segment of the made file (fill and adjust kept). Preview: `EditorModel.makeItem` inserts the made track (until it
+  exists, the footage's first frame held for the cut's length), no audio; `EditorModel+Timelapse.ensureTimelapses`
+  makes the missing ones in turn.
+
+Checked on the Mac only (fixtures `A1`/`A2` H.264, `B` HEVC, key frame every 1.5 s). How often real iPhone footage
+qualifies for the lossless path is a device question (test.md).

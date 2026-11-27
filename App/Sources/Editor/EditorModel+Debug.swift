@@ -167,11 +167,15 @@ extension EditorModel {
     /// "pps=48.3;playhead=2.07;sel=none;cuts=0.000-2.052,2.052-4.252x" — x marks a deleted cut. For UI tests only.
     var uiTestState: String {
         _ = touchLogVersion
+        _ = timelapseReady
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
+        // timelapse cuts: interval/fps per cut ("-" for a plain one), and whether their made clips are open in the preview
+        let timelapses = project.cuts.map { $0.timelapse.map { String(format: "%g/%d", $0.interval.seconds, $0.fps) } ?? "-" }.joined(separator: ",")
+        let made = project.cuts.filter { $0.timelapse != nil }.allSatisfy { cut in timelapseURL(for: cut).map { timelapseTracks[$0] != nil } ?? false }
         let clipIndex = cutAtPlayhead.flatMap { clipOrder.firstIndex(of: $0.clipID) } ?? -1
         let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
         // which video is where, by the start of its id: the lengths alone cannot tell two videos of the same length apart
         let order = clipOrder.map { String($0.uuidString.prefix(6)) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", cuts)
     }
 }

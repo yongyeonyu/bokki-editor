@@ -102,6 +102,15 @@ final class EditorModel {
     @ObservationIgnored var grids: [UUID: FrameGrid] = [:]
     @ObservationIgnored var videoTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored var audioTracks: [UUID: AVAssetTrack] = [:]
+    /// Made timelapse clips (`TimelapseBaker`) by cache file, opened once; the preview plays them in place of the footage.
+    @ObservationIgnored var timelapseTracks: [URL: AVAssetTrack] = [:]
+    @ObservationIgnored var timelapseTask: Task<Void, Never>?
+    /// Made clips that failed this session: not tried again on every rebuild (an edit of the cut gives it a new name).
+    @ObservationIgnored var timelapseFailed: Set<URL> = []
+    /// How far the timelapse being made is (0…1), nil when none is being made.
+    var timelapseProgress: Double?
+    /// Bumped when a made timelapse clip is opened (the `cutlist` probe redraws on it).
+    var timelapseReady = 0
     @ObservationIgnored private var transform: CGAffineTransform = .identity
     @ObservationIgnored var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
@@ -187,6 +196,9 @@ final class EditorModel {
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
         self.startCanvasPending = isNew && !CommandLine.arguments.contains("-ui-test")
+        // UI tests make each timelapse afresh, not from a clip an earlier run left
+        // (once per launch: an editor made again during the run must not delete a clip being made)
+        if CommandLine.arguments.contains("-ui-test") { _ = Self.uiTestTimelapseCacheCleared }
         // opened from the album with its videos already in: ask for the frame right away
         if startCanvasPending, !project.clips.isEmpty { startCanvasPending = false; showStartCanvas = true }
         if let playhead = project.playhead { self.time = playhead.cmTime }
@@ -379,9 +391,19 @@ final class EditorModel {
             let sourceSkip = cut.speed == 1 ? skip : CMTimeMultiplyByFloat64(skip, multiplier: cut.speed)
             if explicit { cursor = CMTimeAdd(kept ? project.keptTime(forTimeline: places[index].start) : places[index].start, skip) }
             let range = CMTimeRange(start: CMTimeAdd(cut.start.cmTime, sourceSkip), end: cut.end.cmTime)
-            if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
-            if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
-            if cut.speed != 1 {   // the preview retimes the piece the same way the export does
+            if cut.timelapse != nil {
+                // the made clip, as long as the cut is on the timeline; until it is made, the footage's start at its own speed
+                let length = cut.timelineDuration
+                if let made = timelapseURL(for: cut).flatMap({ timelapseTracks[$0] }) {
+                    try? video.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: made, at: cursor)
+                } else if let source = videoTracks[cut.clipID] {
+                    try? video.insertTimeRange(CMTimeRange(start: cut.start.cmTime, duration: CMTimeMinimum(length, cut.duration)), of: source, at: cursor)
+                }
+            } else {
+                if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
+                if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
+            }
+            if cut.speed != 1, cut.timelapse == nil {   // the preview retimes the piece the same way the export does
                 let placed = CMTimeRange(start: cursor, duration: range.duration)
                 let outputLength = CMTimeSubtract(cut.timelineDuration, skip)
                 video.scaleTimeRange(placed, toDuration: outputLength)
@@ -669,7 +691,8 @@ final class EditorModel {
 
     @ObservationIgnored private var itemObservers: [NSKeyValueObservation] = []
 
-    private func rebuildItems() {
+    func rebuildItems() {
+        ensureTimelapses()
         fullItem = makeItem(kept: false)
         keptItem = makeItem(kept: true)
         // a preview that cannot be built says so instead of staying blank — but only the item in the player is on screen,
@@ -956,7 +979,7 @@ final class EditorModel {
     func speedDragBegan(atTimeline t: CMTime) {
         guard let loc = project.location(atTimeline: t.clamped(.zero, duration)) else { return }
         let cut = project.cuts[loc.index]
-        guard !cut.isDeleted else { return }
+        guard !cut.isDeleted, cut.timelapse == nil else { return }
         if isPlaying { pause() }
         selectedCutID = cut.id
         let step = Self.speedSteps.firstIndex(of: cut.speed) ?? Self.speedSteps.indices.min { abs(Self.speedSteps[$0] - cut.speed) < abs(Self.speedSteps[$1] - cut.speed) }!

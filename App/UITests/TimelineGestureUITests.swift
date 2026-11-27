@@ -236,6 +236,48 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(state().total, before, accuracy: 0.001)
     }
 
+    /// The probe's value for `key` ("tl", "tlready", …).
+    func probe(_ key: String) -> String {
+        for part in cutlist.label.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            if kv.count == 2, kv[0] == key { return kv[1] }
+        }
+        return ""
+    }
+
+    func testTimelapseShortensTheTimelineAndUndoRestoresIt() {
+        waitForTimeline()
+        let clip = app.buttons["Clip"]
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(clip.exists, "the cut is selected: \(cutlist.label)")
+        let before = state().total
+        let cutLength = state().cuts.first.map { $0.1 - $0.0 } ?? 0
+        let tool = app.buttons["timelapseTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the clip row offers Timelapse")
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "timelapseTool").firstMatch.swipeLeft() }
+        tool.tap()
+        XCTAssertTrue(app.buttons["tlInterval-1"].waitForExistence(timeout: 10), "the timelapse panel opened")
+        app.buttons["tlInterval-1"].tap()
+        app.buttons["tlRate-30"].tap()
+        app.buttons["tlApply"].tap()
+        // one picture a second at 30 fps: the first cut is 30 times shorter
+        let expected = before - cutLength + Double(Int(cutLength)) / 30
+        // the clip is made in the simulator's software decoder, slow when the Mac is loaded
+        let deadline = Date().addingTimeInterval(120)
+        while Date() < deadline && (abs(state().total - expected) > 0.05 || probe("tlready") != "Y") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertEqual(state().total, expected, accuracy: 0.05, "the timeline is shorter by the timelapse: \(cutlist.label)")
+        XCTAssertTrue(probe("tl").hasPrefix("1/30"), "the cut is a 1 s, 30 fps timelapse: \(cutlist.label)")
+        XCTAssertEqual(probe("tlready"), "Y", "the made clip plays in the preview: \(cutlist.label)")
+        let undo = app.buttons["Undo"]
+        let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 10), .completed)
+        undo.tap()
+        let back = Date().addingTimeInterval(5)
+        while Date() < back && abs(state().total - before) > 0.001 { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(state().total, before, accuracy: 0.001)
+        XCTAssertFalse(probe("tl").contains("/"), "no timelapse after Undo: \(cutlist.label)")
+    }
+
     func testStartIsTheEditorAndPlusOpensTheAlbumPicker() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: the app starts in the empty editor

@@ -25,7 +25,9 @@ public struct PreparedPlan: Sendable {
 ///     after:    [ A' ......... ][ D ][ B' ........... ]      D = A's last L + B's first L, blended; the output is L shorter
 public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
-    public static func prepare(_ plan: EditPlan, output: OutputSpec? = nil, burnSubtitles: Bool = false, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
+    public static func prepare(_ wanted: EditPlan, output: OutputSpec? = nil, burnSubtitles: Bool = false, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
+        // timelapse cuts first: each becomes its made clip (kept in the timelapse cache, not removed by `cleanup`)
+        let plan = try await TimelapseBaker.substitute(wanted, provider: provider)
         guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty || (burnSubtitles && !plan.subtitles.isEmpty) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }

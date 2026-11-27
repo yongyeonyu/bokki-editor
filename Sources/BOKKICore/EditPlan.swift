@@ -52,6 +52,8 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// An empty stretch of the timeline (a gap between cuts): black picture and silence for `duration`. It has no source file;
     /// `DissolvePlan.prepare` turns it into a short rendered clip, after which it is an ordinary `prerendered` segment.
     public var filler: Bool
+    /// The segment is a timelapse of its range (`TimelapseBaker` turns it into a made clip before the export).
+    public var timelapse: Timelapse? = nil
 
     public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil,
                 prerendered: Bool = false, fadeIn: Double = 0, fadeOut: Double = 0, filler: Bool = false) {
@@ -77,7 +79,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, transitionStyle, prerendered, fadeIn, fadeOut, filler }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, transitionStyle, prerendered, fadeIn, fadeOut, filler, timelapse }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,6 +94,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         filler = try c.decodeIfPresent(Bool.self, forKey: .filler) ?? false
+        timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
     }
 
     /// The range in the SOURCE.
@@ -101,10 +104,11 @@ public struct CutSegment: Codable, Hashable, Sendable {
     /// A retimed length is rounded to a whole 1/600 s (the movie timescale of iPhone files), because every
     /// segment boundary of the output is stored in that unit; the speed is adjusted by under 0.05% to match.
     public var duration: CMTime {
-        speed == 1 ? sourceDuration : retimedLength(sourceDuration, speed: speed)
+        if let timelapse { return timelapse.timelineDuration(sourceDuration: sourceDuration) }
+        return speed == 1 ? sourceDuration : retimedLength(sourceDuration, speed: speed)
     }
     /// True when the segment cannot be a plain copy.
-    public var needsRender: Bool { speed != 1 || volume != 1 }
+    public var needsRender: Bool { timelapse != nil || speed != 1 || volume != 1 }
     /// True when the sound's gain changes over the segment (a fade, or a piece of one).
     public var hasFade: Bool { fadeShape.map { $0.contains { abs($0.gain - 1) > 1e-9 } } ?? (fadeIn > 0 || fadeOut > 0) }
 }

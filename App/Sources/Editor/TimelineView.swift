@@ -234,7 +234,7 @@ struct TimelineView: View {
             guard let grid = grids[cut.clipID], grid.times.count > 1, cut.speed > 0 else { continue }
             let span = cut.end.seconds - cut.start.seconds
             let frame = (grid.times.last!.seconds - grid.times.first!.seconds) / Double(grid.times.count - 1)
-            guard span > 0, frame > 0, frame / cut.speed * p.pps >= 8 else { continue }
+            guard span > 0, frame > 0, frame / cut.playbackRatio * p.pps >= 8 else { continue }
             let t0 = starts[i].seconds
             let x0 = p.x(t0), x1 = p.x(t0 + cut.timelineDuration.seconds)
             guard x1 >= 0, x0 <= Double(size.width), x1 - x0 > 0.5 else { continue }
@@ -709,10 +709,11 @@ struct TimelineView: View {
     private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect) {
         guard rect.width > 30 else { return }
         var parts: [String] = []
+        if let timelapse = cut.timelapse { parts.append(String(format: tr("Timelapse %.0f×", "타임랩스 %.0f×"), timelapse.ratio)) }
         if cut.speed != 1 { parts.append(String(format: cut.speed == cut.speed.rounded() ? "%.0f×" : "%.2g×", cut.speed)) }
-        if cut.isMuted { parts.append("🔇") } else if cut.volume != 1 { parts.append(String(format: "%.0f%%", cut.volume * 100)) }
+        if cut.timelapse != nil {} else if cut.isMuted { parts.append("🔇") } else if cut.volume != 1 { parts.append(String(format: "%.0f%%", cut.volume * 100)) }
         let text = Text(parts.joined(separator: " ")).font(.system(size: 11, weight: .bold)).foregroundColor(.white)
-        let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 6.8 + 10, height: 16)
+        let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 7.2 + 10, height: 16)
         let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(size.width, rect.width - 8), height: size.height)
         context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
         context.draw(text, at: CGPoint(x: badge.midX, y: badge.midY))
@@ -730,7 +731,7 @@ struct TimelineView: View {
         let total = clip.duration.seconds
         for k in first..<last {
             let tile = CGRect(x: rect.minX + CGFloat(k) * tileWidth, y: rect.minY, width: tileWidth, height: rect.height)
-            let sourceSeconds = cut.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps * cut.speed
+            let sourceSeconds = cut.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps * cut.playbackRatio
             let index = min(max(Int((sourceSeconds / total) * Double(set.images.count)), 0), set.images.count - 1)
             guard let image = nearestImage(set.images, around: index) else { continue }
             layer.drawLayer { tl in
@@ -760,7 +761,7 @@ struct TimelineView: View {
         let band = CGRect(x: rect.minX, y: rect.maxY - bandHeight, width: rect.width, height: bandHeight)
         layer.fill(Path(band), with: .color(.black.opacity(0.6)))
         // A muted cut shows a flat line at ground, so the silence is visible at a glance; a volume change scales the bars.
-        if cut.isMuted || cut.volume == 0 {
+        if cut.isMuted || cut.volume == 0 || cut.timelapse != nil {
             let x0 = max(rect.minX, 0), x1 = min(rect.maxX, canvasWidth)
             if x1 > x0 { layer.fill(Path(CGRect(x: x0, y: band.midY - 0.75, width: x1 - x0, height: 1.5)), with: .color(.white.opacity(0.55))) }
             return
@@ -773,8 +774,8 @@ struct TimelineView: View {
         let endX = min(rect.maxX, canvasWidth)
         var path = Path(), clipped = Path()
         while x < endX {
-            let t0 = cut.start.seconds + Double(x - rect.minX) / pps * cut.speed
-            let t1 = t0 + Double(step) / pps * cut.speed
+            let t0 = cut.start.seconds + Double(x - rect.minX) / pps * cut.playbackRatio
+            let t1 = t0 + Double(step) / pps * cut.playbackRatio
             let i0 = min(max(Int(t0 * perSecond), 0), peaks.count - 1)
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0

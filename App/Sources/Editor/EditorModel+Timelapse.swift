@@ -1,0 +1,99 @@
+import AVFoundation
+import BOKKICore
+import SwiftUI
+
+// MARK: - Timelapse cuts
+
+extension EditorModel {
+    /// UI tests start without the clips an earlier run made (evaluated once per launch).
+    static let uiTestTimelapseCacheCleared: Void = TimelapseBaker.clearCache()
+
+    /// The source a cut's clip is exported from (the same one the export's plan names, so both find one cache file).
+    func timelapseSource(for cut: Cut) -> SourceRef? {
+        guard let clip = project.clip(cut.clipID), let video = videos[clip.id] else { return nil }
+        return SourceRef(id: clip.assetIdentifier, url: video.url)
+    }
+
+    /// The made clip of a timelapse cut (it may not exist yet).
+    func timelapseURL(for cut: Cut) -> URL? {
+        guard let timelapse = cut.timelapse, let source = timelapseSource(for: cut) else { return nil }
+        return TimelapseBaker.cacheURL(source: source, range: CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime), timelapse: timelapse)
+    }
+
+    /// The target cut as a timelapse (`nil`: back to its footage), one undo step. The clip is made right after.
+    func applyTimelapse(_ timelapse: Timelapse?) {
+        guard let cut = targetCut, !cut.isDeleted else { return }
+        guard perform({ try $0.setTimelapse(timelapse, cutID: cut.id) }) else { return }
+        flash(timelapse == nil ? tr("Timelapse removed", "타임랩스를 해제했습니다")
+                               : String(format: tr("Timelapse: %@", "타임랩스: %@"), timelapse!.label))
+    }
+
+    /// Whether the target cut would be made by copying key frames (fast, lossless) with `timelapse`; nil until its frame list is known.
+    func timelapseIsLossless(_ timelapse: Timelapse, for cut: Cut) -> Bool? {
+        guard let grid = grids[cut.clipID] else { return nil }
+        return TimelapseBaker.losslessPicks(grid: grid, range: CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime), timelapse: timelapse) != nil
+    }
+
+    /// Opens the made clips that exist and makes the missing ones, one after another; the preview is rebuilt as each is ready.
+    func ensureTimelapses() {
+        guard timelapseTask == nil else { return }
+        var missing: [(cut: Cut, url: URL, source: SourceRef)] = []
+        for cut in project.cuts where cut.timelapse != nil {
+            guard let url = timelapseURL(for: cut), let source = timelapseSource(for: cut), timelapseTracks[url] == nil, !timelapseFailed.contains(url),
+                  !missing.contains(where: { $0.url == url }) else { continue }
+            missing.append((cut, url, source))
+        }
+        guard !missing.isEmpty else { return }
+        timelapseTask = Task { [weak self] in
+            for item in missing {
+                guard let self, !Task.isCancelled, let timelapse = item.cut.timelapse, let asset = self.videos[item.cut.clipID] else { break }
+                let made = FileManager.default.fileExists(atPath: item.url.path)
+                if !made { self.timelapseProgress = 0 }
+                do {
+                    let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
+                    let result = try await TimelapseBaker.bake(asset: asset, source: item.source, range: range, timelapse: timelapse, grid: self.grids[item.cut.clipID],
+                                                               progress: { p in Task { @MainActor [weak self] in if self?.timelapseProgress != nil { self?.timelapseProgress = p } } })
+                    if let track = try await AVURLAsset(url: result.url).loadTracks(withMediaType: .video).first {
+                        self.timelapseTracks[result.url] = track
+                        self.timelapseReady += 1
+                    }
+                    AppLog.shared.log("timelapse \(timelapse.label): \(result.frames) pictures, \(result.lossless ? "copied key frames" : "re-encoded")")
+                    if !made { self.flash(result.lossless ? tr("Timelapse ready (key frames copied, no quality loss)", "타임랩스 완성 (키프레임 그대로, 화질 손실 없음)")
+                                                          : tr("Timelapse ready", "타임랩스 완성")) }
+                } catch is CancellationError {
+                    break
+                } catch {
+                    self.timelapseFailed.insert(item.url)
+                    self.flash(tr("The timelapse couldn't be made: ", "타임랩스를 만들지 못했습니다: ") + error.localizedDescription, error: true)
+                }
+                self.timelapseProgress = nil
+            }
+            guard let self else { return }
+            self.timelapseProgress = nil
+            self.timelapseTask = nil
+            self.rebuildItems()
+        }
+    }
+
+    /// The Stop button: the clip being made is left for the save (which makes it), the preview shows the footage's start.
+    func stopMakingTimelapses() {
+        for cut in project.cuts where cut.timelapse != nil {
+            if let url = timelapseURL(for: cut), timelapseTracks[url] == nil { timelapseFailed.insert(url) }
+        }
+        cancelTimelapses()
+        flash(tr("Stopped. The timelapse is made when you save.", "멈췄습니다. 저장할 때 만듭니다."))
+    }
+
+    /// The footage's frame rate (30 when unknown).
+    func frameRate(of clipID: UUID) -> Double {
+        guard let grid = grids[clipID], grid.count > 1 else { return 30 }
+        return Double(grid.count - 1) / max(CMTimeSubtract(grid.times[grid.count - 1], grid.times[0]).seconds, 0.001)
+    }
+
+    /// Stops making a timelapse (the editor is closing).
+    func cancelTimelapses() {
+        timelapseTask?.cancel()
+        timelapseTask = nil
+        timelapseProgress = nil
+    }
+}

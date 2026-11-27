@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 타임랩스(새 기능): 엔진 전체 + `TimelapseTests` 10건, 맥(부하 22~157). UI `testTimelapseShortens…` 3회 반복 + 속도 UI 2건, BOKKI-Editor-rows(부하 27~534) | 엔진 **213건**, 0 failures, 1 skipped. 고치기 전 두 가지를 재현: 재인코딩 굽기가 `copyNextSampleBuffer`에서 영원히 멈춤(`reset`에 구간을 여러 개 넘기면 디코딩 출력이 첫 구간 뒤 멈춤), 무손실 굽기 0장(리셋한 리더가 붙이는 epoch). UI: 3회 중 2회 통과, 1회 "editor never appeared"(부하, 실행 실패). 시뮬레이터에서 30초 원본(24fps, B프레임) 1초·30fps 30장 재인코딩에 37초·93초. 그 전 실행 하나는 120초 동안 192바이트에서 멈춤(원인 미확인, 다시 안 나옴). 속도 UI 2건 통과. 시뮬레이터 손 확인·기기는 안 함 | 2026-11-28 |
 | 클립 줄 수정(타일 누르면 스크롤) 뒤, BOKKI-Editor-rows. 첫 실행 맥 부하 113~135, 재시도 25~107, 반복 16~23 | `testTilesThatDoNotFit…` 6/6 통과(재시도 1 + 반복 5), `testTilesThatFitFollowATapASlipAndADrag` 6/6(첫 실행 1 + 반복 5), `testPlusTileAtTheEndOfTheClipStripAddsVideos` 1/1(재시도). 첫 실행에서 두 건은 "the editor never appeared"(부하, 실행 실패). UI 묶음 전체는 안 돌림 | 2026-11-25 |
 | 실패 2건 원인 조사, BOKKI-Editor-rows, 맥 부하 14~34, 새 `dd` 빌드 | 둘 다 재현(프레임 저장은 임시로 고친 테스트로 3/3 더 실패). 클립 줄: 추가 뒤 1번 타일을 눌러도 줄이 처음으로 안 감. 프레임 저장: XCUITest에서 편집 화면 메뉴 항목 탭이 안 먹음, 손으로는 저장됨(사진 DB에서 확인). 임시 테스트 수정은 되돌림(test.md 2-3) | 2026-11-25 |
 | 엔진 전체 + `VolumeHoldTests/testTwoStretchesInARowNeverOverlap`(새 시험), 맥 | 고치기 전: 실제 오디오 트랙, 꼬리 길이 300가지에서 AVFoundation `NSInvalidArgumentException`(램프 겹침)으로 **재현(빨강)**. `FadeEnvelope` 꼬리 2/96000 + 두 번째 구간 시작을 96000 단위로 고친 뒤 4/4 통과, 엔진 **203건**, 0 failures, 1 skipped | 2026-11-22 |

@@ -65,6 +65,11 @@ those were checked on the Mac only.
 2026-11-25, after build 89 and in no build yet: tapping a clip tile scrolls the clip strip to that video even when the
 playhead is already in it (`ClipStrip`). Simulator UI tests only.
 
+2026-11-28: **timelapse cuts** (owner's request 2026-11-27): the Timelapse tool turns the selected cut into one picture
+every 0.5 s–1 min played at 24/30/60 fps, made once into a file, by copying key frames when they line up and by
+re-encoding otherwise; the cut's sound is off, its subtitles shrink, later layers move up, music stays (`docs/ENGINE.md`
+"Timelapse cuts"). Engine suite and simulator UI test only (test.md 2-7, C6, C7).
+
 ## Commands
 
 ```bash

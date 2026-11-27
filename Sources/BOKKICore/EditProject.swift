@@ -90,6 +90,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// cuts; the editor draws, selects and edits the run as one piece. nil: a plain cut.
     public var speedGroup: UUID?
     public var speedCurve: [SpeedPoint]?
+    /// Played as a timelapse (one picture every interval, at its own frame rate), silent; nil: an ordinary cut.
+    public var timelapse: Timelapse?
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
                 speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0,
@@ -109,7 +111,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.gapBefore = gapBefore
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve }
+    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve, timelapse }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -130,6 +132,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         gapBefore = try c.decodeIfPresent(RationalTime.self, forKey: .gapBefore)
         speedGroup = try c.decodeIfPresent(UUID.self, forKey: .speedGroup)
         speedCurve = try c.decodeIfPresent([SpeedPoint].self, forKey: .speedCurve)
+        timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -138,27 +141,35 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     private var speedPermille: Int32 { Int32(max(1, (speed * 1000).rounded())) }
 
     /// Length of the piece on the TIMELINE (shorter when sped up, longer when slowed down).
-    public var timelineDuration: CMTime { speed == 1 ? duration : retimedLength(duration, speed: speed) }
+    public var timelineDuration: CMTime {
+        if let timelapse { return timelapse.timelineDuration(sourceDuration: duration) }
+        return speed == 1 ? duration : retimedLength(duration, speed: speed)
+    }
 
     /// Source time that corresponds to `offset` on the timeline, measured from the piece's start.
     public func sourceOffset(forTimelineOffset offset: CMTime) -> CMTime {
-        speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: speedPermille, divisor: 1000)
+        if let timelapse { return CMTimeMinimum(timelapse.sourceOffset(forTimelineOffset: offset), duration) }
+        return speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: speedPermille, divisor: 1000)
     }
 
     public func timelineOffset(forSourceOffset offset: CMTime) -> CMTime {
-        speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: 1000, divisor: speedPermille)
+        if let timelapse { return CMTimeMinimum(timelapse.timelineOffset(forSourceOffset: offset), timelineDuration) }
+        return speed == 1 ? offset : CMTimeMultiplyByRatio(offset, multiplier: 1000, divisor: speedPermille)
     }
 
-    /// Audio gain actually applied (0 when muted).
-    public var effectiveVolume: Double { isMuted ? 0 : volume }
+    /// How many seconds of footage one second of the timeline shows.
+    public var playbackRatio: Double { timelapse?.ratio ?? speed }
+
+    /// Audio gain actually applied (0 when muted; a timelapse is always silent).
+    public var effectiveVolume: Double { isMuted || timelapse != nil ? 0 : volume }
 
     /// True when the piece cannot be a plain copy of the source.
-    public var needsRender: Bool { speed != 1 || effectiveVolume != 1 || fadeIn > 0 || fadeOut > 0 }
+    public var needsRender: Bool { timelapse != nil || speed != 1 || effectiveVolume != 1 || fadeIn > 0 || fadeOut > 0 }
 
     /// Pieces that may be merged back into one: same state, same settings.
     func hasSameSettings(as other: Cut) -> Bool {
         isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeIn == other.fadeIn && fadeOut == other.fadeOut
-            && speedGroup == other.speedGroup
+            && speedGroup == other.speedGroup && timelapse == other.timelapse
     }
 }
 
@@ -409,7 +420,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         guard let loc = location(atTimeline: t) else { throw EditError.outsideTimeline }
         let cut = cuts[loc.index]
         guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
-        let at = snap(clip, loc.sourceTime)
+        var at = snap(clip, loc.sourceTime)
+        if let timelapse = cut.timelapse {
+            // a timelapse splits between two of its pictures, so the two halves keep every picture the whole had
+            let step = timelapse.interval.value
+            let offset = CMTimeConvertScale(CMTimeSubtract(at, cut.start.cmTime), timescale: 600, method: .roundHalfAwayFromZero).value
+            at = CMTimeAdd(cut.start.cmTime, CMTime(value: ((offset + step / 2) / step) * step, timescale: 600))
+        }
         guard CMTimeCompare(at, cut.start.cmTime) > 0, CMTimeCompare(at, cut.end.cmTime) < 0 else { throw EditError.onBoundary }
         var left = cut, right = cut
         left.id = UUID(); right.id = UUID()
@@ -535,6 +552,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// of the middle and blends over the gap, like a dissolve over a deleted stretch.
     public func canDissolve(afterCutAt index: Int) -> Bool {
         guard cuts.indices.contains(index), !cuts[index].isDeleted, let next = nextKeptIndex(after: index) else { return false }
+        // a timelapse is one made clip with no footage around its ends to blend
+        guard cuts[index].timelapse == nil, cuts[next].timelapse == nil else { return false }
         // no dissolve across an empty stretch (a retimed cut can dissolve: its window is rendered at its speed)
         return !(cuts[next].gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 } ?? false)
     }
@@ -845,8 +864,10 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             var candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
                                        transitionOut: dissolve, fadeIn: cut.fadeIn, fadeOut: cut.fadeOut)
             candidate.transitionStyle = dissolve == nil ? nil : cut.transitionStyle
+            candidate.timelapse = cut.timelapse
+            if cut.timelapse != nil { candidate.fadeIn = 0; candidate.fadeOut = 0 }
             // pieces merge back into one segment only when nothing dissolves between them and no fade sits at the join
-            if let last = segments.last, last.transitionOut == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
+            if let last = segments.last, last.transitionOut == nil, last.timelapse == nil, candidate.timelapse == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
                last.fadeOut == 0, candidate.fadeIn == 0 {
                 segments[segments.count - 1].end = cut.end
                 segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut

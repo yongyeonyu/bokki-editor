@@ -25,7 +25,7 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 | `Sources/Design` | 디자인 토큰(`BOKKIDesign.swift`)과 공용 컴포넌트(`BOKKIComponents.swift`). **화면은 스타일을 직접 쓰지 않고 여기서 가져다 씁니다.** |
 | `Sources/Photos` | 앨범 접근(`PhotoLibrary`), 편집 데이터 JSON 저장(`ProjectStore`), Files에서 가져오기(`FinalierImporter`), 샘플 영상(`SampleVideos`) |
 | `Sources/Editor` | 편집 상태·재생·내보내기(`EditorModel`과 `+Export`·`+Layers`·`+Media`·`+Picture`·`+SubtitleList`·`+Touches`·`+Debug`), 안내 문장(`EditorGuide`), 타임라인(`TimelineView`), 클립 스트립(`ClipStrip`), 파형(`Waveform`) |
-| `Sources/Screens` | 시작 화면(`StartScreen`), 편집 화면(`EditorView`·`EditorSheets`·`PreviewOverlays`·`PreviewPicture`), 클립 패널(`ClipPanel`), 저장(`ExportViews`), 사용법(`HelpView`), 자막 목록, 앨범, 프로젝트, 설정, 전체 화면 미리보기, 디자인 시스템(Debug), 오픈소스 고지 |
+| `Sources/Screens` | 시작 화면(`StartScreen`), 편집 화면(`EditorView`·`EditorSheets`·`PreviewOverlays`·`PreviewPicture`), 클립 패널(`ClipPanel`), 타임랩스 시트(`TimelapsePanel`, 모델은 `Editor/EditorModel+Timelapse`), 저장(`ExportViews`), 사용법(`HelpView`), 자막 목록, 앨범, 프로젝트, 설정, 전체 화면 미리보기, 디자인 시스템(Debug), 오픈소스 고지 |
 | `Sources/Codecs` | 외부 영상 가져오기와 정규화, FFmpeg 디코드 브리지(`FFmpegDecodeBridge`) |
 | `Sources/Support` | 로그, 방향, 설정, iCloud 폴더, 크래시 추적, 볼륨, 포맷, 조인 검사, 플레이어, 스틸 무비 |
 | `Sources/Debug` | 터치 없이 도는 검증 러너 — PhotoKit 스파이크, 자산 진단, 코퍼스·포맷·슬로모 기록, 가져오기 프로브, 검증 러너, 소리 섞기 측정(`MixCheck`) |
