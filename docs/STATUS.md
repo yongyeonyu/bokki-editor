@@ -33,9 +33,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 79–86 | `de16a32` … `a8325cf` | TestFlight only. 79 first build without purchase or trial; 86 the cut-editor round (clip panel, speed curves, transition styles, crop and turn, subtitle time popup, recent projects). Details in the archive. |
 | 87 | `78da908` | Beginner UX round (start screen, hint bar, guide, three save choices, share). **Attached to version 1.0** (2026-11-17). LGPL pair made, listed on the site. |
 | 88 | `0a40631` | VALID (2026-11-18, delivery `60b7aeeb`). Over 87: preview sound holds its level (flat ramps in `FadeEnvelope` and the preview mix, `VolumeHoldTests`, Debug `-mixcheck`); a dragged subtitle edge snaps to real points; the UI-test tap diagnostic. **Not attached to 1.0, no LGPL pair, not seen on a device.** **Known bug: applying a dissolve to a cut with sound can crash the app (audio-mix ramp overlap in `FadeEnvelope`); fixed in 89.** |
-| 89 | `cd28924` | Latest on TestFlight, VALID (2026-11-22, delivery `0a5efcfe`). Over 88: dissolve + sound crash fixed (`FadeEnvelope`, `VolumeHoldTests`); transition "apply to all" row taps anywhere; selected cut's box drawn above the next cut; tool row fades its cut-off tool. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
+| 89 | `cd28924` | VALID (2026-11-22, delivery `0a5efcfe`). Over 88: dissolve + sound crash fixed (`FadeEnvelope`, `VolumeHoldTests`); transition "apply to all" row taps anywhere; selected cut's box drawn above the next cut; tool row fades its cut-off tool. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
+| 90 | `4d2d8a1` | Latest on TestFlight, VALID (2026-11-28, delivery `9d50e802`). Over 89: **timelapse cuts** (below), clip strip scrolls to a tapped tile. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 
-Which build goes to review (87 as attached, or 89; not 88) is the owner's call: test.md §1.
+Which build goes to review (87 as attached, or 89/90; not 88) is the owner's call: test.md §1.
 
 ## Decisions in force
 
@@ -62,10 +63,10 @@ All in **`test.md`**: the owner's App Store Connect steps and legal call (§1), 
 Nothing has been seen on a device since build 82. Engine review items are all closed (`docs/ENGINE.md`, third round);
 those were checked on the Mac only.
 
-2026-11-25, after build 89 and in no build yet: tapping a clip tile scrolls the clip strip to that video even when the
+2026-11-25, in build 90: tapping a clip tile scrolls the clip strip to that video even when the
 playhead is already in it (`ClipStrip`). Simulator UI tests only.
 
-2026-11-28: **timelapse cuts** (owner's request 2026-11-27): the Timelapse tool turns the selected cut into one picture
+2026-11-28, in build 90: **timelapse cuts** (owner's request 2026-11-27): the Timelapse tool turns the selected cut into one picture
 every 0.5 s–1 min played at 24/30/60 fps, made once into a file, by copying key frames when they line up and by
 re-encoding otherwise; the cut's sound is off, its subtitles shrink, later layers move up, music stays (`docs/ENGINE.md`
 "Timelapse cuts"). Engine suite and simulator UI test only (test.md 2-7, C6, C7).
