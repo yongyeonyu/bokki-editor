@@ -279,6 +279,68 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(probe("tl").contains("/"), "no timelapse after Undo: \(cutlist.label)")
     }
 
+    /// "1.000-2.000,3.000-4.000" or "1.000+2.000,..." as pairs
+    func pairs(_ key: String) -> [(Double, Double)] {
+        probe(key).split(separator: ",").compactMap { item in
+            let sep: Character = item.contains("+") ? "+" : "-"
+            let v = item.split(separator: sep).compactMap { Double($0) }
+            return v.count == 2 ? (v[0], v[1]) : nil
+        }
+    }
+
+    /// A subtitle and an overlay inside the cut: the timelapse shrinks the subtitle and moves the overlay's start with its
+    /// scene (length kept); "Remove timelapse" in the sheet puts both back.
+    func testTimelapseMovesLayersAndRemoveRestoresThem() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro", "-layers=sub,pip"]
+        app.launch()
+        waitForTimeline()
+        let layersIn = Date().addingTimeInterval(60)
+        while Date() < layersIn && (pairs("subs").isEmpty || pairs("ovs").isEmpty) { Thread.sleep(forTimeInterval: 0.5) }
+        let subs0 = pairs("subs"), ovs0 = pairs("ovs"), cut = state().cuts.first ?? (0, 0, false)
+        XCTAssertEqual(subs0.count, 1, "the demo subtitle is there: \(cutlist.label)")
+        XCTAssertEqual(ovs0.count, 1, "the demo overlay is there: \(cutlist.label)")
+        guard let sub0 = subs0.first, let ov0 = ovs0.first else { return }
+        XCTAssertLessThan(sub0.1, cut.1, "the subtitle is inside the first cut: \(cutlist.label)")
+
+        let clip = app.buttons["Clip"]
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(clip.exists, "the cut is selected: \(cutlist.label)")
+        let tool = app.buttons["timelapseTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 5))
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "timelapseTool").firstMatch.swipeLeft() }
+        tool.tap()
+        XCTAssertTrue(app.buttons["tlInterval-1"].waitForExistence(timeout: 10), "the timelapse panel opened")
+        app.buttons["tlInterval-1"].tap()
+        app.buttons["tlRate-30"].tap()
+        app.buttons["tlApply"].tap()
+        let applied = Date().addingTimeInterval(20)
+        while Date() < applied && !probe("tl").hasPrefix("1/30") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(probe("tl").hasPrefix("1/30"), "the cut is a timelapse: \(cutlist.label)")
+        // the cut starts at 0 on the timeline, so a time inside it becomes time / 30 (snapped to a frame)
+        guard let sub1 = pairs("subs").first, let ov1 = pairs("ovs").first else { return XCTFail("layers gone: \(cutlist.label)") }
+        XCTAssertEqual(sub1.0, sub0.0 / 30, accuracy: 0.05, "the subtitle start shrinks with the cut: \(cutlist.label)")
+        XCTAssertEqual(sub1.1, sub0.1 / 30, accuracy: 0.05, "the subtitle end shrinks with the cut: \(cutlist.label)")
+        XCTAssertEqual(ov1.0, ov0.0 / 30, accuracy: 0.05, "the overlay start follows its scene: \(cutlist.label)")
+        XCTAssertEqual(ov1.1, ov0.1, accuracy: 0.001, "the overlay keeps its length: \(cutlist.label)")
+
+        // the sheet again, on the same cut: Remove timelapse
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "timelapseTool").firstMatch.swipeLeft() }
+        tool.tap()
+        let remove = app.buttons["tlRemove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "a timelapse cut offers Remove: \(cutlist.label)")
+        remove.tap()
+        let removed = Date().addingTimeInterval(10)
+        while Date() < removed && probe("tl").contains("/") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(probe("tl").contains("/"), "no timelapse after Remove: \(cutlist.label)")
+        guard let sub2 = pairs("subs").first, let ov2 = pairs("ovs").first else { return XCTFail("layers gone: \(cutlist.label)") }
+        XCTAssertEqual(sub2.0, sub0.0, accuracy: 0.05, "the subtitle is back: \(cutlist.label)")
+        XCTAssertEqual(sub2.1, sub0.1, accuracy: 0.05, "the subtitle is back: \(cutlist.label)")
+        XCTAssertEqual(ov2.0, ov0.0, accuracy: 0.05, "the overlay is back: \(cutlist.label)")
+        XCTAssertEqual(ov2.1, ov0.1, accuracy: 0.001, "the overlay length never changed: \(cutlist.label)")
+    }
+
     func testStartIsTheEditorAndPlusOpensTheAlbumPicker() {
         app.terminate()
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"]          // no -open: the app starts in the empty editor

@@ -109,6 +109,28 @@ final class TimelapseTests: XCTestCase {
         XCTAssertEqual(p.overlayList.first { $0.id == later }!.timelineStart.seconds, 70, accuracy: 1e-6)
     }
 
+    /// The UI test's layout (2026-11-28): one 30.25 s video, a subtitle at 20 %, an overlay from 40 % to the end. Removing
+    /// the timelapse puts both back exactly (snapping inside the timelapse lost up to half a second of footage).
+    func testRemovingTheTimelapsePutsLayersBackWithAnOverlayPastTheEnd() throws {
+        var p = EditProject(name: "t")
+        var a = clip("a", seconds: 30), b = clip("b", seconds: 60)
+        a.duration = RationalTime(value: 18150, timescale: 600)
+        p.addClip(a)
+        let sub = try p.addSubtitle(text: "s", atTimeline: t(181.0 / 30), length: t(2.5))   // on a frame, as the app puts it
+        let ov = try p.addOverlay(b, atTimeline: t(12.1), range: CMTimeRange(start: .zero, duration: t(18.15)))
+        let sub0 = p.subtitles!.first { $0.id == sub }!, ov0 = p.overlayList.first { $0.id == ov }!
+        try p.setTimelapse(Timelapse(seconds: 1, fps: 30), cutID: p.cuts[0].id)
+        let sub1 = p.subtitles!.first { $0.id == sub }!, ov1 = p.overlayList.first { $0.id == ov }!
+        XCTAssertEqual(sub1.start.seconds, sub0.start.seconds / 30, accuracy: 1e-3, "inside the timelapse: exact, not snapped")
+        XCTAssertEqual(ov1.timelineStart.seconds, ov0.timelineStart.seconds / 30, accuracy: 1e-3)
+        XCTAssertEqual(ov1.duration.seconds, ov0.duration.seconds, accuracy: 1e-9)
+        try p.setTimelapse(nil, cutID: p.cuts[0].id)
+        let sub2 = p.subtitles!.first { $0.id == sub }!, ov2 = p.overlayList.first { $0.id == ov }!
+        XCTAssertEqual(sub2.start.seconds, sub0.start.seconds, accuracy: 1e-3)
+        XCTAssertEqual(sub2.end.seconds, sub0.end.seconds, accuracy: 1e-3)
+        XCTAssertEqual(ov2.timelineStart.seconds, ov0.timelineStart.seconds, accuracy: 1e-3)
+    }
+
     func testSplitKeepsEveryPictureAndOldProjectsDecode() throws {
         var p = EditProject(name: "t")
         p.addClip(clip("a", seconds: 60))

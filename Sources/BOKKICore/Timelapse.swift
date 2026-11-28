@@ -92,10 +92,21 @@ extension EditProject {
             if CMTimeCompare(t, start) <= 0 { return t }
             if CMTimeCompare(t, oldEnd) >= 0 { return CMTimeAdd(newEnd, CMTimeSubtract(t, oldEnd)) }
             let footage = before.sourceOffset(forTimelineOffset: CMTimeSubtract(t, start))
+            // into a timelapse: footage (whole 1/600 s) over interval × fps, exactly, in that unit; the shared mapping
+            // rounds to 1/600 s of the result, which is many 1/600 s of footage
+            if let lapse = after.timelapse {
+                let k = max(lapse.interval.value * Int64(lapse.fps), 1)
+                let v = CMTimeConvertScale(footage, timescale: 600, method: .roundHalfAwayFromZero).value
+                return CMTimeMinimum(CMTimeAdd(start, CMTime(value: v, timescale: CMTimeScale(clamping: k))), newEnd)
+            }
             return CMTimeMinimum(CMTimeAdd(start, after.timelineOffset(forSourceOffset: footage)), newEnd)
         }
         let frame = DissolveFrame.duration
+        // Snapped to a frame of the timeline, except a time that lands inside the timelapse: one frame there is
+        // interval × fps / fps seconds of footage, and rounding it would lose them for good ("Remove timelapse" put a
+        // subtitle back 0.3 s late, 2026-11-28). Unsnapped, removing maps it back exactly.
         func snapped(_ t: CMTime) -> RationalTime {
+            if timelapse != nil, CMTimeCompare(t, start) > 0, CMTimeCompare(t, newEnd) < 0 { return RationalTime(t) }
             let frames = (t.seconds / frame.seconds).rounded()
             return RationalTime(CMTimeMultiply(frame, multiplier: Int32(clamping: Int(frames))))
         }

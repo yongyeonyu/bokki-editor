@@ -71,7 +71,7 @@ struct VolumeBar: View {
                 if expanded { muted.toggle() }
                 withAnimation(.easeOut(duration: 0.2)) { keepOpen() }
             } label: {
-                Image(systemName: symbol).font(.footnote).frame(width: 30, height: 30)
+                Image(systemName: symbol).font(.footnote).dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 30, height: 30)
             }
             .accessibilityLabel(muted ? tr("Unmute", "소리 켜기") : tr("Mute", "소리 끄기"))
             if expanded { GeometryReader { geo in

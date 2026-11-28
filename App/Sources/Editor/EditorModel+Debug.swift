@@ -176,6 +176,10 @@ extension EditorModel {
         let dissolves = project.cuts.compactMap(\.transitionOut).map { String(format: "%.1f", $0) }.joined(separator: ",")
         // which video is where, by the start of its id: the lengths alone cannot tell two videos of the same length apart
         let order = clipOrder.map { String($0.uuidString.prefix(6)) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", cuts)
+        // layers on the timeline: subtitles start-end, overlays and sounds start+length (a timelapse moves and shrinks them)
+        let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
+        let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
+        let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", subs, ovs, aus, cuts)
     }
 }

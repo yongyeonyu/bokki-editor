@@ -178,6 +178,9 @@ struct RecentProjectsStrip: View {
             }
         }
         .frame(maxWidth: 560)
+        // the cards are 96 pt wide: at the largest text sizes their lines were cut to "0:…", "Edit…" (A5, 2026-11-28).
+        // The rest of the start screen uses fixed sizes; this strip grows only as far as fits.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 

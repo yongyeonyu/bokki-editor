@@ -137,8 +137,15 @@ final class GuideUITests: XCTestCase {
         share.tap()
         let sheet = app.otherElements["ActivityListView"].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 30), "the share sheet opens")
-        app.swipeDown(velocity: .fast)
-        XCTAssertTrue(share.waitForExistence(timeout: 10), "back on the done screen")
+        // a swipe on the whole app closed the share sheet only now and then (1 of 3, 2026-11-28): use its own close
+        // button when it has one, otherwise swipe the sheet itself, and try again once
+        for _ in 0..<2 where !share.isHittable {
+            let close = sheet.buttons.matching(NSPredicate(format: "label IN {'Close', '닫기'} OR identifier == 'Close'")).firstMatch
+            if close.exists { close.tap() } else { sheet.swipeDown(velocity: .fast) }
+            _ = share.waitForExistence(timeout: 5)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(share.waitForExistence(timeout: 10) && share.isHittable, "back on the done screen")
         app.buttons["OK"].firstMatch.tap()
     }
 }
