@@ -39,6 +39,11 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 
 Which build goes to review (87 as attached, or 89/91; not 88 or 90) is the owner's call: test.md §1.
 
+After 91, committed (`aeef012`) and in no build (2026-11-28): "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md
+same day); the recent-project cards and the preview's speaker stop growing past xLarge text (A5); new UI test
+`testTimelapseMovesLayersAndRemoveRestoresThem`, a sturdier close of the share sheet in `testTheDoneScreenOffersToShareTheNewVideo`,
+layer positions in the `cutlist` probe (`subs=`, `ovs=`, `aus=`).
+
 ## Decisions in force
 
 - Build when the engine suite and the app compile pass; UI-test failures that are only the Mac's load are reported, not
@@ -56,7 +61,7 @@ Which build goes to review (87 as attached, or 89/91; not 88 or 90) is the owner
 
 Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
 remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives}` and `mac-build/opensource/` (the build 87
-LGPL pair only). Build folders were deleted then; `dd` (UI tests) was rebuilt on 2026-11-25, `dd-core` is still gone. LGPL materials are made on the Mac disk.
+LGPL pair only). Build folders were deleted then; `dd` (UI tests) was rebuilt on 2026-11-25, `dd-core` (engine) on 2026-11-28. LGPL materials are made on the Mac disk.
 
 ## Open
 

@@ -422,3 +422,12 @@ early. CutVerifier refused the file (-106, -160, -213 samples).
   conformed join with a cut that ends between samples did (24 fps or 29.97 fps footage with 44.1 or 32 kHz).
 - Tests: `TimelapseTests.testTimelapseAmongTheAppSamplesVerifies` (the app's samples, failed with -106 before the fix) and
   `testTimelapseBetweenCutsWithSoundVerifiesWithTheAppsOptions` (fixtures, app export options).
+
+## Layers inside a timelapse are not snapped (2026-11-28, `EditProject.setTimelapse`, `TimelapseTests`)
+
+`setTimelapse` moves subtitles and overlay starts with the footage they sit on, then snapped every time to a frame of the
+timeline. Inside a timelapse one timeline frame is `interval` seconds of footage (1 s at 1 s · 30 fps), so the snap lost up to
+half of that for good: "Remove timelapse" put a subtitle back 0.31 s and an overlay 0.61 s late (UI test
+`testTimelapseMovesLayersAndRemoveRestoresThem`). Now a time that lands inside the timelapse keeps its exact value, footage in
+1/600 s over `interval.value × fps` as its timescale, and only times outside it are snapped. Removing maps it back exactly
+(`testRemovingTheTimelapsePutsLayersBackWithAnOverlayPastTheEnd`). Undo was never affected (it restores a snapshot).
