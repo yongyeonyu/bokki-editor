@@ -210,6 +210,54 @@ final class TimelapseTests: XCTestCase {
         XCTAssertEqual(grid.count, 90 + 8)
     }
 
+    /// C6 on the simulator (2026-11-28): a re-encoded timelapse between cuts with sound, with the app's export options
+    /// (joins conformed, a short fade). The sound of the cuts after it drifted 53 samples more per cut and verification
+    /// refused to save.
+    func testTimelapseBetweenCutsWithSoundVerifiesWithTheAppsOptions() async throws {
+        let a = try fixture("A1.mov"), a2 = try fixture("A2.mov"), b = try fixture("B.mov")
+        var plan = EditPlan(segments: [CutSegment(source: a, start: RationalTime(.zero), end: RationalTime(t(3))),
+                                       CutSegment(source: a2, start: RationalTime(.zero), end: RationalTime(t(5))),
+                                       CutSegment(source: b, start: RationalTime(.zero), end: RationalTime(t(3))),
+                                       CutSegment(source: a, start: RationalTime(t(3)), end: RationalTime(t(6))),
+                                       CutSegment(source: a2, start: RationalTime(t(6)), end: RationalTime(t(9)))])
+        plan.segments[1].timelapse = Timelapse(seconds: 0.5, fps: 30)   // 10 pictures, re-encoded
+        let prepared = try await DissolvePlan.prepare(plan)
+        defer { prepared.cleanup() }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("timelapse-between-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let options = ExportOptions(privacyCut: true, conformJoins: true, joinFade: 0.008)
+        let (_, report, _) = try await CutExporter.exportVerified(plan: prepared.plan, destination: out, container: .mov, options: options, progress: { _ in }, verifyProgress: { _ in })
+        XCTAssertTrue(report.ok, report.failures.joined(separator: "\n"))
+    }
+
+    /// The same with the app's own sample videos, as on the simulator: 121 frames at 24 fps with 32 kHz sound, so a cut is
+    /// 161,333⅓ samples long and the re-encoded sound of each conformed cut ended a third of a sample short of it.
+    func testTimelapseAmongTheAppSamplesVerifies() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let dir = URL(fileURLWithPath: "/tmp/bokki-timelapse/")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var sources: [SourceRef] = []
+        for i in 1...4 {
+            let from = root.appendingPathComponent("App/Sources/Resources/Samples/sample-\(i).mp4"), to = dir.appendingPathComponent("sample-\(i).mp4")
+            guard FileManager.default.fileExists(atPath: from.path) else { throw XCTSkip("missing \(from.path)") }
+            if !FileManager.default.fileExists(atPath: to.path) { try FileManager.default.copyItem(at: from, to: to) }
+            sources.append(SourceRef(url: to))
+        }
+        let cut = RationalTime(CMTime(value: 121, timescale: 24))
+        var plan = EditPlan(segments: sources.map { CutSegment(source: $0, start: RationalTime(.zero), end: cut) })
+        plan.segments[1].timelapse = Timelapse(seconds: 0.5, fps: 30)
+        for i in plan.segments.indices.dropLast() where !plan.segments[i].prerendered && i != 1 && i + 1 != 1 {
+            plan.segments[i].fadeOut = 0.008; plan.segments[i + 1].fadeIn = 0.008
+        }
+        let prepared = try await DissolvePlan.prepare(plan)
+        defer { prepared.cleanup() }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("timelapse-samples-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let options = ExportOptions(privacyCut: true, conformJoins: true, joinFade: 0.008)
+        let (_, report, _) = try await CutExporter.exportVerified(plan: prepared.plan, destination: out, container: .mov, options: options, progress: { _ in }, verifyProgress: { _ in })
+        XCTAssertTrue(report.ok, report.failures.joined(separator: "\n"))
+    }
+
     private func sampleBytes(_ asset: AVAsset, at times: [CMTime]) async throws -> [Data] {
         let track = try await asset.loadTracks(withMediaType: .video).first!
         let reader = try AVAssetReader(asset: asset)

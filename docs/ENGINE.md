@@ -404,3 +404,21 @@ preview and the export both use that file.
 
 Checked on the Mac only (fixtures `A1`/`A2` H.264, `B` HEVC, key frame every 1.5 s). How often real iPhone footage
 qualifies for the lossless path is a device question (test.md).
+
+## Rendered sound ends on the sample the cut ends in (2026-11-28, `Renderer.renderSegment`, `TimelapseBaker.write`)
+
+Found by C6 on the simulator: a project with a timelapse cut could not be saved. The made timelapse clip makes the other
+cuts conform, so every cut was rendered. The app's sample clips are 121 frames at 24 fps with 32 kHz sound, so a cut is
+161,333⅓ samples long. `writer.endSession(atSourceTime:)` at the end of the cut kept 161,333 samples, which is ⅓ sample short.
+The composition then held a 1/96000 s gap after each rendered cut. The passthrough export stores edits in whole
+1/600 s movie ticks, rounded the sound edit down to 3024 ticks, and every later cut's sound came 53 samples (one tick)
+early. CutVerifier refused the file (-106, -160, -213 samples).
+
+- `renderSegment` ends the writer session at the cut's end rounded up to the next sample of the output sound.
+  `Renderer.trimmed` keeps the sample the end falls in (rounded up, not to the nearest).
+- `TimelapseBaker.write` does the same for its silence (10 pictures at 30 fps are 10,666⅔ samples at 32 kHz). The cache
+  key moved to `v2`, so clips made by build 90 are made again.
+- Cuts whose length is a whole number of samples (30 fps with 44.1 or 48 kHz, the fixtures) never showed it. Any
+  conformed join with a cut that ends between samples did (24 fps or 29.97 fps footage with 44.1 or 32 kHz).
+- Tests: `TimelapseTests.testTimelapseAmongTheAppSamplesVerifies` (the app's samples, failed with -106 before the fix) and
+  `testTimelapseBetweenCutsWithSoundVerifiesWithTheAppsOptions` (fixtures, app export options).

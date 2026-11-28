@@ -51,13 +51,14 @@ extension EditorModel {
                 if !made { self.timelapseProgress = 0 }
                 do {
                     let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
+                    let started = Date()
                     let result = try await TimelapseBaker.bake(asset: asset, source: item.source, range: range, timelapse: timelapse, grid: self.grids[item.cut.clipID],
                                                                progress: { p in Task { @MainActor [weak self] in if self?.timelapseProgress != nil { self?.timelapseProgress = p } } })
                     if let track = try await AVURLAsset(url: result.url).loadTracks(withMediaType: .video).first {
                         self.timelapseTracks[result.url] = track
                         self.timelapseReady += 1
                     }
-                    AppLog.shared.log("timelapse \(timelapse.label): \(result.frames) pictures, \(result.lossless ? "copied key frames" : "re-encoded")")
+                    AppLog.shared.log("timelapse \(timelapse.label): \(result.frames) pictures, \(result.lossless ? "copied key frames" : "re-encoded")\(made ? " (made before)" : String(format: ", made in %.1f s", Date().timeIntervalSince(started)))")
                     if !made { self.flash(result.lossless ? tr("Timelapse ready (key frames copied, no quality loss)", "타임랩스 완성 (키프레임 그대로, 화질 손실 없음)")
                                                           : tr("Timelapse ready", "타임랩스 완성")) }
                 } catch is CancellationError {

@@ -262,8 +262,9 @@ final class TimelineGestureUITests: XCTestCase {
         app.buttons["tlApply"].tap()
         // one picture a second at 30 fps: the first cut is 30 times shorter
         let expected = before - cutLength + Double(Int(cutLength)) / 30
-        // the clip is made in the simulator's software decoder, slow when the Mac is loaded
-        let deadline = Date().addingTimeInterval(120)
+        // the clip is made in the simulator's software decoder, slow when the Mac is loaded (30 pictures: 43 s at load 40-55,
+        // over 120 s at load 80-110, 2026-11-28)
+        let deadline = Date().addingTimeInterval(300)
         while Date() < deadline && (abs(state().total - expected) > 0.05 || probe("tlready") != "Y") { Thread.sleep(forTimeInterval: 0.3) }
         XCTAssertEqual(state().total, expected, accuracy: 0.05, "the timeline is shorter by the timelapse: \(cutlist.label)")
         XCTAssertTrue(probe("tl").hasPrefix("1/30"), "the cut is a 1 s, 30 fps timelapse: \(cutlist.label)")

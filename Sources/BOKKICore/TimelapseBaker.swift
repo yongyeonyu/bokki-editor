@@ -29,7 +29,7 @@ public enum TimelapseBaker {
     /// The cache file for `source` over `range` with `timelapse`.
     public static func cacheURL(source: SourceRef, range: CMTimeRange, timelapse: Timelapse) -> URL {
         func t(_ x: CMTime) -> String { "\(x.value)/\(x.timescale)" }
-        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(timelapse.interval.value)|\(timelapse.fps)|v1"
+        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(timelapse.interval.value)|\(timelapse.fps)|v2"   // v2: silence ends on the last picture's sample (2026-11-28)
         // FNV-1a: stable across launches (Swift's `hashValue` is not)
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
@@ -243,7 +243,13 @@ public enum TimelapseBaker {
             sound.input.markAsFinished()
         }
         reader.cancelReading()
-        writer.endSession(atSourceTime: total)
+        // with sound, the session ends on the sample the last picture ends in (rounded up): 10 pictures at 30 fps are 10,666⅔
+        // samples at 32 kHz, and silence cut to 10,666 left a gap under a tick that pulled the next cut's sound a tick early
+        var sessionEnd = total
+        if let rate = sound.flatMap({ CMAudioFormatDescriptionGetStreamBasicDescription($0.format)?.pointee.mSampleRate }), rate > 0 {
+            sessionEnd = CMTimeMaximum(total, CMTimeConvertScale(total, timescale: CMTimeScale(rate), method: .roundTowardPositiveInfinity))
+        }
+        writer.endSession(atSourceTime: sessionEnd)
         await writer.finishWriting()
         guard writer.status == .completed else { failed = true; throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
         return written

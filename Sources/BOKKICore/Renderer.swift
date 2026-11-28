@@ -236,6 +236,7 @@ public enum Renderer {
         if includeVideo { reader.add(videoOut) }
         var audioOut: AVAssetReaderAudioMixOutput?
         var audioInput: AVAssetWriterInput?
+        var audioRate = 0.0
         if let ca, let sourceAudio {
             var (pcm, write) = try await audioSettings(for: sourceAudio)
             var gain = segment.volume
@@ -254,6 +255,7 @@ public enum Renderer {
             reader.add(out)
             audioOut = out
             audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
+            audioRate = (write[AVSampleRateKey] as? Double) ?? 0
         }
 
         try? FileManager.default.removeItem(at: url)
@@ -288,7 +290,15 @@ public enum Renderer {
                    holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
-        writer.endSession(atSourceTime: includeVideo ? outEnd : segment.duration)   // a frame held to the end of the cut keeps its full length
+        var sessionEnd = includeVideo ? outEnd : segment.duration   // a frame held to the end of the cut keeps its full length
+        // ...and the sound keeps the sample the cut ends in: a cut that ends between two samples (121 frames at 24 fps is
+        // 161,333⅓ samples at 32 kHz) ended the sound a third of a sample short, the export stored that cut's sound in whole
+        // 1/600 s ticks rounded down, and every later cut's sound came a tick (53 samples) early (C6, 2026-11-28)
+        if audioInput != nil, audioRate > 0 {
+            let up = CMTimeConvertScale(sessionEnd, timescale: CMTimeScale(audioRate), method: .roundTowardPositiveInfinity)
+            if CMTimeCompare(up, sessionEnd) > 0 { sessionEnd = up }
+        }
+        writer.endSession(atSourceTime: sessionEnd)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard !includeVideo || counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
@@ -524,7 +534,10 @@ public enum Renderer {
         let count = CMSampleBufferGetNumSamples(sample)
         guard count > 1, let format = CMSampleBufferGetFormatDescription(sample),
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mSampleRate > 0 else { return sample }
-        let keep = Int((CMTimeSubtract(end, start).seconds * asbd.mSampleRate).rounded())
+        // rounded up: a cut that ends between two samples (121 frames at 24 fps is 161,333⅓ samples at 32 kHz) keeps the
+        // sample it ends in. Rounded to the nearest, the sound ended a third of a sample short of the cut; the export stores
+        // that gap in whole 1/600 s ticks, dropped it, and every later cut's sound came a tick (53 samples) early.
+        let keep = Int((CMTimeSubtract(end, start).seconds * asbd.mSampleRate - 1e-6).rounded(.up))
         guard keep < count else { return sample }
         guard keep > 0 else { return nil }
         var copy: CMSampleBuffer?

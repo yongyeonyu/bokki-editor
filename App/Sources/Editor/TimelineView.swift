@@ -707,6 +707,26 @@ struct TimelineView: View {
 
     /// Marks a cut whose speed or volume was changed: a badge with the values.
     private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect) {
+        // a timelapse cut is usually short on the timeline (5 s of footage became 0.3 s): its badge steps down to the ratio
+        // and then to an icon instead of disappearing, so the cut still says what it is (C6, 2026-11-28)
+        if let timelapse = cut.timelapse, rect.width <= 110 {
+            guard rect.width > 10 else { return }
+            let ratio = String(format: "%.0f×", timelapse.ratio)
+            let ratioWidth = CGFloat(ratio.count) * 7.2 + 10
+            if rect.width - 8 >= ratioWidth {
+                let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: ratioWidth, height: 16)
+                context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+                context.draw(Text(ratio).font(.system(size: 11, weight: .bold)).foregroundColor(.white), at: CGPoint(x: badge.midX, y: badge.midY))
+            } else {
+                let side = min(16, rect.width - 4)
+                let badge = CGRect(x: rect.midX - side / 2, y: rect.minY + 4, width: side, height: side)
+                context.fill(Path(roundedRect: badge, cornerRadius: side / 2), with: .color(.orange.opacity(0.92)))
+                var icon = context.resolve(Image(systemName: "timelapse"))
+                icon.shading = .color(.white)
+                context.draw(icon, in: badge.insetBy(dx: side * 0.15, dy: side * 0.15))
+            }
+            return
+        }
         guard rect.width > 30 else { return }
         var parts: [String] = []
         if let timelapse = cut.timelapse { parts.append(String(format: tr("Timelapse %.0f×", "타임랩스 %.0f×"), timelapse.ratio)) }
