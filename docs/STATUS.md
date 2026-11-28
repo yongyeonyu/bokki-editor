@@ -40,6 +40,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 
 Which build goes to review (87 as attached, or 89/91/92; not 88 or 90) is the owner's call: test.md §1.
 
+After 92, committed (`10eab74`) and in no build (2026-11-28): a timelapse with sound no longer stalls (two-pass writing, one run of
+decoding; the owner's 30 s at 0.5 s · 24 fps stopped at 42 % on build 92), "Try again" and applying again remake a failed one,
+"Send the log" (share sheet) on the timelapse failure alert, the export failure screen and in Settings (ENGINE.md same day).
+
 ## Decisions in force
 
 - Build when the engine suite and the app compile pass; UI-test failures that are only the Mac's load are reported, not

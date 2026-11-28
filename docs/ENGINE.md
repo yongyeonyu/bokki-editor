@@ -431,3 +431,26 @@ half of that for good: "Remove timelapse" put a subtitle back 0.31 s and an over
 `testTimelapseMovesLayersAndRemoveRestoresThem`). Now a time that lands inside the timelapse keeps its exact value, footage in
 1/600 s over `interval.value × fps` as its timescale, and only times outside it are snapped. Removing maps it back exactly
 (`testRemovingTheTimelapsePutsLayersBackWithAnOverlayPastTheEnd`). Undo was never affected (it restores a snapshot).
+
+## Timelapse writing: two passes, one run of decoding (2026-11-28, `TimelapseBaker.write`, `writePictures`, `addSilence`)
+
+The owner's iPhone stopped at 42 % making 30 s at 0.5 s · 24 fps, then failed; a second try did nothing. Reproduced on the
+Mac: the one-pass writer stopped for good at picture 27 of 60 (1080p 10-bit HEVC, 44.1 kHz) and at 41 after offering more
+silence while waiting. It took pictures and silence from one loop, and the writer held a picture back for sound that the loop
+only gave with the next picture. Without a sound track the same footage finished every time.
+
+- **Two passes.** `writePictures` writes the pictures alone; when the footage has sound, `addSilence` copies them unchanged
+  into the made clip with silence in the footage's sound format beside them, each track fed on its own queue whenever the
+  writer asks (`requestMediaDataWhenReady`). The session still ends on the sample the last picture ends in (section above).
+- **No wait forever.** A picture input that takes nothing for 30 s throws "stopped at picture N of M" instead of waiting.
+- **One run of decoding.** A re-encoded timelapse whose interval is at most two key frame gaps (`FrameGrid.syncTimes`) reads
+  the footage from the first time to the last once, in order (`inOneRun`); a reset per picture decoded from the key frame
+  before each one, the same stretch again and again. 30 s of 10-bit HEVC at 0.5 s · 24 fps: about 25 s → 1.7 s on the Mac
+  (load about 40). Longer intervals still read one sliver per picture.
+- Test: `testLongReencodedTimelapseWithSoundDoesNotStall` (`Tests/Fixtures/timelapse/hdr10-44k-30s.mov`, kept out of the
+  UI tests' album).
+
+The app side: a failed or stopped timelapse was remembered for the session (`EditorModel.timelapseFailed`), so applying it
+again only shortened the timeline and played the footage. Applying again, or "Try again" in the failure alert, now clears that
+and makes it again; the alert also offers "Send the log" (`SendLogButton`, `AppLog.makeShareFile`, also on the export failure
+screen and in Settings). The log line `TIMELAPSE FAILED` has the cut, how far it got and the error's domain and code.
