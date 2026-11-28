@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-11-25)
+# BOKKI Editor — status (2026-11-28)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -35,14 +35,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 88 | `0a40631` | VALID (2026-11-18, delivery `60b7aeeb`). Over 87: preview sound holds its level (flat ramps in `FadeEnvelope` and the preview mix, `VolumeHoldTests`, Debug `-mixcheck`); a dragged subtitle edge snaps to real points; the UI-test tap diagnostic. **Not attached to 1.0, no LGPL pair, not seen on a device.** **Known bug: applying a dissolve to a cut with sound can crash the app (audio-mix ramp overlap in `FadeEnvelope`); fixed in 89.** |
 | 89 | `cd28924` | VALID (2026-11-22, delivery `0a5efcfe`). Over 88: dissolve + sound crash fixed (`FadeEnvelope`, `VolumeHoldTests`); transition "apply to all" row taps anywhere; selected cut's box drawn above the next cut; tool row fades its cut-off tool. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 | 90 | `4d2d8a1` | VALID (2026-11-28, delivery `9d50e802`). Over 89: **timelapse cuts** (below), clip strip scrolls to a tapped tile. **Not attached to 1.0, no LGPL pair, not seen on a device.** **Known bug: a project with a timelapse cut between cuts with sound can fail to save (verification refuses it); fixed in 91.** |
-| 91 | `d90dd86` | Latest on TestFlight, VALID (2026-11-28, delivery `7e0af368`). Over 90: saving with a timelapse cut fixed (rendered sound ends on the cut's last sample, ENGINE.md 2026-11-28); a narrow timelapse cut shows "N×" or an icon; the log says how long a timelapse took. Saved on the simulator and checked in Photos. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
+| 91 | `d90dd86` | VALID (2026-11-28, delivery `7e0af368`). Over 90: saving with a timelapse cut fixed (rendered sound ends on the cut's last sample, ENGINE.md 2026-11-28); a narrow timelapse cut shows "N×" or an icon; the log says how long a timelapse took. Saved on the simulator and checked in Photos. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
+| 92 | `da1c8df` | Latest on TestFlight, VALID (2026-11-28, delivery `64dd233b`). Over 91: "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md 2026-11-28); recent-project cards and the preview speaker stop growing past xLarge text (A5). **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 
-Which build goes to review (87 as attached, or 89/91; not 88 or 90) is the owner's call: test.md §1.
-
-After 91, committed (`aeef012`) and in no build (2026-11-28): "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md
-same day); the recent-project cards and the preview's speaker stop growing past xLarge text (A5); new UI test
-`testTimelapseMovesLayersAndRemoveRestoresThem`, a sturdier close of the share sheet in `testTheDoneScreenOffersToShareTheNewVideo`,
-layer positions in the `cutlist` probe (`subs=`, `ovs=`, `aus=`).
+Which build goes to review (87 as attached, or 89/91/92; not 88 or 90) is the owner's call: test.md §1.
 
 ## Decisions in force
 
