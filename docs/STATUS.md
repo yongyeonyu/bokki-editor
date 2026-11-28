@@ -36,13 +36,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 89 | `cd28924` | VALID (2026-11-22, delivery `0a5efcfe`). Over 88: dissolve + sound crash fixed (`FadeEnvelope`, `VolumeHoldTests`); transition "apply to all" row taps anywhere; selected cut's box drawn above the next cut; tool row fades its cut-off tool. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 | 90 | `4d2d8a1` | VALID (2026-11-28, delivery `9d50e802`). Over 89: **timelapse cuts** (below), clip strip scrolls to a tapped tile. **Not attached to 1.0, no LGPL pair, not seen on a device.** **Known bug: a project with a timelapse cut between cuts with sound can fail to save (verification refuses it); fixed in 91.** |
 | 91 | `d90dd86` | VALID (2026-11-28, delivery `7e0af368`). Over 90: saving with a timelapse cut fixed (rendered sound ends on the cut's last sample, ENGINE.md 2026-11-28); a narrow timelapse cut shows "N×" or an icon; the log says how long a timelapse took. Saved on the simulator and checked in Photos. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
-| 92 | `da1c8df` | Latest on TestFlight, VALID (2026-11-28, delivery `64dd233b`). Over 91: "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md 2026-11-28); recent-project cards and the preview speaker stop growing past xLarge text (A5). **Not attached to 1.0, no LGPL pair, not seen on a device.** |
+| 92 | `da1c8df` | VALID (2026-11-28, delivery `64dd233b`). Over 91: "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md 2026-11-28); recent-project cards and the preview speaker stop growing past xLarge text (A5). **Not attached to 1.0, no LGPL pair, not seen on a device.** | **Known bug: a re-encoded timelapse with sound can stall and fail (30 s at 0.5 s · 24 fps stopped at 42 %); fixed in 93.**
+| 93 | `114d79c` | Latest on TestFlight, VALID (2026-11-28, delivery `b5b204f1`). Over 92: a timelapse with sound no longer stalls (two-pass writing, one run of decoding; ENGINE.md "Timelapse writing: two passes"); applying again or "Try again" remakes a failed timelapse; "Send the log" (share sheet) on the timelapse failure alert, the export failure screen and in Settings. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 
-Which build goes to review (87 as attached, or 89/91/92; not 88 or 90) is the owner's call: test.md §1.
-
-After 92, committed (`10eab74`) and in no build (2026-11-28): a timelapse with sound no longer stalls (two-pass writing, one run of
-decoding; the owner's 30 s at 0.5 s · 24 fps stopped at 42 % on build 92), "Try again" and applying again remake a failed one,
-"Send the log" (share sheet) on the timelapse failure alert, the export failure screen and in Settings (ENGINE.md same day).
+Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
 ## Decisions in force
 
