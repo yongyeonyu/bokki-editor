@@ -39,6 +39,11 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 92 | `da1c8df` | VALID (2026-11-28, delivery `64dd233b`). Over 91: "Remove timelapse" puts subtitles and overlays back exactly (ENGINE.md 2026-11-28); recent-project cards and the preview speaker stop growing past xLarge text (A5). **Not attached to 1.0, no LGPL pair, not seen on a device.** | **Known bug: a re-encoded timelapse with sound can stall and fail (30 s at 0.5 s · 24 fps stopped at 42 %); fixed in 93.**
 | 93 | `114d79c` | Latest on TestFlight, VALID (2026-11-28, delivery `b5b204f1`). Over 92: a timelapse with sound no longer stalls (two-pass writing, one run of decoding; ENGINE.md "Timelapse writing: two passes"); applying again or "Try again" remakes a failed timelapse; "Send the log" (share sheet) on the timelapse failure alert, the export failure screen and in Settings. **Not attached to 1.0, no LGPL pair, not seen on a device.** |
 
+Since 93 (2026-11-29, committed, not in any build): the `cutlist` UI-test probe is its own `UITestProbe` view so a touch no
+longer redraws the editor and its ⋯ menu (fixed `testSaveCurrentFrameShowsConfirmation`, `-ui-test` only; the old 2-2 tap
+loss shows again, test.md 2-2); `-failtimelapse` makes the next timelapse fail once (UI test of the failure alert); Settings
+"Send the log…" is a plain text row; a lane piece's name stays inside the piece (`TimelineView.laneRow`, test.md 2-8).
+
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
 ## Decisions in force
