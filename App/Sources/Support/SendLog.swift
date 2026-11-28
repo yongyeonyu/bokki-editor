@@ -43,13 +43,15 @@ struct ActivityView: UIViewControllerRepresentable {
 /// A button that opens the share sheet with the app log.
 struct SendLogButton: View {
     var title = tr("Send the log", "로그 보내기")
+    /// Off in a list of plain text rows (Settings), where an icon would stand out.
+    var showsIcon = true
     @State private var url: URL?
 
     var body: some View {
         Button {
             url = AppLog.makeShareFile()
         } label: {
-            Label(title, systemImage: "square.and.arrow.up")
+            if showsIcon { Label(title, systemImage: "square.and.arrow.up") } else { Text(title) }
         }
         .accessibilityIdentifier("sendLog")
         .logShareSheet($url)

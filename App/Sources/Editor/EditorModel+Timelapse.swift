@@ -7,6 +7,9 @@ import SwiftUI
 extension EditorModel {
     /// UI tests start without the clips an earlier run made (evaluated once per launch).
     static let uiTestTimelapseCacheCleared: Void = TimelapseBaker.clearCache()
+    /// `-failtimelapse` (UI tests): the first timelapse of the launch fails, so the failure alert, "Try again" and
+    /// "Send the log" can be seen; the next try is made as usual.
+    static var failTimelapseOnce = CommandLine.arguments.contains("-failtimelapse")
 
     /// The source a cut's clip is exported from (the same one the export's plan names, so both find one cache file).
     func timelapseSource(for cut: Cut) -> SourceRef? {
@@ -54,6 +57,10 @@ extension EditorModel {
                 if !made { self.timelapseProgress = 0 }
                 let started = Date()
                 do {
+                    if Self.failTimelapseOnce {
+                        Self.failTimelapseOnce = false
+                        throw CoreError("Test failure (-failtimelapse).")
+                    }
                     let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
                     let result = try await TimelapseBaker.bake(asset: asset, source: item.source, range: range, timelapse: timelapse, grid: self.grids[item.cut.clipID],
                                                                progress: { p in Task { @MainActor [weak self] in if self?.timelapseProgress != nil { self?.timelapseProgress = p } } })

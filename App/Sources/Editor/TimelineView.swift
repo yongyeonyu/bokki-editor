@@ -411,7 +411,17 @@ struct TimelineView: View {
                 }
                 context.stroke(path, with: .color(isSelected ? .yellow : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
                 if rect.width > 30 {
-                    context.draw(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white), at: CGPoint(x: rect.midX, y: kind == .audio ? rect.minY + 8 : rect.midY))
+                    // the name stays inside its piece: a long one starts at the left edge and is cut off at the right,
+                    // instead of spilling over the empty-lane pills beside it
+                    let label = context.resolve(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white))
+                    let inner = rect.insetBy(dx: 5, dy: 0)
+                    let fits = label.measure(in: CGSize(width: .greatestFiniteMagnitude, height: rect.height)).width <= inner.width
+                    let y = kind == .audio ? rect.minY + 8 : rect.midY
+                    context.drawLayer { layer in
+                        layer.clip(to: Path(inner))
+                        if fits { layer.draw(label, at: CGPoint(x: rect.midX, y: y)) }
+                        else { layer.draw(label, at: CGPoint(x: inner.minX, y: y), anchor: .leading) }
+                    }
                 }
                 if isSelected {
                     // the handles are as wide as the grab zone that trims (a third of a short piece), so what looks grabbable is

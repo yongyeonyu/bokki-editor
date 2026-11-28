@@ -53,7 +53,7 @@ struct SettingsView: View {
                 Section {
                     Button(tr("Upload logs to iCloud Drive", "로그를 iCloud Drive에 올리기")) { Task { await cloud.uploadLogs() } }
                         .disabled(cloud.isWorking)
-                    SendLogButton(title: tr("Send the log…", "로그 보내기…"))
+                    SendLogButton(title: tr("Send the log…", "로그 보내기…"), showsIcon: false)
                     Menu(tr("Upload a project's videos…", "프로젝트 영상 올리기…")) {
                         ForEach(store.projects.prefix(10)) { project in
                             Button("\(RootView.displayName(of: project)) (\(project.clips.count))") { chosenProject = project }

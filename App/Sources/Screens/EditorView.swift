@@ -621,12 +621,7 @@ struct EditorView: View {
 
     /// Exposes exact numbers to XCUITest (only with `-ui-test`); invisible and ignored otherwise.
     @ViewBuilder private var uiTestProbe: some View {
-        if CommandLine.arguments.contains("-ui-test") {
-            Color.clear.frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityIdentifier("cutlist")
-                .accessibilityLabel(model.uiTestState)
-        }
+        if CommandLine.arguments.contains("-ui-test") { UITestProbe(model: model) }
     }
 
     private func fitOnce(_ width: CGFloat) {
@@ -824,5 +819,18 @@ private extension View {
         } else {
             self
         }
+    }
+}
+
+/// The `cutlist` probe in a view of its own: it reads `uiTestState`, which changes with every touch in UI tests (the
+/// touch log). Read in `EditorView`'s body, that redrew the whole editor on every touch, the More menu with it, and a menu
+/// item tapped by XCUITest lost its action while the menu was rebuilt under the finger (`testSaveCurrentFrameShowsConfirmation`).
+private struct UITestProbe: View {
+    let model: EditorModel
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityIdentifier("cutlist")
+            .accessibilityLabel(model.uiTestState)
     }
 }

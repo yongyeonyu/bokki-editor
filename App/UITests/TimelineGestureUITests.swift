@@ -279,6 +279,51 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(probe("tl").contains("/"), "no timelapse after Undo: \(cutlist.label)")
     }
 
+    /// A timelapse that fails (`-failtimelapse`, the first try only) shows the alert; "Send the log" opens the share sheet
+    /// with the log, and "Try again" makes it (build 92 remembered the failure and only ever played the footage).
+    func testAFailedTimelapseOffersTheLogAndTryAgainMakesIt() {
+        app.terminate()
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro", "-failtimelapse"]
+        app.launch()
+        waitForTimeline()
+        let clip = app.buttons["Clip"]
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(clip.exists, "the cut is selected: \(cutlist.label)")
+        let tool = app.buttons["timelapseTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the clip row offers Timelapse")
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "timelapseTool").firstMatch.swipeLeft() }
+        tool.tap()
+        XCTAssertTrue(app.buttons["tlInterval-1"].waitForExistence(timeout: 10), "the timelapse panel opened")
+        app.buttons["tlInterval-1"].tap()
+        app.buttons["tlRate-30"].tap()
+        app.buttons["tlApply"].tap()
+        let alert = app.alerts["The timelapse couldn't be made"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 30), "the failure is shown: \(cutlist.label)")
+        // the log first: the share sheet opens with it
+        alert.buttons["Send the log"].tap()
+        let share = app.otherElements["ActivityListView"]
+        let shareShown = share.waitForExistence(timeout: 15) || app.navigationBars["UIActivityContentView"].waitForExistence(timeout: 5)
+        XCTAssertTrue(shareShown, "the share sheet opened with the log")
+        for close in [app.buttons["Close"], app.buttons["닫기"]] where close.exists { close.tap(); break }
+        let gone = NSPredicate(format: "exists == false")
+        if XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: share)], timeout: 3) != .completed, share.exists {
+            share.swipeDown(velocity: .fast)
+        }
+        XCTAssertNotEqual(probe("tlready"), "Y", "the failed timelapse is not made yet: \(cutlist.label)")
+        // applying again is "try again": the panel's Apply with the same settings makes it this time (the cut is
+        // selected again first: the alert and the share sheet can leave it unselected)
+        for _ in 0..<4 where !tool.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(tool.exists, "the cut is selected again: \(cutlist.label)")
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "timelapseTool").firstMatch.swipeLeft() }
+        tool.tap()
+        XCTAssertTrue(app.buttons["tlApply"].waitForExistence(timeout: 10), "the timelapse panel opened again")
+        app.buttons["tlApply"].tap()
+        let deadline = Date().addingTimeInterval(300)
+        while Date() < deadline && probe("tlready") != "Y" && !alert.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(alert.exists, "no second failure: \(cutlist.label)")
+        XCTAssertEqual(probe("tlready"), "Y", "applying again made the timelapse: \(cutlist.label)")
+    }
+
     /// "1.000-2.000,3.000-4.000" or "1.000+2.000,..." as pairs
     func pairs(_ key: String) -> [(Double, Double)] {
         probe(key).split(separator: ",").compactMap { item in
