@@ -29,6 +29,7 @@ struct EditorView: View {
     @State private var addingSamples = false
     @State private var showAdjust = false
     @State private var showTimelapse = false
+    @State private var logShareURL: URL?
     @State private var showGapSheet = false
     @State private var showAddOverlay = false
     @State private var showOverlaySheet = false
@@ -113,6 +114,18 @@ struct EditorView: View {
         .alert(tr("Couldn't add videos", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
+        .alert(tr("The timelapse couldn't be made", "타임랩스를 만들지 못했습니다"), isPresented: Binding(get: { model.timelapseFailure != nil }, set: { if !$0 { model.timelapseFailure = nil } })) {
+            Button(tr("Try again", "다시 시도")) { model.retryTimelapses() }
+            Button(tr("Send the log", "로그 보내기")) {
+                model.timelapseFailure = nil
+                // after the alert has gone: a sheet asked for while it is still closing is not shown
+                Task { @MainActor in try? await Task.sleep(nanoseconds: 450_000_000); logShareURL = AppLog.makeShareFile() }
+            }
+            Button(tr("Close", "닫기"), role: .cancel) {}
+        } message: {
+            Text((model.timelapseFailure ?? "") + tr("\n\nUntil it is made, the preview plays the original footage.", "\n\n만들어질 때까지 미리보기는 원본 영상으로 재생됩니다."))
+        }
+        .logShareSheet($logShareURL)
         .sheet(isPresented: $showAddClips) {
             let exclude = Set(model.project.clips.map(\.assetIdentifier))
             let add: ([PHAsset]) -> Void = { assets in model.startAdding(assets, atPlayhead: true) }

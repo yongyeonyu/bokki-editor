@@ -305,13 +305,6 @@ private func legend(_ color: Color, _ text: String) -> some View {
     HStack(spacing: 4) { Capsule().fill(color).frame(width: 14, height: 3); Text(text) }
 }
 
-/// The system share sheet (Messages, AirDrop, Files…) for one file.
-private struct ActivityView: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
 struct ExportSheet: View {
     let model: EditorModel
     /// The saved video, copied out of Photos for the share sheet; its folder is deleted when the sheet closes.
@@ -381,7 +374,10 @@ struct ExportSheet: View {
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(tr("Save without verifying", "검증 없이 저장")) { model.saveUnverifiedExport() }.buttonStyle(.bordered)
                 }
-                Button(tr("Close", "닫기")) { model.dismissExport() }.buttonStyle(.bordered)
+                HStack {
+                    SendLogButton().buttonStyle(.bordered)
+                    Button(tr("Close", "닫기")) { model.dismissExport() }.buttonStyle(.bordered)
+                }
             }
         }
         .padding(28)

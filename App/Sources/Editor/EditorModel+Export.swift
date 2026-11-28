@@ -88,7 +88,7 @@ extension EditorModel {
                 exportStage = .idle
             } catch {
                 exportStage = .failed(error.localizedDescription)
-                AppLog.shared.log("unverified save failed: \(error.localizedDescription)")
+                AppLog.shared.log("unverified save failed: \(AppLog.describe(error))")
             }
         }
     }
@@ -206,7 +206,7 @@ extension EditorModel {
         } catch {
             guard run == exportRun else { return }
             exportStage = .failed(error.localizedDescription)
-            AppLog.shared.log("export failed: \(error.localizedDescription)")
+            AppLog.shared.log("export failed: \(AppLog.describe(error))")
             notifyIfAway(title: tr("Export failed", "내보내지 못했습니다"), body: error.localizedDescription)
             if CommandLine.arguments.contains("-export") { writeDebug("export.log", "EXPORT FAILED: \(error.localizedDescription)") }
         }

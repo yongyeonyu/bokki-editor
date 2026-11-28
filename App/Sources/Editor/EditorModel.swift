@@ -105,8 +105,11 @@ final class EditorModel {
     /// Made timelapse clips (`TimelapseBaker`) by cache file, opened once; the preview plays them in place of the footage.
     @ObservationIgnored var timelapseTracks: [URL: AVAssetTrack] = [:]
     @ObservationIgnored var timelapseTask: Task<Void, Never>?
-    /// Made clips that failed this session: not tried again on every rebuild (an edit of the cut gives it a new name).
+    /// Made clips that failed or were stopped this session: not tried again on every rebuild. Applying the timelapse again
+    /// (or "Try again") clears it.
     @ObservationIgnored var timelapseFailed: Set<URL> = []
+    /// The last timelapse failure, shown with "Try again" and "Send the log" until dismissed.
+    var timelapseFailure: String?
     /// How far the timelapse being made is (0…1), nil when none is being made.
     var timelapseProgress: Double?
     /// Bumped when a made timelapse clip is opened (the `cutlist` probe redraws on it).

@@ -78,7 +78,12 @@ public enum TimelapseBaker {
             // the first frame at or after each wanted time (two wanted times never share one: the interval is at least half a second)
             times = timelapse.sampleOffsets(sourceDuration: range.duration).map { grid.ceil(CMTimeAdd(range.start, $0)) }
         }
-        let written = try await write(asset: asset, times: times, copy: picks != nil, fps: timelapse.fps, to: temp, progress: progress)
+        // pictures closer together than about two key frame gaps are read in one run: a reset per picture would decode
+        // from the key frame before each one, the same stretch again and again (30 s of 2 s GOP footage at 0.5 s decoded
+        // twice over, 2026-11-28)
+        let keyGap = grid.syncTimes.count > 1 ? CMTimeSubtract(grid.syncTimes[grid.syncTimes.count - 1], grid.syncTimes[0]).seconds / Double(grid.syncTimes.count - 1) : range.duration.seconds
+        let inOneRun = picks == nil && timelapse.interval.seconds <= 2 * keyGap
+        let written = try await write(asset: asset, times: times, copy: picks != nil, inOneRun: inOneRun, fps: timelapse.fps, to: temp, progress: progress)
         guard written == frames else {
             throw CoreError(tr("The timelapse came out with \(written) pictures instead of \(frames).", "타임랩스가 \(frames)장이 아니라 \(written)장으로 만들어졌습니다."))
         }
@@ -111,7 +116,28 @@ public enum TimelapseBaker {
 
     /// Writes one picture per time in `times` (movie times of `asset`), `1/fps` apart from zero, and silence as long as
     /// the pictures where the footage has sound. `copy`: the times are key frames and their samples are copied unchanged.
-    static func write(asset: AVAsset, times: [CMTime], copy: Bool, fps: Int, to url: URL, progress: (@Sendable (Double) -> Void)?) async throws -> Int {
+    ///
+    /// Two passes: the pictures alone, then (when the footage has sound) those pictures copied with silence beside them.
+    /// Writing both tracks in one pass stalled for good: the writer held the pictures back for sound while the loop only
+    /// gave sound with pictures, and offering silence while waiting moved the stall from picture 27 to 41 of 60 without
+    /// ending it (30 s of footage at 0.5 s / 24 fps, re-encoded; the owner's iPhone, 2026-11-28). Pictures alone never
+    /// stall; the second pass feeds each track whenever the writer asks for it.
+    static func write(asset: AVAsset, times: [CMTime], copy: Bool, inOneRun: Bool = false, fps: Int, to url: URL, progress: (@Sendable (Double) -> Void)?) async throws -> Int {
+        let timescale: CMTimeScale = 600 % fps == 0 ? 600 : CMTimeScale(fps * 100)
+        guard let audio = try await Renderer.decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) else {
+            return try await writePictures(asset: asset, times: times, copy: copy, inOneRun: inOneRun, fps: fps, timescale: timescale, to: url, progress: progress)
+        }
+        let pictures = url.deletingPathExtension().appendingPathExtension("pictures.mov")
+        defer { try? FileManager.default.removeItem(at: pictures) }
+        let written = try await writePictures(asset: asset, times: times, copy: copy, inOneRun: inOneRun, fps: fps, timescale: timescale, to: pictures, progress: progress)
+        try await addSilence(to: pictures, like: audio, length: CMTime(value: CMTimeValue(written), timescale: CMTimeScale(fps)), timescale: timescale, writing: url)
+        return written
+    }
+
+    /// The pictures alone (no sound track). `inOneRun`: the footage from the first time to the last is decoded once, in
+    /// order, instead of a sliver read from the key frame before each time.
+    static func writePictures(asset: AVAsset, times: [CMTime], copy: Bool, inOneRun: Bool, fps: Int, timescale: CMTimeScale, to url: URL,
+                              progress: (@Sendable (Double) -> Void)?) async throws -> Int {
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let format = try await video.load(.formatDescriptions).first else {
             throw CoreError(tr("No video track to make the timelapse from.", "타임랩스를 만들 영상 트랙이 없습니다."))
@@ -129,15 +155,14 @@ public enum TimelapseBaker {
         let reader = try AVAssetReader(asset: composition)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: config.map { [kCVPixelBufferPixelFormatTypeKey as String: $0.pixelFormat] })
         output.alwaysCopiesSampleData = false
-        output.supportsRandomAccess = true
         reader.add(output)
         // a sliver from each time: the reader starts at the key frame before it and hands out what lies in the sliver
         let sliver = CMTime(value: 1, timescale: 1200)
         let ranges = times.map { CMTimeRange(start: $0, duration: sliver) }
-        guard let first = ranges.first else { return 0 }
-        reader.timeRange = first
+        guard let first = ranges.first, let last = ranges.last else { return 0 }
+        reader.timeRange = inOneRun ? CMTimeRange(start: first.start, end: last.end) : first
+        output.supportsRandomAccess = !inOneRun
 
-        let timescale: CMTimeScale = 600 % fps == 0 ? 600 : CMTimeScale(fps * 100)
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieTimeScale = timescale
@@ -151,23 +176,6 @@ public enum TimelapseBaker {
             input.mediaTimeScale = timescale
         }
         writer.add(input)
-        let total = CMTime(value: CMTimeValue(times.count), timescale: CMTimeScale(fps))
-        // silence in the footage's sound format, so the made clip joins cuts with sound as a copy
-        var sound: (input: AVAssetWriterInput, format: CMAudioFormatDescription)?
-        if let audio = try await Renderer.decodableAudioTrack(in: try await asset.loadTracks(withMediaType: .audio)) {
-            let write = try await Renderer.audioSettings(for: audio).1
-            let rate = (write[AVSampleRateKey] as? Double) ?? 48_000, channels = (write[AVNumberOfChannelsKey] as? Int) ?? 2
-            var asbd = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-                                                   mBytesPerPacket: UInt32(4 * channels), mFramesPerPacket: 1, mBytesPerFrame: UInt32(4 * channels),
-                                                   mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0)
-            var pcm: CMAudioFormatDescription?
-            if CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &pcm) == noErr, let pcm {
-                let a = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
-                a.expectsMediaDataInRealTime = false
-                writer.add(a)
-                sound = (a, pcm)
-            }
-        }
 
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the footage.", "영상을 읽지 못했습니다.")) }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start the timelapse.", "타임랩스를 시작하지 못했습니다.")) }
@@ -175,24 +183,16 @@ public enum TimelapseBaker {
         var failed = false
         defer { if failed || writer.status != .completed { writer.cancelWriting() } }
 
-        func waitUntilReady(_ input: AVAssetWriterInput) async throws {
+        /// A writer that takes nothing for 30 s is an error, not a wait forever.
+        func waitUntilReady(picture: Int) async throws {
+            let since = Date()
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing else { throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
+                if Date().timeIntervalSince(since) > 30 {
+                    throw CoreError(tr("Making the timelapse stopped at picture \(picture + 1) of \(times.count) (the writer took nothing for 30 s).",
+                                       "타임랩스 만들기가 \(times.count)장 중 \(picture + 1)번째에서 멈췄습니다(30초 동안 기록이 진행되지 않음)."))
+                }
                 try await Task.sleep(nanoseconds: 2_000_000)
-            }
-        }
-
-        // silence goes in alongside the pictures: the writer interleaves the tracks, and pictures held back waiting for sound
-        // would keep the decoder's buffers, so the reader would stop handing out more
-        var soundAt = CMTime.zero
-        func feedSound(until end: CMTime) async throws {
-            guard let sound else { return }
-            while CMTimeCompare(soundAt, end) < 0 {
-                let to = CMTimeMinimum(CMTimeAdd(soundAt, CMTime(value: 1, timescale: 10)), end)
-                guard let quiet = Renderer.silence(from: soundAt, to: to, format: sound.format) else { soundAt = end; return }
-                try await waitUntilReady(sound.input)
-                guard sound.input.append(quiet) else { throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
-                soundAt = to
             }
         }
 
@@ -205,7 +205,7 @@ public enum TimelapseBaker {
             guard let sample = output.copyNextSampleBuffer() else {
                 if reader.status == .failed { failed = true; throw reader.error ?? CoreError(tr("Couldn't read the footage.", "영상을 읽지 못했습니다.")) }
                 // one sliver at a time: given several at once, a decoding output stops after the first and never returns
-                guard sliverIndex < ranges.count else { break }
+                guard !inOneRun, sliverIndex < ranges.count else { break }
                 while sliverIndex < ranges.count, sliverIndex < next { sliverIndex += 1 }
                 guard sliverIndex < ranges.count else { break }
                 reset = true
@@ -229,8 +229,7 @@ public enum TimelapseBaker {
             var stamped: CMSampleBuffer?
             guard CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &stamped) == noErr,
                   let stamped else { continue }
-            try await feedSound(until: CMTimeMinimum(CMTimeAdd(at, CMTime(value: 1, timescale: CMTimeScale(fps))), total))
-            try await waitUntilReady(input)
+            try await waitUntilReady(picture: written)
             guard input.append(stamped) else { failed = true; input.markAsFinished(); throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
             written += 1
             next += 1
@@ -238,20 +237,95 @@ public enum TimelapseBaker {
         }
         if reset { output.markConfigurationAsFinal() }
         input.markAsFinished()
-        if let sound {
-            try await feedSound(until: total)
-            sound.input.markAsFinished()
-        }
         reader.cancelReading()
-        // with sound, the session ends on the sample the last picture ends in (rounded up): 10 pictures at 30 fps are 10,666⅔
-        // samples at 32 kHz, and silence cut to 10,666 left a gap under a tick that pulled the next cut's sound a tick early
-        var sessionEnd = total
-        if let rate = sound.flatMap({ CMAudioFormatDescriptionGetStreamBasicDescription($0.format)?.pointee.mSampleRate }), rate > 0 {
-            sessionEnd = CMTimeMaximum(total, CMTimeConvertScale(total, timescale: CMTimeScale(rate), method: .roundTowardPositiveInfinity))
-        }
-        writer.endSession(atSourceTime: sessionEnd)
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(written), timescale: CMTimeScale(fps)))
         await writer.finishWriting()
         guard writer.status == .completed else { failed = true; throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
         return written
+    }
+
+    /// `pictures` copied unchanged into `url` with `length` of silence in `audio`'s format beside them, so the made clip
+    /// joins cuts with sound as a copy. Each track is fed on its own queue whenever the writer asks for it.
+    static func addSilence(to pictures: URL, like audio: AVAssetTrack, length: CMTime, timescale: CMTimeScale, writing url: URL) async throws {
+        let asset = AVURLAsset(url: pictures)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first, let format = try await video.load(.formatDescriptions).first else {
+            throw CoreError(tr("Couldn't prepare the timelapse.", "타임랩스를 준비하지 못했습니다."))
+        }
+        let transform = try await video.load(.preferredTransform)
+        let write = try await Renderer.audioSettings(for: audio).1
+        let rate = (write[AVSampleRateKey] as? Double) ?? 48_000, channels = (write[AVNumberOfChannelsKey] as? Int) ?? 2
+        var asbd = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+                                               mBytesPerPacket: UInt32(4 * channels), mFramesPerPacket: 1, mBytesPerFrame: UInt32(4 * channels),
+                                               mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0)
+        var made: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &made) == noErr,
+              let pcm = made else { throw CoreError(tr("Couldn't prepare the timelapse.", "타임랩스를 준비하지 못했습니다.")) }
+
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        writer.movieTimeScale = timescale
+        let pictureIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
+        pictureIn.transform = transform
+        pictureIn.expectsMediaDataInRealTime = false
+        pictureIn.mediaTimeScale = timescale
+        writer.add(pictureIn)
+        let soundIn = AVAssetWriterInput(mediaType: .audio, outputSettings: write)
+        soundIn.expectsMediaDataInRealTime = false
+        writer.add(soundIn)
+        guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the timelapse.", "타임랩스를 읽지 못했습니다.")) }
+        guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start the timelapse.", "타임랩스를 시작하지 못했습니다.")) }
+        writer.startSession(atSourceTime: .zero)
+
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var open = 2
+            var soundAt = CMTime.zero
+            var appendFailed = false
+            var done: CheckedContinuation<Void, Never>?
+            /// One track has finished; the second one to finish resumes the wait.
+            func finish(_ input: AVAssetWriterInput, failed: Bool = false) {
+                input.markAsFinished()
+                lock.lock()
+                if failed { appendFailed = true }
+                open -= 1
+                let resume = open == 0 ? done : nil
+                if resume != nil { done = nil }
+                lock.unlock()
+                resume?.resume()
+            }
+        }
+        let state = State()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            state.done = done
+            pictureIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.timelapse.pictures")) {
+                while pictureIn.isReadyForMoreMediaData {
+                    guard let sample = output.copyNextSampleBuffer() else { state.finish(pictureIn, failed: reader.status == .failed); return }
+                    guard pictureIn.append(sample) else { state.finish(pictureIn, failed: true); return }
+                }
+            }
+            soundIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.timelapse.silence")) {
+                while soundIn.isReadyForMoreMediaData {
+                    guard CMTimeCompare(state.soundAt, length) < 0 else { state.finish(soundIn); return }
+                    let to = CMTimeMinimum(CMTimeAdd(state.soundAt, CMTime(value: 1, timescale: 10)), length)
+                    guard let quiet = Renderer.silence(from: state.soundAt, to: to, format: pcm) else { state.finish(soundIn); return }
+                    guard soundIn.append(quiet) else { state.finish(soundIn, failed: true); return }
+                    state.soundAt = to
+                }
+            }
+        }
+        reader.cancelReading()
+        guard !state.appendFailed, writer.status == .writing else {
+            writer.cancelWriting()
+            throw writer.error ?? reader.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다."))
+        }
+        // the session ends on the sample the last picture ends in (rounded up): 10 pictures at 30 fps are 10,666⅔ samples at
+        // 32 kHz, and silence cut to 10,666 left a gap under a tick that pulled the next cut's sound a tick early
+        writer.endSession(atSourceTime: CMTimeMaximum(length, CMTimeConvertScale(length, timescale: CMTimeScale(rate), method: .roundTowardPositiveInfinity)))
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Writing the timelapse failed.", "타임랩스를 쓰지 못했습니다.")) }
     }
 }

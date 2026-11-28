@@ -18,7 +18,8 @@ final class TimelapseTests: XCTestCase {
         let to = dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: to.path) { return to }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let from = root.appendingPathComponent("Tests/Fixtures/clips").appendingPathComponent(name)
+        let folder = name.hasPrefix("hdr10-") ? "Tests/Fixtures/timelapse" : "Tests/Fixtures/clips"   // not in the UI tests' album
+        let from = root.appendingPathComponent(folder).appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: from.path) else { throw XCTSkip("missing clip \(from.path)") }
         try FileManager.default.copyItem(at: from, to: to)
         return to
@@ -214,6 +215,28 @@ final class TimelapseTests: XCTestCase {
         for (i, time) in grid.times.enumerated() { XCTAssertEqual(time.seconds, Double(i) / 24, accuracy: 0.002) }
         let fps = try await AVURLAsset(url: made.url).loadTracks(withMediaType: .video).first!.load(.nominalFrameRate)
         XCTAssertEqual(Double(fps), 24, accuracy: 0.5)
+    }
+
+    /// 30 s of 10-bit HEVC with 44.1 kHz sound at 0.5 s / 24 fps: the writer held picture 28 back for sound the baker only
+    /// gave once a picture went in, and the timelapse stopped at 45 % for good (owner's iPhone, 2026-11-28).
+    func testLongReencodedTimelapseWithSoundDoesNotStall() async throws {
+        let url = try fixture("hdr10-44k-30s.mov")
+        let asset = AVURLAsset(url: url)
+        let range = CMTimeRange(start: .zero, duration: t(30))
+        let started = Date()
+        let made = try await TimelapseBaker.bake(asset: asset, source: SourceRef(url: url), range: range, timelapse: Timelapse(seconds: 0.5, fps: 24))
+        XCTAssertFalse(made.lossless)
+        XCTAssertEqual(made.frames, 60)
+        let grid = try await FrameGrid.load(made.url)
+        XCTAssertEqual(grid.count, 60)
+        for (i, time) in grid.times.enumerated() { XCTAssertEqual(time.seconds, Double(i) / 24, accuracy: 0.002) }
+        let audio = try await AVURLAsset(url: made.url).loadTracks(withMediaType: .audio)
+        XCTAssertEqual(audio.count, 1, "silence where the footage had sound")
+        if let track = audio.first {
+            let range = try await track.load(.timeRange)
+            XCTAssertEqual(range.end.seconds, 60.0 / 24, accuracy: 0.03)
+        }
+        print("timelapse of 30 s 10-bit footage made in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
     func testExportOfATimelapseCutVerifies() async throws {

@@ -23,7 +23,10 @@ extension EditorModel {
     /// The target cut as a timelapse (`nil`: back to its footage), one undo step. The clip is made right after.
     func applyTimelapse(_ timelapse: Timelapse?) {
         guard let cut = targetCut, !cut.isDeleted else { return }
-        guard perform({ try $0.setTimelapse(timelapse, cutID: cut.id) }) else { return }
+        // applying again is how a failed or stopped timelapse is retried: the same settings name the same file
+        timelapseFailure = nil
+        timelapseFailed.removeAll()
+        guard perform({ try $0.setTimelapse(timelapse, cutID: cut.id) }) else { ensureTimelapses(); return }
         flash(timelapse == nil ? tr("Timelapse removed", "타임랩스를 해제했습니다")
                                : String(format: tr("Timelapse: %@", "타임랩스: %@"), timelapse!.label))
     }
@@ -49,9 +52,9 @@ extension EditorModel {
                 guard let self, !Task.isCancelled, let timelapse = item.cut.timelapse, let asset = self.videos[item.cut.clipID] else { break }
                 let made = FileManager.default.fileExists(atPath: item.url.path)
                 if !made { self.timelapseProgress = 0 }
+                let started = Date()
                 do {
                     let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
-                    let started = Date()
                     let result = try await TimelapseBaker.bake(asset: asset, source: item.source, range: range, timelapse: timelapse, grid: self.grids[item.cut.clipID],
                                                                progress: { p in Task { @MainActor [weak self] in if self?.timelapseProgress != nil { self?.timelapseProgress = p } } })
                     if let track = try await AVURLAsset(url: result.url).loadTracks(withMediaType: .video).first {
@@ -65,7 +68,9 @@ extension EditorModel {
                     break
                 } catch {
                     self.timelapseFailed.insert(item.url)
-                    self.flash(tr("The timelapse couldn't be made: ", "타임랩스를 만들지 못했습니다: ") + error.localizedDescription, error: true)
+                    let at = self.timelapseProgress.map { String(format: " at %.0f%%", $0 * 100) } ?? ""
+                    AppLog.shared.log("TIMELAPSE FAILED \(timelapse.label), cut \(String(format: "%.2f", item.cut.start.seconds))–\(String(format: "%.2f", item.cut.end.seconds)) s\(at) after \(String(format: "%.1f", Date().timeIntervalSince(started))) s: \(AppLog.describe(error))")
+                    self.timelapseFailure = error.localizedDescription
                 }
                 self.timelapseProgress = nil
             }
@@ -74,6 +79,13 @@ extension EditorModel {
             self.timelapseTask = nil
             self.rebuildItems()
         }
+    }
+
+    /// "Try again" after a failure: every timelapse that failed or was stopped is made again.
+    func retryTimelapses() {
+        timelapseFailure = nil
+        timelapseFailed.removeAll()
+        ensureTimelapses()
     }
 
     /// The Stop button: the clip being made is left for the save (which makes it), the preview shows the footage's start.
