@@ -454,3 +454,84 @@ The app side: a failed or stopped timelapse was remembered for the session (`Edi
 again only shortened the timeline and played the footage. Applying again, or "Try again" in the failure alert, now clears that
 and makes it again; the alert also offers "Send the log" (`SendLogButton`, `AppLog.makeShareFile`, also on the export failure
 screen and in Settings). The log line `TIMELAPSE FAILED` has the cut, how far it got and the error's domain and code.
+
+## Project format 7: unknown data is kept (2026-11-29, `ProjectJSON.swift`, `EditProject`, `ProjectFormatTests`)
+
+Prepared for merging FINALiER's features later: a project written by a newer or a merged build must survive being opened
+and saved here.
+
+- **Unknown keys** of the project, of a cut and of a sound are read into `extra` (`UnknownKeys.read`, values as
+  `ProjectJSON`) and written back by the custom `encode(to:)`. A `transitionStyle`, `timelapse` or sound `kind` whose
+  value this build does not know is kept as raw JSON the same way and plays as the plain thing (a hard cut, the footage,
+  what the sound looks like); a value chosen here replaces the kept one.
+- **`minReaderVersion`**: `EditProject.decode` refuses a file only when `minReaderVersion` (or `version`, for files
+  without it) is above `currentVersion`. A newer build that only adds optional fields keeps `minReaderVersion` at 7 and
+  this build opens it; the file keeps its own `version`. `migrate` brings older files to 7.
+- **`Cut.effects: [CutEffect]`** (`id`, `kind`, `params`): the place for anything applied to a cut that has no field of
+  its own. An effect of an unknown kind is kept and not drawn. Effects follow the cut through a split and are part of
+  `hasSameSettings`. The first kind is `"look"` (`CutLook`, read with `Cut.look`).
+- **`AudioClip.kind`** (`music`, `effect`, `videoSound`; nil in older files, then `resolvedKind` works it out) and three
+  sound lanes (`EditProject.audioLanes`): music, a video's sound and a sound effect can play at one time.
+
+## Colour looks are baked like timelapses (2026-11-29, `Look.swift`, `LookTests`)
+
+A look is a 3D table (`.cubebin`, the format of BOKKI Cam's `CubeLUTBinary`; the 28 files are in
+`App/Sources/Resources/Looks`, see its README). `LookGrader` applies it with `CIColorCubeWithColorSpace` in sRGB
+coordinates, extrapolating past 1 (HDR highlights), and mixes it with the original by `CutLook.intensity` in Core
+Image's linear working space (half strength of 0.9 and 0.1 is 0.665, not 0.5: `testGradingAStill`). Strength 0 is no look.
+
+The plan was a custom video compositor in every re-encode path and in the preview. What was built instead is the
+timelapse pattern, which touches none of those paths:
+
+- `LookBaker.bake` re-encodes the cut's range once through `Renderer.renderSegment(transformVideo:)` (each decoded
+  frame goes through `LookGrader.graded(CMSampleBuffer)`, a new buffer with the frame's colour tags and times; 1.25×
+  bitrate because the clip may be encoded once more for a speed change or a transition) into the caches folder
+  (`BOKKI-look`, name = hash of source, range, look, strength, adjust; `prune` deletes files unused for 3 days).
+- `LookBaker.substitute` (called in `DissolvePlan.prepare` after `TimelapseBaker.substitute`) replaces each segment that
+  has a look with an ordinary segment of the made clip. Everything after that (copying, speed, dissolves, overlays, the
+  verification) sees a plain clip, so nothing else changed and SSIM verification still runs. A timelapse cut's look is
+  baked over the made timelapse.
+- `editPlan` does not merge neighbours whose looks differ; a cut with a look has `needsRender`, the others stay copies
+  (`testExportWithALookOnOneCutVerifiesAndOnlyThatCutChangesColour`).
+- The editor's preview plays the same made clip (`EditorModel.ensureLooks`, `lookTrack`), so preview and export share
+  one file when the cut's range is the same. A timelapse cut shows its look only after saving.
+
+Limits: BOKKI Filter's formula looks, input correction, face protection and finishing are not here, so the colour is
+close to, not the same as, BOKKI Filter. `FinalierExport` notes that looks are not sent.
+
+**A split or shortened cut reuses the clip** (same day, `LookBaker.find`, `testAPieceOfAMadeCutIsFoundInsideItsClip`).
+The first version baked a clip per exact range, so "filter, then split" made both pieces again (seen on the simulator:
+the "필터 입히는 중…" card came back after every split of a 30 s cut). `bake` now writes what the clip holds beside it
+(`look-<hash>.json`: source, look, strength, adjust, range), and `find` returns the clip made for the range or one made
+for a longer range around it, with the offset of the wanted range in it (`MadeLook`). `substitute` and the editor
+(`EditorModel.madeLook`, `lookTrack`) ask `find` first. A piece inside a made clip starts in the middle of that clip's
+group of pictures, so the export re-encodes its start a second time (the usual smart-render head). Making a cut longer
+than its made clip, or changing the look or strength, still bakes again.
+
+**The made clip's end** (same day, `LookBaker.substitute`, `testALookOnFootageWithAnOddClockExports`). The first save
+of a filtered cut on the simulator failed with "A cut isn't on a frame boundary (look-….mov)": the footage counts in
+1/12288 s, the made movie in 1/32000 s (its sound's rate), so the made track ended 7 µs after the cut's end and
+`requireFrameAligned` saw an end that was neither a frame nor the clip's end. The fixtures count in 1/600 s and never
+showed it. `substitute` now takes the clip's own end when the wanted end is within 1 ms of it. The test rewrites
+`A1.mov` on a 12288-tick clock with uneven steps; without the fix it fails (on the Mac the export's error came out as a
+file-removal error, not the frame-boundary text the app showed; why the texts differ was not looked into).
+
+**Pictures lost on the simulator, not on the Mac** (same day, `testTheSampleClipKeepsEveryPictureWhenBaked`). Re-encoded
+results made on BOKKI-Editor-rows have about half the pictures of their source (the 24 fps samples: 726 → 389 in an
+export from 11-22 on, and a look baked from that 389 → 205). On the Mac the same sample baked or plainly re-encoded keeps
+121 of 121. Not looked into further: whether a phone does it is test.md K3.
+
+## Fixes taken from BOKKI Encoder (2026-11-29, `EncoderPortTests`)
+
+`../bokki-encoder-kit` has had one commit since the merge and the editor builds with it; what is newer lives in the
+BOKKI Encoder app (`~/Documents/taption_encoder`, 31 commits after `4157903`, read only). Each candidate was first
+written as an engine test here; only what failed here was changed.
+
+| Encoder commit | Here | Result |
+|---|---|---|
+| `546b1a4` export progress read from the state sequence traps on short exports | `CutExporter.runExport` polls `session.progress` every 0.1 s instead of `states(updateInterval:)` | ported on the Encoder's evidence; not reproduced here (`testExportProgressIsPolledNotReadFromTheStateSequence` passes before and after) |
+| `4473680` class: one input left waiting while the other is fed | `DissolvePlan.renderFiller` fed the picture, then the silence; a long empty stretch stopped the writer (120 s timeout in the test). Both are fed at once in a task group | reproduced and fixed (`testALongEmptyStretchWithSoundIsWritten`, 12 s) |
+| `7b1e7b9` 29.97 kept exactly | a 600-tick clip exported at 29.97 has uneven frame steps (20/20/20/21 ticks); 2.8 ms worst offset | reproduced, **not fixed**: making the pieces exact did not help because the final movie still counts in 600 ticks, and the steps are the same with the old code. `testAnExportAt2997FromA600TickClipDoesNotDrift` holds the bound (4 ms, no drift over the clip) |
+| `567f473` AAC bitrate at low sample rates, `638d585` conformed picture cut short, odd nominal frame rates | | not tested here |
+
+VLC, FFmpeg, AVI, import, ads and analytics commits do not apply (the editor has none of those paths).

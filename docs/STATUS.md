@@ -23,7 +23,8 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 - Paid app, **$0.99**, every feature from the first launch.
 - No pro features and no automatic subtitles.
 - The encoder core is shared with BOKKI Encoder and FINALiER through `../bokki-encoder-kit` (`BokkiEncoderCore`
-  01.00.00). The Encoder and FINALiER sides sit on `encoder-core-kit` branches in their own worktrees, not merged.
+  01.00.00, one commit `d07b3e2`). Newer encoder fixes live in the BOKKI Encoder app; what was taken from it is in
+  ENGINE.md "Fixes taken from BOKKI Encoder". Changing the kit means rechecking every app that uses it.
 
 ## Builds
 
@@ -42,7 +43,22 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 Since 93 (2026-11-29, committed, not in any build): the `cutlist` UI-test probe is its own `UITestProbe` view so a touch no
 longer redraws the editor and its ⋯ menu (fixed `testSaveCurrentFrameShowsConfirmation`, `-ui-test` only; the old 2-2 tap
 loss shows again, test.md 2-2); `-failtimelapse` makes the next timelapse fail once (UI test of the failure alert); Settings
-"Send the log…" is a plain text row; a lane piece's name stays inside the piece (`TimelineView.laneRow`, test.md 2-8).
+"Send the log…" is a plain text row; a lane piece's name stays inside the piece (`TimelineView.laneRow`).
+
+**Round of 2026-11-29 (not committed, not in any build; simulator only):** the beginner scope the owner set (cut and
+join, subtitles written or imported, music, sound effects, one overlay) plus filters.
+- Project format 7 keeps what it does not understand (unknown keys, transitions, effects; `minReaderVersion`), cuts carry
+  `effects`, sounds carry a kind, three sound lanes (ENGINE.md "Project format 7").
+- The tool row is a table and the editor has one sheet and one file importer (`EditorTools.swift`; App/README.md "도구
+  줄, 시트, 기능 추가 규칙"): the place FINALiER features would plug in. FINALiER's touch pad is not planned.
+- Filters: 28 looks from BOKKI Cam (`App/Sources/Resources/Looks`, its README has the source commit), baked per cut like
+  a timelapse, reused when the cut is split or shortened (ENGINE.md "Colour looks are baked like timelapses"). This is
+  not the compositor design of the approved plan; the owner has been told in the round's report.
+- Sound effects: ten sounds synthesized by `tools/make_sfx.py`, a sheet with hear and add, Files import, orange pieces.
+- From BOKKI Encoder: progress polling and the filler stall (ENGINE.md "Fixes taken from BOKKI Encoder").
+- Fixes: a quick tap whose touch never reported a start is now taken as a tap (`TimelineView`, test.md 2-2); `-settings`
+  and `-projects` launches stay open (`RootView`); `-layers` no longer lands on the empty editor after ✕; a filtered or
+  timelapse cut shows the orange re-encode line and the done screen no longer calls such a film lossless.
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
