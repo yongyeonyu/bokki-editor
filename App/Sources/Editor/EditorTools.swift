@@ -5,7 +5,7 @@ import SwiftUI
 /// What the editor shows over itself: one sheet at a time, one file picker at a time. A feature adds a case here and a
 /// row in `EditorToolbox`; `EditorView` draws whatever is asked for and holds no flag per feature.
 enum EditorSheet: Identifiable {
-    case addClips, addOverlay, addVideoSound
+    case addClips, addClipsAtEnd, addOverlay, addVideoSound
     case dissolve(EditorModel.DissolveSpot)
     case subtitle(SubtitleSheet.Part)
     case subtitleList
@@ -17,6 +17,7 @@ enum EditorSheet: Identifiable {
     var id: String {
         switch self {
         case .addClips: "addClips"
+        case .addClipsAtEnd: "addClipsAtEnd"
         case .addOverlay: "addOverlay"
         case .addVideoSound: "addVideoSound"
         case .dissolve(let spot): "dissolve-\(spot.id)"

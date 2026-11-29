@@ -606,6 +606,10 @@ extension EditorModel {
     /// asks for it itself (`insertEmptySegment`), because that press already meant "put text here".
     func addSubtitle() -> UUID? { insertSubtitle(maxLength: 3, at: time.seconds) }
 
+    /// The words a new subtitle starts with, so it shows on the timeline and the preview before anything is typed. The
+    /// text sheet opens empty over it (`SubtitleSheet`), so a beginner's first letters are not mixed into it.
+    static var newSubtitleText: String { tr("Subtitle", "자막") }
+
     /// A subtitle at `at` seconds, at most `maxLength` long (shorter before the next subtitle), with the default look.
     private func insertSubtitle(maxLength: Double, at seconds: Double) -> UUID? {
         var newID: UUID?
@@ -613,7 +617,7 @@ extension EditorModel {
         let saved = Self.savedSubtitleDefault
         perform { p in
             if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
-            newID = try p.addSubtitleFitting(text: tr("Subtitle", "자막"), atTimeline: at, maxLength: maxLength)
+            newID = try p.addSubtitleFitting(text: Self.newSubtitleText, atTimeline: at, maxLength: maxLength)
         }
         if let newID { selectLayer(.subtitle, newID) }
         return newID

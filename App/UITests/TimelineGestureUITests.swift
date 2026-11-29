@@ -555,7 +555,7 @@ final class TimelineGestureUITests: XCTestCase {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
         XCTAssertFalse(app.buttons["dissolveSpot"].exists, "one continuous clip has no boundary to dissolve on")
-        app.buttons["addVideosTile"].tap()
+        openAddVideosAtThePlayhead()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertGreaterThan(cells.count, 1)
         var picked = false
@@ -590,6 +590,42 @@ final class TimelineGestureUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline && state().total >= before - 0.01 { Thread.sleep(forTimeInterval: 0.3) }
         XCTAssertEqual(state().total, before / 2, accuracy: before * 0.05, "the cut plays at 2×, so the timeline is half as long")
+    }
+
+    /// Media → Videos: the way to put videos in at the playhead (the + at the end of the film adds after the last cut).
+    private func openAddVideosAtThePlayhead() {
+        let media = app.buttons["mediaTool"].firstMatch
+        XCTAssertTrue(media.waitForExistence(timeout: 10), "the main row has Media")
+        media.tap()
+        let videos = app.buttons["mediaAddVideos"].firstMatch
+        XCTAssertTrue(videos.waitForExistence(timeout: 5), "Media shows its row")
+        videos.tap()
+    }
+
+    /// The + at the end of the film puts the videos after the last cut, wherever the playhead is (owner, 2026-11-29: a
+    /// beginner taps the + behind the film to add "more", and the playhead in the middle used to split the cut there).
+    func testPlusAtTheEndAddsAfterTheLastCutNotAtThePlayhead() {
+        waitForTimeline()
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // park the playhead inside the clip
+        let before = state()
+        XCTAssertEqual(before.cuts.count, 1)
+        app.buttons["addVideosTile"].firstMatch.tap()
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the + opens the album")
+        var picked = false
+        for i in 0..<cells.count where !picked {
+            cells.element(boundBy: i).tap()
+            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
+        }
+        XCTAssertTrue(picked, "no video could be selected")
+        app.buttons["mergeVideos"].tap()
+        let deadline = Date().addingTimeInterval(40)
+        while Date() < deadline && state().cuts.count < 2 { Thread.sleep(forTimeInterval: 0.5) }
+        let after = state()
+        XCTAssertEqual(after.cuts.count, 2, "one cut after the first, nothing split: \(cutlist.label)")
+        XCTAssertEqual(after.cuts[0].0, before.cuts[0].0, accuracy: 1e-6, "the first cut is untouched: \(cutlist.label)")
+        XCTAssertEqual(after.cuts[0].1, before.cuts[0].1, accuracy: 1e-6, "the first cut is untouched: \(cutlist.label)")
+        XCTAssertEqual(after.playhead, before.total, accuracy: 0.1, "the playhead goes to the added video: \(cutlist.label)")
     }
 
     func testPlusTileAtTheEndOfTheClipStripAddsVideos() {
@@ -637,7 +673,7 @@ final class TimelineGestureUITests: XCTestCase {
         let before = state()
         XCTAssertEqual(before.cuts.count, 1)
 
-        app.buttons["addVideosTile"].tap()                                                       // added videos always go in at the playhead
+        openAddVideosAtThePlayhead()                                                             // Media → Videos inserts at the playhead
         // any other video of the library (the one being edited is dimmed and ignored); the first enabled cell is fine
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertGreaterThan(cells.count, 1)

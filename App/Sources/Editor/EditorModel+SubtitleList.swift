@@ -76,6 +76,9 @@ extension EditorModel {
 /// The character the typing cursor is before, from a text field's selection (nil when nothing is selected or it is stale).
 func cursorIndex(_ selection: TextSelection?, in text: String) -> Int? {
     guard let selection, case .selection(let range) = selection.indices else { return nil }
+    // a selection the field made for other words (an empty field opened over a new subtitle reports one past its end)
+    // traps in `utf16Offset`: it is stale, not a cursor in this text (2026-11-29)
+    guard range.lowerBound <= text.endIndex, range.lowerBound >= text.startIndex else { return nil }
     let offset = range.lowerBound.utf16Offset(in: text)
     // whole characters only: a cursor inside an emoji counts as before it
     var count = 0, units = 0

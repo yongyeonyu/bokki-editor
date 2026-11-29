@@ -42,8 +42,12 @@ final class SubtitleGridUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
         field.tap()
         field.typeText("Hello")
+        // a new subtitle's field starts empty: its default words are not mixed into what is typed (owner, 2026-11-29)
+        XCTAssertEqual(field.value as? String, "Hello", "only the typed words are in the field")
         app.buttons["subtitleLineBreak"].firstMatch.tap()
         field.typeText("World")
+        // the line break goes in at the cursor, and the next words after it (it used to give "HelloWorld\n")
+        XCTAssertEqual(field.value as? String, "Hello\nWorld", "two lines")
         app.buttons["applySubtitle"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "Done closes the subtitle sheet")
     }
@@ -136,11 +140,16 @@ final class SubtitleGridUITests: XCTestCase {
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
         field.tap()
-        field.typeText("Hello World")
+        field.typeText("Hello")
+        app.buttons["subtitleLineBreak"].firstMatch.tap()
+        field.typeText("World")
+        XCTAssertEqual(field.value as? String, "Hello\nWorld", "two lines typed")
         let split = app.buttons["subtitleSplitAtCursor"].firstMatch
         XCTAssertTrue(split.waitForExistence(timeout: 5), "the split button is in the text sheet")
-        // put the cursor inside the words: back over the last eight characters with the arrow key (a tap snaps to a word edge)
-        field.typeText(String(repeating: XCUIKeyboardKey.leftArrow.rawValue, count: 8))
+        // put the cursor inside the words: a tap in the empty space right of "Hello" puts it at the end of the first line.
+        // (Arrow keys arrive as "←" characters on the iOS 27 simulator and a tap on a word snaps to its edge; the test
+        // passed before only because the new subtitle's "자막" was still in the field — the bug fixed 2026-11-29.)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3)).tap()
         XCTAssertTrue(split.waitForEnabled(timeout: 5), "with the cursor inside the words the split is offered")
         split.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "the sheet closes")

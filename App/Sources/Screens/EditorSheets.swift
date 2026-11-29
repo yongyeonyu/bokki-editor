@@ -261,11 +261,19 @@ struct SubtitleSheet: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
     @State private var cursor: TextSelection?
+    /// The words of a subtitle that was never typed into (`EditorModel.newSubtitleText`): the field starts empty instead,
+    /// and closing it with nothing typed keeps them, so the subtitle never ends up blank.
+    private let untyped: String?
 
     init(part: Part = .text, text: String, style: SubtitleStyle, apply: @escaping (String, SubtitleStyle) -> Void, saveDefault: ((SubtitleStyle) -> Void)? = nil,
          cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}, splitAt: ((Int) -> Void)? = nil) {
         self.part = part
-        _text = State(initialValue: text); _style = State(initialValue: style)
+        // a new subtitle opens empty: its words would otherwise be mixed into what is typed, the cursor inside them.
+        // (No starting cursor is set: a `TextSelection` index made from another string than the field's traps in
+        // `cursorIndex`, seen 2026-11-29.)
+        let fresh = text == EditorModel.newSubtitleText
+        untyped = fresh ? text : nil
+        _text = State(initialValue: fresh ? "" : text); _style = State(initialValue: style)
         self.apply = apply; self.saveDefault = saveDefault; self.cancel = cancel; self.done = done; self.splitAt = splitAt
     }
 
@@ -284,7 +292,7 @@ struct SubtitleSheet: View {
                                  text: $text, focus: $editing,
                                  accessibilityID: "subtitleText", selection: $cursor)
                     HStack(spacing: BKSpacing.md) {
-                        Button { text += "\n"; editing = true } label: {
+                        Button { breakLine() } label: {
                             BKStagePill(title: tr("Line break", "줄바꿈"), systemImage: "return")
                         }
                         .tint(BKColor.onMedia)
@@ -364,5 +372,14 @@ struct SubtitleSheet: View {
         .onChange(of: style) { _, _ in push() }
     }
 
-    private func push() { apply(text, style) }
+    private func push() { apply(text.isEmpty ? (untyped ?? text) : text, style) }
+
+    /// A line break at the typing cursor, with the cursor after it. It used to be added at the end with the cursor left
+    /// where it was, so the next words went in front of it ("HelloWorld\n", 2026-11-29).
+    private func breakLine() {
+        let at = cursorIndex(cursor, in: text) ?? text.count
+        text.insert("\n", at: text.index(text.startIndex, offsetBy: at))
+        cursor = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: at + 1))
+        editing = true
+    }
 }

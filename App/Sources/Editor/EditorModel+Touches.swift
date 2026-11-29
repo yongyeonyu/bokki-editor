@@ -126,8 +126,9 @@ extension EditorModel {
 
     // MARK: Insert at the playhead, save frame
 
-    /// Adds videos, either after the last cut or at the playhead (splitting the cut under it).
-    func insertClips(_ assets: [PHAsset], atPlayhead: Bool) async {
+    /// Adds videos, either after the last cut or at the playhead (splitting the cut under it). `atEnd` (the + at the end of
+    /// the film) puts them after the last cut through the same path and moves the playhead to the first one added.
+    func insertClips(_ assets: [PHAsset], atPlayhead: Bool, atEnd: Bool = false) async {
         guard atPlayhead else { await addClips(assets); return }
         // the first video of an empty project is plain editing (the app starts empty), more videos are a join
         let firstOnly = project.clips.isEmpty && assets.count == 1
@@ -146,7 +147,8 @@ extension EditorModel {
                 try await recordGeometry(of: clip)
                 await recordInfo(of: clip)
             }
-            var at = time
+            var at = atEnd ? project.timelineDuration : time
+            let firstAt = at
             let inserted = perform { p in
                 for (clip, _) in added {
                     let id = try p.insertClip(clip, atTimeline: at, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t })
@@ -159,7 +161,15 @@ extension EditorModel {
             lastAddedClipID = added.last?.0.id
             let addedID = added.last?.0.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
-            flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
+            if atEnd {
+                // the end may be off screen (the + then waits at the right edge): show the first video that went in
+                if isPlaying { pause() }
+                time = snapped(firstAt)
+                seekFull(time)
+                flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the end", "끝에 영상 \(added.count)개를 추가했습니다"))
+            } else {
+                flash(tr("Added \(added.count) video\(added.count == 1 ? "" : "s") at the playhead", "재생헤드 위치에 영상 \(added.count)개를 추가했습니다"))
+            }
             noteFirstVideos(wasEmpty: project.clips.count == added.count)
         } catch is CancellationError {
             flash(tr("Adding videos cancelled", "영상 추가를 취소했습니다"))

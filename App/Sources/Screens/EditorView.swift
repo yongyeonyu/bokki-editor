@@ -186,6 +186,8 @@ struct EditorView: View {
         switch sheet {
         case .addClips:
             albumPicker(exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in model.startAdding(assets, atPlayhead: true) }
+        case .addClipsAtEnd:
+            albumPicker(exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in model.startAdding(assets, atPlayhead: true, atEnd: true) }
         case .addOverlay:
             albumPicker(exclude: []) { assets in Task { await model.addOverlays(assets) } }
         case .addVideoSound:
@@ -603,9 +605,10 @@ struct EditorView: View {
         }
     }
 
-    /// The + that adds videos. Both places use it, and only one of them shows at a time, so they share the identifier.
+    /// The + that adds videos after the last cut. Both places use it, and only one of them shows at a time, so they share the
+    /// identifier. It sits at the end of the film, so that is where the videos go; Media → Videos inserts at the playhead.
     private var addVideosButton: some View {
-        Button { addFlow { ui.sheet = .addClips } } label: {
+        Button { addFlow { ui.sheet = .addClipsAtEnd } } label: {
             Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black)
                 .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: 6))
                 .frame(width: 52, height: 44).contentShape(Rectangle())

@@ -84,9 +84,9 @@ extension EditorModel {
     }
 
     /// Adds videos (at the playhead or after the last cut) as a task the progress card can cancel.
-    func startAdding(_ assets: [PHAsset], atPlayhead: Bool) {
+    func startAdding(_ assets: [PHAsset], atPlayhead: Bool, atEnd: Bool = false) {
         addTask?.cancel()
-        addTask = Task { await insertClips(assets, atPlayhead: atPlayhead) }
+        addTask = Task { await insertClips(assets, atPlayhead: atPlayhead, atEnd: atEnd) }
     }
 
     func cancelAdding() { addTask?.cancel() }
