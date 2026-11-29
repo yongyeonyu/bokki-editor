@@ -171,10 +171,23 @@ struct RootView: View {
                 return
             }
             guard launch == nil, let i = args.firstIndex(of: "-open"), i + 1 < args.count, let n = Int(args[i + 1]),
-                  library.hasAccess, n < library.videos.count, library.videos.count + min(n, 0) >= 0, !didAutoOpen else { return }
+                  library.hasAccess, !didAutoOpen else { return }
+            var videos: [PHAsset] = []
+            library.videos.enumerateObjects { a, _, _ in videos.append(a) }
+            // UI tests always open the same film, `Tests/Fixtures/clips/ui-film.mov` (the six samples as one 30 s video at
+            // a steady 24 fps), when it is in the library. "The N-th newest video" was whatever the last export test had
+            // saved, and on the simulator each save has fewer frames (35 s with 121 pictures), so the timelapse test
+            // failed now and then (test.md 2-9, 2026-11-29). Without the film the app's own saves are still skipped.
+            if args.contains("-ui-test") {
+                func name(_ a: PHAsset) -> String { PHAssetResource.assetResources(for: a).first?.originalFilename ?? "" }
+                let films = videos.filter { name($0) == "ui-film.mov" }
+                if !films.isEmpty { videos = films } else { videos.removeAll { name($0).hasPrefix("export-") } }
+                if n >= videos.count { AppLog.shared.log("-open \(n): only \(videos.count) videos for UI tests") }
+            }
+            guard n < videos.count, videos.count + min(n, 0) >= 0 else { return }
             didAutoOpen = true
-            // a negative number counts from the newest video (-3 = third newest)
-            await start(with: [library.videos.object(at: n < 0 ? library.videos.count + n : n)])
+            // a negative number counts from the end of the list (-3 = third from the end)
+            await start(with: [videos[n < 0 ? videos.count + n : n]])
         }
         .overlay { if busy { busyCard } }
     }

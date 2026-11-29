@@ -47,7 +47,7 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 ## 디버그 실행 인자 (터치 없이 화면 상태를 재현)
 인자는 `devicectl ... process launch ... -- <인자>`처럼 `--` 뒤에, 시뮬레이터는 `xcrun simctl launch $SIM com.bokki.editor <인자>`로 줍니다.
 
-- **화면** — `-open N` N번째 영상으로 편집 시작, `-project <UUID>` 저장된 프로젝트 열기, `-projects` 프로젝트 목록, `-settings` 설정, `-design-system [섹션]` 스타일 가이드(Debug), `-lang en|ko` 언어
+- **화면** — `-open N` N번째 영상으로 편집 시작(`-ui-test`와 함께면 앨범의 `ui-film.mov`(`Tests/Fixtures/clips`, 샘플 6개를 이은 30초·24fps 영상 하나)를 열고, 없으면 앱이 저장한 `export-…` 영상을 건너뛴 순서), `-project <UUID>` 저장된 프로젝트 열기, `-projects` 프로젝트 목록, `-settings` 설정, `-design-system [섹션]` 스타일 가이드(Debug), `-lang en|ko` 언어
 - **편집 재현** — `-demo` 분할 2번 + 가운데 컷 삭제, `-speed2` 속도·볼륨 데모, `-layers=<종류>`·`-subtitle=<글>` 레이어 얹기, `-save` 편집 저장, `-export` 내보내기(로그 `Documents/export.log`), `-playtest` 재생 건너뛰기 로그, `-touchtest` 터치 재생 로그, `-skimlog` 스크럽 로그, `-failtimelapse` 다음 타임랩스 만들기를 한 번 일부러 실패(실패 창 UI 테스트)
 - **검증 러너** — `-spike` PhotoKit 왕복, `-diag` 자산 진단, `-import-probe <경로>`, `-verifyrun [-verifysave]` 검증 키트, `-corpus`·`-corpus-slowmo`·`-corpus-timelapse` 실제 앨범 코퍼스, `-recordformats`·`-recordslomo` 포맷 기록, `-makeslomo`·`-slomotest`·`-openslomo`·`-openverify N` 슬로모 검증, `-mixcheck` 미리보기 소리 섞기 측정
 - **UI 테스트** — `-ui-test`: `cutlist` 접근성 요소(정확한 상태와 터치 로그, 편집 화면과 따로 그려지는 `UITestProbe` 뷰)를 내놓고, 지난 세션 복구·자동 열기·첫 캔버스 시트를 건너뜁니다. 테스트가 아직 넘기는 `-pro`는 아무 일도 하지 않습니다(결제 코드는 없음).

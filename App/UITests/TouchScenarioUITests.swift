@@ -152,7 +152,7 @@ final class TouchScenarioUITests: XCTestCase {
         waitForTimeline()
         XCTAssertTrue(pill("subtitle").waitForExistence(timeout: 10))
         pill("subtitle").tap()
-        XCTAssertTrue(waitForSelection("empty"))
+        XCTAssertTrue(waitForSelection("empty"), "the first tap picks the slot: \(cutlist.label)")
         point(width * 0.7).tap()
         XCTAssertTrue(waitForSelection("cut"), "tapping the film picks the cut and lets go of the slot (sel=\(selection()))")
         pill("subtitle").tap()

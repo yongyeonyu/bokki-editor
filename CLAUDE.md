@@ -92,7 +92,9 @@ xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -des
 - **Only the `** TEST SUCCEEDED **` / `** TEST BUILD SUCCEEDED **` lines and `Test Case … passed/failed` count** — the
   exit code lies. `swift test` does not work here.
 - UI tests need `-ui-test` (the app exposes the `cutlist` element only then) and videos in the simulator's library; the
-  sample-videos button or `xcrun simctl addmedia $SIM Tests/Fixtures/clips/*.mov` supplies them.
+  sample-videos button or `xcrun simctl addmedia $SIM Tests/Fixtures/clips/*.mov` supplies them. With `-ui-test`,
+  `-open` opens `ui-film.mov` from those fixtures (one 30 s, 24 fps film), not the newest video: export tests save to
+  the library.
 - A test that fails now and then: run it with `-test-iterations 5` or more before drawing a conclusion, and put
   `cutlist.label` in the failure message so the failure says what the app saw (`sel=`, `mode=`, `touches=`).
 - `App/Sources` is a folder-synchronized group: a new Swift file is picked up with no project edit.
