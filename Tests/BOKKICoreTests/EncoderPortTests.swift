@@ -93,4 +93,97 @@ final class EncoderPortTests: XCTestCase {
         let soundLength = try await sound.load(.timeRange).duration.seconds
         XCTAssertEqual(soundLength, length, accuracy: 0.05, "the silence is as long as the picture")
     }
+
+    // MARK: - generated clips (ffmpeg on this Mac; skipped without it)
+
+    /// A 3 s clip made by ffmpeg into /tmp/bokki-port (kept between runs): `video` and `audio` are ffmpeg arguments.
+    private func generated(_ name: String, _ arguments: [String]) throws -> URL {
+        let dir = URL(fileURLWithPath: "/tmp/bokki-port/")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let out = dir.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: out.path) { return out }
+        let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let ffmpeg else { throw XCTSkip("no ffmpeg to make \(name)") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ffmpeg)
+        process.arguments = ["-hide_banner", "-loglevel", "error", "-y"] + arguments + [out.path]
+        try process.run(); process.waitUntilExit()
+        guard process.terminationStatus == 0, FileManager.default.fileExists(atPath: out.path) else { throw XCTSkip("ffmpeg could not make \(name)") }
+        return out
+    }
+
+    /// 720p H.264 at `fps` with pink noise at `rate` Hz, `channels` channels, AAC. Noise, not a tone: the verifier finds the
+    /// sound's offset by correlation, and a pure tone matches itself every period (a 440 Hz sine at 22.05 kHz was "451
+    /// samples off", nine periods, with nothing wrong).
+    private func clip(fps: String, rate: Int, channels: Int) throws -> URL {
+        let name = "port-noise-\(fps.replacingOccurrences(of: "/", with: "_"))fps-\(rate)hz-\(channels)ch.mov"
+        return try generated(name, ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=\(fps):duration=3",
+                                    "-f", "lavfi", "-i", "anoisesrc=color=pink:sample_rate=\(rate):amplitude=0.3:duration=3:seed=7",
+                                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "12",
+                                    "-c:a", "aac", "-ar", "\(rate)", "-ac", "\(channels)", "-shortest"])
+    }
+
+    /// Saves `plan` the way the editor does: frames snapped, dissolves rendered, then copied or re-encoded and verified.
+    private func exportVerified(_ plan: EditPlan, _ label: String) async throws -> (URL, VerifyReport) {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("port-\(label)-\(UUID().uuidString).mov")
+        let prepared = try await DissolvePlan.prepare(try await plan.snappedToFrames(), output: ExportOptions().output)
+        defer { prepared.cleanup() }
+        let (_, report, _) = try await CutExporter.exportVerified(plan: prepared.plan, destination: out, container: .mov, options: ExportOptions(),
+                                                                  progress: { _ in }, verifyProgress: { _ in })
+        return (out, report)
+    }
+
+    /// BOKKI Encoder `567f473` (AAC refuses a bitrate outside its range for the sample rate and channel count: "Cannot
+    /// Encode Media"): the editor writes at least 64 kb/s a channel. A cut whose sound is re-encoded (its volume changed)
+    /// from a low-rate source, as in old phone or messenger videos, must still save; and so must more than two channels.
+    func testSoundAtLowSampleRatesOrSixChannelsIsReencoded() async throws {
+        for (rate, channels) in [(8000, 1), (16000, 1), (22050, 2), (48000, 6)] {
+            let source = try clip(fps: "30", rate: rate, channels: channels)
+            let plan = EditPlan(segments: [CutSegment(source: source, start: RationalTime(.zero), end: RationalTime(t(2)), volume: 0.5)])
+            do {
+                let (out, report) = try await exportVerified(plan, "rate\(rate)")
+                defer { try? FileManager.default.removeItem(at: out) }
+                XCTAssertTrue(report.ok, "\(rate) Hz \(channels) ch: " + report.failures.joined(separator: " | "))
+                let sound = try await AVURLAsset(url: out).loadTracks(withMediaType: .audio)
+                XCTAssertFalse(sound.isEmpty, "\(rate) Hz \(channels) ch: the saved video has sound")
+            } catch {
+                XCTFail("\(rate) Hz \(channels) ch: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The same, with music laid over a low-rate video: the mix is written in the video's own format (always stereo,
+    /// at least 128 kb/s), so an 8 kHz video with music must still save.
+    func testMusicOverALowSampleRateVideoIsMixed() async throws {
+        let base = try clip(fps: "30", rate: 8000, channels: 1)
+        let music = try clip(fps: "30", rate: 44100, channels: 2)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("port-mix8k-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let layer = AudioSegment(source: SourceRef(url: music), start: RationalTime(.zero), end: RationalTime(t(2)), outputStart: RationalTime(t(0.5)), volume: 0.6)
+        do {
+            let mix = try await AudioMix.apply(exported: base, audio: [layer], to: destination)
+            XCTAssertTrue(mix.mixed, "the music is mixed: \(mix.notes)")
+            let report = try await AudioMix.verify(original: base, mixed: destination, audio: [layer])
+            XCTAssertTrue(report.ok, report.failures.joined(separator: " | "))
+        } catch {
+            XCTFail("music over an 8 kHz video: \(error.localizedDescription)")
+        }
+    }
+
+    /// Odd nominal frame rates (PAL 25, film 23.976, 59.94, 15 from screen captures and older phones): two cuts with a
+    /// dissolve between them (the dissolve is rendered at the clip's rate) and one at double speed save and verify.
+    func testOddFrameRatesRenderAndVerify() async throws {
+        for fps in ["25", "24000/1001", "60000/1001", "15"] {
+            let source = try clip(fps: fps, rate: 48000, channels: 2)
+            let plan = EditPlan(segments: [CutSegment(source: source, start: RationalTime(.zero), end: RationalTime(t(1.5)), transitionOut: 0.5),
+                                           CutSegment(source: source, start: RationalTime(t(1.5)), end: RationalTime(t(3)), speed: 2)])
+            do {
+                let (out, report) = try await exportVerified(plan, "fps")
+                defer { try? FileManager.default.removeItem(at: out) }
+                XCTAssertTrue(report.ok, "\(fps) fps: " + report.failures.joined(separator: " | "))
+            } catch {
+                XCTFail("\(fps) fps: \(error.localizedDescription)")
+            }
+        }
+    }
 }

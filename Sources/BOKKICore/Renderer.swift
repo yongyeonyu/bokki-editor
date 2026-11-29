@@ -470,9 +470,20 @@ public enum Renderer {
         let aac: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
             // AAC accepts only a range per channel; a PCM source reports megabits that AAC would refuse
-            AVEncoderBitRateKey: min(max(sourceBitrate, 128_000 * channels / 2), 160_000 * channels),
+            AVEncoderBitRateKey: encodableAACBitrate(min(max(sourceBitrate, 128_000 * channels / 2), 160_000 * channels), sampleRate: rate, channels: channels),
         ]
         return (pcm, aac)
+    }
+
+    /// `requested`, moved into the bitrates the AAC encoder accepts at this sample rate and channel count: the highest one
+    /// not above it, else the lowest. 64 kb/s a channel is too much below about 22 kHz (8 kHz mono takes at most 24 kb/s)
+    /// and the writer fails with "Cannot Encode Media" (BOKKI Encoder `567f473`, `EncoderPortTests`).
+    static func encodableAACBitrate(_ requested: Int, sampleRate: Double, channels: Int) -> Int {
+        guard let input = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: AVAudioChannelCount(max(channels, 1)), interleaved: true),
+              let output = AVAudioFormat(settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: max(channels, 1)]),
+              let rates = AVAudioConverter(from: input, to: output)?.applicableEncodeBitRates?.map(\.intValue), let lowest = rates.min()
+        else { return requested }
+        return rates.filter { $0 <= requested }.max() ?? lowest
     }
 
     /// The gain of a track, with a fade in at the start and a fade out at the end (seconds on the rendered timeline), or a

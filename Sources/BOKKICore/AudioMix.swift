@@ -77,8 +77,11 @@ public enum AudioMix {
         // always stereo: layers are usually stereo, and a mono file mixed down to mono would no longer be the sum the verification expects
         pcm[AVNumberOfChannelsKey] = 2
         write[AVNumberOfChannelsKey] = 2
-        if write[AVFormatIDKey] as? UInt32 == kAudioFormatMPEG4AAC { write[AVEncoderBitRateKey] = max(write[AVEncoderBitRateKey] as? Int ?? 0, 128_000) }
         let mixRate = pcm[AVSampleRateKey] as? Double ?? 48_000
+        if write[AVFormatIDKey] as? UInt32 == kAudioFormatMPEG4AAC {
+            // at least 128 kb/s for the stereo mix, inside what AAC takes at this rate (an 8 kHz video's mix failed)
+            write[AVEncoderBitRateKey] = Renderer.encodableAACBitrate(max(write[AVEncoderBitRateKey] as? Int ?? 0, 128_000), sampleRate: mixRate, channels: 2)
+        }
         var converted: [URL] = []
         var convertedAssets: [AVURLAsset] = []    // held until the mix is read: a composition does not keep its sources alive
         defer { for url in converted { try? FileManager.default.removeItem(at: url) } }
