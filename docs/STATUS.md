@@ -62,6 +62,11 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
 - After that round (committed `8244ae6`, not in any build): a music or effect file at another sample rate than the video was mixed a few ms off
   and the export was refused; short effects were never placement-fitted (ENGINE.md "Sound layers are converted to the mix
   rate first", test.md 2-9). Seen fixed on the simulator with a 35 s project.
+- Then, on the owner's word (committed `a03bbfa`, not in any build): a new subtitle's text sheet opens empty (`SubtitleSheet.untyped`,
+  `EditorModel.newSubtitleText`), and the + at the end of the film adds videos after the last cut (`EditorSheet.addClipsAtEnd`,
+  `insertClips(atEnd:)`); Media → Videos still inserts at the playhead (test.md 2-9 (a), (c)). Found on the way: Line break
+  put the break at the end and left the cursor before it (`SubtitleSheet.breakLine` now inserts at the cursor), and an empty
+  field's cursor one past the end crashed `cursorIndex` (now nil).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
