@@ -47,9 +47,12 @@ struct TimelineView: View {
     /// (a pinch taking over, a call, a sheet) never reports an end, so the touch is ended when this turns false.
     @State private var lastTouchX: Double = 0
     @GestureState private var stripDragAlive = false
+    /// True after a cancelled drag was ended from `stripDragAlive`: an `onEnded` that still follows it is not a new tap.
+    @State private var stripEndedByCancel = false
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
     @State private var laneTouching = false
+    @State private var laneEndedByCancel = false
 
     var body: some View {
         // Read everything the drawing needs here so any change re-renders the Canvas.
@@ -102,18 +105,25 @@ struct TimelineView: View {
                 DragGesture(minimumDistance: 0)
                     .updating($stripDragAlive) { _, alive, _ in alive = true }
                     .onChanged { value in
-                        if !touching { touching = true; model.touchBegan(x: Double(value.startLocation.x)) }
+                        if !touching { touching = true; stripEndedByCancel = false; model.touchBegan(x: Double(value.startLocation.x)) }
                         lastTouchX = Double(value.location.x)
                         model.touchMoved(x: lastTouchX)
                     }
                     .onEnded { value in
-                        guard touching else { return }
+                        if !touching {
+                            // The finger came and went before SwiftUI reported a change (a quick tap on a busy main
+                            // thread): the end is all there is. It is still a tap, so begin and end it here; before
+                            // this such a tap was dropped and the cut was not selected (test.md 2-2).
+                            guard !stripEndedByCancel else { stripEndedByCancel = false; return }
+                            model.touchLogMark("late")
+                            model.touchBegan(x: Double(value.startLocation.x))
+                        }
                         touching = false
                         model.touchEnded(x: Double(value.location.x))
                     }
             )
             .onChange(of: stripDragAlive) { _, alive in
-                if !alive, touching { touching = false; model.touchEnded(x: lastTouchX) }
+                if !alive, touching { touching = false; stripEndedByCancel = true; model.touchEnded(x: lastTouchX) }
             }
             .simultaneousGesture(
                 // Notices a resting finger even before it moves (the drag gesture above only starts with movement on a real screen).
@@ -271,7 +281,7 @@ struct TimelineView: View {
     }
 
     /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
-    /// the strip, and below it up to 2 lanes of sound and 1 of subtitles.
+    /// the strip, and below it up to 3 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
         // the dissolve and speed rows take their height only while a cut is selected: no gap under the ruler otherwise
         var h = Self.stripHeight + 12 + Self.rulerHeight + (helpers ? Self.bowTieRowHeight + Self.speedLaneHeight : 0)
@@ -366,7 +376,9 @@ struct TimelineView: View {
                 let path = Path(roundedRect: rect, cornerRadius: 5)
                 let isSelected = selected?.kind == kind && selected?.id == item.id
                 let isImage = kind == .overlay && (project.overlayList.first { $0.id == item.id }.flatMap { project.clip($0.clipID) }?.isImage ?? false)
-                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: .blue; case .subtitle: .teal }
+                // a sound effect is orange with a spark, music and a video's sound stay blue with a note
+                let isEffect = kind == .audio && project.audioList.first { $0.id == item.id }?.resolvedKind == .effect
+                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: isEffect ? .orange : .blue; case .subtitle: .teal }
                 context.fill(path, with: .color(base.opacity(kind == .audio ? 0.9 : (isSelected ? 0.6 : 0.42))))
                 if kind == .overlay, !isImage, let overlay = project.overlayList.first(where: { $0.id == item.id }), let clip = project.clip(overlay.clipID),
                    let set = thumbnails[clip.id], !set.images.isEmpty {
@@ -413,7 +425,7 @@ struct TimelineView: View {
                 if rect.width > 30 {
                     // the name stays inside its piece: a long one starts at the left edge and is cut off at the right,
                     // instead of spilling over the empty-lane pills beside it
-                    let label = context.resolve(Text(kind == .audio ? "♪ " + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white))
+                    let label = context.resolve(Text(kind == .audio ? (isEffect ? "✦ " : "♪ ") + item.label : item.label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white))
                     let inner = rect.insetBy(dx: 5, dy: 0)
                     let fits = label.measure(in: CGSize(width: .greatestFiniteMagnitude, height: rect.height)).width <= inner.width
                     let y = kind == .audio ? rect.minY + 8 : rect.midY
@@ -440,13 +452,21 @@ struct TimelineView: View {
             DragGesture(minimumDistance: 0)
                 .updating($laneDragAlive) { _, alive, _ in alive = true }
                 .onChanged { value in
-                    if !laneTouching { laneTouching = true; model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
+                    if !laneTouching { laneTouching = true; laneEndedByCancel = false; model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
                     model.laneTouchMoved(x: Double(value.location.x))
                 }
-                .onEnded { _ in guard laneTouching else { return }; laneTouching = false; model.laneTouchEnded() }
+                .onEnded { value in
+                    if !laneTouching {
+                        // a tap that ended before any change was reported is still a tap (see the strip's gesture)
+                        guard !laneEndedByCancel else { laneEndedByCancel = false; return }
+                        model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x))
+                    }
+                    laneTouching = false
+                    model.laneTouchEnded()
+                }
         )
         // a cancelled drag never reports an end (see `stripDragAlive`)
-        .onChange(of: laneDragAlive) { _, alive in if !alive, laneTouching { laneTouching = false; model.laneTouchEnded() } }
+        .onChange(of: laneDragAlive) { _, alive in if !alive, laneTouching { laneTouching = false; laneEndedByCancel = true; model.laneTouchEnded() } }
         .accessibilityIdentifier("lane-\(kind)-\(lane)")
     }
 
@@ -653,7 +673,7 @@ struct TimelineView: View {
             if !cut.isDeleted, let kind = kinds[cut.id] { drawKindLine(&context, kind: kind, rect: inner, pps: p.pps) }
             if let run, run.count > 1 {
                 if index == run.lowerBound, !cut.isDeleted { drawCurveBadge(&context, rect: outline) }
-            } else if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner) }
+            } else if cut.needsRender && !cut.isDeleted { drawAdjustBadge(&context, cut: cut, rect: inner, canvasWidth: size.width) }
 
             let isSelected = cut.id == selected || (run != nil && run!.count > 1 && selected.flatMap { id in project.cuts[run!].first { $0.id == id } } != nil)
             // a run's outline and handles are drawn once, with its first piece, and after every cut: a transition makes
@@ -716,7 +736,17 @@ struct TimelineView: View {
     }
 
     /// Marks a cut whose speed or volume was changed: a badge with the values.
-    private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect) {
+    private static func drawAdjustBadge(_ context: inout GraphicsContext, cut: Cut, rect: CGRect, canvasWidth: CGFloat) {
+        // a cut with a filter: a small mark at its top right (the other badges sit at the top left). A long cut runs off the
+        // screen, so the mark stays at the right edge of the part that is showing.
+        if cut.look != nil, rect.width > 44 {
+            let right = max(min(rect.maxX, canvasWidth), rect.minX + 44)
+            let badge = CGRect(x: right - 20, y: rect.minY + 4, width: 16, height: 16)
+            context.fill(Path(ellipseIn: badge), with: .color(.purple.opacity(0.92)))
+            var icon = context.resolve(Image(systemName: "camera.filters"))
+            icon.shading = .color(.white)
+            context.draw(icon, in: badge.insetBy(dx: 2.5, dy: 2.5))
+        }
         // a timelapse cut is usually short on the timeline (5 s of footage became 0.3 s): its badge steps down to the ratio
         // and then to an icon instead of disappearing, so the cut still says what it is (C6, 2026-11-28)
         if let timelapse = cut.timelapse, rect.width <= 110 {
@@ -742,6 +772,7 @@ struct TimelineView: View {
         if let timelapse = cut.timelapse { parts.append(String(format: tr("Timelapse %.0f×", "타임랩스 %.0f×"), timelapse.ratio)) }
         if cut.speed != 1 { parts.append(String(format: cut.speed == cut.speed.rounded() ? "%.0f×" : "%.2g×", cut.speed)) }
         if cut.timelapse != nil {} else if cut.isMuted { parts.append("🔇") } else if cut.volume != 1 { parts.append(String(format: "%.0f%%", cut.volume * 100)) }
+        guard !parts.isEmpty else { return }   // a cut with only a filter has its own mark
         let text = Text(parts.joined(separator: " ")).font(.system(size: 11, weight: .bold)).foregroundColor(.white)
         let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 7.2 + 10, height: 16)
         let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(size.width, rect.width - 8), height: size.height)

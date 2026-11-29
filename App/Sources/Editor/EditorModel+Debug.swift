@@ -168,6 +168,10 @@ extension EditorModel {
     var uiTestState: String {
         _ = touchLogVersion
         _ = timelapseReady
+        _ = looks.ready
+        // looks: id@strength per cut ("-" for none), and whether their made clips are open in the preview
+        let lookList = project.cuts.map { $0.look.map { "\($0.id)@\(Int(($0.intensity * 100).rounded()))" } ?? "-" }.joined(separator: ",")
+        let looksMade = project.cuts.filter { $0.look != nil && $0.timelapse == nil && !$0.isDeleted }.allSatisfy { lookTrack(for: $0) != nil }
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
         // timelapse cuts: interval/fps per cut ("-" for a plain one), and whether their made clips are open in the preview
         let timelapses = project.cuts.map { $0.timelapse.map { String(format: "%g/%d", $0.interval.seconds, $0.fps) } ?? "-" }.joined(separator: ",")
@@ -180,6 +184,6 @@ extension EditorModel {
         let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
         let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", subs, ovs, aus, cuts)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, cuts)
     }
 }

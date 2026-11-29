@@ -279,6 +279,71 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertFalse(probe("tl").contains("/"), "no timelapse after Undo: \(cutlist.label)")
     }
 
+    /// The filter panel puts a look on the selected cut; the made clip then plays in the preview; Undo takes it off.
+    func testLookAppliesToTheCutAndUndoRestoresIt() {
+        waitForTimeline()
+        let clip = app.buttons["Clip"]
+        for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
+        XCTAssertTrue(clip.exists, "the cut is selected: \(cutlist.label)")
+        let before = state().total
+        let tool = app.buttons["lookTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the clip row offers Filter")
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "lookTool").firstMatch.swipeLeft() }
+        tool.tap()
+        let tile = app.buttons["look-hanoi_90s"]
+        XCTAssertTrue(app.buttons["lookNone"].waitForExistence(timeout: 10), "the filter panel opened")
+        for _ in 0..<6 where !tile.isHittable { app.scrollViews.containing(.button, identifier: "lookNone").firstMatch.swipeLeft() }
+        XCTAssertTrue(tile.isHittable, "Hanoi is in the row")
+        tile.tap()
+        app.buttons["lookApply"].tap()
+        // the cut is re-encoded with the look in the simulator's software codec: slow when the Mac is loaded
+        let deadline = Date().addingTimeInterval(300)
+        while Date() < deadline && (!probe("look").hasPrefix("hanoi_90s@100") || probe("lookready") != "Y") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(probe("look").hasPrefix("hanoi_90s@100"), "the first cut has the look: \(cutlist.label)")
+        XCTAssertEqual(probe("lookready"), "Y", "the made clip plays in the preview: \(cutlist.label)")
+        XCTAssertEqual(state().total, before, accuracy: 0.001, "a filter does not change the length")
+        // a split after the filter went on plays both pieces from the clip already made: nothing new to wait for
+        // (making a clip takes 20 s or more here; the pieces must be ready well inside that)
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
+        splitAtPlayhead()
+        let pieces = Date().addingTimeInterval(10)
+        while Date() < pieces && (state().cuts.count != 2 || probe("lookready") != "Y") { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(state().cuts.count, 2, "the cut is split: \(cutlist.label)")
+        XCTAssertTrue(probe("look").hasPrefix("hanoi_90s@100,hanoi_90s@100"), "both pieces keep the look: \(cutlist.label)")
+        XCTAssertEqual(probe("lookready"), "Y", "both pieces play from the clip made before the split: \(cutlist.label)")
+        let undo = app.buttons["Undo"]
+        let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
+        for _ in 0..<2 {                                              // the split, then the filter
+            XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 10), .completed)
+            undo.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        let back = Date().addingTimeInterval(5)
+        while Date() < back && probe("look").contains("@") { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertFalse(probe("look").contains("@"), "no filter after Undo: \(cutlist.label)")
+    }
+
+    /// "Effects" in the main row lists the app's own sounds; + puts one on the sound lane at the playhead, selected.
+    func testAddingABuiltInSoundEffectPutsItAtThePlayhead() {
+        waitForTimeline()
+        let tool = app.buttons["soundEffectsTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the main row offers sound effects: \(cutlist.label)")
+        if !tool.isHittable { app.scrollViews.containing(.button, identifier: "soundEffectsTool").firstMatch.swipeLeft() }
+        let playhead = state().playhead
+        tool.tap()
+        let add = app.buttons["sfxAdd-ding"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the sound effect sheet lists Ding")
+        add.tap()
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline && probe("aus").isEmpty { Thread.sleep(forTimeInterval: 0.2) }
+        let sounds = probe("aus").split(separator: ",").map(String.init)
+        XCTAssertEqual(sounds.count, 1, "one sound on the timeline: \(cutlist.label)")
+        let start = Double(sounds.first?.split(separator: "+").first ?? "") ?? -1
+        XCTAssertEqual(start, playhead, accuracy: 0.05, "it starts at the playhead: \(cutlist.label)")
+        XCTAssertEqual(probe("sel"), "audio", "and it is selected: \(cutlist.label)")
+        XCTAssertTrue(app.otherElements["lane-audio-0"].waitForExistence(timeout: 5) || app.descendants(matching: .any)["lane-audio-0"].exists, "the sound lane is shown")
+    }
+
     /// A timelapse that fails (`-failtimelapse`, the first try only) shows the alert; "Send the log" opens the share sheet
     /// with the log, and "Try again" makes it (build 92 remembered the failure and only ever played the footage).
     func testAFailedTimelapseOffersTheLogAndTryAgainMakesIt() {

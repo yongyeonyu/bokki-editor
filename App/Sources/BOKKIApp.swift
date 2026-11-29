@@ -10,6 +10,8 @@ struct BOKKIApp: App {
     @State private var diagnostic = AssetDiagnostic()
     @State private var importProbe = ImportProbeRunner()
 
+    init() { LookCatalog.install() }
+
     var body: some Scene {
         WindowGroup {
             if CommandLine.arguments.contains("-spike") {

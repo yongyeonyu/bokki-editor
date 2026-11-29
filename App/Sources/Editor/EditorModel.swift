@@ -114,6 +114,8 @@ final class EditorModel {
     var timelapseProgress: Double?
     /// Bumped when a made timelapse clip is opened (the `cutlist` probe redraws on it).
     var timelapseReady = 0
+    /// Colour looks: made clips and their progress (`EditorModel+Look`).
+    let looks = LookState()
     @ObservationIgnored private var transform: CGAffineTransform = .identity
     @ObservationIgnored var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
@@ -201,7 +203,7 @@ final class EditorModel {
         self.startCanvasPending = isNew && !CommandLine.arguments.contains("-ui-test")
         // UI tests make each timelapse afresh, not from a clip an earlier run left
         // (once per launch: an editor made again during the run must not delete a clip being made)
-        if CommandLine.arguments.contains("-ui-test") { _ = Self.uiTestTimelapseCacheCleared }
+        if CommandLine.arguments.contains("-ui-test") { _ = Self.uiTestTimelapseCacheCleared; _ = Self.uiTestLookCacheCleared }
         // opened from the album with its videos already in: ask for the frame right away
         if startCanvasPending, !project.clips.isEmpty { startCanvasPending = false; showStartCanvas = true }
         if let playhead = project.playhead { self.time = playhead.cmTime }
@@ -403,7 +405,9 @@ final class EditorModel {
                     try? video.insertTimeRange(CMTimeRange(start: cut.start.cmTime, duration: CMTimeMinimum(length, cut.duration)), of: source, at: cursor)
                 }
             } else {
-                if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
+                // a cut with a look plays its made clip (which starts at the cut's start); until it is made, the footage
+                if let made = lookTrack(for: cut), (try? video.insertTimeRange(CMTimeRange(start: CMTimeAdd(made.offset, sourceSkip), duration: range.duration), of: made.track, at: cursor)) != nil {
+                } else if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
                 if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
             }
             if cut.speed != 1, cut.timelapse == nil {   // the preview retimes the piece the same way the export does
@@ -442,7 +446,9 @@ final class EditorModel {
                     // a sped-up next cut's first part is more source footage, squeezed into the same output length
                     let headDuration = nextCut.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: nextCut.speed)
                     let head = CMTimeRange(start: nextCut.start.cmTime, duration: headDuration)
-                    if (try? overlay?.insertTimeRange(head, of: nextSource, at: at)) != nil {
+                    // the next cut's look shows in the dissolve too, from the cut's start in its made clip
+                    let nextLook = lookTrack(for: nextCut)
+                    if (try? overlay?.insertTimeRange(nextLook.map { CMTimeRange(start: $0.offset, duration: headDuration) } ?? head, of: nextLook?.track ?? nextSource, at: at)) != nil {
                         if nextCut.speed != 1 { overlay?.scaleTimeRange(CMTimeRange(start: at, duration: headDuration), toDuration: length) }
                         dissolves.append((CMTimeRange(start: at, duration: length), true))
                     }
@@ -696,6 +702,7 @@ final class EditorModel {
 
     func rebuildItems() {
         ensureTimelapses()
+        ensureLooks()
         fullItem = makeItem(kept: false)
         keptItem = makeItem(kept: true)
         // a preview that cannot be built says so instead of staying blank — but only the item in the player is on screen,
@@ -1287,6 +1294,8 @@ final class EditorModel {
                 if case .exact = kind, project.canDissolve(afterCutAt: index), cut.transitionOut != nil {
                     kind = .partial(seconds: project.dissolveLength(afterCutAt: index).seconds)
                 }
+                // a filter or a timelapse is made into a new clip: the whole cut is re-encoded, whatever the copy plan says
+                if cut.look != nil || cut.timelapse != nil { kind = .render }
                 result[cut.id] = kind
             }
             cutKinds = result

@@ -144,9 +144,9 @@ extension EditProject {
         touchModified()
     }
 
-    /// Up to 3 lanes above the clip (videos and images drawn over the picture) and 3 below it (2 sounds + 1 subtitle).
+    /// Up to 3 lanes above the clip (videos and images drawn over the picture) and 4 below it (3 sounds + 1 subtitle).
     public static let overlayLanes = 3
-    public static let audioLanes = 2
+    public static let audioLanes = 3
 
     /// A lane (0 ..< `overlayLanes`) where `range` does not overlap another overlay, `preferred` first; nil when every lane is taken there.
     public func freeOverlayLane(for range: CMTimeRange, excluding id: UUID?, preferred: Int?) -> Int? {

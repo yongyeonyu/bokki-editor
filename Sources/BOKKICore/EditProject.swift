@@ -92,6 +92,22 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public var speedCurve: [SpeedPoint]?
     /// Played as a timelapse (one picture every interval, at its own frame rate), silent; nil: an ordinary cut.
     public var timelapse: Timelapse?
+    /// What is applied to the cut beyond the fields above (a colour look; later, whatever a merged feature adds). nil: nothing.
+    /// Version 7.
+    public var effects: [CutEffect]?
+    /// Keys of the saved cut this build does not know, and values of known keys it could not read (a transition style or a
+    /// timelapse written by a newer build). They are written back unchanged.
+    public var extra: [String: ProjectJSON]?
+
+    /// The colour look of the cut (nil: none). Setting it replaces the look effect and leaves the other effects alone.
+    public var look: CutLook? {
+        get { effects?.look }
+        set {
+            var list = (effects ?? []).filter { $0.kind != CutEffect.lookKind }
+            if let newValue, newValue.intensity > 0 { list.append(CutEffect(kind: CutEffect.lookKind, params: newValue.params)) }
+            effects = list.isEmpty ? nil : list
+        }
+    }
 
     public init(id: UUID = UUID(), clipID: UUID, start: RationalTime, end: RationalTime, isDeleted: Bool = false,
                 speed: Double = 1, volume: Double = 1, isMuted: Bool = false, transitionOut: Double? = nil, fadeIn: Double = 0, fadeOut: Double = 0,
@@ -111,7 +127,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.gapBefore = gapBefore
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve, timelapse }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve, timelapse, effects }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -133,6 +149,40 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         speedGroup = try c.decodeIfPresent(UUID.self, forKey: .speedGroup)
         speedCurve = try c.decodeIfPresent([SpeedPoint].self, forKey: .speedCurve)
         timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
+        effects = try c.decodeIfPresent([CutEffect].self, forKey: .effects)
+        var kept = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue)) ?? [:]
+        // a value of a known key that this build cannot read (a transition a newer build added) is kept too: the cut plays
+        // as a hard cut here and the file still says what it was
+        if transitionStyle == nil, let raw = UnknownKeys.raw("transitionStyle", from: decoder), raw != .null { kept["transitionStyle"] = raw }
+        if timelapse == nil, let raw = UnknownKeys.raw("timelapse", from: decoder), raw != .null { kept["timelapse"] = raw }
+        extra = kept.isEmpty ? nil : kept
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(clipID, forKey: .clipID)
+        try c.encode(start, forKey: .start)
+        try c.encode(end, forKey: .end)
+        try c.encode(isDeleted, forKey: .isDeleted)
+        try c.encode(speed, forKey: .speed)
+        try c.encode(volume, forKey: .volume)
+        try c.encode(isMuted, forKey: .isMuted)
+        try c.encodeIfPresent(transitionOut, forKey: .transitionOut)
+        try c.encodeIfPresent(transitionStyle, forKey: .transitionStyle)
+        try c.encode(fadeIn, forKey: .fadeIn)
+        try c.encode(fadeOut, forKey: .fadeOut)
+        try c.encodeIfPresent(trackID, forKey: .trackID)
+        try c.encodeIfPresent(gapBefore, forKey: .gapBefore)
+        try c.encodeIfPresent(speedGroup, forKey: .speedGroup)
+        try c.encodeIfPresent(speedCurve, forKey: .speedCurve)
+        try c.encodeIfPresent(timelapse, forKey: .timelapse)
+        try c.encodeIfPresent(effects, forKey: .effects)
+        // a kept value gives way to one set in this build
+        var skip: Set<String> = []
+        if transitionStyle != nil { skip.insert("transitionStyle") }
+        if timelapse != nil { skip.insert("timelapse") }
+        try UnknownKeys.write(extra, to: encoder, skipping: skip)
     }
 
     /// Length of the piece in the SOURCE clip.
@@ -164,12 +214,12 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     public var effectiveVolume: Double { isMuted || timelapse != nil ? 0 : volume }
 
     /// True when the piece cannot be a plain copy of the source.
-    public var needsRender: Bool { timelapse != nil || speed != 1 || effectiveVolume != 1 || fadeIn > 0 || fadeOut > 0 }
+    public var needsRender: Bool { timelapse != nil || speed != 1 || effectiveVolume != 1 || fadeIn > 0 || fadeOut > 0 || look != nil }
 
     /// Pieces that may be merged back into one: same state, same settings.
     func hasSameSettings(as other: Cut) -> Bool {
         isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeIn == other.fadeIn && fadeOut == other.fadeOut
-            && speedGroup == other.speedGroup && timelapse == other.timelapse
+            && speedGroup == other.speedGroup && timelapse == other.timelapse && effects == other.effects
     }
 }
 
@@ -200,7 +250,7 @@ public enum EditError: LocalizedError {
         case .onBoundary: tr("Already at a cut boundary.", "이미 컷의 경계입니다.")
         case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
         case .noGap: tr("There is no empty stretch there.", "그 위치에 빈 구간이 없습니다.")
-        case .laneFull: tr("There is no room there: the lanes are full (up to 3 overlays or images, 2 sounds and 1 subtitle at a time).", "그 위치에는 자리가 없습니다. 줄이 가득 찼습니다 (오버레이·이미지 3개, 소리 2개, 자막 1개까지 겹칠 수 있습니다).")
+        case .laneFull: tr("There is no room there: the lanes are full (up to 3 overlays or images, 3 sounds and 1 subtitle at a time).", "그 위치에는 자리가 없습니다. 줄이 가득 찼습니다 (오버레이·이미지 3개, 소리 3개, 자막 1개까지 겹칠 수 있습니다).")
         }
     }
 }
@@ -214,9 +264,15 @@ public enum DissolveFrame {
 }
 
 public struct EditProject: Codable, Hashable, Identifiable, Sendable {
-    public static let currentVersion = 6
+    /// 7: cuts carry `effects`, sounds a `kind`, and keys this build does not know are kept (`extra`).
+    public static let currentVersion = 7
+    /// The oldest format version whose reader can open what this build writes. A build opens any file whose
+    /// `minReaderVersion` is not above its own `currentVersion`, even when the file's `version` is: from 7 on a reader keeps
+    /// what it does not understand, so a newer file with only additions is safe to open and save.
+    public static let writtenMinReaderVersion = 7
 
     public var version: Int
+    public var minReaderVersion: Int?
     public var id: UUID
     public var name: String
     public var createdAt: Date
@@ -239,9 +295,60 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var audioClips: [AudioClip]?
     /// How subtitles look (size and top/bottom), the same for all of them; nil means the default.
     public var subtitleStyle: SubtitleStyle?
+    /// Top-level keys of the saved project this build does not know, written back unchanged.
+    public var extra: [String: ProjectJSON]?
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case version, minReaderVersion, id, name, createdAt, modifiedAt, clips, cuts, playhead, lastExport, subtitles, tracks, overlays, clipFills, clipAdjusts, audioClips, subtitleStyle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        minReaderVersion = try c.decodeIfPresent(Int.self, forKey: .minReaderVersion)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        modifiedAt = try c.decode(Date.self, forKey: .modifiedAt)
+        clips = try c.decode([ClipRef].self, forKey: .clips)
+        cuts = try c.decode([Cut].self, forKey: .cuts)
+        playhead = try c.decodeIfPresent(RationalTime.self, forKey: .playhead)
+        lastExport = try c.decodeIfPresent(ExportRecord.self, forKey: .lastExport)
+        subtitles = try c.decodeIfPresent([SubtitleSegment].self, forKey: .subtitles)
+        tracks = try c.decodeIfPresent([Track].self, forKey: .tracks)
+        overlays = try c.decodeIfPresent([OverlayClip].self, forKey: .overlays)
+        clipFills = try c.decodeIfPresent([UUID: Bool].self, forKey: .clipFills)
+        clipAdjusts = try c.decodeIfPresent([UUID: ClipAdjust].self, forKey: .clipAdjusts)
+        audioClips = try c.decodeIfPresent([AudioClip].self, forKey: .audioClips)
+        subtitleStyle = try c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle)
+        extra = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(minReaderVersion, forKey: .minReaderVersion)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(modifiedAt, forKey: .modifiedAt)
+        try c.encode(clips, forKey: .clips)
+        try c.encode(cuts, forKey: .cuts)
+        try c.encodeIfPresent(playhead, forKey: .playhead)
+        try c.encodeIfPresent(lastExport, forKey: .lastExport)
+        try c.encodeIfPresent(subtitles, forKey: .subtitles)
+        try c.encodeIfPresent(tracks, forKey: .tracks)
+        try c.encodeIfPresent(overlays, forKey: .overlays)
+        try c.encodeIfPresent(clipFills, forKey: .clipFills)
+        try c.encodeIfPresent(clipAdjusts, forKey: .clipAdjusts)
+        try c.encodeIfPresent(audioClips, forKey: .audioClips)
+        try c.encodeIfPresent(subtitleStyle, forKey: .subtitleStyle)
+        try UnknownKeys.write(extra, to: encoder)
+    }
 
     public init(id: UUID = UUID(), name: String, now: Date = Date()) {
         self.version = Self.currentVersion
+        self.minReaderVersion = Self.writtenMinReaderVersion
         self.id = id
         self.name = name
         self.createdAt = now.millisecondRounded
@@ -286,9 +393,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// Decodes a saved project. Files from newer app versions are refused with a clear error rather than
     /// silently dropping fields; older formats go through `migrate` (add a step there whenever the format changes).
     public static func decode(_ data: Data) throws -> EditProject {
-        struct Header: Decodable { var version: Int? }
-        let version = (try? JSONDecoder().decode(Header.self, from: data))?.version ?? 1
-        guard version <= currentVersion else { throw EditError.newerVersion(version) }
+        struct Header: Decodable { var version: Int?; var minReaderVersion: Int? }
+        let header = try? JSONDecoder().decode(Header.self, from: data)
+        let version = header?.version ?? 1
+        // a newer file is opened when it says this reader is new enough for it (its additions are kept, see `extra`)
+        guard (header?.minReaderVersion ?? version) <= currentVersion else { throw EditError.newerVersion(version) }
         var project = try makeDecoder().decode(EditProject.self, from: data)
         migrate(&project, from: version)
         // a cut that ends before it starts (a damaged file) is dropped: nothing else can use it, and it used to crash the timeline
@@ -298,8 +407,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Upgrade steps, oldest first. 1 -> 2 only added optional cut fields (speed, volume, isMuted), 2 -> 3 the optional
     /// transitionOut, 4 -> 5 the optional subtitle list, 5 -> 6 the optional tracks, gaps and overlays; all decode with defaults. The bump keeps older apps from opening a file whose transitions they would drop.
+    /// 6 -> 7 added the optional cut effects, sound kinds and kept unknown keys; nothing to rewrite. A file from a NEWER
+    /// version keeps its own version and reader floor: this build only added to it.
     static func migrate(_ project: inout EditProject, from version: Int) {
-        if version < Self.currentVersion { project.version = Self.currentVersion }
+        if version < Self.currentVersion {
+            project.version = Self.currentVersion
+            project.minReaderVersion = Self.writtenMinReaderVersion
+        }
     }
 
     // MARK: - Clips
@@ -865,9 +979,10 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                                        transitionOut: dissolve, fadeIn: cut.fadeIn, fadeOut: cut.fadeOut)
             candidate.transitionStyle = dissolve == nil ? nil : cut.transitionStyle
             candidate.timelapse = cut.timelapse
+            candidate.look = cut.look
             if cut.timelapse != nil { candidate.fadeIn = 0; candidate.fadeOut = 0 }
             // pieces merge back into one segment only when nothing dissolves between them and no fade sits at the join
-            if let last = segments.last, last.transitionOut == nil, last.timelapse == nil, candidate.timelapse == nil, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
+            if let last = segments.last, last.transitionOut == nil, last.timelapse == nil, candidate.timelapse == nil, last.look == candidate.look, last.source == ref, last.end == cut.start, last.speed == candidate.speed, last.volume == candidate.volume,
                last.fadeOut == 0, candidate.fadeIn == 0 {
                 segments[segments.count - 1].end = cut.end
                 segments[segments.count - 1].transitionOut = dissolve               // a merged run dissolves out of its last cut

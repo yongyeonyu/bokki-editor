@@ -100,7 +100,9 @@ extension EditorModel {
         for cut in project.cuts where cut.timelapse != nil {
             if let url = timelapseURL(for: cut), timelapseTracks[url] == nil { timelapseFailed.insert(url) }
         }
-        cancelTimelapses()
+        timelapseTask?.cancel()
+        timelapseTask = nil
+        timelapseProgress = nil
         flash(tr("Stopped. The timelapse is made when you save.", "멈췄습니다. 저장할 때 만듭니다."))
     }
 
@@ -112,6 +114,7 @@ extension EditorModel {
 
     /// Stops making a timelapse (the editor is closing).
     func cancelTimelapses() {
+        cancelLooks()
         timelapseTask?.cancel()
         timelapseTask = nil
         timelapseProgress = nil

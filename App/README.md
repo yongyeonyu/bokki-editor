@@ -32,6 +32,18 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 | `Sources/OpenSource` | FFmpeg LGPL 고지와 라이선스 원문 |
 | `UITests` | 실제 터치 테스트 (타임라인 제스처, 선택 해제, 자막, 트랜스포트, 샘플 영상, 최근 프로젝트, 사용법, 스토어 스크린샷) |
 
+### 도구 줄, 시트, 기능 추가 규칙 (2026-11-29)
+
+- **도구 줄은 표다**: `Editor/EditorTools.swift`의 `EditorToolbox.tools(for:)`가 선택 상태(`EditorToolContext`: 자막·소리·오버레이·빈 구간·컷·미디어·메인)마다
+  `EditorTool` 목록을 돌려주고, `EditorView.toolbar`는 그것을 그리기만 한다. 도구를 더하려면 그 표에 한 줄을 넣는다(UI 테스트가 찾는 것은 `accessibilityID`).
+- **시트는 하나다**: `EditorSheet` enum과 `.sheet(item: $ui.sheet)` 하나, 내용은 `EditorView.sheetContent`. 파일 고르기도 `EditorFilePick`과 `fileImporter` 하나.
+  화면 상태(`sheet`, `filePick`, 메뉴)는 `EditorUI`에 있다.
+- **새 기능의 상태는 `EditorModel`에 필드를 늘리지 않는다**: 자기 타입(예: `LookState`)과 얇은 다리 `EditorModel+<기능>.swift`에 둔다(FINALiER의
+  `ContentViewModel+<Feature>` 규칙과 같음, 나중에 합치기 쉽게). 프로젝트 파일 쪽 준비는 `docs/ENGINE.md` "Project format 7".
+- **필터**: 컷 줄의 "필터"(`lookTool`) → `Screens/LookPanel.swift`. 룩 목록과 이름은 `LookCatalog`, 적용과 미리보기용 굽기는 `EditorModel+Look.swift`.
+- **효과음**: 메인 줄의 "효과음"(`soundEffectsTool`) → `Screens/SoundEffectSheet.swift`. 내장 소리는 `Resources/SFX`(`tools/make_sfx.py`가 합성), 넣는 길은 음악과 같은
+  `addMusic(from:kind:named:)`에 `kind: .effect`. 타임라인에서 주황색 "✦".
+
 ## 디버그 실행 인자 (터치 없이 화면 상태를 재현)
 인자는 `devicectl ... process launch ... -- <인자>`처럼 `--` 뒤에, 시뮬레이터는 `xcrun simctl launch $SIM com.bokki.editor <인자>`로 줍니다.
 

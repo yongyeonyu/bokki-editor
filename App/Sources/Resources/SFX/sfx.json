@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "effects": [
+    {
+      "id": "ding",
+      "file": "sfx-ding.m4a",
+      "en": "Ding",
+      "ko": "딩",
+      "seconds": 1.0
+    },
+    {
+      "id": "pop",
+      "file": "sfx-pop.m4a",
+      "en": "Pop",
+      "ko": "뽁",
+      "seconds": 0.4
+    },
+    {
+      "id": "whoosh",
+      "file": "sfx-whoosh.m4a",
+      "en": "Whoosh",
+      "ko": "휙",
+      "seconds": 0.55
+    },
+    {
+      "id": "click",
+      "file": "sfx-click.m4a",
+      "en": "Click",
+      "ko": "딸깍",
+      "seconds": 0.4
+    },
+    {
+      "id": "chime",
+      "file": "sfx-chime.m4a",
+      "en": "Chime",
+      "ko": "띠링",
+      "seconds": 1.2
+    },
+    {
+      "id": "thud",
+      "file": "sfx-thud.m4a",
+      "en": "Thud",
+      "ko": "쿵",
+      "seconds": 0.45
+    },
+    {
+      "id": "beep",
+      "file": "sfx-beep.m4a",
+      "en": "Beep",
+      "ko": "삑",
+      "seconds": 0.4
+    },
+    {
+      "id": "clap",
+      "file": "sfx-clap.m4a",
+      "en": "Clap",
+      "ko": "짝",
+      "seconds": 0.4
+    },
+    {
+      "id": "sparkle",
+      "file": "sfx-sparkle.m4a",
+      "en": "Sparkle",
+      "ko": "반짝",
+      "seconds": 0.77
+    },
+    {
+      "id": "buzzer",
+      "file": "sfx-buzzer.m4a",
+      "en": "Buzzer",
+      "ko": "땡",
+      "seconds": 0.4
+    }
+  ]
+}

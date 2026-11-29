@@ -54,6 +54,8 @@ public struct CutSegment: Codable, Hashable, Sendable {
     public var filler: Bool
     /// The segment is a timelapse of its range (`TimelapseBaker` turns it into a made clip before the export).
     public var timelapse: Timelapse? = nil
+    /// The segment's pictures get a colour look (`LookBaker` turns the range into a made clip before the export).
+    public var look: CutLook? = nil
 
     public init(source: SourceRef, start: RationalTime, end: RationalTime, speed: Double = 1, volume: Double = 1, transitionOut: Double? = nil,
                 prerendered: Bool = false, fadeIn: Double = 0, fadeOut: Double = 0, filler: Bool = false) {
@@ -79,7 +81,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         self.init(source: SourceRef(url: source), start: start, end: end, speed: speed, volume: volume, transitionOut: transitionOut)
     }
 
-    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, transitionStyle, prerendered, fadeIn, fadeOut, filler, timelapse }
+    private enum CodingKeys: String, CodingKey { case source, start, end, speed, volume, transitionOut, transitionStyle, prerendered, fadeIn, fadeOut, filler, timelapse, look }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -95,6 +97,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         filler = try c.decodeIfPresent(Bool.self, forKey: .filler) ?? false
         timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
+        look = try? c.decodeIfPresent(CutLook.self, forKey: .look)
     }
 
     /// The range in the SOURCE.
@@ -108,7 +111,7 @@ public struct CutSegment: Codable, Hashable, Sendable {
         return speed == 1 ? sourceDuration : retimedLength(sourceDuration, speed: speed)
     }
     /// True when the segment cannot be a plain copy.
-    public var needsRender: Bool { timelapse != nil || speed != 1 || volume != 1 }
+    public var needsRender: Bool { timelapse != nil || look != nil || speed != 1 || volume != 1 }
     /// True when the sound's gain changes over the segment (a fade, or a piece of one).
     public var hasFade: Bool { fadeShape.map { $0.contains { abs($0.gain - 1) > 1e-9 } } ?? (fadeIn > 0 || fadeOut > 0) }
 }

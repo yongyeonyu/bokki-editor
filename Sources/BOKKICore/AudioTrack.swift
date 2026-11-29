@@ -18,17 +18,33 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
     public var volume: Double
     public var fadeIn: Double
     public var fadeOut: Double
-    /// Which sound lane it is on: 0 or 1 (`EditProject.audioLanes`).
+    /// Which sound lane it is on: 0, 1 or 2 (`EditProject.audioLanes`).
     public var lane: Int
+    /// What the sound is for. nil in projects saved before version 7: see `resolvedKind`.
+    public var kind: Kind?
+    /// Keys of the saved sound this build does not know, written back unchanged.
+    public var extra: [String: ProjectJSON]?
 
-    public init(id: UUID = UUID(), clipID: UUID? = nil, fileName: String? = nil, displayName: String, start: RationalTime, end: RationalTime,
-                timelineStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, lane: Int = 0) {
-        self.id = id; self.clipID = clipID; self.fileName = fileName; self.displayName = displayName
-        self.start = start; self.end = end; self.timelineStart = timelineStart
-        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.lane = lane
+    public enum Kind: String, Codable, Sendable {
+        /// A music bed, usually long.
+        case music
+        /// A short sound effect placed at a moment.
+        case effect
+        /// The sound of one of the project's videos.
+        case videoSound
     }
 
-    private enum CodingKeys: String, CodingKey { case id, clipID, fileName, displayName, start, end, timelineStart, volume, fadeIn, fadeOut, lane }
+    /// The kind, worked out for sounds saved without one: a video's sound, or else music.
+    public var resolvedKind: Kind { kind ?? (clipID != nil ? .videoSound : .music) }
+
+    public init(id: UUID = UUID(), clipID: UUID? = nil, fileName: String? = nil, displayName: String, start: RationalTime, end: RationalTime,
+                timelineStart: RationalTime, volume: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, lane: Int = 0, kind: Kind? = nil) {
+        self.id = id; self.clipID = clipID; self.fileName = fileName; self.displayName = displayName
+        self.start = start; self.end = end; self.timelineStart = timelineStart
+        self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.lane = lane; self.kind = kind
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, fileName, displayName, start, end, timelineStart, volume, fadeIn, fadeOut, lane, kind }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -41,6 +57,26 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         lane = try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0
+        kind = try? c.decodeIfPresent(Kind.self, forKey: .kind)
+        var kept = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue)) ?? [:]
+        if kind == nil, let raw = UnknownKeys.raw("kind", from: decoder), raw != .null { kept["kind"] = raw }   // a kind a newer build added
+        extra = kept.isEmpty ? nil : kept
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(clipID, forKey: .clipID)
+        try c.encodeIfPresent(fileName, forKey: .fileName)
+        try c.encode(displayName, forKey: .displayName)
+        try c.encode(start, forKey: .start); try c.encode(end, forKey: .end)
+        try c.encode(timelineStart, forKey: .timelineStart)
+        try c.encode(volume, forKey: .volume)
+        try c.encode(fadeIn, forKey: .fadeIn)
+        try c.encode(fadeOut, forKey: .fadeOut)
+        try c.encode(lane, forKey: .lane)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try UnknownKeys.write(extra, to: encoder, skipping: kind != nil ? ["kind"] : [])
     }
 
     public var range: CMTimeRange { CMTimeRange(start: timelineStart.cmTime, duration: duration) }

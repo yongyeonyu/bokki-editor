@@ -149,6 +149,7 @@ struct RootView: View {
             }
             // the edit that was in progress comes back (not for the debug and UI-test launches, which start empty or open a video)
             if launch == nil, !didRestore, library.hasAccess, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-project"), !args.contains("-demo"),
+               !args.contains("-settings"), !args.contains("-projects"),   // those launches show a sheet, which opening an edit would close
                let text = UserDefaults.standard.string(forKey: EditorModel.restoreKey), let id = UUID(uuidString: text),
                let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty {
                 didRestore = true

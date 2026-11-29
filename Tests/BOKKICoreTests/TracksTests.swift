@@ -80,7 +80,7 @@ final class TracksTests: XCTestCase {
         p.cuts[1].trackID = v2.id
         p.cuts[1].gapBefore = rt(2.5)
         let back = try EditProject.decode(try p.jsonData())
-        XCTAssertEqual(back.version, 6)
+        XCTAssertEqual(back.version, EditProject.currentVersion)
         XCTAssertEqual(back.tracks, [v2])
         XCTAssertEqual(back.cuts[1].trackID, v2.id)
         XCTAssertEqual(back.cuts[1].gapBefore?.seconds ?? 0, 2.5, accuracy: 1e-9)
@@ -427,13 +427,13 @@ final class LanesTests: XCTestCase {
         XCTAssertEqual(p.overlayList.first { $0.id == ids[1] }?.lane, 1, "stays in its lane when it fits")
     }
 
-    func testTwoSoundLanesAndOneSubtitleLane() throws {
+    func testThreeSoundLanesAndOneSubtitleLane() throws {
         var p = EditProject(name: "bottom")
         p.addClip(clip("base", 30))
         func sound(_ at: Double) -> AudioClip { AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(.zero), end: RationalTime(t(10)), timelineStart: RationalTime(t(at))) }
-        try p.addAudio(sound(0)); try p.addAudio(sound(2))
-        XCTAssertEqual(p.audioList.map(\.lane), [0, 1])
-        XCTAssertThrowsError(try p.addAudio(sound(4)), "only two sounds can overlap")
+        try p.addAudio(sound(0)); try p.addAudio(sound(2)); try p.addAudio(sound(3))
+        XCTAssertEqual(p.audioList.map(\.lane), [0, 1, 2], "three sound lanes since format 7 (music, a video's sound, an effect)")
+        XCTAssertThrowsError(try p.addAudio(sound(4)), "only three sounds can overlap")
         _ = try p.addSubtitle(text: "one", atTimeline: t(5), length: t(2))
         XCTAssertThrowsError(try p.addSubtitle(text: "two", atTimeline: t(6), length: t(2)), "one subtitle lane: no overlap")
         XCTAssertNoThrow(try p.addSubtitle(text: "two", atTimeline: t(7), length: t(2)))

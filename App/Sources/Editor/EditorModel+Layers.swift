@@ -30,7 +30,8 @@ extension EditorModel {
     }
 
     /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
-    func addMusic(from url: URL) async {
+    /// `kind: .effect` is a sound effect: the same file handling, marked as an effect so the timeline draws it as one.
+    func addMusic(from url: URL, kind: AudioClip.Kind = .music, named: String? = nil) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -43,8 +44,8 @@ extension EditorModel {
                 throw PhotoError.unsupported(tr("That file has no sound.", "그 파일에는 소리가 없습니다."))
             }
             let length = try await asset.load(.duration)
-            let clip = AudioClip(fileName: stored, displayName: url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
-                                 timelineStart: RationalTime(time))
+            let clip = AudioClip(fileName: stored, displayName: named ?? url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
+                                 timelineStart: RationalTime(time), kind: kind)
             musicAssets[clip.id] = asset
             musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
             guard perform({ try $0.addAudio(clip) }) else { return }

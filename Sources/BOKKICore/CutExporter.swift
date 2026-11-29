@@ -390,10 +390,11 @@ public enum CutExporter {
     static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
         try? FileManager.default.removeItem(at: url)
         if #available(iOS 18.0, macOS 15.0, *) {
+            // Progress is polled, not read from the session's state sequence: building that sequence's first "exporting"
+            // state reads the status twice and traps (SIGTRAP) when a short export finishes between the two reads
+            // (BOKKI Encoder `546b1a4`, forced there on iOS 27.0/27.1 and macOS 26.6). `ExportProgressTests` keeps it out.
             let watcher = Task.detached {
-                for await state in session.states(updateInterval: 0.1) {
-                    if case .exporting(let p) = state { progress(p.fractionCompleted) }
-                }
+                while !Task.isCancelled { progress(Double(session.progress)); try? await Task.sleep(nanoseconds: 100_000_000) }
             }
             defer { watcher.cancel() }
             try await withTaskCancellationHandler {

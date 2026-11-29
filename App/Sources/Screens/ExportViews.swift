@@ -335,7 +335,10 @@ struct ExportSheet: View {
             case .done(let notes):
                 Image(systemName: "checkmark.seal.fill").font(.system(size: 54)).foregroundStyle(.green)
                 Text(tr("Saved to your library", "앨범에 저장했습니다")).font(.title3).fontWeight(.semibold)
-                if model.exportPreview?.isFullyLossless == true, model.project.lastExport?.verified == true {
+                // a filter or a timelapse is made into a new clip before the export plan is read, so the plan alone would
+                // call such a film lossless
+                let remade = model.project.cuts.contains { !$0.isDeleted && ($0.look != nil || $0.timelapse != nil) }
+                if model.exportPreview?.isFullyLossless == true, !remade, model.project.lastExport?.verified == true {
                     Text(tr("Lossless · every frame matches the original", "무손실 · 원본과 프레임 단위로 일치")).font(.subheadline).fontWeight(.semibold).foregroundStyle(.green)
                 }
                 Text(tr("It is in the Photos app as a new video. Your original is untouched.", "사진 앱에 새 영상으로 들어갔습니다. 원본은 그대로입니다."))
@@ -345,7 +348,7 @@ struct ExportSheet: View {
                 // the technical report (seconds copied and re-encoded, what the file format leaves out, how the tracks
                 // were put together) is for whoever asks: folded away under "Details", so the done screen says only
                 // what a beginner needs
-                let reencoded = model.exportPreview.map { !$0.isFullyLossless } ?? false
+                let reencoded = remade || (model.exportPreview.map { !$0.isFullyLossless } ?? false)
                 if !notes.isEmpty || reencoded {
                     DisclosureGroup(tr("Details", "자세히")) {
                         ScrollView {

@@ -116,6 +116,7 @@ public enum Renderer {
         bitrateScale: Double,
         conform: ConformTarget? = nil,
         captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
+        transformVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
         pictureRange: CMTimeRange? = nil,
         includeVideo: Bool = true,
         includeAudio: Bool = true
@@ -286,7 +287,7 @@ public enum Renderer {
         }
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
-        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo,
+        await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo, transformVideo: transformVideo,
                    holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
@@ -564,6 +565,7 @@ public enum Renderer {
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
                              keepVideo: (@Sendable (Int, Int) -> Bool)?, retimeVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
                              captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
+                             transformVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
                              holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
                              trimAudioAt: CMTime? = nil) async {
         await cancellable { cancel in
@@ -618,6 +620,8 @@ public enum Renderer {
                             // the decoded picture of output frame `outIndex`, for a quality check that never re-reads the source
                             if let captureVideo, let pixels = CMSampleBufferGetImageBuffer(raw) { captureVideo(outIndex, pixels) }
                             outIndex += 1
+                            // the picture is redrawn before it is encoded (a colour look); a frame that cannot be drawn stays as it was
+                            if let transformVideo, let changed = transformVideo(sample) { sample = changed }
                         }
                         if isVideo, let retimeVideo {
                             guard let stamped = retimeVideo(sample) else { continue }

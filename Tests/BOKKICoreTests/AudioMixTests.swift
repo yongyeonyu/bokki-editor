@@ -103,6 +103,25 @@ final class AudioMixTests: XCTestCase {
         XCTAssertTrue(report.ok, report.failures.joined(separator: " | "))
     }
 
+    /// Music, a video's sound and a built-in sound effect at the same time (three lanes since format 7): all three are
+    /// mixed and the mix verifies.
+    func testThreeSoundsAtOnceIncludingABuiltInEffectAreMixed() async throws {
+        let base = try await exported(try fixture("A1.mov"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let ding = root.appendingPathComponent("App/Sources/Resources/SFX/sfx-ding.m4a")
+        guard FileManager.default.fileExists(atPath: ding.path) else { throw XCTSkip("no built-in effect at \(ding.path) (tools/make_sfx.py makes them)") }
+        let destination = scratch("mix-three")
+
+        let effect = AudioSegment(source: SourceRef(url: ding), start: r(0), end: r(0.8), outputStart: r(1.5), volume: 1)
+        let layers = [layer(try fixture("A2.mov"), at: 1, volume: 0.5), layer(try fixture("B.mov"), at: 1, volume: 0.4), effect]
+        let mix = try await AudioMix.apply(exported: base, audio: layers, to: destination)
+
+        XCTAssertTrue(mix.mixed)
+        XCTAssertEqual(mix.layers, 3, "all three are in the mix: \(mix.notes)")
+        let report = try await AudioMix.verify(original: base, mixed: destination, audio: layers)
+        XCTAssertTrue(report.ok, report.failures.joined(separator: " | "))
+    }
+
     /// No layers at all is not a failure either: the caller asked for nothing to be laid over the picture.
     func testNoLayersIsNotAFailure() async throws {
         let base = try await exported(try fixture("A1.mov"))

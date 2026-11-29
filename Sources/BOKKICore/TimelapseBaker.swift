@@ -107,6 +107,7 @@ public enum TimelapseBaker {
             ref.adjust = segment.source.adjust
             var replaced = CutSegment(source: ref, start: RationalTime(.zero), end: RationalTime(timelapse.timelineDuration(sourceDuration: segment.sourceDuration)))
             replaced.transitionOut = nil
+            replaced.look = segment.look                    // the look goes onto the made timelapse (`LookBaker`, next)
             result.segments[i] = replaced
         }
         return result

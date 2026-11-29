@@ -27,7 +27,8 @@ public enum DissolvePlan {
     /// Renders the dissolves of `plan`. A plan without dissolves comes back unchanged.
     public static func prepare(_ wanted: EditPlan, output: OutputSpec? = nil, burnSubtitles: Bool = false, provider: SourceAssetProvider = FileSourceProvider()) async throws -> PreparedPlan {
         // timelapse cuts first: each becomes its made clip (kept in the timelapse cache, not removed by `cleanup`)
-        let plan = try await TimelapseBaker.substitute(wanted, provider: provider)
+        // timelapses first, then looks: a timelapse with a look is graded as the made timelapse
+        let plan = try await LookBaker.substitute(try await TimelapseBaker.substitute(wanted, provider: provider), provider: provider)
         guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty || (burnSubtitles && !plan.subtitles.isEmpty) else {
             return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
         }
@@ -426,35 +427,44 @@ extension Renderer {
         let counter = Reencoder.FrameCounter()
         final class Cursor: @unchecked Sendable { var next = 0 }
         let cursor = Cursor()
+        // The picture and the silence are fed at the same time, each on its own queue. Fed one after the other (all the
+        // picture, then the sound) the writer stops taking picture once it is far ahead of the sound and never asks
+        // again: a one-minute stretch hung for good (`EncoderPortTests`, the flaw of BOKKI Encoder `4473680`).
         await cancellable { cancel in
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
-                while videoIn.isReadyForMoreMediaData {
-                    if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); done.resume(); return }
-                    let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
-                    guard adaptor.append(black, withPresentationTime: time) else { videoIn.markAsFinished(); done.resume(); return }
-                    cursor.next += 1
-                    counter.increment()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
+                            while videoIn.isReadyForMoreMediaData {
+                                if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); done.resume(); return }
+                                let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
+                                guard adaptor.append(black, withPresentationTime: time) else { videoIn.markAsFinished(); done.resume(); return }
+                                cursor.next += 1
+                                counter.increment()
+                            }
+                        }
+                    }
                 }
-            }
-        }
-        }
-        try stopIfCancelled(reader: nil, writer: writer, url: url)
-        if let audioIn, let silentFormat {
-            // one second of silence at a time, up to the length of the picture
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                final class Position: @unchecked Sendable { var at = CMTime.zero }
-                let position = Position()
-                audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler.audio")) {
-                    while audioIn.isReadyForMoreMediaData {
-                        if CMTimeCompare(position.at, length) >= 0 { audioIn.markAsFinished(); done.resume(); return }
-                        let end = CMTimeMinimum(CMTimeAdd(position.at, CMTime(value: 1, timescale: 1)), length)
-                        guard let chunk = silence(from: position.at, to: end, format: silentFormat), audioIn.append(chunk) else { audioIn.markAsFinished(); done.resume(); return }
-                        position.at = end
+                if let audioIn, let silentFormat {
+                    group.addTask {
+                        // one second of silence at a time, up to the length of the picture
+                        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                            final class Position: @unchecked Sendable { var at = CMTime.zero }
+                            let position = Position()
+                            audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler.audio")) {
+                                while audioIn.isReadyForMoreMediaData {
+                                    if CMTimeCompare(position.at, length) >= 0 || cancel.isSet { audioIn.markAsFinished(); done.resume(); return }
+                                    let end = CMTimeMinimum(CMTimeAdd(position.at, CMTime(value: 1, timescale: 1)), length)
+                                    guard let chunk = silence(from: position.at, to: end, format: silentFormat), audioIn.append(chunk) else { audioIn.markAsFinished(); done.resume(); return }
+                                    position.at = end
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+        try stopIfCancelled(reader: nil, writer: writer, url: url)
         writer.endSession(atSourceTime: length)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
