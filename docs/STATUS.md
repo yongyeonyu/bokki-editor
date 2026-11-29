@@ -76,6 +76,8 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
 - Then (2026-11-30, committed `2ae5b5c`, not in any build): AAC bitrates are moved into what the encoder takes at the sample rate (`Renderer.encodableAACBitrate`,
   BOKKI Encoder `567f473`): an 8 or 16 kHz video with its volume changed, or with music over it, failed to save (ENGINE.md
   "Fixes taken from BOKKI Encoder", test.md 2-5).
+- Then (2026-11-30, committed `c3660b1`, not in any build): a chosen 29.97 frame rate is written on a 30000-tick clock (`ConformTarget.clock(holding:from:)`,
+  BOKKI Encoder `7b1e7b9`): from 600-tick clips the frames were 20/20/20/21 ticks apart, up to 2.8 ms off (test.md 2-5).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 

@@ -18,7 +18,7 @@ BOKKI Editor 작업을 이어서 한다. 한국어로 답한다.
       새 시뮬레이터면 먼저 `xcrun simctl addmedia $SIM Tests/Fixtures/clips/*.mov`.
    b. 2-2 첫 탭 빠짐(test.md 2-2): 12초 가로 영상에서는 3/10, 고정 영상에서는 10/10과 9/10. 드래그 제스처가 시작도 끝도 보고하지
       않는 경우라 "끝만 온 탭" 처리로는 못 잡는다. 영상에 따라 빈도가 달라지는 이유(메인 스레드 부하?)를 찾는다.
-   c. 2-5: AAC 비트레이트 수정(`Renderer.encodableAACBitrate`)은 `2ae5b5c`로 커밋됨(빌드에는 아직 없음). 남은 것은 29.97 프레임 간격(재현됐지만 못 고침)과 기기 확인.
+   c. 2-5: AAC 비트레이트 수정(`Renderer.encodableAACBitrate`)은 `2ae5b5c`로 커밋됨(빌드에는 아직 없음). 29.97 프레임 간격 수정(`ConformTarget.clock(holding:from:)`)은 `c3660b1`로 커밋됨(빌드에는 아직 없음). 남은 것은 기기 확인.
    d. 코드를 바꿨다면 해당 UI 테스트를 다시 돌리고(스킬 bokki-ui-test), 문서는 스킬 bokki-docs-sync 순서로 고친다.
 4. 대표에게 물어야 하는 것(묻고 기다린다, 먼저 하지 않는다): 이번 라운드 커밋·푸시, TestFlight 업로드("빌드업"이라고 할 때만),
    심사에 낼 빌드(87/89/91/93), App Store Connect 변경, 대표 iPhone 18 Pro Max에 설치, 외장 드라이브 폴더 삭제,
