@@ -71,6 +71,8 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   starts at the playhead when it is inside the stretch (`EditorModel.emptyStart(in:)`); overlay pieces named only by a UUID
   show "Overlay N" (`EditorModel.overlayName`); the first tap on a stretch changes the hint and the pill to "tap again"; the
   main tool row shows a › while more tools are off to the right (`BKScrollingToolRow`) (test.md 2-9 (b), (d)~(g)).
+- Then (2026-11-30, committed `ce9b85b`, not in any build): UI tests open one fixed film, `Tests/Fixtures/clips/ui-film.mov`, with `-ui-test -open`
+  (`RootView`); they used to open the newest video, which was the previous export test's result (test.md 2-9, 2-2, 2-4).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
