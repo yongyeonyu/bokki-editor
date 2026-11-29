@@ -195,7 +195,8 @@ public enum CutExporter {
                     // a chosen frame (canvas or preset) is rendered upright into its own size, so the file must not carry the
                     // reference clip's rotation on top of it (a portrait phone clip came out lying on its side)
                     track.preferredTransform = options.output == nil ? try await source.load(.preferredTransform) : .identity
-                    track.naturalTimeScale = try await source.load(.naturalTimeScale)
+                    // a chosen frame rate needs a clock that holds it: the saved track counted in the first clip's 600 ticks
+                    track.naturalTimeScale = ConformTarget.clock(holding: options.output?.frameRate, from: try await source.load(.naturalTimeScale))
                 }
                 if let tag = try? await source.load(.extendedLanguageTag) { track.extendedLanguageTag = tag }
                 pairs.append((type, index, track))

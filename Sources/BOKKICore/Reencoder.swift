@@ -193,7 +193,8 @@ struct VideoEncoderConfig {
         let transform = output == nil ? sourceTransform : CGAffineTransform.identity
         let fps = try await video.load(.nominalFrameRate)
         let sourceRate = try await video.load(.estimatedDataRate)
-        let timescale = try await video.load(.naturalTimeScale)
+        // a chosen frame rate gets a clock that holds it (29.97 on a 600-tick clip came out 20/20/20/21 ticks apart)
+        let timescale = ConformTarget.clock(holding: output?.frameRate, from: try await video.load(.naturalTimeScale))
 
         let subtype = CMFormatDescriptionGetMediaSubType(format)
         let codec = try encoderCodec(for: subtype)

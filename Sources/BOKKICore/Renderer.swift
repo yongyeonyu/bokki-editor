@@ -43,6 +43,17 @@ struct ConformTarget {
                              frameDuration: Self.frameDuration(fps: fps), audioRate: rate, audioChannels: channels, hasAudio: hasAudio, audioTrack: audioTrack, output: output)
     }
 
+    /// The source's media timescale, made fine enough to hold a chosen frame rate exactly: the least common multiple of the
+    /// two (600 and 29.97's 30000 give 30000), so the source's own times still fit. Unchanged without a chosen rate, or
+    /// when the multiple would exceed 1/1,000,000 s (BOKKI Encoder `7b1e7b9`).
+    static func clock(holding frameRate: Double?, from timescale: Int32) -> Int32 {
+        guard let frameRate, timescale > 0 else { return timescale }
+        let rate = Int64(frameDuration(fps: frameRate).timescale), own = Int64(timescale)
+        func gcd(_ a: Int64, _ b: Int64) -> Int64 { b == 0 ? a : gcd(b, a % b) }
+        let lcm = own / gcd(own, rate) * rate
+        return lcm <= 1_000_000 ? Int32(lcm) : timescale
+    }
+
     /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
     /// The CLOSEST standard rate wins: 30 and 29.97 are both within 0.2 % of each other, and taking the first match
     /// used to render 30 fps material at 29.97, a drift of a frame every 33 s.
@@ -264,6 +275,7 @@ public enum Renderer {
         // a retimed render's movie length is kept exact (the default 600-tick movie scale would round a piece's length, and
         // the next piece would then start up to a tick early)
         if retime != nil { writer.movieTimeScale = Renderer.retimedTimescale }
+        else if conform?.output?.frameRate != nil { writer.movieTimeScale = fine }   // the piece's length on the chosen rate's clock
         let videoIn = config.makeInput(timescale: retime != nil ? Renderer.retimedTimescale : fine)
         if includeVideo { writer.add(videoIn) }
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }

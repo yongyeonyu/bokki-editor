@@ -44,12 +44,11 @@ final class EncoderPortTests: XCTestCase {
         }
     }
 
-    /// BOKKI Encoder `7b1e7b9` (a 600-tick clock cannot hold 1001/30000, so 29.97 fps is written as frames 20 and 21
-    /// ticks apart): the editor has the same thing when 29.97 is asked of clips that count in 600 ticks, and it is NOT
-    /// fixed. A finer clock on the re-encoded pieces was tried and made them exact, but the saved movie's track still
-    /// counts in the first clip's 600 ticks, so the result was the same. This test holds what is true today: the
-    /// export verifies and no frame is more than 4 ms from the 29.97 grid (2.8 ms measured), so nothing drifts.
-    func testAnExportAt2997FromA600TickClipDoesNotDrift() async throws {
+    /// BOKKI Encoder `7b1e7b9`: a 600-tick clock cannot hold 1001/30000, so 29.97 fps asked of clips that count in 600
+    /// ticks came out 20/20/20/21 ticks apart (2.8 ms off). The rendered pieces and the saved track now count on a clock
+    /// that holds the chosen rate (`ConformTarget.clock(holding:from:)`, 30000 here): every step is 1001/30000 s except at
+    /// the join, where a 2 s cut (59.94 frames) ends on its own length.
+    func testAnExportAt2997FromA600TickClipIsOnTheGrid() async throws {
         let a = try fixture("A1.mov"), b = try fixture("A2.mov")
         let plan = EditPlan(segments: [CutSegment(source: a, start: RationalTime(.zero), end: RationalTime(t(2))),
                                        CutSegment(source: b, start: RationalTime(t(1)), end: RationalTime(t(3)))])
@@ -62,7 +61,14 @@ final class EncoderPortTests: XCTestCase {
         XCTAssertEqual(Double(times.count), 4 * 30000.0 / 1001.0, accuracy: 1.5, "four seconds at 29.97")
         let first = try XCTUnwrap(times.first)
         let worst = times.enumerated().map { abs(CMTimeSubtract($0.element, first).seconds - Double($0.offset) * 1001.0 / 30000.0) }.max() ?? 1
-        XCTAssertLessThan(worst, 0.004, "no frame is more than 4 ms from the 29.97 grid (2.8 ms measured: a tick of rounding and the join), so nothing drifts")
+        let track = try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first
+        let timescale = try await XCTUnwrap(track).load(.naturalTimeScale)
+        XCTAssertEqual(timescale % 30000, 0, "the saved track's clock holds 1001/30000")
+        let steps = zip(times.dropFirst(), times).map { CMTimeSubtract($0, $1).convertScale(30000, method: .roundHalfAwayFromZero).value }
+        let off = steps.filter { $0 != 1001 }
+        XCTAssertLessThanOrEqual(off.count, 1, "every step is one 29.97 frame except at the one join: \(off)")
+        XCTAssertTrue(off.allSatisfy { $0 > 0 && $0 < 1001 }, "the join step is shorter than a frame, not longer: \(off)")
+        XCTAssertLessThan(worst, 0.0035, "no frame drifts from the grid by more than the join's shortfall (2.0 ms measured, 2.8 ms before)")
     }
 
     /// BOKKI Encoder `4473680`: two writer inputs fed one after the other (all the picture, then all the sound) can stall
