@@ -71,6 +71,18 @@ public enum AudioMix {
             return MixResult(mixed: false, notes: notes)
         }
 
+        // the sound format: the file's own when it has sound (so the output keeps one format), else the first layer's
+        let formatSource = baseAudio ?? layers[0].track
+        var (pcm, write) = try await Renderer.audioSettings(for: formatSource)
+        // always stereo: layers are usually stereo, and a mono file mixed down to mono would no longer be the sum the verification expects
+        pcm[AVNumberOfChannelsKey] = 2
+        write[AVNumberOfChannelsKey] = 2
+        if write[AVFormatIDKey] as? UInt32 == kAudioFormatMPEG4AAC { write[AVEncoderBitRateKey] = max(write[AVEncoderBitRateKey] as? Int ?? 0, 128_000) }
+        let mixRate = pcm[AVSampleRateKey] as? Double ?? 48_000
+        var converted: [URL] = []
+        var convertedAssets: [AVURLAsset] = []    // held until the mix is read: a composition does not keep its sources alive
+        defer { for url in converted { try? FileManager.default.removeItem(at: url) } }
+
         // 1. the mix: the file's sound and the layers on one composition, read through an audio mix, written once as AAC
         let mixComposition = AVMutableComposition()
         var parameters: [AVMutableAudioMixInputParameters] = []
@@ -93,7 +105,19 @@ public enum AudioMix {
             let length = CMTimeMinimum(range.duration, room)
             let placed = CMTimeAdd(at, shift)
             debugLog("mix layer: range \(range.start.seconds)+\(range.duration.seconds) segment.start \(layer.segment.start.seconds) shift \(shift.seconds) placed \(placed.seconds) length \(CMTimeMinimum(range.duration, room).seconds)")
-            try track.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: layer.track, at: placed)
+            // A layer at another sample rate is converted here first, the way the check reads it: the audio mix's own rate
+            // conversion placed a 44.1 kHz layer 3.75 ms early on a 48 kHz file and 12.7 ms late on a 32 kHz one (2026-11-29).
+            if try await sampleRate(of: layer.track) != mixRate {
+                let caf = try await convert(asset: layer.asset, track: layer.track, range: CMTimeRange(start: range.start, duration: length), rate: mixRate)
+                converted.append(caf)
+                let pcmAsset = AVURLAsset(url: caf)
+                convertedAssets.append(pcmAsset)
+                guard let pcmTrack = try await pcmAsset.loadTracks(withMediaType: .audio).first else { continue }
+                let pcmRange = try await pcmTrack.load(.timeRange)
+                try track.insertTimeRange(CMTimeRange(start: pcmRange.start, duration: CMTimeMinimum(length, pcmRange.duration)), of: pcmTrack, at: placed)
+            } else {
+                try track.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: layer.track, at: placed)
+            }
             let p = AVMutableAudioMixInputParameters(track: track)
             let gain = Float(layer.segment.volume)
             p.setVolume(gain, at: .zero)
@@ -108,13 +132,6 @@ public enum AudioMix {
         }
         guard !tracks.isEmpty else { throw CoreError(tr("Nothing to mix.", "섞을 소리가 없습니다.")) }
 
-        // the sound format: the file's own when it has sound (so the output keeps one format), else the first layer's
-        let formatSource = baseAudio ?? layers[0].track
-        var (pcm, write) = try await Renderer.audioSettings(for: formatSource)
-        // always stereo: layers are usually stereo, and a mono file mixed down to mono would no longer be the sum the verification expects
-        pcm[AVNumberOfChannelsKey] = 2
-        write[AVNumberOfChannelsKey] = 2
-        if write[AVFormatIDKey] as? UInt32 == kAudioFormatMPEG4AAC { write[AVEncoderBitRateKey] = max(write[AVEncoderBitRateKey] as? Int ?? 0, 128_000) }
         let mixed = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-mix-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: mixed) }
         let reader = try AVAssetReader(asset: mixComposition)
@@ -137,6 +154,7 @@ public enum AudioMix {
         writer.endSession(atSourceTime: duration)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Mixing the sound failed.", "소리 섞기에 실패했습니다.")) }
+        withExtendedLifetime(convertedAssets) {}
         progress(0.5)
 
         // 2. the file again: every track but the sound as it was, the sound from the mix, written by the same passthrough as the export
@@ -174,6 +192,39 @@ public enum AudioMix {
                                            "추가 오디오 트랙 %d개(공간 오디오 등)는 더한 소리를 담을 수 없어 뺐습니다."), extra))
         }
         return MixResult(mixed: true, notes: notes, layers: layers.count)
+    }
+
+    /// The sample rate of a sound track (0 when it can't be read).
+    static func sampleRate(of track: AVAssetTrack) async throws -> Double {
+        guard let format = try await track.load(.formatDescriptions).first,
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return 0 }
+        return asbd.mSampleRate
+    }
+
+    /// `range` of the track decoded to stereo float at `rate`, as a temporary CAF file that starts at 0. It is read the way
+    /// `verify` reads a layer, so the mix and the check place it alike.
+    static func convert(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, rate: Double) async throws -> URL {
+        let settings = CutVerifier.pcmSettings(sampleRate: rate, channels: 2)
+        guard let stream = CutVerifier.PCMStream(asset: asset, track: track, range: range, settings: settings),
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: true) else {
+            throw CoreError(tr("Couldn't read the sound.", "소리를 읽지 못했습니다."))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-layer-\(UUID().uuidString).caf")
+        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: true)
+        let frames = Int(rate)              // a second at a time
+        while true {
+            try Task.checkCancellation()
+            let samples = stream.take(frames * 2)
+            guard !samples.isEmpty, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count / 2)) else { break }
+            buffer.frameLength = AVAudioFrameCount(samples.count / 2)
+            samples.withUnsafeBufferPointer { src in
+                buffer.floatChannelData![0].update(from: src.baseAddress!, count: samples.count)
+            }
+            try file.write(from: buffer)
+            if samples.count < frames * 2 { break }
+        }
+        file.close()                        // the header is finished only here; read before it, the file is unusable
+        return url
     }
 
     /// Checks `mixed` against `original`: the picture identical frame for frame (data and display time), the length the same, and the
@@ -240,16 +291,15 @@ public enum AudioMix {
             let layer = lane(entry.sound)
             let firstSecond = max(entry.sound.first, 0) / frames
             var best = 0.0
-            // the second must lie inside the layer's own stretch
+            // a second that holds part of the layer counts: a sound effect is shorter than a second, and one that never got its
+            // placement fitted failed the check over a 3.75 ms offset the music beside it was allowed (2026-11-29)
             let windowEnd = Int(((Double(entry.sound.first) / rate) + entry.sound.range.duration.seconds) * rate)
             var k = firstSecond
-            while k < seconds, (k + 1) * frames <= min(windowEnd, total) {
+            while k < seconds, k * frames < windowEnd, (k + 1) * frames <= total {
                 let chunk = layer.chunk(k)
-                if k * frames >= entry.sound.first {
-                    var e = 0.0
-                    for v in chunk { e += Double(v * v) }
-                    if e > best { best = e; loudest[n] = k }
-                }
+                var e = 0.0
+                for v in chunk { e += Double(v * v) }
+                if e > best { best = e; loudest[n] = k }
                 k += 1
             }
             if best <= 1e-3 { loudest[n] = nil }

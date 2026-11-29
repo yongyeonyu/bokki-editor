@@ -122,6 +122,31 @@ final class AudioMixTests: XCTestCase {
         XCTAssertTrue(report.ok, report.failures.joined(separator: " | "))
     }
 
+    /// A short sound effect whose sample rate differs from the file's (a 44.1 kHz effect on an iPhone's 48 kHz video, or on
+    /// the app's 32 kHz export of the sample videos) lands where it was put and the mix verifies. Found on the simulator
+    /// 2026-11-29: the audio mix's own rate conversion put a layer 3.75 ms early at 48 kHz and 12.7 ms late at 32 kHz, and
+    /// an effect under a second never had its placement fitted, so the export was refused ("94% off around 20 s").
+    func testAShortEffectAtAnotherSampleRateLandsOnTimeAndVerifies() async throws {
+        let base = try await exported(try fixture("A1.mov"))          // 44.1 kHz sound
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let ding = root.appendingPathComponent("App/Sources/Resources/SFX/sfx-ding.m4a")
+        guard FileManager.default.fileExists(atPath: ding.path) else { throw XCTSkip("no built-in effect at \(ding.path) (tools/make_sfx.py makes them)") }
+        let dingAsset = AVURLAsset(url: ding)
+        let dingTracks = try await dingAsset.loadTracks(withMediaType: .audio)
+        let dingTrack = try XCTUnwrap(dingTracks.first)
+        let dingRange = try await dingTrack.load(.timeRange)
+        for rate in [32_000.0, 48_000.0] {
+            let other = try await AudioMix.convert(asset: dingAsset, track: dingTrack, range: dingRange, rate: rate)
+            defer { try? FileManager.default.removeItem(at: other) }
+            let destination = scratch("mix-rate")
+            let effect = AudioSegment(source: SourceRef(url: other), start: r(0), end: r(0.8), outputStart: r(1.25), volume: 1)
+            let mix = try await AudioMix.apply(exported: base, audio: [effect], to: destination)
+            XCTAssertTrue(mix.mixed)
+            let report = try await AudioMix.verify(original: base, mixed: destination, audio: [effect])
+            XCTAssertTrue(report.ok, "\(Int(rate)) Hz effect: \(report.failures.joined(separator: " | ")) — \(report.details)")
+        }
+    }
+
     /// No layers at all is not a failure either: the caller asked for nothing to be laid over the picture.
     func testNoLayersIsNotAFailure() async throws {
         let base = try await exported(try fixture("A1.mov"))
