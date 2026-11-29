@@ -73,6 +73,9 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   main tool row shows a › while more tools are off to the right (`BKScrollingToolRow`) (test.md 2-9 (b), (d)~(g)).
 - Then (2026-11-30, committed `ce9b85b`, not in any build): UI tests open one fixed film, `Tests/Fixtures/clips/ui-film.mov`, with `-ui-test -open`
   (`RootView`); they used to open the newest video, which was the previous export test's result (test.md 2-9, 2-2, 2-4).
+- Then (2026-11-30, committed `2ae5b5c`, not in any build): AAC bitrates are moved into what the encoder takes at the sample rate (`Renderer.encodableAACBitrate`,
+  BOKKI Encoder `567f473`): an 8 or 16 kHz video with its volume changed, or with music over it, failed to save (ENGINE.md
+  "Fixes taken from BOKKI Encoder", test.md 2-5).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
