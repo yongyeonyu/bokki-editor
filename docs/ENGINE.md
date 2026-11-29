@@ -535,3 +535,20 @@ written as an engine test here; only what failed here was changed.
 | `567f473` AAC bitrate at low sample rates, `638d585` conformed picture cut short, odd nominal frame rates | | not tested here |
 
 VLC, FFmpeg, AVI, import, ads and analytics commits do not apply (the editor has none of those paths).
+
+## Sound layers are converted to the mix rate first (2026-11-29, `AudioMix.apply`, `AudioMix.convert`, `AudioMixTests`)
+
+Found by hand on the simulator: a 35 s project with music and a file sound effect starting at 20.5 s was refused at export
+("differs from the expected mix by 94% around 20 s"). Measured on the Mac with the same files (ffmpeg, independent of the
+check): the file's own sound came through exactly, but each layer whose sample rate differed from the file's was placed off
+the plan by the audio mix's own rate conversion: 44.1 kHz layers on the app's 32 kHz export of the sample videos 12.7 ms
+late, on a 48 kHz iPhone video 3.75 ms early. The check allows 8 ms but fits a layer's placement only at a whole second of
+it, so a sound effect (under a second) was compared unfitted and failed even at 3.75 ms.
+
+- `apply` now decodes a layer whose rate differs from the mix's to stereo float at the mix rate (`convert`, read the way
+  `verify` reads a layer) into a temporary CAF, and mixes that. Both bases then place the layers within 0.02 ms (ffmpeg).
+  The converted assets are held until the mix is read: a composition does not keep its sources alive (-11800/-12780).
+- `verify` fits a layer's placement at the second that holds most of it, also when the layer covers only part of it.
+- Mixing at 48 kHz instead was tried and made it worse (19 ms early): the offset comes from converting inside the mix.
+- `testAShortEffectAtAnotherSampleRateLandsOnTimeAndVerifies` lays the built-in ding, converted to 32 and 48 kHz, on a
+  44.1 kHz export. The older tests passed because their layers matched the file's rate.

@@ -45,7 +45,7 @@ longer redraws the editor and its ⋯ menu (fixed `testSaveCurrentFrameShowsConf
 loss shows again, test.md 2-2); `-failtimelapse` makes the next timelapse fail once (UI test of the failure alert); Settings
 "Send the log…" is a plain text row; a lane piece's name stays inside the piece (`TimelineView.laneRow`).
 
-**Round of 2026-11-29 (not committed, not in any build; simulator only):** the beginner scope the owner set (cut and
+**Round of 2026-11-29 (committed `68bb584`, docs `0be4d47`; not in any build; simulator only):** the beginner scope the owner set (cut and
 join, subtitles written or imported, music, sound effects, one overlay) plus filters.
 - Project format 7 keeps what it does not understand (unknown keys, transitions, effects; `minReaderVersion`), cuts carry
   `effects`, sounds carry a kind, three sound lanes (ENGINE.md "Project format 7").
@@ -59,6 +59,9 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
 - Fixes: a quick tap whose touch never reported a start is now taken as a tap (`TimelineView`, test.md 2-2); `-settings`
   and `-projects` launches stay open (`RootView`); `-layers` no longer lands on the empty editor after ✕; a filtered or
   timelapse cut shows the orange re-encode line and the done screen no longer calls such a film lossless.
+- After that round (committed `8244ae6`, not in any build): a music or effect file at another sample rate than the video was mixed a few ms off
+  and the export was refused; short effects were never placement-fitted (ENGINE.md "Sound layers are converted to the mix
+  rate first", test.md 2-9). Seen fixed on the simulator with a 35 s project.
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
