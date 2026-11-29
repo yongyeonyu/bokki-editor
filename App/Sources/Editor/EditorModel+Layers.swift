@@ -214,13 +214,27 @@ extension EditorModel {
         let p = displayProject
         switch kind {
         case .overlay:
-            return p.overlayList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane,
-                                                label: (p.clip($0.clipID).map { ($0.isImage ? "🖼 " : "") + $0.filename } ?? "") + ($0.isMuted ? "" : "  🔊")) }
+            return p.overlayList.enumerated().map { n, o in
+                LaneItem(id: o.id, start: o.timelineStart.seconds, end: o.timelineEnd.seconds, lane: o.lane,
+                         label: (p.clip(o.clipID).map { ($0.isImage ? "🖼 " : "") + Self.overlayName($0.filename, number: n + 1) } ?? "") + (o.isMuted ? "" : "  🔊"))
+            }
         case .audio:
             return p.audioList.map { LaneItem(id: $0.id, start: $0.timelineStart.seconds, end: $0.timelineEnd.seconds, lane: $0.lane, label: $0.displayName) }
         case .subtitle:
             return p.resolvedSubtitles().map { LaneItem(id: $0.id, start: $0.start.seconds, end: $0.end.seconds, lane: 0, label: $0.segment.text) }
         }
+    }
+
+    /// The name an overlay piece shows: the file's own name (IMG_1234.MOV), or "Overlay 2" when that name is only a UUID —
+    /// files saved by other apps (and the simulator's samples) are named that way, and it means nothing to a beginner
+    /// (test.md 2-9 (e)).
+    static func overlayName(_ filename: String, number: Int) -> String {
+        let stem = (filename as NSString).deletingPathExtension
+        // a UUID anywhere in it ("export-6ECFDBD7-30…" from this app's own exports, seen on the simulator 2026-11-29)
+        let hasUUID = stem.range(of: "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", options: .regularExpression) != nil
+        let bare = stem.components(separatedBy: CharacterSet(charactersIn: "-_ ")).joined()
+        let meaningless = hasUUID || (bare.count >= 24 && bare.allSatisfy(\.isHexDigit)) || stem.isEmpty
+        return meaningless ? tr("Overlay \(number)", "오버레이 \(number)") : filename
     }
 
     func laneCount(_ kind: LaneKind) -> Int {
@@ -585,18 +599,27 @@ extension EditorModel {
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
+    /// Where a piece put into an empty stretch starts: at the playhead when it is inside the stretch (with half a second
+    /// left), so it lands where the preview shows; otherwise at the stretch's start (owner, 2026-11-29, test.md 2-9 (d)).
+    func emptyStart(in gap: EmptyGap) -> Double {
+        let t = time.seconds
+        return t >= gap.start && t <= gap.end - 0.5 ? t : gap.start
+    }
+
     func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
+        let start = emptyStart(in: gap)
         clearSelection()
         switch kind {
         case .subtitle:
-            let id = insertSubtitle(maxLength: gap.length, at: gap.start)
+            // as long as the Text tool's (3 s), not the whole stretch: a 35 s subtitle is not what a beginner meant (2-9 (b))
+            let id = insertSubtitle(maxLength: min(3, gap.end - start), at: start)
             // the stretch was pressed to put text in it, so the text sheet follows the insert (the same request a double
             // tap on a lane piece makes); without it the cue sat there named "Subtitle" until the Subtitle tool was tapped
             if id != nil { propertiesRequest = .subtitle }
             return id
         case .overlay, .audio:
-            pendingEmptySeconds = gap.length
-            pendingEmptyStart = gap.start
+            pendingEmptySeconds = gap.end - start
+            pendingEmptyStart = start
             showAlbumForEmpty = kind
             return nil
         }

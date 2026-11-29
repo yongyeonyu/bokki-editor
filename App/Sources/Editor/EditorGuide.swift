@@ -34,6 +34,16 @@ enum EditorGuide {
                         text: tr("Drag it on the preview to move it; pinch to resize.",
                                  "미리보기에서 끌어 옮기고 두 손가락으로 크기를 바꿉니다."))
         }
+        if let empty = model.selectedEmpty {
+            // the first tap only picks the stretch; say that the next one adds (test.md 2-9 (f))
+            let what: String = switch empty.kind {
+            case .subtitle: tr("a subtitle", "자막을")
+            case .overlay: tr("an overlay", "오버레이를")
+            case .audio: tr("a sound", "소리를")
+            }
+            return Hint(id: "empty-\(empty.kind)", symbol: "plus.circle",
+                        text: tr("Tap the yellow box again to add \(what) there.", "노란 칸을 한 번 더 누르면 거기에 \(what) 넣습니다."))
+        }
         if model.selectedGapCutID != nil {
             return Hint(id: "gap", symbol: "rectangle.dashed",
                         text: tr("An empty stretch plays as black. Delete removes it.", "빈 구간은 검은 화면으로 나옵니다. 삭제로 없앱니다."))

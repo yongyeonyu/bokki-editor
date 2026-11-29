@@ -286,6 +286,8 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var tools: Tools
     @ViewBuilder var trailing: Trailing
+    /// More tools wait past the right edge: a › says the row slides (test.md 2-9 (g), a beginner did not find them).
+    @State private var moreToTheRight = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -294,6 +296,11 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
                 HStack(spacing: 0) { tools }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.x + g.containerSize.width < g.contentSize.width - BKLayout.toolFade - 4
+            } action: { _, more in
+                withAnimation(BKMotion.quick) { moreToTheRight = more }
+            }
             // the tool cut off at the right edge fades out instead of showing a sliver of its label; at the end of the
             // row the margin keeps the last tool clear of the fade
             .contentMargins(.trailing, BKLayout.toolFade, for: .scrollContent)
@@ -304,6 +311,17 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
                         .frame(width: BKLayout.toolFade)
                 }
             )
+            .overlay(alignment: .trailing) {
+                if moreToTheRight {
+                    Image(systemName: "chevron.compact.right")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(BKColor.onMedia.opacity(0.75))
+                        .padding(.trailing, 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
             trailing
         }
         .padding(.horizontal, BKSpacing.xs + 2)

@@ -96,15 +96,37 @@ final class SubtitleGridUITests: XCTestCase {
     /// and opens its text sheet.
     func testEmptySubtitleSegmentInsertsAndOpensTheSheet() {
         waitForTimeline()
+        // the playhead inside the film: the subtitle goes in there, not at the stretch's start (test.md 2-9 (d))
+        let timeline = app.descendants(matching: .any)["timeline"].firstMatch
+        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3)))
+        let probe = app.descendants(matching: .any)["cutlist"].firstMatch
+        let playhead = Self.number("playhead", in: probe.label)
+        XCTAssertGreaterThan(playhead, 0.5, "the timeline moved: \(probe.label)")
         let plus = app.buttons["emptySegment-subtitle"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 10), "the subtitle lane shows an empty segment")
         plus.tap()
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
         XCTAssertFalse(field.waitForExistence(timeout: 2), "one tap selects the stretch and opens nothing")
         XCTAssertTrue(plus.isSelected, "the stretch shows as selected")
+        // the hint says the next tap adds (test.md 2-9 (f))
+        XCTAssertEqual(app.buttons["editorHint"].firstMatch.value as? String, "empty-subtitle", "the hint is about the second tap")
         plus.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the second tap adds a subtitle and opens its text sheet")
+        // at the playhead, 3 s long like the Text tool's, not the whole stretch (test.md 2-9 (b))
+        let subs = Self.text("subs", in: probe.label).split(separator: "-").compactMap { Double($0) }
+        XCTAssertEqual(subs.count, 2, "one subtitle: \(probe.label)")
+        if subs.count == 2 {
+            XCTAssertEqual(subs[0], playhead, accuracy: 0.25, "it starts at the playhead: \(probe.label)")
+            XCTAssertEqual(subs[1] - subs[0], 3, accuracy: 0.1, "it is 3 s long: \(probe.label)")
+        }
     }
+
+    /// One `key=value` field of the `cutlist` probe.
+    static func text(_ key: String, in label: String) -> String {
+        label.split(separator: ";").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) } ?? ""
+    }
+    static func number(_ key: String, in label: String) -> Double { Double(text(key, in: label)) ?? .nan }
 
     /// Adds a subtitle from the main row and leaves it selected, its own tool row showing.
     private func addSubtitle() {

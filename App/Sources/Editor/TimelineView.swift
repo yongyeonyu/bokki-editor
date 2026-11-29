@@ -313,7 +313,11 @@ struct TimelineView: View {
                         Image(systemName: "plus").font(.system(size: 10, weight: .bold))
                         if w > 60 { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
                         // wide enough: the row says what it takes, in the tool's own word
-                        if w > 130 { Text(rowLabel).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize() }
+                        if w > 130 {
+                            // picked: the pill itself says the next tap adds (test.md 2-9 (f))
+                            Text(chosen ? tr("Tap again to add", "한 번 더 누르면 추가") : rowLabel)
+                                .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
+                        }
                     }
                     .foregroundStyle(.white.opacity(chosen ? 1 : 0.8))
                     .padding(.leading, 6)
