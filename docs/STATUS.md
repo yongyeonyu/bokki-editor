@@ -67,6 +67,10 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   `insertClips(atEnd:)`); Media → Videos still inserts at the playhead (test.md 2-9 (a), (c)). Found on the way: Line break
   put the break at the end and left the cursor before it (`SubtitleSheet.breakLine` now inserts at the cursor), and an empty
   field's cursor one past the end crashed `cursorIndex` (now nil).
+- Then the rest of the owner's picks (committed `a279ad0`, not in any build): an empty stretch's subtitle is 3 s; a piece put into an empty stretch
+  starts at the playhead when it is inside the stretch (`EditorModel.emptyStart(in:)`); overlay pieces named only by a UUID
+  show "Overlay N" (`EditorModel.overlayName`); the first tap on a stretch changes the hint and the pill to "tap again"; the
+  main tool row shows a › while more tools are off to the right (`BKScrollingToolRow`) (test.md 2-9 (b), (d)~(g)).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
