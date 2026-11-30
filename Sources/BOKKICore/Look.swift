@@ -132,11 +132,37 @@ public final class LookGrader: @unchecked Sendable {
     /// A decoded video frame with the look, in a new buffer of the same format, size and colour tags, with the frame's
     /// own times. nil when it could not be drawn (the caller keeps the original frame).
     public func graded(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
-        guard let source = CMSampleBufferGetImageBuffer(sample) else { return nil }
+        // The pump draws many pictures in one pass of its loop. Core Image's objects are autoreleased and each holds a
+        // picture, so without a pool per picture they pile up until the pass ends: a 60 s 4K cut on an iPhone 11 Pro
+        // took the app to its memory limit and the media services were reset under it (-11819 and '!con', 2026-11-30).
+        autoreleasepool { gradedNow(sample) }
+    }
+
+    private let poolLock = NSLock()
+    private var pool: CVPixelBufferPool?
+    private var poolShape: (Int, Int, OSType) = (0, 0, 0)
+
+    /// A buffer like `source` from a pool: the encoder hands buffers back, so a video is drawn into a few of them
+    /// instead of a newly allocated one per picture.
+    private func buffer(like source: CVPixelBuffer) -> CVPixelBuffer? {
+        let shape = (CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source), CVPixelBufferGetPixelFormatType(source))
+        poolLock.lock(); defer { poolLock.unlock() }
+        if pool == nil || poolShape != shape {
+            let attributes: [CFString: Any] = [kCVPixelBufferWidthKey: shape.0, kCVPixelBufferHeightKey: shape.1, kCVPixelBufferPixelFormatTypeKey: shape.2,
+                                               kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+            var made: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &made)
+            pool = made; poolShape = shape
+        }
+        guard let pool else { return nil }
         var target: CVPixelBuffer?
-        let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
-        CVPixelBufferCreate(nil, CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source), CVPixelBufferGetPixelFormatType(source), attributes as CFDictionary, &target)
-        guard let target else { return nil }
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target)
+        return target
+    }
+
+    private func gradedNow(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let source = CMSampleBufferGetImageBuffer(sample) else { return nil }
+        guard let target = buffer(like: source) else { return nil }
         // the same colour tags, so the new buffer is read and written exactly as the frame was (HDR stays HDR)
         if let tags = CVBufferCopyAttachments(source, .shouldPropagate) { CVBufferSetAttachments(target, tags, .shouldPropagate) }
         let destination = CIRenderDestination(pixelBuffer: target)

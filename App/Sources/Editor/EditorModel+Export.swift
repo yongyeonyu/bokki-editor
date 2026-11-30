@@ -128,6 +128,14 @@ extension EditorModel {
             defer { CutExporter.perfTrace = nil }
             var options = await options(for: wanted)
             estimatedExportBytes = estimateExportBytes(spec: options.output)
+            // A look clip the preview is still making is waited for, not made a second time beside it: before, a save started
+            // while "applying the filter" spent its first 50 s making a second copy of the same 4K clip (iPhone 11 Pro,
+            // 2026-11-30). A clip that failed in the preview is still made here, alone.
+            if looks.task != nil {
+                AppLog.shared.log("export: waiting for the look clip the preview is making")
+                while looks.task != nil { try await Task.sleep(nanoseconds: 200_000_000) }
+                guard run == exportRun else { return }
+            }
             let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
             defer { prepared.cleanup() }
             let plan = prepared.plan
@@ -196,8 +204,14 @@ extension EditorModel {
             if CommandLine.arguments.contains("-export") {
                 var text = "EXPORT OK verified=\(report.ok)\n" + report.details.joined(separator: "\n") + "\nsaved asset: \(id)"
                 // read the saved video back from Photos and look at its content (frame numbers and tone bursts of the test clips)
-                if let saved = library.asset(id: id), let url = try? await library.localVideo(for: saved).url, let result = try? await ContentAnalyzer.analyze(url) {
-                    text += "\nREAD BACK FROM PHOTOS: " + ContentAnalyzer.summary(result)
+                if let saved = library.asset(id: id), let url = try? await library.localVideo(for: saved).url {
+                    if let result = try? await ContentAnalyzer.analyze(url) { text += "\nREAD BACK FROM PHOTOS: " + ContentAnalyzer.summary(result) }
+                    // a copy the Mac can pull from the device (`devicectl device copy from`), to count frames and listen
+                    if let dir = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) {
+                        let copy = dir.appendingPathComponent("export-last.mov")
+                        try? FileManager.default.removeItem(at: copy)
+                        if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { text += "\ncopy: Documents/export-last.mov" }
+                    }
                 }
                 writeDebug("export.log", text)
             }

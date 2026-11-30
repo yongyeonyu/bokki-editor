@@ -26,8 +26,8 @@ extension EditorModel {
 
 extension EditorModel {
     /// `-layers`: a subtitle over the first fifth, the next library video as a PiP from 40 %, the sound of the one after from 10 %
-    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music`, or a comma list of them,
-    /// adds only those.
+    /// (export test of every layer at once, with the subtitles burned in). `-layers=sub|pip|music|look|sfx`, or a comma list of them,
+    /// adds only those (`look` and `sfx` only when named).
     func addDemoLayers(library: PhotoLibrary) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let spec = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
@@ -51,6 +51,16 @@ extension EditorModel {
             let text = CommandLine.arguments.first { $0.hasPrefix("-subtitle=") }.map { String($0.dropFirst("-subtitle=".count)) } ?? "BOKKI 자막 burn-in test"
             if let id = addSubtitle() { perform { try $0.setSubtitleText(id: id, text: text) } }
             burnSubtitles = true
+        }
+        // `look` (or `look:<id>`, default hanoi_90s) puts a filter on the first kept cut; `sfx` a built-in sound effect at 30 %:
+        // the device checks of a filtered save and of an effect in the saved sound (test.md K2–K4) without touching the screen
+        if let item = which.first(where: { $0 == "look" || $0.hasPrefix("look:") }), let first = project.cuts.first(where: { !$0.isDeleted }) {
+            selectedCutID = first.id
+            applyLook(CutLook(id: item.hasPrefix("look:") ? String(item.dropFirst(5)) : "hanoi_90s"), allCuts: false)
+        }
+        if which.contains("sfx"), let sound = BuiltInSound.all.first, let url = sound.url {
+            scrub(to: at(0.3))
+            await addMusic(from: url, kind: .effect, named: sound.name)
         }
         selectLayer(nil)
         AppLog.shared.log("demo layers (\(spec)): overlays \(project.overlayList.count), sounds \(project.audioList.count), subtitles \(project.subtitleList.count)")
