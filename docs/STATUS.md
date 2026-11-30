@@ -82,7 +82,8 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   `duplicateTool`), project rename (editor ⋯ menu, projects list) with duplicate and delete in the list, a speed label on the
   speed lane, ellipsis for narrow lane names, date-only names on recent cards, the loading screen, a prominent Export button; and
   a tap the strip's drag gesture never reports is made from the raw touch (`RawTouchProbe` `onUp`, test.md 2-2, 2-10). Also: the tool row starts over when the row changes, a black launch
-  background, a white label on the sheet's Export button, and a rename UI test (probe field `name=`).
+  background, a white label on the sheet's Export button, and a rename UI test (probe field `name=`). Deleting a project
+  from the list now asks first (`ProjectsTab` `deleting`; menu and swipe), seen on the simulator (`5ab2dec`, in no build).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 

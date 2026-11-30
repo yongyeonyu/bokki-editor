@@ -41,7 +41,7 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 - **새 기능의 상태는 `EditorModel`에 필드를 늘리지 않는다**: 자기 타입(예: `LookState`)과 얇은 다리 `EditorModel+<기능>.swift`에 둔다(FINALiER의
   `ContentViewModel+<Feature>` 규칙과 같음, 나중에 합치기 쉽게). 프로젝트 파일 쪽 준비는 `docs/ENGINE.md` "Project format 7".
 - **복제·이름**: 컷 줄의 "복제"(`duplicateTool`)는 `EditorModel.duplicateTargetCut` → `EditProject.duplicateCut`(복사본을 바로 뒤에, 전환은 복사본으로,
-  속도 곡선·타임랩스 컷은 안 됨). 프로젝트 이름은 편집 화면 ⋯ 메뉴(`EditorModel.rename`)와 프로젝트 목록 길게 누르기에서 바꾸고, 목록에서는 복제·삭제도 된다.
+  속도 곡선·타임랩스 컷은 안 됨). 프로젝트 이름은 편집 화면 ⋯ 메뉴(`EditorModel.rename`)와 프로젝트 목록 길게 누르기에서 바꾸고, 목록에서는 복제·삭제도 된다(삭제는 확인 창을 거친다: `ProjectsTab`의 `deleting`).
   자동 이름("…편집")은 `RootView.displayName`이 지금 언어로 다시 만들고, 작은 카드는 `RootView.cardName`(날짜·시각만)을 쓴다.
 - **필터**: 컷 줄의 "필터"(`lookTool`) → `Screens/LookPanel.swift`. 룩 목록과 이름은 `LookCatalog`, 적용과 미리보기용 굽기는 `EditorModel+Look.swift`.
 - **효과음**: 메인 줄의 "효과음"(`soundEffectsTool`) → `Screens/SoundEffectSheet.swift`. 내장 소리는 `Resources/SFX`(`tools/make_sfx.py`가 합성), 넣는 길은 음악과 같은
