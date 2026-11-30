@@ -554,3 +554,23 @@ it, so a sound effect (under a second) was compared unfitted and failed even at 
 - Mixing at 48 kHz instead was tried and made it worse (19 ms early): the offset comes from converting inside the mix.
 - `testAShortEffectAtAnotherSampleRateLandsOnTimeAndVerifies` lays the built-in ding, converted to 32 and 48 kHz, on a
   44.1 kHz export. The older tests passed because their layers matched the file's rate.
+
+## A look is drawn one picture at a time, from a buffer pool (2026-11-30, `LookGrader.graded`, iPhone 11 Pro)
+
+Found on a device. A 60 s 4K cut with a look on an iPhone 11 Pro (iOS 27.2.1, 4 GB): making the clip gave memory warnings
+within seconds, the app's free memory fell from 2076 MB to 205–730 MB, and after 48–103 s the media services were reset
+under the app (`AVFoundationErrorDomain -11819`, once `-11800` with OSStatus `!con`). The preview said the filter could not
+be shown and the save failed with the same error. Three runs before the fix: two failed, one made the clip in 49.8 s.
+
+The cause is in `LookGrader.graded(_: CMSampleBuffer)`. The pump (`Renderer.pump`) draws many pictures in one pass of
+its `requestMediaDataWhenReady` loop. Core Image's objects (`CIImage`, `CIFilter`, the render task) are autoreleased and
+each keeps its picture, so they piled up until the pass ended; and every picture was drawn into a newly created
+`CVPixelBuffer`. Now each picture is drawn inside its own `autoreleasepool`, into a buffer from a `CVPixelBufferPool`
+(made once per size and pixel format; the encoder hands buffers back).
+
+After the fix, the same film on the same phone, twice (two looks): no memory warning at all, the clip made in 46.2 s and
+41.2 s, the save verified, 1816 pictures as planned (`ffprobe -count_frames` on the file pulled from the phone).
+`LookTests` 9/9 on the Mac. There is no test that fails without the fix: the Mac never ran short of memory.
+
+The app side (`EditorModel.export`): a save started while the preview is still making a look clip now waits for that
+clip instead of making the same clip beside it (before, the save spent 50 s making a second copy of the same 4K clip).

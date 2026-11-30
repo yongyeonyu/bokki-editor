@@ -84,6 +84,10 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   a tap the strip's drag gesture never reports is made from the raw touch (`RawTouchProbe` `onUp`, test.md 2-2, 2-10). Also: the tool row starts over when the row changes, a black launch
   background, a white label on the sheet's Export button, and a rename UI test (probe field `name=`). Deleting a project
   from the list now asks first (`ProjectsTab` `deleting`; menu and swipe), seen on the simulator (`5ab2dec`, in no build).
+- Then (2026-11-30, first device run of the filter round, iPhone 11 Pro): a filter on a 60 s 4K cut ran the phone out of
+  memory and the save failed (-11819). Fixed in `LookGrader.graded` (a pool per picture, pooled buffers; `docs/ENGINE.md`),
+  and a save now waits for a look clip the preview is making. Two saves passed on the phone after the fix. New harness
+  options `-layers=look[:id],sfx`; `-export` leaves `Documents/export-last.mov`. Committed `cf38f86`, in no build.
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 
