@@ -22,6 +22,8 @@ struct ProjectsTab: View {
     @State private var renaming: EditProject?
     @State private var renameText = ""
     @State private var showRename = false
+    /// The project the user asked to delete; it goes only after they confirm (there is no undo for a deleted project).
+    @State private var deleting: EditProject?
 
     /// A copy of a project under a new id, named "… copy": try something on the copy and keep the first edit.
     private func duplicate(_ project: EditProject) {
@@ -65,6 +67,7 @@ struct ProjectsTab: View {
                         ForEach(store.projects) { project in
                             Button { onOpen(project) } label: { ProjectRow(library: library, project: project) }
                                 .tint(.primary)
+                                .accessibilityIdentifier("project-\(project.id.uuidString)")
                                 .contextMenu {
                                     // the open project is renamed in the editor (its ⋯ menu): the editor saves over the file
                                     if project.id != openProjectID {
@@ -73,16 +76,14 @@ struct ProjectsTab: View {
                                     Button { duplicate(project) } label: { Label(tr("Duplicate", "복제"), systemImage: "plus.square.on.square") }
                                     Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
                                     Divider()
-                                    Button(role: .destructive) { delete(project) } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
+                                    Button(role: .destructive) { deleting = project } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button { deleting = project } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }.tint(.red)
                                 }
                                 .swipeActions(edge: .leading) {
                                     Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
                                 }
-                        }
-                        .onDelete { offsets in
-                            let ids = offsets.map { store.projects[$0].id }
-                            ids.forEach(store.delete)
-                            if let open = openProjectID, ids.contains(open) { onDeletedOpen?() }
                         }
                     }
                     .listStyle(.plain)
@@ -102,6 +103,13 @@ struct ProjectsTab: View {
                 Button(tr("Cancel", "취소"), role: .cancel) {}
             } message: {
                 Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
+            }
+            .confirmationDialog(tr("Delete \"\(deleting.map(RootView.displayName(of:)) ?? "")\"?", "\"\(deleting.map(RootView.displayName(of:)) ?? "")\" 프로젝트를 삭제할까요?"),
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                Button(tr("Delete project", "프로젝트 삭제"), role: .destructive) { if let project = deleting { delete(project) }; deleting = nil }
+                Button(tr("Cancel", "취소"), role: .cancel) { deleting = nil }
+            } message: {
+                Text(tr("The edit is removed and cannot be brought back. Your original videos stay in Photos.", "편집 내용이 지워지며 되돌릴 수 없습니다. 원본 영상은 사진 앱에 그대로 남습니다."))
             }
             // the alert closes before the button's action runs, so `renaming` is not cleared by the closing itself
             .alert(tr("Rename project", "프로젝트 이름 바꾸기"), isPresented: $showRename) {

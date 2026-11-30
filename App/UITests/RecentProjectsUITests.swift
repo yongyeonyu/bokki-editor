@@ -26,4 +26,46 @@ final class RecentProjectsUITests: XCTestCase {
         card.tap()
         XCTAssertTrue(timeline.waitForExistence(timeout: 30), "a tap opens it in the editor")
     }
+
+    /// Deleting a project from the list asks first: backing out keeps the row, "Delete project" removes it.
+    func testDeletingAProjectFromTheListAsksFirst() {
+        let timeline = app.descendants(matching: .any)["timeline"].firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 60), "the editor never appeared")
+        let split = app.buttons["Split"].firstMatch
+        XCTAssertTrue(split.waitForExistence(timeout: 10))
+        split.tap()
+        app.buttons["Close"].firstMatch.tap()
+        let all = app.buttons["See all"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 15), "the first screen has See all")
+        all.tap()
+        XCTAssertTrue(app.buttons["closeProjects"].waitForExistence(timeout: 10), "the projects list is up")
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'project-'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "the list has a project")
+        let id = rows.firstMatch.identifier          // the newest project: the one this test just made
+        let row = app.buttons[id].firstMatch
+        let confirm = app.buttons["Delete project"].firstMatch
+
+        // ask, then back out: the row stays
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.waitForExistence(timeout: 10), "the row's menu has Delete")
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Delete asks before it deletes")
+        XCTAssertTrue(row.exists, "nothing is deleted while the question is up")
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+        let gone = Date().addingTimeInterval(10)
+        while Date() < gone, confirm.exists { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertFalse(confirm.exists, "the question closes")
+        XCTAssertTrue(row.exists, "backing out keeps the project")
+
+        // ask again and confirm: the row goes
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.waitForExistence(timeout: 10), "the row's menu has Delete again")
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Delete asks again")
+        confirm.tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, row.exists { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertFalse(row.exists, "Delete project removes it")
+    }
 }
