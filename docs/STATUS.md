@@ -78,6 +78,11 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   "Fixes taken from BOKKI Encoder", test.md 2-5).
 - Then (2026-11-30, committed `c3660b1`, not in any build): a chosen 29.97 frame rate is written on a 30000-tick clock (`ConformTarget.clock(holding:from:)`,
   BOKKI Encoder `7b1e7b9`): from 600-tick clips the frames were 20/20/20/21 ticks apart, up to 2.8 ms off (test.md 2-5).
+- Then (2026-11-30): a polish round from looking at the simulator: Duplicate for a cut (`EditProject.duplicateCut`,
+  `duplicateTool`), project rename (editor ⋯ menu, projects list) with duplicate and delete in the list, a speed label on the
+  speed lane, ellipsis for narrow lane names, date-only names on recent cards, the loading screen, a prominent Export button; and
+  a tap the strip's drag gesture never reports is made from the raw touch (`RawTouchProbe` `onUp`, test.md 2-2, 2-10). Also: the tool row starts over when the row changes, a black launch
+  background, a white label on the sheet's Export button, and a rename UI test (probe field `name=`).
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 

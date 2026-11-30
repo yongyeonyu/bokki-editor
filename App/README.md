@@ -40,6 +40,9 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
   화면 상태(`sheet`, `filePick`, 메뉴)는 `EditorUI`에 있다.
 - **새 기능의 상태는 `EditorModel`에 필드를 늘리지 않는다**: 자기 타입(예: `LookState`)과 얇은 다리 `EditorModel+<기능>.swift`에 둔다(FINALiER의
   `ContentViewModel+<Feature>` 규칙과 같음, 나중에 합치기 쉽게). 프로젝트 파일 쪽 준비는 `docs/ENGINE.md` "Project format 7".
+- **복제·이름**: 컷 줄의 "복제"(`duplicateTool`)는 `EditorModel.duplicateTargetCut` → `EditProject.duplicateCut`(복사본을 바로 뒤에, 전환은 복사본으로,
+  속도 곡선·타임랩스 컷은 안 됨). 프로젝트 이름은 편집 화면 ⋯ 메뉴(`EditorModel.rename`)와 프로젝트 목록 길게 누르기에서 바꾸고, 목록에서는 복제·삭제도 된다.
+  자동 이름("…편집")은 `RootView.displayName`이 지금 언어로 다시 만들고, 작은 카드는 `RootView.cardName`(날짜·시각만)을 쓴다.
 - **필터**: 컷 줄의 "필터"(`lookTool`) → `Screens/LookPanel.swift`. 룩 목록과 이름은 `LookCatalog`, 적용과 미리보기용 굽기는 `EditorModel+Look.swift`.
 - **효과음**: 메인 줄의 "효과음"(`soundEffectsTool`) → `Screens/SoundEffectSheet.swift`. 내장 소리는 `Resources/SFX`(`tools/make_sfx.py`가 합성), 넣는 길은 음악과 같은
   `addMusic(from:kind:named:)`에 `kind: .effect`. 타임라인에서 주황색 "✦".
@@ -59,6 +62,10 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 - 모든 편집은 자동 저장되고(`ProjectStore`), 시작 화면의 "최근 프로젝트"에서 다시 엽니다.
 - 내보내기는 먼저 "어떻게 저장할까요?"를 묻습니다: 원본 그대로(MOV), TV·다른 기기용(MP4), 작은 용량. 화면 비율·크기 같은 예전 선택은 "자세한 설정" 아래에 있습니다.
 - 내보낸 파일은 `CutVerifier`가 영상 바이트·표시 시각·오디오 PCM까지 계획과 일치함을 확인한 뒤에 앨범에 저장합니다. 검증이 실패하면 무엇이 달랐는지 보여 주고, 사용자가 고르면 "검증 안 됨"으로 저장합니다.
+- 도구 줄(`BKScrollingToolRow`)은 `row`(지금 줄 이름, `EditorToolbox.context`)가 바뀌면 처음 도구부터 다시 보인다. 시작 화면 배경은 `Info-extra.plist`의
+  `UILaunchScreen`(`LaunchBackground`, 검정). 이름 바꾸기 알림 창은 닫힌 뒤에 버튼 동작이 돌므로 입력한 이름을 따로 둔다(`renameText`, `showRename`).
+- 컷 줄을 탭했는데 SwiftUI의 드래그 제스처가 시작도 끝도 알리지 않으면(가끔 있음, test.md 2-2), `RawTouchProbe`가 본 손가락 기록으로 탭을 만든다
+  (`TimelineView`의 `rawStrip`, 터치 로그 `raw`). 필름 위, 한 손가락, 0.45초·10pt 안쪽일 때만.
 - 영상 추가: 타임라인 끝의 +는 마지막 컷 뒤에 넣고 재생 위치를 그 영상으로 옮깁니다. 미디어 → 영상과 ⋯ 메뉴의 "영상 추가"는 재생 위치에 넣습니다(컷을 나눔).
 - 빈 구간의 +: 첫 탭은 구간만 고르고(노란 칸, 안내 줄이 "한 번 더 누르면…"), 둘째 탭이 넣습니다. 재생 위치가 그 구간 안이면 재생 위치에, 아니면 구간 시작에 들어가고, 자막은 3초입니다.
 - 새 자막은 "자막"이라는 글로 생기지만, 글 창은 빈 칸으로 열립니다. 아무것도 안 쓰고 완료하면 "자막"이 그대로 남습니다. "줄바꿈"은 커서 자리에 줄을 바꿉니다.
