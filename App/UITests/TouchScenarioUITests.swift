@@ -143,8 +143,57 @@ final class TouchScenarioUITests: XCTestCase {
         pill("audio").tap()
         XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "back on the music slot: picked again, not opened")
         pill("audio").tap()
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "its own second tap opens the album")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "its own second tap opens the album: \(cutlist.label)")
         closePicker()
+    }
+
+    /// Duplicate puts a copy of the picked cut right after it: the film is twice as long, the copy is picked and the
+    /// playhead waits at its start; Undo takes the copy away again.
+    func testDuplicateCopiesThePickedCutAndUndoRemovesIt() {
+        waitForTimeline()
+        let before = Double(field("total")) ?? 0
+        XCTAssertGreaterThan(before, 1, cutlist.label)
+        point(width * 0.7).tap()
+        XCTAssertTrue(waitForSelection("cut"), "the film is picked: \(cutlist.label)")
+        let duplicate = app.buttons["duplicateTool"].firstMatch
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 10), "Duplicate is in the cut's tool row")
+        duplicate.tap()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, (Double(field("total")) ?? 0) < before * 1.9 { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(Double(field("total")) ?? 0, before * 2, accuracy: 0.1, "the copy doubles the film: \(cutlist.label)")
+        XCTAssertEqual(playhead, before, accuracy: 0.1, "the playhead is at the copy's start: \(cutlist.label)")
+        XCTAssertEqual(selection(), "cut", "the copy is picked: \(cutlist.label)")
+        app.buttons["Undo"].firstMatch.tap()
+        let back = Date().addingTimeInterval(10)
+        while Date() < back, (Double(field("total")) ?? 0) > before * 1.1 { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(Double(field("total")) ?? 0, before, accuracy: 0.1, "Undo takes the copy away: \(cutlist.label)")
+    }
+
+    /// The ⋯ menu renames the project: the typed name replaces the old one.
+    func testRenamingTheProjectFromTheMenuKeepsTheTypedName() {
+        waitForTimeline()
+        app.buttons["More"].firstMatch.tap()
+        let item = app.buttons["Rename project…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "the menu has Rename project…")
+        item.tap()
+        let nameField = app.alerts.textFields.firstMatch   // an alert's field does not carry its identifier
+        XCTAssertTrue(nameField.waitForExistence(timeout: 10), "the name field is up")
+        let old = (nameField.value as? String) ?? ""
+        nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2) + "Beach day")
+        let typed = (nameField.value as? String) ?? "?"
+        let save = app.alerts.buttons["Save"].firstMatch
+        XCTAssertTrue(save.exists, "the alert has Save")
+        // the first tap on the alert's button is sometimes swallowed while the keyboard settles: tap until the alert is gone
+        var taps = 0
+        while app.alerts.count > 0, taps < 4 {
+            save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            taps += 1
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        let stillUp = "\(app.alerts.count) after \(taps) taps"
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, field("name") != "Beach day" { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(field("name"), "Beach day", "the project carries the typed name (field showed '\(typed)', was '\(old)', alerts after Save: \(stillUp)): \(cutlist.label)")
     }
 
     /// A slot that was picked and then left (a cut was tapped instead) starts over: its next tap picks, not opens.
@@ -173,10 +222,10 @@ final class TouchScenarioUITests: XCTestCase {
         XCTAssertTrue(piece.waitForExistence(timeout: 10), "the subtitle sits on its lane")
         // the lane runs the whole film; the subtitle was put at the playhead, which is the middle of the timeline
         timeline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width / 2 + 6, dy: piece.frame.midY - timeline.frame.minY)).tap()
-        XCTAssertTrue(waitForSelection("subtitle"), "one tap picks the subtitle (sel=\(selection()))")
+        XCTAssertTrue(waitForSelection("subtitle"), "one tap picks the subtitle: \(cutlist.label)")
         XCTAssertFalse(subtitleField.waitForExistence(timeout: 2), "and does not open it")
         pill("audio").tap()
-        XCTAssertTrue(waitForSelection("empty"), "the music slot takes the pick from the subtitle (sel=\(selection()))")
+        XCTAssertTrue(waitForSelection("empty"), "the music slot takes the pick from the subtitle: \(cutlist.label)")
         XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "without opening")
     }
 

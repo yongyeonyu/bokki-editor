@@ -206,11 +206,24 @@ struct RootView: View {
         return formatter.string(from: date)
     }
 
+    /// The name on a small card (the start screen's recent projects): an automatic name is only its date and time, since
+    /// "Edit" on every card pushed the time, the part that tells them apart, off the card's edge.
+    static func cardName(of project: EditProject) -> String {
+        let full = displayName(of: project)
+        guard full == autoName(for: project.createdAt) else { return full }
+        let formatter = DateFormatter()
+        formatter.locale = AppLanguage.current.locale
+        formatter.dateFormat = AppLanguage.current == .ko ? "M월 d일 a h:mm" : "MMM d, h:mm a"
+        return formatter.string(from: project.createdAt)
+    }
+
     /// The name to show: a name the app made itself follows the current language (and the Korean date style), whatever
     /// language it was made in; a name the person typed is shown as it is.
     static func displayName(of project: EditProject) -> String {
         let n = project.name
-        let isAuto = (n.hasPrefix("Edit ") && n.contains(",")) || (n.hasSuffix(" 편집") && n.contains("월"))
+        // "… copy" is a name too (a duplicated project keeps the date of its original in it)
+        let isCopy = n.hasSuffix(" copy") || n.hasSuffix(" 사본")
+        let isAuto = !isCopy && ((n.hasPrefix("Edit ") && n.contains(",")) || (n.hasSuffix(" 편집") && n.contains("월")))
         return isAuto ? autoName(for: project.createdAt) : n
     }
 

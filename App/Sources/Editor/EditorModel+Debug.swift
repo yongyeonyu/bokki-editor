@@ -184,6 +184,7 @@ extension EditorModel {
         let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
         let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, cuts)
+        // `said`: the last toast, kept after it fades (a UI test that looks for the toast itself can miss its 2.2 s)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, cuts) + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
     }
 }

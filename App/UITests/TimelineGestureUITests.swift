@@ -727,7 +727,11 @@ final class TimelineGestureUITests: XCTestCase {
         waitForTimeline()
         app.buttons["More"].tap()
         app.buttons["Save frame as photo"].tap()
-        XCTAssertTrue(app.staticTexts["Frame saved to your library"].waitForExistence(timeout: 20))
+        // the toast shows for 2.2 s and can be gone by the time the menu has closed and the query runs (8 of 8 misses on a
+        // quiet Mac, while the frame was saved each time): the probe keeps what was said
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !cutlist.label.contains("said=Frame saved to your library") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(cutlist.label.contains("said=Frame saved to your library"), cutlist.label)
     }
 
     /// Zoomed in far enough, the ruler shows one line per frame (frames at least 8 pt apart), and the + sits right

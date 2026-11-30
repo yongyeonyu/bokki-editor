@@ -410,6 +410,30 @@ final class EditProjectTests: XCTestCase {
         XCTAssertThrowsError(try p.moveCut(cutID: UUID(), toIndex: 0))
     }
 
+    func testDuplicateCutPutsACopyAfterItAndMovesTheTransition() throws {
+        var p = project(clip("a"))
+        try p.split(atTimeline: t(2400), snap: snap60)          // 0..4 | 4..10
+        let first = p.cuts[0].id
+        _ = try p.setSpeed(2, cutID: first)
+        _ = try p.setVolume(0.5, cutID: first)
+        _ = try p.setTransition(0.5, afterCutID: first)
+        let before = p.timelineDuration.seconds
+        let copy = try p.duplicateCut(cutID: first)
+        XCTAssertEqual(p.cuts.count, 3)
+        XCTAssertEqual(p.cuts[1].id, copy)
+        XCTAssertNotEqual(copy, first)
+        XCTAssertEqual(p.cuts[1].start.seconds, 0); XCTAssertEqual(p.cuts[1].end.seconds, 4)
+        XCTAssertEqual(p.cuts[1].speed, 2); XCTAssertEqual(p.cuts[1].volume, 0.5)
+        XCTAssertNil(p.cuts[0].transitionOut, "the original now meets its copy in a plain cut")
+        XCTAssertEqual(p.cuts[1].transitionOut, 0.5, "the copy leads into the next cut with the original's transition")
+        XCTAssertGreaterThan(p.timelineDuration.seconds, before + 1.4, "two seconds of timeline were added (less the transition's overlap moving)")
+        XCTAssertEqual(try p.editPlan(sourceURL: url).segments.count, 3)
+        try p.setDeleted(true, cutID: first)
+        XCTAssertFalse(p.canDuplicate(cutID: first), "a deleted cut is not copied")
+        XCTAssertThrowsError(try p.duplicateCut(cutID: first))
+        XCTAssertThrowsError(try p.duplicateCut(cutID: UUID()))
+    }
+
     func testInsertClipAtBoundaryStartEndAndInsideACut() throws {
         let a = clip("a"), b = clip("b", seconds: 3), c = clip("c", seconds: 2), d = clip("d", seconds: 1)
         var p = project(a)

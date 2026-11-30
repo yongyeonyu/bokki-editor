@@ -31,6 +31,9 @@ struct EditorView: View {
     @State private var logShareURL: URL?
     @State private var pickedImage: PhotosPickerItem?
     @State private var confirmRevert = false
+    /// The name being typed in "Rename project…" (nil: the alert is closed).
+    @State private var renameText = ""
+    @State private var showRename = false
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
 
@@ -39,13 +42,20 @@ struct EditorView: View {
             Color.black.ignoresSafeArea()
             switch model.loadState {
             case .loading:
-                VStack(spacing: 20) {
-                    ProgressView(tr("Loading video…", "영상을 불러오는 중…"))
+                // the first thing seen after choosing a video: the same quiet card as every other wait, with a line that
+                // says what is (not) happening to the original
+                VStack(spacing: BKSpacing.md) {
+                    ProgressView().controlSize(.large).tint(.white)
+                    Text(tr("Loading video…", "영상을 불러오는 중…")).font(.body.weight(.semibold)).foregroundStyle(.white)
                     if let p = model.loadProgress, let detail = Self.progressDetail(p) {
-                        Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).accessibilityIdentifier("loadProgress")
+                        Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.white.opacity(0.7)).accessibilityIdentifier("loadProgress")
                     }
-                    Button(tr("Cancel", "취소"), action: onClose).buttonStyle(.bordered)
+                    Text(tr("Your original stays as it is.", "원본은 그대로 둡니다."))
+                        .font(.footnote).foregroundStyle(.white.opacity(0.55))
+                    Button(tr("Cancel", "취소"), action: onClose).buttonStyle(.bordered).controlSize(.large).tint(.white)
+                        .padding(.top, BKSpacing.sm)
                 }
+                .padding(.horizontal, 32)
             case .failed(let message):
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
@@ -86,6 +96,15 @@ struct EditorView: View {
             Button(tr("Cancel", "취소"), role: .cancel) { model.pendingSRT = nil }
         } message: { pending in
             Text(tr("\(pending.overlaps) subtitles on the timeline overlap the file's.", "타임라인의 자막 \(pending.overlaps)개가 파일의 자막과 겹칩니다."))
+        }
+        // the alert closes (and `showRename` turns false) before the button's action runs: the typed name lives in its own state
+        .alert(tr("Rename project", "프로젝트 이름 바꾸기"), isPresented: $showRename) {
+            TextField(tr("Name", "이름"), text: $renameText)
+            Button(tr("Cancel", "취소"), role: .cancel) {}
+            Button(tr("Save", "저장")) {
+                let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { model.rename(name) }
+            }
         }
         .confirmationDialog(tr("Discard changes?", "변경 사항을 버릴까요?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button(tr("Discard Changes", "변경 사항 버리기"), role: .destructive, action: onClose)
@@ -403,6 +422,7 @@ struct EditorView: View {
                 Button { addFlow { ui.sheet = .addClips } } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                 if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
+                Button { renameText = RootView.displayName(of: model.project); showRename = true } label: { Label(tr("Rename project…", "프로젝트 이름 바꾸기…"), systemImage: "pencil") }
                 Divider()
                 if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
                 if let onSettings { Button(action: onSettings) { Label(tr("Settings", "설정"), systemImage: "gearshape") } }
@@ -646,7 +666,7 @@ struct EditorView: View {
     private var toolbar: some View {
         let clipTools = clipTools
         // the tools scroll sideways (no More menus); the way back and undo / redo stay put at the ends
-        return BKScrollingToolRow {
+        return BKScrollingToolRow(row: String(describing: toolbox.context)) {
             if clipTools || ui.mediaMenu {
                 BKBackTool { if clipTools { leaveClipTools() } else { ui.mediaMenu = false } }.frame(width: 40)
                 BKToolRowDivider()

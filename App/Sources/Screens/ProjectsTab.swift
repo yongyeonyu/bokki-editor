@@ -18,6 +18,24 @@ struct ProjectsTab: View {
     @State private var showRelinkPicker = false
     @State private var importMessage: String?
     @State private var importing = false
+    /// The project being renamed and the name typed so far.
+    @State private var renaming: EditProject?
+    @State private var renameText = ""
+    @State private var showRename = false
+
+    /// A copy of a project under a new id, named "… copy": try something on the copy and keep the first edit.
+    private func duplicate(_ project: EditProject) {
+        var copy = project
+        copy.id = UUID()
+        copy.name = RootView.displayName(of: project) + tr(" copy", " 사본")
+        copy.touchNow()
+        store.save(copy)
+    }
+
+    private func delete(_ project: EditProject) {
+        store.delete(project.id)
+        if project.id == openProjectID { onDeletedOpen?() }
+    }
 
     /// Imports the FINALiER project; when it links to videos outside the package, asks for those files and tries again with them.
     private func runImport(_ url: URL, files: [URL]) {
@@ -48,7 +66,14 @@ struct ProjectsTab: View {
                             Button { onOpen(project) } label: { ProjectRow(library: library, project: project) }
                                 .tint(.primary)
                                 .contextMenu {
+                                    // the open project is renamed in the editor (its ⋯ menu): the editor saves over the file
+                                    if project.id != openProjectID {
+                                        Button { renameText = RootView.displayName(of: project); renaming = project; showRename = true } label: { Label(tr("Rename", "이름 바꾸기"), systemImage: "pencil") }
+                                    }
+                                    Button { duplicate(project) } label: { Label(tr("Duplicate", "복제"), systemImage: "plus.square.on.square") }
                                     Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
+                                    Divider()
+                                    Button(role: .destructive) { delete(project) } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
                                 }
                                 .swipeActions(edge: .leading) {
                                     Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
@@ -77,6 +102,16 @@ struct ProjectsTab: View {
                 Button(tr("Cancel", "취소"), role: .cancel) {}
             } message: {
                 Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
+            }
+            // the alert closes before the button's action runs, so `renaming` is not cleared by the closing itself
+            .alert(tr("Rename project", "프로젝트 이름 바꾸기"), isPresented: $showRename) {
+                TextField(tr("Name", "이름"), text: $renameText)
+                Button(tr("Cancel", "취소"), role: .cancel) { renaming = nil }
+                Button(tr("Save", "저장")) {
+                    let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if var project = renaming, !name.isEmpty { project.name = name; store.save(project) }
+                    renaming = nil
+                }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.folder, .package, UTType(filenameExtension: "finalier") ?? .folder]) { result in
                 if case .success(let url) = result { pendingImport = url }
@@ -201,7 +236,8 @@ private struct RecentProjectCard: View {
                 }
                 .frame(width: 96, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text(RootView.displayName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+            Text(RootView.cardName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
+                .accessibilityLabel(RootView.displayName(of: project))
             Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
         }
         .frame(width: 96)

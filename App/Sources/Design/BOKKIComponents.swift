@@ -283,6 +283,9 @@ struct BKToolRow<Content: View>: View {
 /// left, undo and redo at the right. Each tool is `BKLayout.scrollTool` wide, so the one cut off at the edge shows that
 /// the row goes on. A row that fits does not bounce.
 struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
+    /// Which row this is. A different row starts from its first tool: without this the new row kept the old one's
+    /// scroll offset and opened with its first tools off-screen.
+    var row: String = ""
     @ViewBuilder var leading: Leading
     @ViewBuilder var tools: Tools
     @ViewBuilder var trailing: Trailing
@@ -295,6 +298,7 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) { tools }
             }
+            .id(row)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.x + g.containerSize.width < g.contentSize.width - BKLayout.toolFade - 4

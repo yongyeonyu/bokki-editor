@@ -119,7 +119,7 @@ struct OutputSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "취소")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(tr("Export", "내보내기"), action: start).fontWeight(.semibold).accessibilityIdentifier("startExport") }
+                ToolbarItem(placement: .confirmationAction) { Button(action: start) { Text(tr("Export", "내보내기")).fontWeight(.semibold).foregroundStyle(.white) }.buttonStyle(.borderedProminent).accessibilityIdentifier("startExport") }
             }
         }
         .presentationDetents([.medium, .large])

@@ -49,6 +49,9 @@ struct TimelineView: View {
     @GestureState private var stripDragAlive = false
     /// True after a cancelled drag was ended from `stripDragAlive`: an `onEnded` that still follows it is not a new tap.
     @State private var stripEndedByCancel = false
+    /// What the raw touch probe needs to make a tap of a touch the strip's drag gesture never reported (not observed:
+    /// writing to it must not redraw the timeline).
+    @State private var rawStrip = RawStripTouch()
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
     @State private var laneTouching = false
@@ -98,23 +101,50 @@ struct TimelineView: View {
 
             }
             .contentShape(Rectangle())
-            .onAppear { model.viewportWidth = Double(geo.size.width); RawTouchProbe.install { [weak model] in model?.fingerDown() } }
+            .onAppear {
+                model.viewportWidth = Double(geo.size.width)
+                let raw = rawStrip
+                RawTouchProbe.install(region: { raw.frame }, onDown: { [weak model] in
+                    raw.pressSeen = false; raw.dragSeen = false; raw.madeTap = false; raw.serial &+= 1
+                    model?.fingerDown()
+                }, onUp: { [weak model] down, up, seconds in
+                    // A tap the strip's long-press recognizer saw start but its drag gesture never reported, began or
+                    // ended (test.md 2-2: `touches=D LPend`, no `B`, no `late`): the finger's own record is all there
+                    // is, so the tap is made from it. Only on the film itself, and only once SwiftUI has had its turn.
+                    let serial = raw.serial
+                    guard raw.frame.contains(down), seconds < 0.45,
+                          hypot(up.x - down.x, up.y - down.y) < TimelineInteraction.dragThreshold else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        guard let model, raw.serial == serial, raw.pressSeen, !raw.dragSeen else { return }
+                        let x = Double(down.x - raw.frame.minX)
+                        guard model.project.cutSpans(model.geometry).contains(where: { $0.contains(x) }) else { return }
+                        raw.madeTap = true
+                        model.touchLogMark("raw")
+                        model.touchBegan(x: x)
+                        model.touchEnded(x: x)
+                    }
+                })
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rawStrip.frame = $0 }
             .onChange(of: geo.size.width) { _, width in model.viewportWidth = Double(width) }
             .gesture(
                 // One drag gesture feeds the touch state machine: scrub, trim a boundary, long-press to reorder, tap to select.
                 DragGesture(minimumDistance: 0)
                     .updating($stripDragAlive) { _, alive, _ in alive = true }
                     .onChanged { value in
+                        rawStrip.dragSeen = true
                         if !touching { touching = true; stripEndedByCancel = false; model.touchBegan(x: Double(value.startLocation.x)) }
                         lastTouchX = Double(value.location.x)
                         model.touchMoved(x: lastTouchX)
                     }
                     .onEnded { value in
+                        rawStrip.dragSeen = true
                         if !touching {
                             // The finger came and went before SwiftUI reported a change (a quick tap on a busy main
                             // thread): the end is all there is. It is still a tap, so begin and end it here; before
                             // this such a tap was dropped and the cut was not selected (test.md 2-2).
                             guard !stripEndedByCancel else { stripEndedByCancel = false; return }
+                            guard !rawStrip.madeTap else { return }   // the raw probe already made this tap
                             model.touchLogMark("late")
                             model.touchBegan(x: Double(value.startLocation.x))
                         }
@@ -131,7 +161,7 @@ struct TimelineView: View {
                     .updating($pressing) { _, state, _ in state = true }
                     .onEnded { _ in model.noteLongPress(true) }
             )
-            .onChange(of: pressing) { _, isDown in if isDown { model.noteLongPress(false) } }   // every new touch starts unarmed; the recognizer's own state ends when it fires
+            .onChange(of: pressing) { _, isDown in if isDown { rawStrip.pressSeen = true; model.noteLongPress(false) } }   // every new touch starts unarmed; the recognizer's own state ends when it fires
             .accessibilityElement()
             .accessibilityIdentifier("timeline")
             .accessibilityLabel(tr("Timeline", "타임라인"))
@@ -436,7 +466,11 @@ struct TimelineView: View {
                     context.drawLayer { layer in
                         layer.clip(to: Path(inner))
                         if fits { layer.draw(label, at: CGPoint(x: rect.midX, y: y)) }
-                        else { layer.draw(label, at: CGPoint(x: inner.minX, y: y), anchor: .leading) }
+                        else {
+                            // one line, ending in an ellipsis: clipped mid-letter, "Subtitle" read as "Sub'"
+                            let line = label.measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: rect.height)).height
+                            layer.draw(label, in: CGRect(x: inner.minX, y: y - line / 2, width: inner.width, height: line))
+                        }
                     }
                 }
                 if isSelected {
@@ -521,6 +555,13 @@ struct TimelineView: View {
                     if bar.height > 0.5 { context.fill(Path(bar), with: .color(tint.opacity(0.35))) }
                     context.stroke(Path { $0.move(to: CGPoint(x: bar.minX, y: y)); $0.addLine(to: CGPoint(x: bar.maxX, y: y)) },
                                    with: .color(cut.id == selected ? .yellow : tint), lineWidth: cut.id == selected ? 2.5 : 1.5)
+                    // the line alone says nothing to someone who has not met it: the selected cut and any changed one carry their speed
+                    if cut.id == selected || cut.speed != 1, bar.width > 34 {
+                        let value = cut.speed == cut.speed.rounded() ? String(Int(cut.speed)) : String(format: "%.2g", cut.speed)
+                        context.draw(Text(Image(systemName: "gauge.with.needle")).font(.system(size: 9, weight: .semibold)).foregroundColor(cut.id == selected ? .yellow : .orange)
+                                     + Text(" \(value)×").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(cut.id == selected ? .yellow : .orange),
+                                     at: CGPoint(x: bar.minX + 4, y: y < mid ? y + 7 : y - 7), anchor: .leading)
+                    }
                 }
             }
             if let label {
@@ -877,14 +918,23 @@ struct BowTie: Shape {
 /// tell how long the timeline took to answer a touch. It never recognizes and takes nothing from the views.
 final class RawTouchProbe: UIGestureRecognizer {
     private var onDown: (() -> Void)?
+    private var onUp: ((CGPoint, CGPoint, TimeInterval) -> Void)?
+    private var region: (() -> CGRect)?
+    private var downPoint: CGPoint = .zero
+    private var downTime: TimeInterval = 0
 
-    @MainActor static func install(_ onDown: @escaping () -> Void) {
+    /// - Parameters:
+    ///   - region: the only part of the screen (window coordinates) where the probe also waits for the finger to leave.
+    ///   - onUp: where the finger landed and left and how long it stayed; one finger only, and only inside `region`.
+    @MainActor static func install(region: (() -> CGRect)? = nil, onDown: @escaping () -> Void, onUp: ((CGPoint, CGPoint, TimeInterval) -> Void)? = nil) {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for window in windows {
             let old = window.gestureRecognizers?.compactMap { $0 as? RawTouchProbe } ?? []
             old.forEach(window.removeGestureRecognizer)
             let probe = RawTouchProbe(target: nil, action: nil)
             probe.onDown = onDown
+            probe.onUp = onUp
+            probe.region = region
             probe.cancelsTouchesInView = false
             probe.delaysTouchesBegan = false
             probe.delaysTouchesEnded = false
@@ -892,8 +942,34 @@ final class RawTouchProbe: UIGestureRecognizer {
         }
     }
 
+    // Everywhere but in `region` the probe fails at once, as it always did: left "possible" over the whole screen it
+    // swallowed the action of a menu item (the ⋯ menu's "Save frame as photo" did nothing, 5 of 5 in the UI test).
+    // In `region` it stays possible until the finger leaves, so it hears the end; it still never recognizes, cancels
+    // nothing and delays nothing, and no other recognizer waits for it.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         onDown?()
+        guard onUp != nil, numberOfTouches == 1, let touch = touches.first,
+              region?().contains(touch.location(in: nil)) == true else { state = .failed; return }
+        downPoint = touch.location(in: nil)
+        downTime = touch.timestamp
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if numberOfTouches == 1, let touch = touches.first { onUp?(downPoint, touch.location(in: nil), touch.timestamp - downTime) }
         state = .failed
     }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+}
+
+/// The strip's frame on screen and what SwiftUI has said about the touch in progress (`TimelineView.rawStrip`).
+final class RawStripTouch {
+    var frame: CGRect = .zero
+    var pressSeen = false
+    var dragSeen = false
+    /// The probe made the tap itself; a drag end that still turns up for this touch is not a second tap.
+    var madeTap = false
+    var serial = 0
 }

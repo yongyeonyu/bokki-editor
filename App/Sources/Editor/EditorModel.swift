@@ -83,6 +83,8 @@ final class EditorModel {
     var canSaveUnverified: Bool { unverifiedExport != nil }
     @ObservationIgnored var exportTask: Task<Void, Never>?
     var toast: String?
+    /// The last toast's text, kept after it fades (the `cutlist` probe's `said`).
+    var lastSaid = ""
     /// The toast is a problem (a refused edit), not a confirmation: drawn as a warning and kept longer.
     var toastIsError = false
     var errorMessage: String? { didSet { if let errorMessage { AppLog.shared.log("error shown: \(errorMessage)") } } }
@@ -1061,6 +1063,21 @@ final class EditorModel {
         flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
     }
 
+    /// Whether the cut the tools act on can be copied (`EditProject.canDuplicate`).
+    var canDuplicateTarget: Bool { targetCut.map { project.canDuplicate(cutID: $0.id) } ?? false }
+
+    /// Puts a copy of the target cut right after it, selects the copy and moves the playhead to its start.
+    func duplicateTargetCut() {
+        guard let cut = targetCut else { return }
+        var copyID: UUID?
+        guard perform({ copyID = try $0.duplicateCut(cutID: cut.id) }), let copyID,
+              let index = project.cuts.firstIndex(where: { $0.id == copyID }) else { return }
+        selectedCutID = copyID
+        time = snapped(project.timelineStart(ofCutAt: index))
+        seekFull(time)
+        flash(tr("Cut duplicated", "컷을 복제했습니다"))
+    }
+
     /// Videos in the order they first appear on the timeline.
     var clipOrder: [UUID] {
         var seen = Set<UUID>(), order: [UUID] = []
@@ -1225,6 +1242,7 @@ final class EditorModel {
 
     func flash(_ text: String, error: Bool = false) {
         toast = text
+        lastSaid = text
         toastIsError = error
         AppLog.shared.log("message: \(text)")
         if error { UINotificationFeedbackGenerator().notificationOccurred(.warning) }

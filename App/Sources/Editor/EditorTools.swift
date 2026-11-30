@@ -207,6 +207,11 @@ struct EditorToolbox {
                            why: targetDeleted ? EditorGuide.Why.deletedPiece : EditorGuide.Why.noNextPiece) { if let spot { ui.sheet = .dissolve(spot) } },
                 // crop, turn, mirror, fit/fill on the preview itself (two fingers there turn and zoom the picture)
                 EditorTool(id: "crop", symbol: "crop.rotate", title: tr("Crop", "자르기"), disabled: target == nil || targetDeleted, why: offReason, accessibilityID: "cropTool") { model.beginCrop() },
+                // a copy right after the cut (repeat a moment, or try another speed or filter on the copy)
+                EditorTool(id: "duplicate", symbol: "plus.square.on.square", title: tr("Duplicate", "복제"), disabled: !model.canDuplicateTarget,
+                           why: target == nil ? EditorGuide.Why.noCutHere : targetDeleted ? EditorGuide.Why.deletedPiece
+                               : tr("A speed curve or a timelapse can't be duplicated. Split it first, or remove the curve.", "속도 곡선이나 타임랩스 컷은 복제할 수 없습니다. 먼저 나누거나 곡선을 지워 주세요."),
+                           accessibilityID: "duplicateTool") { model.duplicateTargetCut() },
                 EditorTool(id: "join", symbol: "arrow.triangle.merge", title: tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead, why: EditorGuide.Why.notOnASplit) { model.joinAtPlayhead() },
             ]
             if model.selectedCutID != nil && model.project.cuts.filter({ !$0.isDeleted }).count >= 2 {

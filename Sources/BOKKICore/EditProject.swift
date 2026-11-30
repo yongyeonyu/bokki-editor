@@ -815,6 +815,29 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return true
     }
 
+    /// Whether `duplicateCut` can copy this cut: a kept cut that is not part of a speed curve and not a timelapse (those
+    /// are made of several pieces or of a baked file, and are copied by making them again).
+    public func canDuplicate(cutID: UUID) -> Bool {
+        guard let cut = cuts.first(where: { $0.id == cutID }) else { return false }
+        return !cut.isDeleted && cut.speedGroup == nil && cut.timelapse == nil
+    }
+
+    /// Puts a copy of a cut right after it: the same footage, speed, volume, fades, crop and effects, under a new id.
+    /// The original's transition moves to the copy (it leads into the same next cut); the two halves meet in a plain cut.
+    @discardableResult
+    public mutating func duplicateCut(cutID: UUID) throws -> UUID {
+        guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
+        guard canDuplicate(cutID: cutID) else { throw EditError.cutNotFound }
+        var copy = cuts[index]
+        copy.id = UUID()
+        copy.gapBefore = nil
+        cuts[index].transitionOut = nil
+        cuts[index].transitionStyle = nil
+        cuts.insert(copy, at: index + 1)
+        touch()
+        return copy.id
+    }
+
     /// Puts a whole clip at timeline position `t`: at an existing boundary, or by splitting the cut under `t`.
     /// `snap` snaps the split point to a frame of the clip that is being split.
     @discardableResult
@@ -1053,4 +1076,6 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     private mutating func touch(_ now: Date = Date()) { modifiedAt = now.millisecondRounded }
     mutating func touchModified() { touch() }
+    /// Marks the project as changed now (a copy made in the projects list sorts to the top).
+    public mutating func touchNow() { touch() }
 }
