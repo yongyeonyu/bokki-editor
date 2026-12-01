@@ -198,6 +198,7 @@ extension EditorModel {
                 if mix.mixed {
                     let mixReport = try await AudioMix.verify(original: temp, mixed: mixedURL, audio: mixable.segments)
                     guard mixReport.ok else {
+                        if CommandLine.arguments.contains("-export") { keepFailedMix(base: temp, mixed: mixedURL, audio: mixable.segments, failures: mixReport.failures) }
                         throw PhotoError.unsupported(tr("The mixed sound didn't verify, so nothing was saved to your library.\n", "섞은 소리가 검증을 통과하지 못해 앨범에 저장하지 않았습니다.\n") + mixReport.failures.joined(separator: "\n"))
                     }
                     mixNotes += mixReport.details

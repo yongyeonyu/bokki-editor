@@ -119,6 +119,23 @@ struct RootView: View {
                 }
                 return
             }
+            if let i = args.firstIndex(of: "-srccheck"), i + 2 < args.count, let rate = Double(args[i + 2]), !didCorpus {
+                didCorpus = true; await SampleRateCheck.run(name: args[i + 1], rate: rate); return
+            }
+            // `-remove-video <id> [<id> …]`: deletes test clips that `-add-video` put in, by their local identifiers
+            // (logged as "saved as …"). iOS asks on the phone first; the items go to Recently Deleted.
+            if let i = args.firstIndex(of: "-remove-video"), i + 1 < args.count, library.hasAccess, !didCorpus {
+                didCorpus = true
+                let ids = Array(args[(i + 1)...].prefix { !$0.hasPrefix("-") })
+                let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+                do {
+                    try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(found) }
+                    AppLog.shared.log("remove-video: \(found.count) of \(ids.count) removed")
+                } catch {
+                    AppLog.shared.log("remove-video: failed: \(error.localizedDescription)")
+                }
+                return
+            }
             if args.contains("-mixcheck"), !didCorpus { didCorpus = true; await MixCheck.run(library: library); return }
             if args.contains("-recordslomo"), library.hasAccess, !didCorpus { didCorpus = true; await SlowMoRecorder().run(library: library); return }
             if args.contains("-corpus-timelapse"), library.hasAccess, !didCorpus {

@@ -598,3 +598,23 @@ for minutes on the simulator matches this, and a save started meanwhile waited o
 returns. It passed on the old pump as well (2026-12-01, Mac): there the failed writer still asked the sound input once
 more, so the hang this guards against was not reproduced, and the stalled look clips on the simulator are more likely a
 slow bake under load (8.3 s quiet, 195 s and more at load 160–620; `docs/TESTING.md`). The change stays as a guard.
+
+## Sound read at another rate is converted by the stream, not by the reader (2026-12-01, `CutVerifier.PCMStream`, iPhone 11 Pro)
+
+Found on the iPhone 11 Pro (iOS 27.2.1, test.md 2-5): 48 kHz stereo music over a 10 s 8 kHz mono video was refused at every
+save ("differs from the expected mix by 105–260%"); the Mac mixed and verified the same files (pulled from the phone) at 2.2%.
+The phone's mix kept the video's own sound exactly; the music in it was in place for 0.23 s, then 1.06 ms off, then drifting
+about 80 ppm. Reading the same 48 kHz file at 8 kHz with `AVAssetReaderTrackOutput` on the phone (`-srccheck <file> <rate>`,
+Debug) showed why: buffers of 682, 171, 342, 171, 512… frames, a 0.9 ms jump at 0.08 s, steady drift after it, and 80,015
+frames for 10 s. The reader's own rate conversion is not sample accurate on iOS; `AudioMix.convert` (layers at another rate) and
+the check (everything read at 48 kHz) both went through it.
+
+`PCMStream` now asks the reader only to decode (the settings without `AVSampleRateKey`, so the track's own rate), and when the
+rate asked for differs it converts with one `AVAudioConverter` (mastering quality) run over the whole stream. On the Mac a
+440 Hz tone read 48→8, 8→48 and 44.1→48 kHz now has the exact frame count and stays within 0.013 ms of its own clock
+(`testSoundReadAtAnotherRateKeepsItsTiming`); on the phone the same music-over-8 kHz save verified 2/2 (worst second 9.5%,
+6.7%). `testLongMusicOverAnEightKilohertzVideo` keeps the device's shape (music running past the end) on the Mac.
+
+A first guess, that the audio mix made a mono track 3 dB louder on iOS, was ffmpeg's own stereo-to-mono downmix in the
+analysis (it sums the two channels at -3 dB): read channel by channel, the phone's mix kept the video's sound at exactly its
+level. Nothing was changed for it.

@@ -176,6 +176,64 @@ final class EncoderPortTests: XCTestCase {
         }
     }
 
+    /// The shape of the device check of 2026-12-01 (iPhone 11 Pro): 48 kHz stereo music from 1 s to past the end over a 10 s
+    /// 8 kHz mono video. The iPhone refused it because its audio mix made the mono sound 3 dB louder (the Mac's does not, so
+    /// this passed before the fix too); `AudioMix.apply` now makes a non-stereo track stereo itself. Noise and a tone.
+    func testLongMusicOverAnEightKilohertzVideo() async throws {
+        for kind in ["noise", "tone"] {
+            let source = kind == "tone" ? "sine=frequency=440" : "anoisesrc=color=pink:amplitude=0.3:seed=7"
+            func make(_ rate: Int, _ channels: Int) throws -> URL {
+                try generated("port-long-\(kind)-\(rate)hz-\(channels)ch.mov",
+                              ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=10",
+                               "-f", "lavfi", "-i", "\(source):sample_rate=\(rate):duration=10",
+                               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30",
+                               "-c:a", "aac", "-ar", "\(rate)", "-ac", "\(channels)", "-shortest"])
+            }
+            let base = try make(8000, 1), music = try make(48000, 2)
+            let destination = FileManager.default.temporaryDirectory.appendingPathComponent("port-long-\(kind)-\(UUID().uuidString).mov")
+            defer { try? FileManager.default.removeItem(at: destination) }
+            let layer = AudioSegment(source: SourceRef(url: music), start: RationalTime(.zero), end: RationalTime(t(9.977)), outputStart: RationalTime(t(1)))
+            let mix = try await AudioMix.apply(exported: base, audio: [layer], to: destination)
+            let report = try await AudioMix.verify(original: base, mixed: destination, audio: [layer])
+            XCTAssertTrue(mix.mixed, "\(kind): \(mix.notes)")
+            XCTAssertTrue(report.ok, "\(kind): " + report.failures.joined(separator: " | "))
+        }
+    }
+
+    /// `CutVerifier.PCMStream` at another rate than the file's: every sample where it belongs. A 440 Hz tone is read 48 → 8 kHz
+    /// and 8 → 48 kHz; its phase must stay within 0.05 ms of the tone's own clock all the way through, and the length within a
+    /// few frames. The iPhone's reader conversion jumped 0.9 ms and drifted (2026-12-01); the stream now converts by itself.
+    func testSoundReadAtAnotherRateKeepsItsTiming() async throws {
+        for (fileRate, readRate) in [(48000, 8000.0), (8000, 48000.0), (44100, 48000.0)] {
+            let file = try generated("port-tone-\(fileRate).mov", ["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=10",
+                                                                  "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=\(fileRate):duration=10",
+                                                                  "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "\(fileRate)", "-ac", "2", "-shortest"])
+            let asset = AVURLAsset(url: file)
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            let track = try XCTUnwrap(tracks.first)
+            let range = try await track.load(.timeRange)
+            let stream = try XCTUnwrap(CutVerifier.PCMStream(asset: asset, track: track, range: range, settings: CutVerifier.pcmSettings(sampleRate: readRate, channels: 2)))
+            var left: [Float] = []
+            while true { let chunk = stream.take(65536); if chunk.isEmpty { break }; left += stride(from: 0, to: chunk.count, by: 2).map { chunk[$0] } }
+            let expected = range.duration.seconds * readRate
+            XCTAssertEqual(Double(left.count), expected, accuracy: readRate * 0.002, "\(fileRate) → \(Int(readRate)): length")
+            // phase of the tone in 20 ms windows against sin(2π·440·t)
+            let window = Int(readRate * 0.02)
+            var worst = 0.0, at = 0.0
+            for start in stride(from: Int(readRate * 0.1), to: left.count - window - Int(readRate * 0.1), by: window) {
+                var c = 0.0, s = 0.0
+                for i in 0..<window { let t = Double(start + i) / readRate; c += Double(left[start + i]) * cos(2 * .pi * 440 * t); s += Double(left[start + i]) * sin(2 * .pi * 440 * t) }
+                // sin(ωt) has phase -π/2 against cos: the offset in ms from there
+                var d = atan2(s, c) - .pi / 2
+                d = (d + .pi).truncatingRemainder(dividingBy: 2 * .pi); if d < 0 { d += 2 * .pi }; d -= .pi
+                let ms = abs(d / (2 * .pi * 440) * 1000)
+                if ms > worst { worst = ms; at = Double(start) / readRate }
+            }
+            print("PCMSTREAM \(fileRate) → \(Int(readRate)): \(left.count) frames (expected \(Int(expected))), worst phase \(String(format: "%.3f", worst)) ms at \(String(format: "%.2f", at)) s")
+            XCTAssertLessThan(worst, 0.05, "\(fileRate) → \(Int(readRate)): the tone is \(worst) ms off at \(at) s")
+        }
+    }
+
     /// Odd nominal frame rates (PAL 25, film 23.976, 59.94, 15 from screen captures and older phones): two cuts with a
     /// dissolve between them (the dissolve is rendered at the clip's rate) and one at double speed save and verify.
     func testOddFrameRatesRenderAndVerify() async throws {

@@ -198,3 +198,70 @@ extension EditorModel {
         return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, cuts) + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
     }
 }
+
+// MARK: - Debug: the files of a mix that failed its check
+
+extension EditorModel {
+    /// `-export` only: a mix that failed its check leaves its export, its mixed copy and its layers' source files in
+    /// Documents/mixfail (with the layers' placement in mixfail.txt), so the Mac can pull them and run `AudioMix.verify` on
+    /// exactly what the device made.
+    func keepFailedMix(base: URL, mixed: URL, audio: [AudioSegment], failures: [String]) {
+        guard let docs = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return }
+        let dir = docs.appendingPathComponent("mixfail", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: base, to: dir.appendingPathComponent("base." + base.pathExtension))
+        try? FileManager.default.copyItem(at: mixed, to: dir.appendingPathComponent("mixed." + mixed.pathExtension))
+        var lines = failures
+        for (n, segment) in audio.enumerated() {
+            let file = segment.source.url
+            let name = "layer\(n)." + (file?.pathExtension ?? "none")
+            if let file { try? FileManager.default.copyItem(at: file, to: dir.appendingPathComponent(name)) }
+            lines.append("\(name): start \(segment.start.cmTime.value)/\(segment.start.cmTime.timescale) end \(segment.end.cmTime.value)/\(segment.end.cmTime.timescale) "
+                         + "at \(segment.outputStart.cmTime.value)/\(segment.outputStart.cmTime.timescale) volume \(segment.volume) fade \(segment.fadeIn)/\(segment.fadeOut) from \(file?.lastPathComponent ?? segment.source.id)")
+        }
+        try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("mixfail.txt"), atomically: true, encoding: .utf8)
+        AppLog.shared.log("mix check failed: files kept in Documents/mixfail")
+    }
+}
+
+// MARK: - Debug: the platform's sample-rate conversion on its own
+
+enum SampleRateCheck {
+    /// `-srccheck <name> <rate>`: reads Documents/<name>'s sound through `AVAssetReaderTrackOutput` at <rate> Hz, stereo float
+    /// (the way `AudioMix.convert` and the mix check read a layer), and writes the samples to Documents/srccheck.raw for the
+    /// Mac to compare with its own reading of the same file.
+    static func run(name: String, rate: Double) async {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let asset = AVURLAsset(url: docs.appendingPathComponent(name))
+        do {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { AppLog.shared.log("srccheck: no sound"); return }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
+            reader.add(output)
+            reader.startReading()
+            var data = Data()
+            var buffers = 0
+            var log: [String] = []
+            while let sample = output.copyNextSampleBuffer() {
+                guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+                let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                let count = CMSampleBufferGetNumSamples(sample)
+                if buffers < 40 { log.append("buffer \(buffers): pts \(pts.value)/\(pts.timescale) frames \(count) at byte \(data.count / 8)") }
+                buffers += 1
+                var length = 0
+                var pointer: UnsafeMutablePointer<CChar>?
+                if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == kCMBlockBufferNoErr, let pointer {
+                    data.append(UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self), count: length)
+                }
+            }
+            try data.write(to: docs.appendingPathComponent("srccheck.raw"))
+            try log.joined(separator: "\n").write(to: docs.appendingPathComponent("srccheck.txt"), atomically: true, encoding: .utf8)
+            AppLog.shared.log("srccheck: \(name) at \(Int(rate)) Hz: \(data.count / 8) frames in \(buffers) buffers, status \(reader.status.rawValue)")
+        } catch {
+            AppLog.shared.log("srccheck: failed: \(error.localizedDescription)")
+        }
+    }
+}

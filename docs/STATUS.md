@@ -88,12 +88,16 @@ join, subtitles written or imported, music, sound effects, one overlay) plus fil
   memory and the save failed (-11819). Fixed in `LookGrader.graded` (a pool per picture, pooled buffers; `docs/ENGINE.md`),
   and a save now waits for a look clip the preview is making. Two saves passed on the phone after the fix. New harness
   options `-layers=look[:id],sfx`; `-export` leaves `Documents/export-last.mov`. Committed `cf38f86`, in no build.
-- Then (2026-12-01, two code reviews): ten fixes in the working tree, not committed. A writer whose one input fails now
+- Then (2026-12-01, two code reviews): ten fixes, committed `08157b0`, pushed. A writer whose one input fails now
   ends its other inputs too, without cutting off one that is mid-append (`PumpLanes`, `FillerWaits`, `TimelapseBaker`;
   `docs/ENGINE.md`). A save waits for the preview's look run only while it makes progress (300 s limit), and the preview
   reopens clips the save made. Smaller fixes: stale look runs, a tap handled twice, the delete dialog title, the duplicate
   error text. Engine suite passes; the filter UI test failed 5/5 under load 619 and passed 5/5 at load 36–190 (a slow
   bake under load, not a hang; test.md 2-11).
+- Then (2026-12-01, device check on the iPhone 11 Pro, not committed): music over an 8 kHz video was refused at every save on
+  the phone; iOS `AVAssetReader` rate conversion is not sample accurate. `CutVerifier.PCMStream` now decodes at the track's
+  rate and converts with one `AVAudioConverter` (`docs/ENGINE.md` "Sound read at another rate"; test.md 2-5). Engine 245/246
+  (1 skipped), the phone 2/2.
 
 Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is the owner's call: test.md §1.
 

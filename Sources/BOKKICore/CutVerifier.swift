@@ -519,35 +519,92 @@ public enum CutVerifier {
     }
 
     /// Pulls decoded float samples out of a reader a chunk at a time.
+    /// Decoded sound as interleaved float samples, at the rate and channel count `settings` ask for.
+    ///
+    /// The reader only decodes (at the track's own rate); a different rate is made here by one `AVAudioConverter` that runs
+    /// over the whole stream. `AVAssetReaderTrackOutput`'s own rate conversion is not sample accurate on iOS: on the iPhone 11
+    /// Pro (iOS 27.2) a 48 kHz tone read at 8 kHz came in buffers of 682, 171, 342… frames, jumped 0.9 ms at 0.08 s, drifted
+    /// after that and ended 15 frames long, and music over an 8 kHz video was then refused by the mix check (2026-12-01).
     final class PCMStream {
         private let reader: AVAssetReader
         private let output: AVAssetReaderTrackOutput
         private var pending: [Float] = []
         private var finished = false
+        private let channels: Int
+        private let targetRate: Double
+        private var nativeFirst: CMSampleBuffer?
+        private var converter: AVAudioConverter?
+        private var inFormat: AVAudioFormat?
+        private var outFormat: AVAudioFormat?
+        private var sourceEnded = false
 
         init?(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, settings: [String: Any]) {
             guard let reader = try? AVAssetReader(asset: asset) else { return nil }
             reader.timeRange = range
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            var native = settings
+            native.removeValue(forKey: AVSampleRateKey)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: native)
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
             guard reader.startReading() else { return nil }
             self.reader = reader
             self.output = output
+            self.channels = settings[AVNumberOfChannelsKey] as? Int ?? 2
+            self.targetRate = settings[AVSampleRateKey] as? Double ?? 0
+            // the first buffer tells the track's own rate; a converter is made only when it differs from the one asked for
+            nativeFirst = output.copyNextSampleBuffer()
+            guard targetRate > 0, let first = nativeFirst, let description = CMSampleBufferGetFormatDescription(first),
+                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee, asbd.mSampleRate != targetRate,
+                  let from = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: asbd.mSampleRate, channels: AVAudioChannelCount(channels), interleaved: true),
+                  let to = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: AVAudioChannelCount(channels), interleaved: true),
+                  let converter = AVAudioConverter(from: from, to: to) else { return }
+            converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+            converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
+            self.converter = converter
+            self.inFormat = from
+            self.outFormat = to
         }
 
         var remaining: Int { pending.count }
 
         func pushFront(_ samples: [Float]) { pending.insert(contentsOf: samples, at: 0) }
 
+        /// The next decoded buffer at the track's own rate, nil at the end.
+        private func nextNative() -> [Float]? {
+            let sample: CMSampleBuffer?
+            if let first = nativeFirst { sample = first; nativeFirst = nil } else { sample = output.copyNextSampleBuffer() }
+            guard let sample, let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+            let length = CMBlockBufferGetDataLength(block)
+            var chunk = [Float](repeating: 0, count: length / 4)
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk)
+            return chunk
+        }
+
         /// Up to `count` samples (fewer only when the stream ends).
         func take(_ count: Int) -> [Float] {
             while pending.count < count, !finished {
-                guard let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) else { finished = true; break }
-                let length = CMBlockBufferGetDataLength(block)
-                var chunk = [Float](repeating: 0, count: length / 4)
-                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk)
-                pending.append(contentsOf: chunk)
+                if let converter, let inFormat, let outFormat {
+                    guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: 4096) else { finished = true; break }
+                    var error: NSError?
+                    let status = converter.convert(to: out, error: &error) { _, inputStatus in
+                        guard !self.sourceEnded, let chunk = self.nextNative(), !chunk.isEmpty,
+                              let buffer = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: AVAudioFrameCount(chunk.count / self.channels)) else {
+                            self.sourceEnded = true
+                            inputStatus.pointee = .endOfStream
+                            return nil
+                        }
+                        buffer.frameLength = AVAudioFrameCount(chunk.count / self.channels)
+                        chunk.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: chunk.count) }
+                        inputStatus.pointee = .haveData
+                        return buffer
+                    }
+                    let n = Int(out.frameLength) * channels
+                    if n > 0 { pending.append(contentsOf: UnsafeBufferPointer(start: out.floatChannelData![0], count: n)) }
+                    if status == .error || status == .endOfStream || (n == 0 && sourceEnded) { finished = true }
+                } else {
+                    guard let chunk = nextNative() else { finished = true; break }
+                    pending.append(contentsOf: chunk)
+                }
             }
             let n = min(count, pending.count)
             let head = Array(pending.prefix(n))

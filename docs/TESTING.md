@@ -36,6 +36,8 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-01 `PCMStream` 직접 변환 뒤 엔진 전체(Mac, 부하 10~180) | **246건: 245 통과, 1 건너뜀, 0 실패**(262초, `** TEST SUCCEEDED **`). 새 `testSoundReadAtAnotherRateKeepsItsTiming`(48→8·8→48·44.1→48kHz 프레임 수 정확, 위상 최대 0.013ms), `testLongMusicOverAnEightKilohertzVideo` 포함. 시뮬레이터 UI 테스트는 안 돌림 | 2026-12-01 |
+| 2026-12-01 기기 2-5(iPhone 11 Pro iOS 27.2.1, Debug; ffmpeg 시험 영상을 `-add-video`로 추가) | 29.97fps·600틱 1080p 10초 `-layers=look -export` **통과**(원본 20/21틱 간격 그대로). 8kHz 모노 10초 위 48kHz 음악 `-layers=music -export` **고치기 전 4/4 저장 거부**(133·260·105·119%), Mac은 같은 파일로 2.2% 통과 → `-srccheck`로 iOS 리더 변환의 0.9ms 점프·드리프트·80015프레임 확인. `PCMStream` 수정 뒤 **2/2 통과**(9.5%·6.7%) | 2026-12-01 |
 | 2026-12-01 기기 L5 4K(iPhone 11 Pro iOS 27.2.1, `80a0806` Debug; ffmpeg로 만든 60초 3840×2160 HEVC 30fps + AAC를 `-add-video`로 사진에 추가) | `-open 0 -layers=look -export` **2/2 통과**: 기다림 → 필터 클립 52.6초·47.6초에 완성 → "export ok: 1 clips, verified true". 메모리 경고 없음, 온도 nominal. 저장 창 문구·저장 뒤 미리보기는 화면으로 안 봄 | 2026-12-01 |
 | 2026-12-01 디자인 병합 뒤 UI 묶음 전체(`14e4d5e`, BOKKI-Editor-rows, 부하 39~120) | **57건: 56 통과, 1 건너뜀(`StoreShotsUITests`), 0 실패**(1762초, `** TEST EXECUTE SUCCEEDED **`), 한 번 실행, 실행 실패 없음. 빌드 `** TEST BUILD SUCCEEDED **`. 엔진은 안 바뀌어 안 돌림 | 2026-12-01 |
 | 2026-12-01 기기 L5 30초 클립(iPhone 11 Pro iOS 27.2.1, 디자인 병합 `14e4d5e` + `-add-video` Debug; `ui-film.mov` 30.3초 720×1280을 사진에 추가) | `-open 0 -layers=look -export` **2/2 통과**: "export: waiting for the look clip" → 필터 클립 3.9초·3.8초에 완성 → "export ok: 1 clips, verified true". 메모리 경고 없음, 온도 nominal. 4K 긴 영상·저장 창 문구·저장 뒤 미리보기는 화면으로 안 봄 | 2026-12-01 |
