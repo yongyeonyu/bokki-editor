@@ -24,7 +24,8 @@ final class RecentProjectsUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the first screen lists the edit under Recent projects")
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "recent-projects"; shot.lifetime = .keepAlways; add(shot)
         card.tap()
-        XCTAssertTrue(timeline.waitForExistence(timeout: 30), "a tap opens it in the editor")
+        // the same allowance as the first open: under the Mac's load reopening took over 30 s (2 of 11 runs, 2026-12-01)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 60), "a tap opens it in the editor")
     }
 
     /// Deleting a project from the list asks first: backing out keeps the row, "Delete project" removes it.

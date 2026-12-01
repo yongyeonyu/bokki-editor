@@ -46,7 +46,7 @@
       `UITestProbe` 뷰로 옮긴 뒤 5/5 통과(BOKKI-Editor-rows). 앱 사용자에게는 없던 문제(`-ui-test` 전용). 기기에서 메뉴 항목 확인은 G0.
       **2026-12-01 가끔 실패 2건**(부하 55~200, 11번 중 각 2번): `testSubtitleSheetAcceptsTextAndLineBreakThenCloses`에서 `typeText("Hello")`가
       "H"·"He"만 남김(글자마다 `push()`→`applySubtitle`→`liveEdit`이 메인 스레드에서 돎; XCUITest 입력 누락인지 앱이 글자를 잃는지 미확인 →
-      기기에서 자막 칸에 빠르게 쳐서 글자가 빠지는지 봄; 테스트는 값을 5초 기다리게 고친 뒤 10/10, 부하 낮을 때), `testAClosedEditComesBackFromTheFirstScreen`에서 최근 프로젝트 카드 탭 뒤 편집 화면이 30초 안에 안 뜸.
+      기기에서 자막 칸에 빠르게 쳐서 글자가 빠지는지 봄; 테스트는 값을 5초 기다리게 고친 뒤 10/10, 부하 낮을 때), `testAClosedEditComesBackFromTheFirstScreen`에서 최근 프로젝트 카드 탭 뒤 편집 화면이 30초 안에 안 뜸(기다림을 첫 열기와 같은 60초로 바꾼 뒤 10/10).
       "editor never appeared"(실행 시간 초과)는 다시 돌린다. 공유 테스트는 돌 때마다 사진 앱에 30초 영상을 하나씩 저장한다.
 - [ ] 2-4. `testPreviewFiveVideosAtOnceForProfiling`: 2026-11-30 시뮬레이터 앨범에 20초 4K 시험 영상 8개(날짜 2020년, 앨범 맨 뒤)를
       넣은 뒤 건너뛰지 않고 통과, 미리보기 3개 동시에 열려도 앱이 죽지 않음. 그러나 셋 다 -11800으로 재생되지 않고 남은 메모리가 0 MB로
