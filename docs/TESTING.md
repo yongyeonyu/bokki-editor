@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-01 기기 L5 4K(iPhone 11 Pro iOS 27.2.1, `80a0806` Debug; ffmpeg로 만든 60초 3840×2160 HEVC 30fps + AAC를 `-add-video`로 사진에 추가) | `-open 0 -layers=look -export` **2/2 통과**: 기다림 → 필터 클립 52.6초·47.6초에 완성 → "export ok: 1 clips, verified true". 메모리 경고 없음, 온도 nominal. 저장 창 문구·저장 뒤 미리보기는 화면으로 안 봄 | 2026-12-01 |
 | 2026-12-01 디자인 병합 뒤 UI 묶음 전체(`14e4d5e`, BOKKI-Editor-rows, 부하 39~120) | **57건: 56 통과, 1 건너뜀(`StoreShotsUITests`), 0 실패**(1762초, `** TEST EXECUTE SUCCEEDED **`), 한 번 실행, 실행 실패 없음. 빌드 `** TEST BUILD SUCCEEDED **`. 엔진은 안 바뀌어 안 돌림 | 2026-12-01 |
 | 2026-12-01 기기 L5 30초 클립(iPhone 11 Pro iOS 27.2.1, 디자인 병합 `14e4d5e` + `-add-video` Debug; `ui-film.mov` 30.3초 720×1280을 사진에 추가) | `-open 0 -layers=look -export` **2/2 통과**: "export: waiting for the look clip" → 필터 클립 3.9초·3.8초에 완성 → "export ok: 1 clips, verified true". 메모리 경고 없음, 온도 nominal. 4K 긴 영상·저장 창 문구·저장 뒤 미리보기는 화면으로 안 봄 | 2026-12-01 |
 | 2026-12-01 기기 L5 일부(iPhone 11 Pro iOS 27.2.1, `08157b0` Debug, `-open 0 -layers=look -export` 2회) | 2회 모두 "export: waiting for the look clip the preview is making" → 필터 완성(0.9초·0.3초) → **export ok, verified true**. 단 앨범 최신 영상이 0.1초 무음 클립이라 기다림이 1초 미만: 긴 4K 클립에서의 기다림·저장 창 문구·저장 뒤 미리보기는 **확인 안 됨** | 2026-12-01 |
