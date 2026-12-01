@@ -287,13 +287,28 @@ public enum TimelapseBaker {
             var soundAt = CMTime.zero
             var appendFailed = false
             var done: CheckedContinuation<Void, Never>?
-            /// One track has finished; the second one to finish resumes the wait.
+            /// Blocks running now: the wait ends only when none is, so nothing appends after it has ended.
+            var inside = 0
+            /// One track has finished; the second one to finish ends the wait (when its block returns).
             func finish(_ input: AVAssetWriterInput, failed: Bool = false) {
                 input.markAsFinished()
                 lock.lock()
-                if failed { appendFailed = true }
-                open -= 1
-                let resume = open == 0 ? done : nil
+                // a failed append ends the wait: the failed writer never asks the other track for data again
+                if failed { appendFailed = true; open = 0 } else { open -= 1 }
+                lock.unlock()
+            }
+            /// A block starts; false once the wait is over (a failed append ended it).
+            func enter() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                guard open > 0 else { return false }
+                inside += 1
+                return true
+            }
+            /// A block returns: the last one out after both tracks ended resumes the wait.
+            func exit() {
+                lock.lock()
+                inside -= 1
+                let resume = open <= 0 && inside == 0 ? done : nil
                 if resume != nil { done = nil }
                 lock.unlock()
                 resume?.resume()
@@ -303,12 +318,16 @@ public enum TimelapseBaker {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             state.done = done
             pictureIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.timelapse.pictures")) {
+                guard state.enter() else { return }
+                defer { state.exit() }
                 while pictureIn.isReadyForMoreMediaData {
                     guard let sample = output.copyNextSampleBuffer() else { state.finish(pictureIn, failed: reader.status == .failed); return }
                     guard pictureIn.append(sample) else { state.finish(pictureIn, failed: true); return }
                 }
             }
             soundIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.timelapse.silence")) {
+                guard state.enter() else { return }
+                defer { state.exit() }
                 while soundIn.isReadyForMoreMediaData {
                     guard CMTimeCompare(state.soundAt, length) < 0 else { state.finish(soundIn); return }
                     let to = CMTimeMinimum(CMTimeAdd(state.soundAt, CMTime(value: 1, timescale: 10)), length)

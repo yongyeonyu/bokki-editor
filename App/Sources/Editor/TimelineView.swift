@@ -133,6 +133,9 @@ struct TimelineView: View {
                     .updating($stripDragAlive) { _, alive, _ in alive = true }
                     .onChanged { value in
                         rawStrip.dragSeen = true
+                        // the raw probe already made this touch a tap (SwiftUI reported it more than 0.12 s late): a
+                        // second begin here would act on the cut the first tap just picked
+                        guard !rawStrip.madeTap else { return }
                         if !touching { touching = true; stripEndedByCancel = false; model.touchBegan(x: Double(value.startLocation.x)) }
                         lastTouchX = Double(value.location.x)
                         model.touchMoved(x: lastTouchX)

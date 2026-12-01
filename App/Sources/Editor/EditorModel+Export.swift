@@ -131,9 +131,25 @@ extension EditorModel {
             // A look clip the preview is still making is waited for, not made a second time beside it: before, a save started
             // while "applying the filter" spent its first 50 s making a second copy of the same 4K clip (iPhone 11 Pro,
             // 2026-11-30). A clip that failed in the preview is still made here, alone.
+            // The wait has a limit: a preview run that makes no progress (no clip finished, no byte written to the clip it
+            // is making) for `lookWaitLimit` seconds is stopped and its clips are made here, so a stalled run can never
+            // hold the save at 0 %, while a long clip that is still being written is waited for (the sheet says so).
             if looks.task != nil {
                 AppLog.shared.log("export: waiting for the look clip the preview is making")
-                while looks.task != nil { try await Task.sleep(nanoseconds: 200_000_000) }
+                var lastReady = looks.ready, lastBytes = LookBaker.bytesBeingMade(), quietSince = Date(), checked = Date()
+                while looks.task != nil {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    if looks.ready != lastReady { lastReady = looks.ready; quietSince = Date() }
+                    if Date().timeIntervalSince(checked) >= 5 {
+                        checked = Date()
+                        let bytes = LookBaker.bytesBeingMade()
+                        if bytes != lastBytes { lastBytes = bytes; quietSince = Date() }
+                    }
+                    if Date().timeIntervalSince(quietSince) > Self.lookWaitLimit {
+                        AppLog.shared.log("export: the preview's look run made no progress for \(Int(Self.lookWaitLimit)) s; stopped it, the save makes the clips")
+                        stopLooksForSave()
+                    }
+                }
                 guard run == exportRun else { return }
             }
             let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
@@ -198,6 +214,7 @@ extension EditorModel {
             save()
             notes += mixNotes
             exportStage = .done(notes: notes + report.notes)
+            ensureLooks()   // clips the save made for cuts the preview had given up on are opened for the preview now
             AppLog.shared.log("export ok: \(project.clips.count) clips, verified \(report.ok), notes: \((notes + report.notes).joined(separator: " | "))")
             UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
             notifyIfAway(title: tr("Export finished", "내보내기 완료"), body: tr("The video is in your library.", "영상을 앨범에 저장했습니다."))

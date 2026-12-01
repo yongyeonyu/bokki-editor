@@ -594,7 +594,8 @@ public enum Renderer {
         await cancellable { cancel in
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let group = DispatchGroup()
-            for (input, output) in pairs {
+            let lanes = PumpLanes(count: pairs.count, group: group)
+            for (lane, (input, output)) in pairs.enumerated() {
                 group.enter()
                 var sourceIndex = 0, written = 0, outIndex = 0
                 var held: CMSampleBuffer?
@@ -604,10 +605,17 @@ public enum Renderer {
                 let isVideo = input === videoInput
                 // A failed append means the writer has failed: it never asks for more data again, so this input is
                 // finished here, or the pump would wait forever. The caller reads the writer's error.
-                var finished = false
-                func finish() { guard !finished else { return }; finished = true; input.markAsFinished(); group.leave() }
+                // A failed append ends every input of the pump, not just its own: once the writer has failed it never asks
+                // the other input for data again either, and that input waited forever (a look clip that was neither
+                // made nor failed, the simulator, 2026-11-30).
+                func finish() { if lanes.end(lane) { input.markAsFinished() } }
+                func fail() { lanes.endAll(); finish() }
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.\(input.mediaType.rawValue)")) {
-                    while !finished, input.isReadyForMoreMediaData {
+                    // an input ended by another one's failure while it is in here leaves the group only on its way out,
+                    // so nothing appends to the writer after the pump has returned
+                    guard lanes.enter(lane) else { return }
+                    defer { lanes.exit(lane) }
+                    while !lanes.isEnded(lane), input.isReadyForMoreMediaData {
                         if cancel.isSet { finish(); return }   // the export was cancelled: the caller cancels the writer
                         if ended {   // the held last frame was waiting for room
                             if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
@@ -652,12 +660,12 @@ public enum Renderer {
                         }
                         if isVideo, holdLastVideoFrameUntil != nil {
                             if let previous = held {
-                                guard input.append(previous) else { finish(); return }
+                                guard input.append(previous) else { fail(); return }
                                 counter.increment()
                             }
                             held = sample
                         } else {
-                            guard input.append(sample) else { finish(); return }
+                            guard input.append(sample) else { fail(); return }
                             if isVideo { counter.increment() }
                         }
                     }
@@ -682,6 +690,49 @@ public enum Renderer {
         writer.cancelWriting()
         try? FileManager.default.removeItem(at: url)
         throw CancellationError()
+    }
+}
+
+/// Which inputs of one pump have ended. Each leaves the pump's group exactly once, whichever queue ends it, and never
+/// while its own block is running: an input ended from another queue leaves when its block returns.
+final class PumpLanes: @unchecked Sendable {
+    private let lock = NSLock()
+    private let count: Int
+    private var ended: [Bool]
+    private var inside: [Bool]
+    private var left: [Bool]
+    private let group: DispatchGroup
+    init(count: Int, group: DispatchGroup) {
+        self.count = count
+        ended = Array(repeating: false, count: count); inside = ended; left = ended
+        self.group = group
+    }
+    /// The input's block starts; false when the input has ended (the block returns at once).
+    func enter(_ lane: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !ended[lane] else { return false }
+        inside[lane] = true
+        return true
+    }
+    /// The input's block returns: an ended input leaves the group now.
+    func exit(_ lane: Int) {
+        lock.lock(); inside[lane] = false; let leave = leaveIfDone(lane); lock.unlock()
+        if leave { group.leave() }
+    }
+    /// Ends one input; true when this call ended it (the caller then marks it finished).
+    func end(_ lane: Int) -> Bool {
+        lock.lock(); let first = !ended[lane]; ended[lane] = true; let leave = leaveIfDone(lane); lock.unlock()
+        if leave { group.leave() }
+        return first
+    }
+    /// Ends every input that is still open, without marking them finished (the writer has failed; the caller reads its error).
+    func endAll() { for lane in 0..<count { _ = end(lane) } }
+    func isEnded(_ lane: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return ended[lane] }
+    /// Under the lock: whether `lane` leaves the group now (ended, out of its block, not left yet).
+    private func leaveIfDone(_ lane: Int) -> Bool {
+        guard ended[lane], !inside[lane], !left[lane] else { return false }
+        left[lane] = true
+        return true
     }
 }
 

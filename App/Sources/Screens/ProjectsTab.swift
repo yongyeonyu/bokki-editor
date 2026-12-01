@@ -24,6 +24,13 @@ struct ProjectsTab: View {
     @State private var showRename = false
     /// The project the user asked to delete; it goes only after they confirm (there is no undo for a deleted project).
     @State private var deleting: EditProject?
+    @State private var deleteTitle = ""
+    /// Asks before deleting `project`; the title is set here and kept while the dialog closes.
+    private func askToDelete(_ project: EditProject) {
+        let name = RootView.displayName(of: project)
+        deleteTitle = tr("Delete \"\(name)\"?", "\"\(name)\" 프로젝트를 삭제할까요?")
+        deleting = project
+    }
 
     /// A copy of a project under a new id, named "… copy": try something on the copy and keep the first edit.
     private func duplicate(_ project: EditProject) {
@@ -76,10 +83,10 @@ struct ProjectsTab: View {
                                     Button { duplicate(project) } label: { Label(tr("Duplicate", "복제"), systemImage: "plus.square.on.square") }
                                     Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
                                     Divider()
-                                    Button(role: .destructive) { deleting = project } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
+                                    Button(role: .destructive) { askToDelete(project) } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button { deleting = project } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }.tint(.red)
+                                    Button { askToDelete(project) } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }.tint(.red)
                                 }
                                 .swipeActions(edge: .leading) {
                                     Button { exportingProject = project } label: { Label("FINALiER", systemImage: "square.and.arrow.up") }.tint(.blue)
@@ -104,8 +111,8 @@ struct ProjectsTab: View {
             } message: {
                 Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
             }
-            .confirmationDialog(tr("Delete \"\(deleting.map(RootView.displayName(of:)) ?? "")\"?", "\"\(deleting.map(RootView.displayName(of:)) ?? "")\" 프로젝트를 삭제할까요?"),
-                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            // the title is kept while the dialog closes (`deleteTitle`): built from `deleting` it read 'Delete ""?' as it went
+            .confirmationDialog(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                 Button(tr("Delete project", "프로젝트 삭제"), role: .destructive) { if let project = deleting { delete(project) }; deleting = nil }
                 Button(tr("Cancel", "취소"), role: .cancel) { deleting = nil }
             } message: {

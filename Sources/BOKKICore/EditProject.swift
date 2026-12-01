@@ -242,6 +242,7 @@ public enum EditError: LocalizedError {
     case noKeptCuts
     case noGap
     case laneFull
+    case cannotDuplicate
     public var errorDescription: String? {
         switch self {
         case .cutNotFound: tr("Cut not found.", "컷을 찾을 수 없습니다.")
@@ -251,6 +252,7 @@ public enum EditError: LocalizedError {
         case .noKeptCuts: tr("No cuts are left.", "남아 있는 컷이 없습니다.")
         case .noGap: tr("There is no empty stretch there.", "그 위치에 빈 구간이 없습니다.")
         case .laneFull: tr("There is no room there: the lanes are full (up to 3 overlays or images, 3 sounds and 1 subtitle at a time).", "그 위치에는 자리가 없습니다. 줄이 가득 찼습니다 (오버레이·이미지 3개, 소리 3개, 자막 1개까지 겹칠 수 있습니다).")
+        case .cannotDuplicate: tr("A speed curve or a timelapse can't be duplicated. Split it first, or remove the curve.", "속도 곡선이나 타임랩스 컷은 복제할 수 없습니다. 먼저 나누거나 곡선을 지우세요.")
         }
     }
 }
@@ -827,7 +829,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     @discardableResult
     public mutating func duplicateCut(cutID: UUID) throws -> UUID {
         guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
-        guard canDuplicate(cutID: cutID) else { throw EditError.cutNotFound }
+        guard canDuplicate(cutID: cutID) else { throw EditError.cannotDuplicate }
         var copy = cuts[index]
         copy.id = UUID()
         copy.gapBefore = nil

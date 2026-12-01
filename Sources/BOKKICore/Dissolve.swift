@@ -427,6 +427,7 @@ extension Renderer {
         let counter = Reencoder.FrameCounter()
         final class Cursor: @unchecked Sendable { var next = 0 }
         let cursor = Cursor()
+        let waits = FillerWaits()
         // The picture and the silence are fed at the same time, each on its own queue. Fed one after the other (all the
         // picture, then the sound) the writer stops taking picture once it is far ahead of the sound and never asks
         // again: a one-minute stretch hung for good (`EncoderPortTests`, the flaw of BOKKI Encoder `4473680`).
@@ -434,11 +435,14 @@ extension Renderer {
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
                     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        guard waits.add(0, done) else { return }
                         videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
+                            guard waits.enter(0) else { return }
+                            defer { waits.exit(0) }
                             while videoIn.isReadyForMoreMediaData {
-                                if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); done.resume(); return }
+                                if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); waits.end(0); return }
                                 let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
-                                guard adaptor.append(black, withPresentationTime: time) else { videoIn.markAsFinished(); done.resume(); return }
+                                guard adaptor.append(black, withPresentationTime: time) else { waits.endAll(); return }
                                 cursor.next += 1
                                 counter.increment()
                             }
@@ -449,13 +453,17 @@ extension Renderer {
                     group.addTask {
                         // one second of silence at a time, up to the length of the picture
                         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                            guard waits.add(1, done) else { return }
                             final class Position: @unchecked Sendable { var at = CMTime.zero }
                             let position = Position()
                             audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler.audio")) {
+                                guard waits.enter(1) else { return }
+                                defer { waits.exit(1) }
                                 while audioIn.isReadyForMoreMediaData {
-                                    if CMTimeCompare(position.at, length) >= 0 || cancel.isSet { audioIn.markAsFinished(); done.resume(); return }
+                                    if CMTimeCompare(position.at, length) >= 0 || cancel.isSet { audioIn.markAsFinished(); waits.end(1); return }
                                     let end = CMTimeMinimum(CMTimeAdd(position.at, CMTime(value: 1, timescale: 1)), length)
-                                    guard let chunk = silence(from: position.at, to: end, format: silentFormat), audioIn.append(chunk) else { audioIn.markAsFinished(); done.resume(); return }
+                                    guard let chunk = silence(from: position.at, to: end, format: silentFormat) else { audioIn.markAsFinished(); waits.end(1); return }
+                                    guard audioIn.append(chunk) else { waits.endAll(); return }
                                     position.at = end
                                 }
                             }
@@ -495,5 +503,48 @@ extension Renderer {
             }
         }
         return true
+    }
+}
+
+/// The filler's picture and sound waits. A failed append ends both: the failed writer never asks the other input for
+/// data again, and its wait never ended (the same flaw as `PumpLanes` in `Renderer.pump`). A wait ends only while its
+/// own block is not running, so nothing appends after the filler has returned.
+final class FillerWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var ended: Set<Int> = []
+    private var inside: Set<Int> = []
+    private var failed = false
+    /// Registers a wait; false (and the wait ended at once) when the writer has already failed.
+    func add(_ id: Int, _ wait: CheckedContinuation<Void, Never>) -> Bool {
+        lock.lock()
+        guard !failed else { lock.unlock(); wait.resume(); return false }
+        waits[id] = wait
+        lock.unlock()
+        return true
+    }
+    /// The input's block starts; false when its wait has ended.
+    func enter(_ id: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !ended.contains(id) else { return false }
+        inside.insert(id)
+        return true
+    }
+    /// The input's block returns: an ended wait resumes now.
+    func exit(_ id: Int) {
+        lock.lock(); inside.remove(id); let wait = takeIfDone(id); lock.unlock()
+        wait?.resume()
+    }
+    func end(_ id: Int) { lock.lock(); ended.insert(id); let wait = takeIfDone(id); lock.unlock(); wait?.resume() }
+    func endAll() {
+        lock.lock(); failed = true
+        let ready = Array(waits.keys).compactMap { id -> CheckedContinuation<Void, Never>? in ended.insert(id); return takeIfDone(id) }
+        lock.unlock()
+        ready.forEach { $0.resume() }
+    }
+    /// Under the lock: the wait of `id` when it has ended and its block is not running.
+    private func takeIfDone(_ id: Int) -> CheckedContinuation<Void, Never>? {
+        guard ended.contains(id), !inside.contains(id) else { return nil }
+        return waits.removeValue(forKey: id)
     }
 }

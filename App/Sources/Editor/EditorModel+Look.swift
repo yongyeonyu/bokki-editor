@@ -46,6 +46,9 @@ enum LookCatalog {
     /// Made clips by cache file, opened once; the preview plays them in place of the footage.
     @ObservationIgnored var tracks: [URL: AVAssetTrack] = [:]
     @ObservationIgnored var task: Task<Void, Never>?
+    /// Which run `task` is: a run that was cancelled and ends late clears `task` only while it is still its own, not the
+    /// run started after it (a save waits on `task`, `EditorModel.export`).
+    @ObservationIgnored var run = 0
     /// Clips that failed or were stopped this session: not tried again on every rebuild.
     @ObservationIgnored var failed: Set<URL> = []
     /// True while a clip is being made.
@@ -95,19 +98,28 @@ extension EditorModel {
         guard looks.task == nil else { return }
         var missing: [(cut: Cut, url: URL, source: SourceRef)] = []
         for cut in project.cuts where cut.look != nil && !cut.isDeleted {
-            guard let url = lookURL(for: cut), let source = timelapseSource(for: cut), lookTrack(for: cut) == nil, !looks.failed.contains(url),
+            // a clip given up on (failed or stopped) is tried again only once it exists: a save made it in the cache
+            guard let url = lookURL(for: cut), let source = timelapseSource(for: cut), lookTrack(for: cut) == nil,
+                  !looks.failed.contains(url) || madeLook(for: cut) != nil,
                   !missing.contains(where: { $0.url == url }) else { continue }
             missing.append((cut, url, source))
         }
         guard !missing.isEmpty else { return }
         let looks = looks
+        looks.run += 1
+        let run = looks.run
+        AppLog.shared.log("look run \(run): \(missing.count) clip(s) to open or make")
         looks.task = Task { [weak self] in
             for item in missing {
-                guard let self, !Task.isCancelled, let look = item.cut.look, let asset = self.videos[item.cut.clipID] else { break }
+                guard let self, !Task.isCancelled, let look = item.cut.look, let asset = self.videos[item.cut.clipID] else {
+                    AppLog.shared.log("look run \(run): stopped before a clip (cancelled \(Task.isCancelled), video \(self?.videos[item.cut.clipID] != nil))")
+                    break
+                }
                 let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
                 let found = LookBaker.find(source: item.source, range: range, look: look)
                 let made = found != nil
-                if !made { looks.making = true }
+                // a run that was stopped and replaced while it waited changes nothing the newer run shows
+                if !made, looks.run == run { looks.making = true; AppLog.shared.log("look run \(run): making \(look.id), \(String(format: "%.1f", range.duration.seconds)) s") }
                 let started = Date()
                 do {
                     let url: URL
@@ -122,12 +134,17 @@ extension EditorModel {
                 } catch is CancellationError {
                     break
                 } catch {
+                    guard looks.run == run, !Task.isCancelled else {
+                        AppLog.shared.log("look run \(run): ended after it was stopped: \(AppLog.describe(error))")
+                        break
+                    }
                     looks.failed.insert(item.url)
                     AppLog.shared.log("LOOK FAILED \(look.id), cut \(String(format: "%.2f", item.cut.start.seconds))–\(String(format: "%.2f", item.cut.end.seconds)) s after \(String(format: "%.1f", Date().timeIntervalSince(started))) s: \(AppLog.describe(error))")
                     self.flash(tr("The filter couldn't be shown in the preview. It is made again when you save.", "필터를 미리보기에 입히지 못했습니다. 저장할 때 다시 만듭니다."), error: true)
                 }
-                looks.making = false
+                if looks.run == run { looks.making = false }
             }
+            guard looks.run == run else { return }      // stopped, and another run has started since
             looks.making = false
             looks.task = nil
             guard let self, !Task.isCancelled else { return }
@@ -138,11 +155,19 @@ extension EditorModel {
 
     /// The Stop button: the clips not made yet are left for the save (which makes them); the preview shows the footage.
     func stopMakingLooks() {
+        stopLooksForSave()
+        flash(tr("Stopped. The filter is applied when you save.", "멈췄습니다. 필터는 저장할 때 입힙니다."))
+    }
+
+    /// How long a save waits on a preview look run that makes no progress before it stops the run and makes the clips itself.
+    static let lookWaitLimit: TimeInterval = 300
+
+    /// A save stops the preview's look run without a message: the clips not made yet are made by the save.
+    func stopLooksForSave() {
         for cut in project.cuts where cut.look != nil {
             if let url = lookURL(for: cut), lookTrack(for: cut) == nil { looks.failed.insert(url) }
         }
         cancelLooks()
-        flash(tr("Stopped. The filter is applied when you save.", "멈췄습니다. 필터는 저장할 때 입힙니다."))
     }
 
     /// Stops making look clips (the editor is closing).

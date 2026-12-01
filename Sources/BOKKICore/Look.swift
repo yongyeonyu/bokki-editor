@@ -188,6 +188,13 @@ public enum LookBaker {
         return base.appendingPathComponent("BOKKI-look", isDirectory: true)
     }
 
+    /// Bytes written so far to the clips being made (`making-*.mov`): a bake in progress grows it, a stalled one does not.
+    public static func bytesBeingMade() -> Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("making-") }
+            .reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
     public static func clearCache() {
         try? FileManager.default.removeItem(at: cacheDirectory)
         indexLock.withLock { index = nil }

@@ -319,7 +319,8 @@ struct ExportSheet: View {
                 EmptyView()
             case .exporting(let p):
                 step(1, tr("Making the video", "영상을 만드는 중"),
-                     detail: model.exportPreview?.isFullyLossless == false
+                     detail: model.looks.making && p == 0 ? tr("Applying the filter first", "먼저 필터를 입히는 중입니다")
+                        : model.exportPreview?.isFullyLossless == false
                         ? tr("Copying, and re-encoding only where needed", "그대로 복사하고, 필요한 부분만 재인코딩합니다")
                         : tr("Copying without re-encoding", "재인코딩 없이 그대로 복사합니다"), progress: p)
                 estimateLine(progress: p)
