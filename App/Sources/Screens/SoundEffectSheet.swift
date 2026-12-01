@@ -86,7 +86,7 @@ struct SoundEffectSheet: View {
             .accessibilityIdentifier("sfxAdd-\(sound.id)")
             .accessibilityLabel(String(format: tr("Add %@", "%@ 넣기"), sound.name))
         }
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
     }
 
     private func hear(_ sound: BuiltInSound) {

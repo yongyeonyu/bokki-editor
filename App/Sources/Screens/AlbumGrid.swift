@@ -280,7 +280,7 @@ struct AddClipsSheet: View {
                             Text(importing).font(.footnote).multilineTextAlignment(.center)
                         }
                         .padding(20)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: BKRadius.xl, style: .continuous))
                     }
                 }
                 .fileImporter(isPresented: $showFiles, allowedContentTypes: ExternalVideoImport.allowedContentTypes, allowsMultipleSelection: true) { result in

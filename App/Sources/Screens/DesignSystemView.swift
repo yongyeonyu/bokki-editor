@@ -107,7 +107,8 @@ struct DesignSystemView: View {
 
     private var brandSwatches: [Swatch] {
         [
-            Swatch(name: "brand", color: BKColor.brand, note: tr("the one action colour", "유일한 액션 색")),
+            Swatch(name: "brand", color: BKColor.brand, note: tr("the one action colour, as ink", "유일한 액션 색 (글자·선)")),
+            Swatch(name: "brandFill", color: BKColor.brandFill, note: tr("the action colour under white text", "흰 글자 아래 채움")),
             Swatch(name: "brandWash", color: BKColor.brandWash, note: tr("selected background", "선택 배경")),
             Swatch(name: "onBrand", color: BKColor.onBrand, note: tr("text on brand", "브랜드 위 글자")),
         ]

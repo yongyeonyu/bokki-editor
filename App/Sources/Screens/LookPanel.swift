@@ -102,9 +102,9 @@ struct LookPanel: View {
 
     private var bigPicture: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(Color.black)
+            RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous).fill(Color.black)
             if let preview {
-                Image(decorative: preview, scale: 1).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10))
+                Image(decorative: preview, scale: 1).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
             } else {
                 ProgressView()
             }
@@ -121,14 +121,14 @@ struct LookPanel: View {
         return Button { chosen = id } label: {
             VStack(spacing: 4) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08))
+                    RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous).fill(Color.white.opacity(0.08))
                     if let image = id.flatMap({ thumbnails[$0] }) ?? (id == nil ? picture : nil) {
                         Image(decorative: image, scale: 1).resizable().scaledToFill()
                     }
                 }
                 .frame(width: 68, height: 68)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2.5))
+                .clipShape(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous).stroke(selected ? Color.accentColor : .clear, lineWidth: 2.5))
                 Text(name).font(.caption2).lineLimit(1).frame(width: 72)
                     .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
             }

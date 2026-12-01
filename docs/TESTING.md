@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-01 디자인 Apple 레퍼런스(브랜치 `design/apple-reference`, test.md 2-11; BOKKI-Editor-rows, 부하 36~310) | UI 6개 클래스 **42/42 통과**(`TimelineGestureUITests` 27, `SubtitleGridUITests` 6, `GuideUITests` 5, `RecentProjectsUITests` 2, `SampleVideosUITests` 1, `TransportUITests` 1; 2,064초, `** TEST EXECUTE SUCCEEDED **`). 빌드 `** TEST BUILD SUCCEEDED **`. 엔진은 안 바뀌어 돌리지 않음. 나머지 UI 클래스(SelectionBeforeAdd, TouchScenario, StoreShots)는 안 돌림 | 2026-12-01 |
 | 2026-12-01 필터 UI 다시 실행(리뷰 수정 10건 뒤 같은 빌드, BOKKI-Editor-rows, 부하 36~190) | `testLookAppliesToTheCutAndUndoRestoresIt` 5회 **5/5 통과**(158·91·65·61·60초, `** TEST EXECUTE SUCCEEDED **`). 부하 619에서의 5/5 실패는 부하로 느려진 굽기로 판정(굽는 파일 크기 기록은 셸 오류로 남지 않음) | 2026-12-01 |
 | 2026-12-01 `PumpFailureTests`(새, Mac): 20번째 그림에서 저장기를 일부러 실패시킴 | 고친 코드 **통과**(10초), 고치기 전 `Renderer.swift`로도 **통과**(2초) → 저장기 멈춤은 맥에서 재현 안 됨. 필터 굽기가 늦은 것은 부하 쪽이 더 유력 | 2026-12-01 |
 | 2026-12-01 코드 리뷰 수정 10건 뒤(저장기 입력 끝내기 `PumpLanes`·`FillerWaits`·타임랩스, 저장의 필터 대기 한도, 이전 필터 실행 가드, 탭 두 번, 삭제 창 제목, 복제 오류; Mac / BOKKI-Editor-rows) | 엔진 전체 **243건: 242 통과, 1 건너뜀, 0 실패**(1006초, 부하 118~222, `** TEST SUCCEEDED **`). 필터 UI `testLookAppliesToTheCutAndUndoRestoresIt` 5회: **5 실패** — 2회 "editor never appeared"(실행 실패), 3회 `lookready=N`(앱 기록: `look run 1: making hanoi_90s, 30.3 s` 뒤 5분 안에 끝나지 않음). 시작 부하 5, 끝 619(다른 세션 빌드). 같은 굽기 코드가 조용한 맥에서 8.3초(11-30 22:38), 부하 160~380에서 195.5초 → 부하로 느려진 것으로 보지만 **확인 안 됨**: 조용할 때 다시 돌리고 `making-*.mov`가 자라는지 볼 것 | 2026-12-01 |

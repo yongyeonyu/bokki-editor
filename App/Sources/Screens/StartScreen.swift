@@ -68,7 +68,7 @@ struct StartScreen: View {
                 .background(BKColor.stageControl, in: RoundedRectangle(cornerRadius: BKRadius.xl, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     Text("\(number)").font(BKFont.micro).foregroundStyle(BKColor.onBrand)
-                        .frame(width: 20, height: 20).background(BKColor.brand, in: Circle())
+                        .frame(width: 20, height: 20).background(BKColor.brandFill, in: Circle())
                         .offset(x: -6, y: -6)
                 }
             Text(title).font(BKFont.subhead).foregroundStyle(BKColor.onMedia)

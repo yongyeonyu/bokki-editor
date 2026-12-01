@@ -81,7 +81,7 @@ struct SubtitleListSheet: View {
                 Text("\(clock(line.start.seconds)) | \(clock(line.end.seconds))")
                     .font(BKFont.mono).foregroundStyle(playing ? BKColor.selection : BKColor.onMediaSecondary)
                     .padding(.horizontal, 6).padding(.vertical, 4)
-                    .background(BKColor.stageControl, in: RoundedRectangle(cornerRadius: 5))
+                    .background(BKColor.stageControl, in: RoundedRectangle(cornerRadius: BKRadius.sm, style: .continuous))
                     .fixedSize()
             }
             .buttonStyle(.plain)
@@ -149,7 +149,7 @@ struct SubtitleSplitSheet: View {
                 .font(BKFont.input)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(BKSpacing.md)
-                .background(BKColor.stageField, in: RoundedRectangle(cornerRadius: 10))
+                .background(BKColor.stageField, in: RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
                 .accessibilityIdentifier("subtitleSplitPreview")
             HStack(spacing: BKSpacing.md) {
                 Button { cut = max(cut - 1, 0) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }

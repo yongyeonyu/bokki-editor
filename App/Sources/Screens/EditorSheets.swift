@@ -101,8 +101,8 @@ struct DissolveSheet: View {
             VStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 20))
                     .frame(width: 56, height: 44)
-                    .background(Color.white.opacity(on ? 0.2 : 0.08), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? Color.accentColor : .clear, lineWidth: 2))
+                    .background(Color.white.opacity(on ? 0.2 : 0.08), in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous).stroke(on ? Color.accentColor : .clear, lineWidth: 2))
                 Text(title).font(.caption2).foregroundStyle(on ? .primary : .secondary).lineLimit(1).frame(width: 62)
             }
         }

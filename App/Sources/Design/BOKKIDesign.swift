@@ -27,12 +27,17 @@ import UIKit
 // MARK: - Palette
 
 enum BKColor {
-    // Brand and actions
-    /// The one action colour: the Export pill, primary buttons, the accent of the library.
+    // Brand and actions (Action Blue, after the Apple reference in DESIGN.md)
+    /// The one action colour as ink: text, glyphs and outlines that mean "you can act here".
+    /// The `AccentColor` asset: #0066CC in light, #2997FF in dark, so it reads on either surface.
     static let brand = Color.accentColor
+    /// The same blue as a fill under white text: the Export pill, primary buttons, a picked chip,
+    /// a numbered disc. Pinned to #0066CC in both appearances: the lighter dark-mode blue gives
+    /// white text only 3:1, this one gives 5.6:1.
+    static let brandFill = Color(red: 0.0, green: 0.4, blue: 0.8)
     /// A tinted wash of the brand for selected backgrounds and icon plates.
     static let brandWash = Color.accentColor.opacity(0.14)
-    /// Text and glyphs drawn on top of `brand`.
+    /// Text and glyphs drawn on top of `brandFill`.
     static let onBrand = Color.white
 
     // Text
@@ -115,8 +120,8 @@ enum BKColor {
 enum BKFont {
     /// Decorative only: the mark on an empty screen.
     static let hero = Font.system(size: 44, weight: .light)
-    /// A screen's own headline (an empty state).
-    static let display = Font.system(size: 28, weight: .bold)
+    /// A screen's own headline (an empty state). Semibold, not bold: big type stays calm.
+    static let display = Font.system(size: 28, weight: .semibold)
     /// A sheet's title.
     static let title = Font.system(size: 22, weight: .semibold)
     /// The text you are writing, seen at reading size: the subtitle editor's field. Larger than
@@ -164,7 +169,8 @@ enum BKRadius {
     static let sm: CGFloat = 5
     static let md: CGFloat = 8
     static let lg: CGFloat = 12
-    static let xl: CGFloat = 14
+    /// A card: generous and soft, so it reads as one object (the progress card, the start tiles).
+    static let xl: CGFloat = 18
     /// Anything round: use `Capsule()` and this number only for shapes that need a radius.
     static let pill: CGFloat = 999
 }
@@ -227,8 +233,21 @@ enum BKMotion {
     static let spring = Animation.spring(duration: 0.4)
     /// A message appearing and going away.
     static let toast = Animation.easeInOut(duration: 0.2)
-    /// The scale a pressed card shrinks to.
-    static let pressScale: CGFloat = 0.97
+    /// The scale a pressed button shrinks to (`BKPressStyle`).
+    static let pressScale: CGFloat = 0.95
+}
+
+/// The one press response of the app: the control shrinks a little while the finger is down.
+/// With Reduce Motion on it dims instead of moving.
+struct BKPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? BKMotion.pressScale : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+            .animation(BKMotion.quick, value: configuration.isPressed)
+    }
 }
 
 // MARK: - Reusable shapes and modifiers

@@ -99,6 +99,8 @@ Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is th
 
 ## Decisions in force
 
+- Design reference: Apple (getdesign.md `DESIGN.md` at the repo root), HIG first; owner's pick, 2026-12-01. Work on
+  branch `design/apple-reference`, not merged (test.md 2-11).
 - Build when the engine suite and the app compile pass; UI-test failures that are only the Mac's load are reported, not
   blocking (owner, 2026-11-16).
 - A trim leaves the footage it gave up as a hatched deleted piece beside the cut; lengthening fills those first
