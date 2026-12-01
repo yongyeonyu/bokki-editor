@@ -42,8 +42,12 @@ final class SubtitleGridUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
         field.tap()
         field.typeText("Hello")
-        // a new subtitle's field starts empty: its default words are not mixed into what is typed (owner, 2026-11-29)
-        XCTAssertEqual(field.value as? String, "Hello", "only the typed words are in the field")
+        // a new subtitle's field starts empty: its default words are not mixed into what is typed (owner, 2026-11-29).
+        // Under load the field's value can be read before the last letters reach it ("H", "He" seen 2026-12-01): wait for
+        // it, so a failure here means the letters were lost, not that they were late.
+        let typed = expectation(for: NSPredicate(format: "value == %@", "Hello"), evaluatedWith: field)
+        _ = XCTWaiter.wait(for: [typed], timeout: 5)
+        XCTAssertEqual(field.value as? String, "Hello", "only the typed words are in the field (waited 5 s)")
         app.buttons["subtitleLineBreak"].firstMatch.tap()
         field.typeText("World")
         // the line break goes in at the cursor, and the next words after it (it used to give "HelloWorld\n")
