@@ -574,3 +574,27 @@ After the fix, the same film on the same phone, twice (two looks): no memory war
 
 The app side (`EditorModel.export`): a save started while the preview is still making a look clip now waits for that
 clip instead of making the same clip beside it (before, the save spent 50 s making a second copy of the same 4K clip).
+
+## A failed append ends every input of a writer (2026-11-30, `Renderer.pump`, `PumpLanes`, `FillerWaits`, `TimelapseBaker`)
+
+Once an `AVAssetWriter` has failed it never calls the `requestMediaDataWhenReady` block of any input again. The pumps
+ended only the input whose append failed, so the other input (the sound beside a picture, or the picture beside a
+silence) waited forever: the render neither finished nor threw. A look clip that was neither "made" nor "LOOK FAILED"
+for minutes on the simulator matches this, and a save started meanwhile waited on it (`EditorModel.export`).
+
+- `Renderer.pump`: a failed append ends every input (`PumpLanes`, each leaves the group once, under a lock); the caller
+  reads the writer's error as before. The dissolve filler (`FillerWaits`) and the timelapse writer do the same.
+- An input ended from another queue leaves only when its own block is not running (`enter`/`exit` around the block):
+  otherwise the pump could return while that queue was still appending, and the caller's `cancelWriting` or
+  `finishWriting` would meet an append in flight.
+- `EditorModel.export` waits for the preview's look run only while it makes progress (a clip finished, or bytes added to
+  a `making-*.mov`, `LookBaker.bytesBeingMade`, checked every 5 s): after `lookWaitLimit` (300 s) without progress it
+  stops the run (`stopLooksForSave`) and the save makes the clips itself. The sheet says "먼저 필터를 입히는 중" while it
+  waits. After the save, `ensureLooks` opens a clip it had given up on once the cache holds it.
+- A look run that was stopped and replaced no longer clears the newer run's `making` flag or shows a failure for itself
+  (`EditorModel.ensureLooks`, `LookState.run`).
+
+`PumpFailureTests` makes the writer fail at the 20th picture (a picture back at time zero) and checks that the pump
+returns. It passed on the old pump as well (2026-12-01, Mac): there the failed writer still asked the sound input once
+more, so the hang this guards against was not reproduced, and the stalled look clips on the simulator are more likely a
+slow bake under load (8.3 s quiet, 195 s and more at load 160–620; `docs/TESTING.md`). The change stays as a guard.
