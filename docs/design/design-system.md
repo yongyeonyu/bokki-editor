@@ -1,4 +1,4 @@
-# 디자인 시스템 (2026-10-23, 확인 2026-10-24)
+# 디자인 시스템 (2026-10-23, Apple 레퍼런스 반영 2026-12-01)
 
 기준 구현: `App/Sources/Design/BOKKIDesign.swift` (토큰), `App/Sources/Design/BOKKIComponents.swift` (컴포넌트),
 `App/Sources/Screens/DesignSystemView.swift` (앱 안의 레퍼런스).
@@ -6,6 +6,19 @@
 이 문서는 규칙을 설명합니다. 값은 여기에 적지 않습니다 — 값의 사본은 반드시 코드와 어긋나기 때문입니다.
 색·크기·간격을 확인할 때는 설정 → 정보 → **디자인 시스템**, 또는 `-design-system` 으로 앱에서 바로 엽니다.
 그 화면은 화면들이 쓰는 것과 같은 코드로 그려지므로 토큰을 바꾸면 같이 바뀝니다.
+
+## 레퍼런스 (2026-12-01, 대표 선택)
+
+저장소 루트의 `DESIGN.md`는 getdesign.md의 Apple 분석 문서입니다(그대로 받아 둔 사본, 고치지 않음). 분위기와 토큰을
+참고만 하고, 앱은 Apple HIG를 먼저 따릅니다. 가져온 것:
+
+- **액션 색 하나**: `AccentColor` 자산이 라이트 #0066CC, 다크 #2997FF. 글자·선은 `BKColor.brand`(이 자산), 흰 글자를 얹는
+  채움은 `BKColor.brandFill`(#0066CC 고정, 흰 글자 대비 5.6:1). 다크의 #2997FF 위 흰 글자는 3:1이라 채움에 쓰지 않습니다.
+- **누름 반응 하나**: `BKPressStyle`(0.95로 줄어듦, 동작 줄이기면 흐려짐). 주 버튼·칩·아이콘 버튼이 씁니다.
+- 주 버튼과 보조 버튼 모두 알약. 카드 모서리 18. 큰 제목은 semibold.
+
+가져오지 않은 것: 자간 조절(SF가 크기별로 이미 조절함), 본문 17pt(레이아웃이 바뀜), 사진 아래 그림자, 상표·문구.
+편집 문법의 색(노랑 선택, 시안 자석, 빗금)은 그대로입니다.
 
 ## 두 개의 세계
 
@@ -29,13 +42,13 @@
 
 ## 토큰
 
-- `BKColor` — 브랜드/글자/표면/의미(경고·위험·성공·선택·자석)/레이어/불투명도(`disabled`, `scrim`, `veil`). 무대 위 시트는 모양이 고정이라 `onMedia`·`onMediaSecondary`·`onMediaTertiary`(글자)와 `stageField`·`stageControl`(채움)을 씁니다 — 기기 설정을 따르는 `fill` 계열은 검은 시트 위에서 사라집니다.
+- `BKColor` — 브랜드(`brand` 글자·선, `brandFill` 채움)/글자/표면/의미(경고·위험·성공·선택·자석)/레이어/불투명도(`disabled`, `scrim`, `veil`). 무대 위 시트는 모양이 고정이라 `onMedia`·`onMediaSecondary`·`onMediaTertiary`(글자)와 `stageField`·`stageControl`(채움)을 씁니다 — 기기 설정을 따르는 `fill` 계열은 검은 시트 위에서 사라집니다.
 - `BKFont` — `hero 44` → `display 28` → `title 22` → `input 20` → `headline 17` → `body 15` → `callout 14` → `subhead 13` → `caption 12` → `micro 11` → `nano 9`, 그리고 `mono`/`monoSmall`/`ruler` (시간·수치는 모노). `input` 은 사용자가 쓰는 글(자막 입력)이라 라벨이 아니라 내용의 크기입니다.
 - `BKSpacing` — `hair 1` `xxs 2` `xs 4` `sm 8` `md 12` `lg 16` `xl 24` `xxl 32`
-- `BKRadius` — `xs 3` `sm 5` `md 8` `lg 12` `xl 14` `pill`
+- `BKRadius` — `xs 3` `sm 5` `md 8` `lg 12` `xl 18` `pill`
 - `BKHit` — `min 44` `icon 44` `iconDense 36` `handle 18`(타임라인 손잡이: 시각 크기, 히트 영역은 별도)
 - `BKLayout` — 바 높이, 레인 높이, 클립 타일, 시트 여백. 편집기와 타임라인이 **같은 상수**를 읽으므로 미리보기와 레인의 정렬이 어긋나지 않습니다.
-- `BKMotion` — `quick 0.18` `standard 0.25` `spring 0.4` `toast 0.2`, `pressScale 0.97`
+- `BKMotion` — `quick 0.18` `standard 0.25` `spring 0.4` `toast 0.2`, `pressScale 0.95`(`BKPressStyle`)
 - `View` 확장 — `bkPill` `bkMaterialPill` `bkCard` `bkHairline` `bkOverMedia`
 
 ## 컴포넌트

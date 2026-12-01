@@ -31,7 +31,7 @@ struct HelpContent: View {
                 ForEach(Array(HelpText.overview.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: BKSpacing.md) {
                         Text("\(index + 1)").font(BKFont.micro).foregroundStyle(BKColor.onBrand)
-                            .frame(width: 20, height: 20).background(BKColor.brand, in: Circle())
+                            .frame(width: 20, height: 20).background(BKColor.brandFill, in: Circle())
                         VStack(alignment: .leading, spacing: BKSpacing.xxs) {
                             Text(line.title).font(BKFont.headline)
                             Text(line.detail).font(BKFont.body).foregroundStyle(BKColor.labelSecondary)

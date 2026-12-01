@@ -39,7 +39,7 @@ struct BKIconButton: View {
                 .background { if style == .material { Circle().fill(BKMaterial.card) } }
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BKPressStyle())
         .tint(.primary)
         .disabled(!isEnabled)
         // a material circle stays on screen when it is off — only its glyph fades. Dimming the
@@ -87,7 +87,7 @@ struct BKChip: View {
             .background(background, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BKPressStyle())
         .tint(.primary)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : BKColor.disabled)
@@ -151,10 +151,10 @@ struct BKPrimaryButton: View {
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .frame(height: size == .compact ? BKHit.iconDense : BKHit.icon)
             .padding(.horizontal, size == .compact ? BKSpacing.md : BKSpacing.lg)
-            .background(isEnabled ? BKColor.brand : BKColor.fillDense, in: Capsule())
+            .background(isEnabled ? BKColor.brandFill : BKColor.fillDense, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BKPressStyle())
         .disabled(!isEnabled)
         .accessibilityValue(isLoading ? tr("Working", "작업 중") : "")
         .accessibilityIdentifier(accessibilityID ?? "")
@@ -176,6 +176,7 @@ struct BKSecondaryButton: View {
                 .frame(height: BKHit.icon)
         }
         .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
         .disabled(!isEnabled)
         .accessibilityIdentifier(accessibilityID ?? "")
     }
@@ -527,7 +528,7 @@ struct BKClipTile<Thumbnail: View>: View {
                 .font(BKFont.micro)
                 .foregroundStyle(BKColor.onMedia)
                 .frame(width: 18, height: 18)
-                .background(BKColor.brand, in: Circle())
+                .background(BKColor.brandFill, in: Circle())
                 .padding(3)
         }
         .overlay {

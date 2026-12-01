@@ -144,7 +144,7 @@ struct ClipPanel: View {
                     Button(Self.label(s)) { speed = s; push() }
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity).padding(.vertical, 7)
-                        .background(speed == s ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+                        .background(speed == s ? BKColor.brandFill : Color.white.opacity(0.1), in: Capsule())
                         .buttonStyle(.plain)
                 }
             }
@@ -160,8 +160,8 @@ struct ClipPanel: View {
                             VStack(spacing: 4) {
                                 CurveThumbnail(points: p.points)
                                     .frame(width: 58, height: 38)
-                                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(preset == p ? Color.accentColor : .clear, lineWidth: 2))
+                                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous).stroke(preset == p ? Color.accentColor : .clear, lineWidth: 2))
                                 Text(p.title).font(.caption2).foregroundStyle(preset == p ? .primary : .secondary).lineLimit(1)
                             }
                         }
@@ -338,7 +338,7 @@ struct SpeedCurveEditor: View {
                             .position(x: min(max(pos(points[i]).x, 30), size.width - 30), y: max(pos(points[i]).y - 22, 10))
                     }
                 }
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { v in

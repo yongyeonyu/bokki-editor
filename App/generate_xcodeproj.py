@@ -31,7 +31,7 @@ proj_release = dict(common, SWIFT_COMPILATION_MODE="wholemodule", VALIDATE_PRODU
 target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
           "INFOPLIST_KEY_CFBundleDisplayName": '"BOKKI Editor"', "INFOPLIST_KEY_NSPhotoLibraryUsageDescription": '"%s"' % PHOTO_USAGE,
           "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": '"%s"' % PHOTO_ADD_USAGE, "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption": "NO",
-          "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
+          "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": '"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
           "MARKETING_VERSION": "1.0", "CURRENT_PROJECT_VERSION": "93", "TARGETED_DEVICE_FAMILY": "1", "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",

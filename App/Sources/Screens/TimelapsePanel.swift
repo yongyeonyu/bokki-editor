@@ -104,8 +104,8 @@ struct TimelapsePanel: View {
         Button(action: action) {
             Text(title).font(.subheadline.monospacedDigit())
                 .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 36)
-                .background(selected ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
-                .foregroundStyle(selected ? Color.black : Color.white)
+                .background(selected ? BKColor.brandFill : Color.white.opacity(0.1), in: Capsule())
+                .foregroundStyle(selected ? BKColor.onBrand : Color.white)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)

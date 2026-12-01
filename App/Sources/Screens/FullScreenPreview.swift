@@ -42,7 +42,7 @@ struct FullScreenPreview: View {
                         }
                         .font(.caption.monospacedDigit()).foregroundStyle(.white)
                     }
-                    .padding(10).background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(10).background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: BKRadius.lg, style: .continuous))
                 }
                 .padding(16)
                 .transition(.opacity)
