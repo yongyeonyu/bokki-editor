@@ -311,7 +311,13 @@ struct EditorView: View {
                             onSamples: { addFlow { trySamples() } },
                             onOpenProject: onOpenProject, onProjects: onProjects,
                             onHelp: { ui.sheet = .help })
-                    .overlay { ZStack { statusOverlays } }
+                    .overlay {
+                        ZStack {
+                            // while the first videos come in, the start screen's buttons behind the card must not start another add
+                            if model.addProgress != nil { BKColor.scrim.ignoresSafeArea().contentShape(Rectangle()).onTapGesture {} }
+                            statusOverlays
+                        }
+                    }
                     .overlay(alignment: .topLeading) { uiTestProbe }
                     .animation(.easeInOut(duration: 0.2), value: model.toast)
             } else {

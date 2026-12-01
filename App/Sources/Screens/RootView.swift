@@ -219,7 +219,12 @@ struct RootView: View {
             // a negative number counts from the end of the list (-3 = third from the end)
             await start(with: [videos[n < 0 ? videos.count + n : n]])
         }
-        .overlay { if busy { busyCard } }
+        .overlay {
+            if busy {
+                // the screen behind waits for the video; only the card's Cancel answers
+                ZStack { BKColor.scrim.ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}; busyCard }
+            }
+        }
     }
 
     /// A new, empty project named after the time (the editor the app starts in).
