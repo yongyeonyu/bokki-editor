@@ -355,9 +355,9 @@ struct TimelineView: View {
                     .foregroundStyle(.white.opacity(chosen ? 1 : 0.8))
                     .padding(.leading, 6)
                     .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
-                    .background(Color.white.opacity(chosen ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 5))
+                    .background(Color.white.opacity(chosen ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: BKRadius.sm))
                     // yellow is the selection everywhere on the timeline: a stretch tapped once wears it, and the next tap adds to it
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(chosen ? Color.yellow : Color.white.opacity(0.35),
+                    .overlay(RoundedRectangle(cornerRadius: BKRadius.sm).strokeBorder(chosen ? Color.yellow : Color.white.opacity(0.35),
                                                                             style: StrokeStyle(lineWidth: chosen ? 2 : 1, dash: chosen ? [] : [4, 3])))
                     .contentShape(Rectangle())
                     .gesture(

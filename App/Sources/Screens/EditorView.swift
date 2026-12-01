@@ -630,7 +630,7 @@ struct EditorView: View {
     private var addVideosButton: some View {
         Button { addFlow { ui.sheet = .addClipsAtEnd } } label: {
             Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black)
-                .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+                .frame(width: 40, height: 40).background(Color.white, in: RoundedRectangle(cornerRadius: BKRadius.sm))
                 .frame(width: 52, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(tr("Add videos", "영상 추가"))

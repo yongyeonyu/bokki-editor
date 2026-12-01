@@ -53,7 +53,9 @@ final class RecentProjectsUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Delete asks before it deletes")
         XCTAssertTrue(row.exists, "nothing is deleted while the question is up")
         let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.exists && cancel.isHittable { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+        // Without a hittable Cancel, tap outside the question to dismiss it, high on the screen: the question sits at the
+        // bottom, and a tap there could land on "Delete project" (a run lost the project after "backing out", 2026-12-02)
+        if cancel.exists && cancel.isHittable { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap() }
         let gone = Date().addingTimeInterval(10)
         while Date() < gone, confirm.exists { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertFalse(confirm.exists, "the question closes")

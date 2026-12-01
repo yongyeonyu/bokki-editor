@@ -46,9 +46,9 @@
       `UITestProbe` 뷰로 옮긴 뒤 5/5 통과(BOKKI-Editor-rows). 앱 사용자에게는 없던 문제(`-ui-test` 전용). 기기에서 메뉴 항목 확인은 G0.
       **2026-12-01 가끔 실패 2건**(부하 55~200, 11번 중 각 2번): `testSubtitleSheetAcceptsTextAndLineBreakThenCloses`에서 `typeText("Hello")`가
       "H"·"He"만 남김(글자마다 `push()`→`applySubtitle`→`liveEdit`이 메인 스레드에서 돎; XCUITest 입력 누락인지 앱이 글자를 잃는지 미확인 →
-      기기에서 자막 칸에 빠르게 쳐서 글자가 빠지는지 봄; 테스트는 값을 5초 기다리게 고친 뒤 10/10, 부하 낮을 때), `testAClosedEditComesBackFromTheFirstScreen`에서 최근 프로젝트 카드 탭 뒤 편집 화면이 30초 안에 안 뜸(기다림을 첫 열기와 같은 60초로 바꾼 뒤 10/10).
+      기기에서 자막 칸에 빠르게 쳐서 글자가 빠지는지 봄; 테스트는 값을 5초 기다리게 고친 뒤 10/10, 부하 낮을 때), `testAClosedEditComesBackFromTheFirstScreen`에서 최근 프로젝트 카드 탭 뒤 편집 화면이 30초 안에 안 뜸(기다림을 첫 열기와 같은 60초로 바꾼 뒤 10/10). 2026-12-02 `testDeletingAProjectFromTheListAsksFirst`가 6번 중 1번 "취소 뒤 프로젝트가 남음"에서 실패: 테스트의 대체 탭(화면 아래 0.95)이 "Delete project"에 닿은 것으로 봄, 위쪽 0.2로 옮긴 뒤 8/8. 앱의 취소는 아무것도 지우지 않음.
       "editor never appeared"(실행 시간 초과)는 다시 돌린다. 공유 테스트는 돌 때마다 사진 앱에 30초 영상을 하나씩 저장한다.
-- [ ] 2-4. `testPreviewFiveVideosAtOnceForProfiling`: 2026-11-30 시뮬레이터 앨범에 20초 4K 시험 영상 8개(날짜 2020년, 앨범 맨 뒤)를
+- [x] 2-4. (2026-12-02 iPhone 18 Pro Max, Debug `6c7bcba`+) 기기 측정: 4K 미리보기 8개 동시에 모두 그림, 메모리 그대로(3.3GB 남음), 온도 nominal, 건너뛰기 중앙값 756ms(`docs/TESTING.md`). 이전 기록: `testPreviewFiveVideosAtOnceForProfiling`: 2026-11-30 시뮬레이터 앨범에 20초 4K 시험 영상 8개(날짜 2020년, 앨범 맨 뒤)를
       넣은 뒤 건너뛰지 않고 통과, 미리보기 3개 동시에 열려도 앱이 죽지 않음. 그러나 셋 다 -11800으로 재생되지 않고 남은 메모리가 0 MB로
       찍혀(시뮬레이터) 측정값은 없음. 실제 측정은 기기에서(`-skimlog`, Documents/skim.log)
 - [ ] 2-5. **인코더 수정 중 남은 것**: 2026-11-30 재현 테스트를 씀(`EncoderPortTests`, `docs/ENGINE.md` "Fixes taken from BOKKI Encoder").
@@ -122,7 +122,7 @@
       항목에 적음(A5·B5·E4·E5). 남은 것: A6 좁은 폭(이 프로젝트 시뮬레이터는 SE 폭이 아님, 기기로), E4 그려지는 모습
       (이 시뮬레이터 미리보기는 -11800, 내보내기로 확인하거나 기기).
 
-- [x] 2-12. (2026-12-01 시뮬레이터 BOKKI-Editor-rows, `14e4d5e`) **디자인: Apple 레퍼런스** main에 병합, UI 묶음 전체 56 통과·0 실패. 규칙은 `docs/design/design-system.md` "레퍼런스". 남은 것: 실기기에서 파란색·누름 효과·카드 모서리가 어색하지 않은지(L3과 함께 보기)
+- [x] 2-12. (2026-12-01 시뮬레이터 BOKKI-Editor-rows, `14e4d5e`) **디자인: Apple 레퍼런스** main에 병합, UI 묶음 전체 56 통과·0 실패. 규칙은 `docs/design/design-system.md` "레퍼런스". 2026-12-02 시뮬레이터 화면으로 봄: 속도·필터·타임랩스 패널의 선택 칩이 #0066CC 채움+흰 글자(필터는 썸네일 파란 테두리), 편집기는 항상 검정이라 라이트·다크 차이 없음. 남은 숫자 모서리(`TimelineView` 자막 칸, `ProjectsTab` 카드·배지, `EditorView` + 버튼 6→5)를 토큰으로(Canvas 안은 규칙대로 숫자). 남은 것: 실기기에서 파란색·누름 효과·카드 모서리가 어색하지 않은지(L3과 함께 보기), 디자인이 들어간 빌드가 나오면 STATUS builds 표에 "디자인: Apple 레퍼런스"
 
 ## 3. 실기기 테스트
 

@@ -173,7 +173,7 @@ struct ProjectRow: View {
         HStack(spacing: 12) {
             Color(.secondarySystemFill).frame(width: 56, height: 56)
                 .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: BKRadius.md))
             VStack(alignment: .leading, spacing: 3) {
                 Text(RootView.displayName(of: project)).fontWeight(.medium).lineLimit(1)
                 let deleted = project.cuts.filter(\.isDeleted).count
@@ -247,10 +247,10 @@ private struct RecentProjectCard: View {
                     Text(formatDuration(project.keptDuration.seconds))
                         .font(.caption2.monospacedDigit()).foregroundStyle(.white)
                         .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3)).padding(4)
+                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: BKRadius.xs)).padding(4)
                 }
                 .frame(width: 96, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: BKRadius.md))
             Text(RootView.cardName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
                 .accessibilityLabel(RootView.displayName(of: project))
             Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
