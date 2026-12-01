@@ -106,6 +106,19 @@ struct RootView: View {
         .task(id: library.revision) {
             let args = CommandLine.arguments
             #if DEBUG
+            // `-add-video <name>`: puts Documents/<name> (copied there with devicectl) into Photos as a new video, so a
+            // device check can open a known test clip with `-open 0` on the next launch. Adds, never replaces.
+            if let i = args.firstIndex(of: "-add-video"), i + 1 < args.count, library.hasAccess, !didCorpus {
+                didCorpus = true
+                let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(args[i + 1])
+                do {
+                    let id = try await library.saveVideo(at: file, like: nil)
+                    AppLog.shared.log("add-video: \(file.lastPathComponent) saved as \(id)")
+                } catch {
+                    AppLog.shared.log("add-video: \(file.lastPathComponent) failed: \(error.localizedDescription)")
+                }
+                return
+            }
             if args.contains("-mixcheck"), !didCorpus { didCorpus = true; await MixCheck.run(library: library); return }
             if args.contains("-recordslomo"), library.hasAccess, !didCorpus { didCorpus = true; await SlowMoRecorder().run(library: library); return }
             if args.contains("-corpus-timelapse"), library.hasAccess, !didCorpus {
