@@ -1,10 +1,10 @@
-# Release checklist — version 1.0 (rewritten 2026-11-18)
+# Release checklist — version 1.0 (submitted 2026-12-02)
 
-What still stands between the app and submission. Items marked **owner** need a person in App Store Connect, on the
+Version 1.0 is in review; what is left is below. Items marked **owner** need a person in App Store Connect, on the
 website, or a legal decision; nothing here is done by an agent without the owner's word. The same items, with every
 other open task, are in `test.md` §1.
 
-## Before submitting
+## Submission steps
 
 Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Item 5 (submit) was also done that day; version 1.0 with build 95 is waiting for review and releases automatically after approval. Left: 4 (legal call).
 
@@ -13,12 +13,16 @@ Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applica
 2. **Owner — remove the in-app purchase** `com.bokki.editor.pro` ("BOKKI Editor Unlock", `READY_TO_SUBMIT`). The code
    has had no StoreKit since build 79; submitting the purchase with such a build would be rejected.
 3. **Owner — App Privacy questionnaire**: "Data Not Collected" (web only). EU trader status if distributing in the EU.
-4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair; build 95's pair is in
-   `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/` (SHA-256 values in `docs/TESTING.md`) and must be
-   listed on the page before submission (site deploy: owner's word). Whether a written offer is enough is the owner's legal call.
+4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer and lists the pairs of builds 95, 87, 86 and 76; the
+   files are in `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/` (SHA-256 values in `docs/TESTING.md`). Whether a written offer is enough is the owner's legal call.
 5. **Owner — submit** version 1.0 with build 95.
 
-If a newer build replaces 87 before submission: attach it (`tools/asc.py attach`), make its LGPL pair
+## After submitting
+
+- Review result: if rejected, start from Apple's message. If approved, the app releases by itself; then check the store page,
+  a real purchase and install, and the site's download link (test.md 1-7).
+
+If a newer build has to replace 95 (rejection, or a problem found before approval; taking it out of review is the owner's call): attach it (`tools/asc.py attach`), make its LGPL pair
 (`Vendor/OpenSourceCompliance/bokki/README.md`), list the pair on the site's open-source page, and check that the
 review notes and screenshots still match the screens.
 

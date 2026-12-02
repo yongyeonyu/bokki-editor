@@ -1,6 +1,6 @@
-# BOKKI Editor — 테스트 명령과 결과 기록 (2026-11-21 갱신)
+# BOKKI Editor — 테스트 명령과 결과 기록 (2026-12-02 갱신)
 
-명령, 결과 기록, 기기 명령을 둡니다. **아직 안 한 테스트와 기기 확인 목록은 저장소 맨 위 `test.md`**에 있습니다.
+명령, 결과 기록, 기기 명령을 둡니다. test.md 번호 가운데 2-1~2-12의 자세한 기록은 `docs/archive/test-history-2026-12-02.md`. **아직 안 한 테스트와 기기 확인 목록은 저장소 맨 위 `test.md`**에 있습니다.
 
 ## 지금 돌리는 명령
 
@@ -9,7 +9,7 @@ cd "/Users/u_mo_c/Documents/BOKKI Editor"
 X=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor          # 빌드 폴더는 외장 드라이브에(맥 디스크가 거의 참)
 SIM=0C68E331-E75D-4B85-9A25-0203AB96AB04             # BOKKI-Editor-rows, 이 프로젝트의 시뮬레이터 (iOS 27)
 
-# 엔진·모델·타임라인 (약 200개, macOS)
+# 엔진·모델·타임라인 (약 250개, macOS)
 xcodebuild test -scheme BOKKICore -destination 'platform=macOS' -derivedDataPath $X/dd-core
 
 # 한 클래스만
@@ -70,27 +70,8 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 | 2026-11-29 손 확인 2회차(BOKKI-Editor-rows, 부하 26~118): 영상 이어 붙이기·자막 쓰기·SRT·음악·효과음 파일·오버레이·내보내기·`-settings`. 내보내기 실패(소리 섞기 94%)를 맥에서 재현(32kHz·48kHz 바탕, ffmpeg로 위치 측정) → `AudioMix` 수정 뒤 `AudioMixTests`(새 테스트 포함) + 엔진 전체 | 고치기 전 내보내기 **실패**, 맥 재현 32kHz 9건 중 8 실패·48kHz 효과음 실패. 고친 뒤 `AudioMixTests` **5/5**, 엔진 전체 **239건 0 실패**(1 건너뜀, 1367초, 부하 50~70), 같은 프로젝트 내보내기 **성공**(35.29초, 레이어 위치 0.04ms, 음악 20~32초 들어감). 앱 빌드 통과, UI 테스트는 안 돌림(화면 코드 안 바뀜) | 2026-11-29 |
 | 2026-11-29 라운드(필터·효과음·형식 7·도구 줄 표): 엔진 전체(맥, 부하 40~70), 필터 테스트 반복, UI 반복 `-test-iterations 6`(`testEmptyLanePillsLetGoOfTheSelectedCutFirst`·`testDraggingUpOnTheSpeedLaneSpeedsTheCutUp`·`testTimelapseMovesLayersAndRemoveRestoresThem`), UI 묶음 전체(BOKKI-Editor-rows, 부하 5~50), 손으로 필터·분할·삭제·효과음·내보내기 | 엔진 **235건 0 실패**(1 건너뜀, 276초), 필터 테스트 추가 뒤 다시 **238건 0 실패**(1 건너뜀, 1095초, 부하 18~50). `testALookOnFootageWithAnOddClockExports`는 고치기 전 실패(내보내기 오류), 뒤 통과. 반복: 빈 레인 알약 **6/6**, 속도 레인 **6/6**(이전 6번 중 2번 첫 탭 빠짐), 타임랩스 레이어 **0/6**(앨범 첫 영상이 약 5fps라 해제 뒤 자막이 한 프레임 쪽으로 0.06초 맞춰짐, 아래 test.md 2-9). UI 묶음 **53건: 46 통과, 2 건너뜀, 5 실패**: 타임랩스 레이어(같은 이유), `testTransportStepsOneFrameAndTogglesPlay`(한 프레임이 0.44초, 같은 이유), `testSaveCurrentFrameShowsConfirmation`("editor never appeared", 부하 48), `testLookAppliesToTheCutAndUndoRestoresIt`(하노이 타일까지 스크롤 못 함; 따로 돌리면 통과), `testASlotLeftForACutStartsOver`(컷 탭이 선택 안 됨, 2-2일 수 있음). 손 확인에서 3가지 찾아 고침(분할마다 필터를 다시 굽기, 필터 컷 저장 실패, 필터 컷을 "무손실"이라 함) | 2026-11-29 |
 | 빌드 93 이후 코드(커밋 전, 2026-11-29): UI `testSaveCurrentFrameShowsConfirmation` ×5(`UITestProbe`로 고친 뒤), 새 `testAFailedTimelapseOffersTheLogAndTryAgainMakesIt` 3회, `testTimelapseShortensTheTimelineAndUndoRestoresIt`·`testTimelapseMovesLayersAndRemoveRestoresThem`·`testTheDoneScreenOffersToShareTheNewVideo` 각 1회(BOKKI-Editor-rows, 부하 40~194). 손 확인: B5 자막 레인 줄·미디어 줄·빈 구간 줄, 설정 "로그 보내기…" 공유 시트 | 프레임 저장 **5/5 통과**(고치기 전 매번 실패). 실패 창 테스트 2 통과, 1 "editor never appeared"(부하 194, 실행 실패). 나머지 통과. 손 확인에서 레인 조각 이름 넘침 발견 → 고침(test.md 2-8). 고친 뒤 레인 UI: `testAddOverlayLetsGoOfTheSelectedSubtitleFirst` 통과, `testTappingTheOtherLanesSlotMovesThePickWithoutOpening`·`testTimelapseMovesLayersAndRemoveRestoresThem` 실행 실패 뒤 다시 돌려 통과, `testEmptyLanePillsLetGoOfTheSelectedCutFirst` 6회 중 3 통과·2 첫 탭 빠짐(2-2)·1 "editor never appeared"(부하 40~103). 엔진 테스트는 안 돌림(엔진 코드 안 바뀜) | 2026-11-29 |
-| 빌드 92 이후 코드(타임랩스 멈춤 수정, `10eab74`): 맥에서 재현용 30초 영상 5종(1080p 10비트 HEVC 44.1kHz, 4K60 HEVC, 3분 HEVC·H.264)을 0.5초·1초로 만들어 장마다 시간 측정. 고치기 전 27/60장에서 영원히 멈춤, 무음 더 넣기만으로는 41/60장에서 멈춤, 소리 트랙 없이는 끝남. 두 단계 쓰기 뒤 모두 끝남, 한 번에 디코딩 뒤 30초 HDR 0.5초 약 25초 → 1.7초(부하 약 40). 엔진 전체 217개 실패 0(1 건너뜀, 873초, 부하 30~130). 앱 build-for-testing 통과. UI `testTimelapseShortensTheTimelineAndUndoRestoresIt`·`testTimelapseMovesLayersAndRemoveRestoresThem`·`testTheDoneScreenOffersToShareTheNewVideo` 각 1회 통과(BOKKI-Editor-rows, 부하 40~65) | 통과. 실패 창·"로그 보내기"는 화면에서 안 봄, 기기 미확인 | 2026-11-28 |
-| 빌드 91 이후 코드(`aeef012`): 엔진 전체, 맥 부하 16~77. UI 묶음 전체 `-only-testing:BOKKIUITests`, BOKKI-Editor-rows, 부하 7~43(19분). 타임랩스 레이어 UI 2건, 공유 테스트 반복, 부하 20~141 | 엔진 **216건**, 0 failures, 1 skipped(새 `testRemovingTheTimelapsePutsLayersBack…` 포함; 고치기 전 자막이 6.0→9.0이 아닌 값으로 돌아와 실패). UI 묶음 **50건: 46 통과, 2 skipped, 2 실패**: `testSaveCurrentFrameShowsConfirmation`(알려진 것, 2-3)과 `testTheDoneScreenOffersToShareTheNewVideo`(공유 시트를 닫는 스와이프가 안 먹어 "back on the done screen"; 따로 3회 중 1회만 통과 → 시트의 닫기 버튼을 먼저 누르게 고친 뒤 3/3). 새 `testTimelapseMovesLayersAndRemoveRestoresThem`: 처음엔 해제 뒤 자막 6.353초(원래 6.042), 오버레이 12.706초(원래 12.1)로 실패 → 엔진 수정 뒤 통과(113초), `testTimelapseShortens…`도 통과(328초) | 2026-11-28 |
-| 타임랩스 저장 실패 수정, 2026-11-28. 엔진 전체(맥 부하 17~47) + 시뮬레이터 BOKKI-Editor-rows 손 확인과 UI(부하 30~113) | **고치기 전**: C6 손 확인(빌드 90 코드, 샘플 6개, 2번 컷 0.5초·30fps)에서 저장 실패 — 모든 컷이 다시 인코딩되고 타임랩스 뒤 컷 소리가 -106/-160/-213샘플 어긋나 검증 3라운드(205초) 뒤 아무것도 저장 안 됨. 같은 프로젝트에서 타임랩스를 빼면 저장 통과. 새 엔진 테스트 `testTimelapseAmongTheAppSamplesVerifies`가 같은 -106으로 재현(고정 영상 30fps·44.1kHz 판은 재현 안 됨). **고친 뒤**: 엔진 **215건**, 0 failures, 1 skipped. 시뮬레이터 저장 통과(1라운드, 검증 24초), 사진 앱 길이 25.5417초 = 계획. UI: 속도 `testSpeedAdjust…` 3/3, `testTimelapseShortens…` 1/3(실패 2건은 120초 안에 클립을 못 만듦; 통과 회차는 30장에 43.4초) → 기다림을 300초로 늘린 뒤 **3/3**(30장에 66/35/21초, 부하 17~45). 배지: 넓은 컷 "Timelapse 30×", 좁힌 컷 아이콘을 화면에서 봄. 그 전 3건 실패는 내가 저장한 영상(IMG_0032)이 보관함 맨 앞이라 테스트가 그것을 열어서였고, 최근 삭제로 옮김 | 2026-11-28 |
-| 타임랩스(새 기능): 엔진 전체 + `TimelapseTests` 10건, 맥(부하 22~157). UI `testTimelapseShortens…` 3회 반복 + 속도 UI 2건, BOKKI-Editor-rows(부하 27~534) | 엔진 **213건**, 0 failures, 1 skipped. 고치기 전 두 가지를 재현: 재인코딩 굽기가 `copyNextSampleBuffer`에서 영원히 멈춤(`reset`에 구간을 여러 개 넘기면 디코딩 출력이 첫 구간 뒤 멈춤), 무손실 굽기 0장(리셋한 리더가 붙이는 epoch). UI: 3회 중 2회 통과, 1회 "editor never appeared"(부하, 실행 실패). 시뮬레이터에서 30초 원본(24fps, B프레임) 1초·30fps 30장 재인코딩에 37초·93초. 그 전 실행 하나는 120초 동안 192바이트에서 멈춤(원인 미확인, 다시 안 나옴). 속도 UI 2건 통과. 시뮬레이터 손 확인·기기는 안 함 | 2026-11-28 |
-| 클립 줄 수정(타일 누르면 스크롤) 뒤, BOKKI-Editor-rows. 첫 실행 맥 부하 113~135, 재시도 25~107, 반복 16~23 | `testTilesThatDoNotFit…` 6/6 통과(재시도 1 + 반복 5), `testTilesThatFitFollowATapASlipAndADrag` 6/6(첫 실행 1 + 반복 5), `testPlusTileAtTheEndOfTheClipStripAddsVideos` 1/1(재시도). 첫 실행에서 두 건은 "the editor never appeared"(부하, 실행 실패). UI 묶음 전체는 안 돌림 | 2026-11-25 |
-| 실패 2건 원인 조사, BOKKI-Editor-rows, 맥 부하 14~34, 새 `dd` 빌드 | 둘 다 재현(프레임 저장은 임시로 고친 테스트로 3/3 더 실패). 클립 줄: 추가 뒤 1번 타일을 눌러도 줄이 처음으로 안 감. 프레임 저장: XCUITest에서 편집 화면 메뉴 항목 탭이 안 먹음, 손으로는 저장됨(사진 DB에서 확인). 임시 테스트 수정은 되돌림(test.md 2-3) | 2026-11-25 |
-| 엔진 전체 + `VolumeHoldTests/testTwoStretchesInARowNeverOverlap`(새 시험), 맥 | 고치기 전: 실제 오디오 트랙, 꼬리 길이 300가지에서 AVFoundation `NSInvalidArgumentException`(램프 겹침)으로 **재현(빨강)**. `FadeEnvelope` 꼬리 2/96000 + 두 번째 구간 시작을 96000 단위로 고친 뒤 4/4 통과, 엔진 **203건**, 0 failures, 1 skipped | 2026-11-22 |
-| UI 테스트 전체 46건, BOKKI-Editor-rows, 맥 부하 5~37 | **3건 실패**: `testSaveCurrentFrameShowsConfirmation`, `testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`(각 3/3 실패, 원인 미조사, 이전 빌드 기준선 미확인), 탭 선택 1건 간헐 실패(2-2 재발) | 2026-11-22 |
-| 시뮬레이터 수동: 분할 → 전환(디졸브 0.5초) 적용 → 왼쪽 컷 선택 | 앱 종료 없음. 선택 컷 노란 박스 오른쪽 끝과 핸들이 보임. "미리보기를 만들지 못했습니다 -11800"은 오버레이가 있을 때 시뮬레이터만의 알려진 증상(ENGINE.md). 소리가 있는 컷 | 2026-11-22 |
-| `TimelineGestureUITests/testApplyToAllCutsSetsEveryBoundary`(새 시험), BOKKI-Editor-rows, 맥 부하 약 10 | 고치기 전: 토글 줄의 글자를 눌러도 안 켜져 `dissolves=0.5` 하나만 들어감(재현). 줄 전체를 누르게 고친 뒤 **1회 통과**(`dissolves=0.5,0.5`). 선택 박스가 가려지는 것과 도구 줄 글자 조각은 시뮬레이터에서 눈으로 확인하지 못함 | 2026-11-21 |
-| `SelectionBeforeAddUITests` 탭 선택 2건(5회·6회·10회 반복), `testSpeedAdjust…`, BOKKI-Editor-rows 시뮬레이터, 맥 부하 98~615 | 진단 변경 전 10회 중 2회 실패 — 탭은 컷 안(재생헤드 오른쪽 약 2pt)인데 `touchBegan`까지 오지 않음. 진단 변경(`touchLogVersion`) 후 21/21 통과. 실패 2건은 "editor never appeared"(맥 부하). `testSpeedAdjust…` 통과(test.md 2-2) | 2026-11-17 |
-| 엔진 전체, 빌드 86 소스(`a8325cf`: 곡선 속도·전환 스타일·자막 시간·엔진 남은 항목 5개·B프레임 개인정보 컷 꼬리) | **198건**, 0 failures, 1 skipped, 214초 | 2026-11-17 |
-| `SubtitleTimeTests` 5 · `TransitionStyleTests` 3 · `SpeedCurveTests` 4 · `EngineOpenItemsTests` 11 | 모두 통과(엔진 전체에 포함) | 2026-11-16~17 |
-| UI, 빌드 86 소스, BOKKI-Editor-rows 시뮬레이터(iOS 27): `testTimePopupChangesTheLength`, `testDissolveCanBeAddedAtTheBoundaryBetweenTwoVideos`, `testMediaOpensItsOwnRow`, `testZoomedInRulerShowsFrameLines` | **통과**(자막 시간 팝업·프레임 눈금은 스크린샷으로도 확인) | 2026-11-17 |
-| 같은 실행: `testSplitAtTheCursorMakesTwoSubtitles`, `testSpeedAdjust…`, `RecentProjectsUITests` | 실패 — 탭이 커서를 단어 끝으로 붙임 / 탭으로 컷이 선택 안 됨(test.md 2-2) / "editor never appeared"(맥 부하 80~186). 테스트를 고쳐 다시 돌림: 아래 줄 | 2026-11-17 |
-| 엔진 전체, 2026-11-16 두 번째 리뷰 수정(취소·임시 파일·오버레이 페이드·소리 섞기 검증 스트리밍·재시도 라운드) 포함, `EngineReviewTests` 3건 추가 | **166/166**, 0 failures, 218초 | 2026-11-16 |
-| 엔진 전체, 빌드 84 뒤 핸들 길이 조정(빗금 조각·경계 밀기)과 SRT 가져오기(인코딩·서식·출력 시간·바꾸기) 포함 | **173/173**, 0 failures, 54초 | 2026-11-16 |
-| 엔진 전체, 2026-11-16 리뷰 수정 포함 | **163/163**, 0 failures, 1474초(다른 세션 빌드 4개와 동시) | 2026-11-16 |
-| `SampleVideosUITests` (iPhone 17 Pro 시뮬레이터, iOS 27, 빈 앨범과 테스트 클립 3개 앨범 각각) | **통과** 2회 | 2026-11-16 |
-| `TimelineGestureUITests` 15건, 같은 시뮬레이터, 앨범은 `Tests/Fixtures/clips` 3개 | 첫 실행 10 통과 · 5 실패. 실패 중 3건(`testASwipe…`, `testDissolveCanBeAddedAtTheBoundary…`, `testTrimDragging…`)은 재실행에서 **통과**(첫 실행은 "editor never appeared" — 맥 부하). `testSpeedAdjust…`는 **변경 전 HEAD 빌드에서도 같은 실패**(탭으로 컷이 선택되지 않음). `testPreviewFiveVideosAtOnceForProfiling`은 영상 5개가 필요해 러너가 범위 오류로 멈춤(환경) | 2026-11-16 |
-| `SelectionBeforeAddUITests` 6건, 같은 시뮬레이터 | 4 통과. `testAddingVideosLetsGoOfTheSelectedCutFirst`는 **HEAD 빌드에서도 실패**(같은 탭 선택 문제). `testEmptyLanePills…`는 3회 중 1회 통과(HEAD에서는 1회 통과) — 시뮬레이터에서 `width*0.3` 탭 선택이 불안정함 | 2026-11-16 |
+
+이전 결과(2026-11-16~28, 10월~11월 15일)는 `docs/archive/TESTING-history-*.md`.
 
 `AllLayersRepro`는 `Tests/Fixtures/clips/{A1,A2,B}.mov`를 `/tmp/bokki-full/`로 복사해 씁니다. 클립이 없으면 실패가 아니라 `XCTSkip`으로 건너뜁니다.
 
@@ -157,5 +138,5 @@ xcrun devicectl device copy from --device 00008030-001628201AD2802E \
 xcrun devicectl device capture screenshot --device 00008030-001628201AD2802E --destination $X/device-log/shot.png
 ```
 
-시뮬레이터 앨범에 영상이 필요하면 빈 편집기의 "샘플 영상으로 해 보기"를 누르거나
+시뮬레이터 앨범에 영상이 필요하면 시작 화면의 "샘플 영상으로 연습하기"를 누르거나
 `xcrun simctl addmedia <UDID> Tests/Fixtures/clips/A1.mov …`를 쓴다.

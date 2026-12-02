@@ -326,12 +326,13 @@ A second round the same day (`EngineReviewTests`):
 These five were left open here and closed in the third round below: reference-frame memory, the free-space estimate,
 the B-frame join decode check, ProRes re-encoding, fades inside a dissolve.
 
-## Current state (2026-11-18)
+## Current state (2026-12-02)
 
-- Engine suite: **about 200 tests** (198 passed on 2026-11-17, `VolumeHoldTests` added after), `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`. `swift test` does not
+- Engine suite: **about 250 tests** (latest run: `docs/TESTING.md`), `xcodebuild test -scheme BOKKICore -destination 'platform=macOS'`. `swift test` does not
   work in this repo (the manifest stage is blocked by the sandbox). Judge only by the `** TEST SUCCEEDED **` line.
 - Test clips live in `Tests/Fixtures/clips/` (`A1.mov`, `A2.mov`, `B.mov`); the tests copy them where they need them.
-- Project format is version 6. A project saved by a newer version is refused with a message.
+- Project format is version 7 ("Project format 7" below). A project whose `minReaderVersion` is newer than the app is refused
+  with a message; unknown keys, transitions and effects are kept.
 - **Minimum OS is iOS 18.0** (`App/generate_xcodeproj.py`). The floor comes from `../finalier-kit`; the engine also
   needs `../bokki-encoder-kit` next to this checkout.
 - The app is a paid app ($0.99). There is no purchase, trial or `isPro` code any more.
@@ -363,7 +364,7 @@ the B-frame join decode check, ProRes re-encoding, fades inside a dissolve.
   everything shown before is decoded before everything after; with the privacy cut on, `ExportPlanner.withCleanEnd` stops the
   copy at the last clean end and re-encodes the rest as a tail (`ResolvedSegment.tail`, placed and verified like a head).
 
-## Volume that holds, snapping without the dragged piece (2026-11-17, `56d89f6`, not in a build yet)
+## Volume that holds, snapping without the dragged piece (2026-11-17, `56d89f6`, in builds since 88)
 
 - **AVFoundation's audio mixers do not hold a plain `setVolume`.** Between two volume commands they glide from the first
   value to the next, so a stretch meant to stay at one level drifted toward the following fade. `FadeEnvelope` now
