@@ -244,7 +244,7 @@ ffmpeg 패킷 md5와 박스 비교로 한 번 더 본다.
 
 - [ ] J1. VoiceOver: 안내 줄, 진행 카드(`BKProgressCard`), 알약 버튼(`bkPill`) 낭독, 전체 화면 미리보기에서 나가기
 - [ ] J2. 삭제된 컷을 담은 `.finalier` 파일을 FINALiER 앱에서 열기
-- [ ] J3. 기기 UI 테스트가 "Timed out while enabling automation mode"로 시작을 못 함 — 2026-11-30 iPhone 11 Pro: 기기 화면에 "'XCTest' 앱을 사용하려면 iPhone 암호 입력 (Enable UI Automation)" 창이 뜸. 대표가 암호를 넣어야 시작됨(에이전트는 못 넣음). 그래서 2-2의 기기 판정(B7)은 아직 못 함
+- [ ] J3. 기기 UI 테스트가 "Timed out while enabling automation mode"로 시작을 못 함 — 2026-11-30 iPhone 11 Pro: 기기 화면에 "'XCTest' 앱을 사용하려면 iPhone 암호 입력 (Enable UI Automation)" 창이 뜸. 대표가 암호를 넣어야 시작됨(에이전트는 못 넣음). 그래서 2-2의 기기 판정(B7)은 아직 못 함. 2026-12-02 빌드 95 코드로 다시 시도: 같은 이유로 시작 못 함(암호 창이 약 1분 안에 처리되어야 함). 대표가 기기 앞에 있을 때 다시
 
 ### L. 2026-11-30 다듬기 라운드 (빌드에 들어간 뒤)
 

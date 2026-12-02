@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-02 B7 기기 탭(`testEmptyLanePillsLetGoOfTheSelectedCutFirst` x5, iPhone 11 Pro, 빌드 95 코드, 부하 약 50) | `TEST BUILD SUCCEEDED`, 실행은 "Timed out while enabling automation mode"로 시작 못 함(암호 입력 없음, J3). 판정 없음 | 2026-12-02 |
 | 2026-12-02 스토어 스크린샷(`StoreShotsUITests`, 임시 iPhone 18 Pro Max 시뮬레이터 iOS 27.0, 빌드 95 코드, 부하 20~140) | 영어 1차 실패(사진 권한 화면에서 멈춤) → 권한을 준 뒤 **통과**. 한국어: 설치 다시 한 뒤 첫 화면이 비지 않아 2번 실패, 1번은 샘플 버튼 탭 뒤 편집 화면이 안 뜸 → 시뮬레이터를 지우고 권한을 준 뒤 **통과**(`** TEST EXECUTE SUCCEEDED **`). 14장 모두 App Store Connect에 COMPLETE. 임시 시뮬레이터는 지움 | 2026-12-02 |
 | 2026-12-02 첫 탭 빠짐(test.md 2-2) 반복, 빌드 95 코드(`2127200`) 시뮬레이터(BOKKI-Editor-rows, 부하 25~131) | `testEmptyLanePillsLetGoOfTheSelectedCutFirst` **10/10**, `testASlotLeftForACutStartsOver` **10/10**(`-test-iterations 10`, `** TEST EXECUTE SUCCEEDED **`). 실패가 없어 `raw` 처리가 실제로 쓰였는지는 이번에도 못 봄 | 2026-12-02 |
 | 2026-12-02 타임랩스 키프레임 복사 고침(`TimelapseBaker.writePictures`)과 앨범 선택 버튼 문구(`PickPurpose`) 뒤 엔진·시뮬레이터 UI(부하 50~230) | 고치기 전 맥에서 재현: 샘플 mp4 한 컷 전체 5초 간격(24·30·60fps)이 -11829 "열 수 없음"(대표 iPhone 빌드 94 로그와 같은 오류), 0.5~2초는 통과. 고친 뒤 `TimelapseTests` **15/15**(새 `testOneKeyFrameCopyFromAnMp4WithAnEditListIsMade` 포함), 엔진 전체 **247개 실패 0, 건너뜀 1**(`** TEST SUCCEEDED **`), UI `SelectionBeforeAddUITests` 6 + `testInsertAnotherVideoAtThePlayhead` + `testTimelapseShortensTheTimelineAndUndoRestoresIt` **8/8**(`** TEST EXECUTE SUCCEEDED **`). 앨범 영상 소리 넣기는 시뮬레이터 화면에서 봄(새 문구는 화면 미확인) | 2026-12-02 |
