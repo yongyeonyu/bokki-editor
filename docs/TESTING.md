@@ -120,7 +120,18 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 `prepare_relink_materials.sh --build-version 95`: **72개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `0532e499…`), 링크 명령에 `/Users/` 없음.
 `BOKKIEditor-1.0-95-Source.tar.xz` 11.7MB `2e12e6a231bfc721b3fb511fd2d1fa1b6d4078bbee91f58325c6e6209ccd821a` ·
 `BOKKIEditor-1.0-95-RelinkMaterials.tar.xz` 5.8MB `5f9b463e397a63523ec0756ee459a9d2fe8af671986763e79c5479cb4f8d8405`.
-보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트 오픈소스 페이지에는 아직 없음(배포는 대표 허락 후).
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트 오픈소스 페이지에 올림(2026-12-02, 사이트 `7e8515d`).
+
+## LGPL §6 자료, 빌드 86·76 다시 만듦 (2026-12-02, 대표 결정: 사이트의 제공 약속을 지키기 위해)
+
+예전 파일은 지워져 있었다. 각 빌드의 커밋에서 깨끗한 워크트리(맥 디스크)로 같은 두 스크립트를 돌림. 링크 명령(`LINK_COMMAND.sh`)에 `/Users/` 없음.
+- 빌드 86(`abac33f`): **61개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `26d49e57…`).
+  `BOKKIEditor-1.0-86-Source.tar.xz` 11.7MB `737222fa80a034c739222b1f6a76ac5c8218ed07c886fe4b834c9394e53322df`(사이트에 적힌 값과 같음) ·
+  `BOKKIEditor-1.0-86-RelinkMaterials.tar.xz` 5.0MB `9e56f406e5ac131ca7c0bc33e5b20ea23bb054bc74a8df655790010443659e07`(사이트 값 `4a2226dd…`와 다름).
+- 빌드 76(`809d53f`): **48개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `c15f9c0c…`).
+  `BOKKIEditor-1.0-76-Source.tar.xz` 11.7MB `b5ecd789ea028b06820da83082bd6e015c1a119ba241d7dbf076ae8a216ec5a0`(사이트 값 `ce949613…`와 다름) ·
+  `BOKKIEditor-1.0-76-RelinkMaterials.tar.xz` 4.3MB `9417dcdaad7569caacde065a8f7485f6ec2b63df898fb534c4e27f5008df2279`(사이트 값 `7d969389…`와 다름).
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`. 워크트리는 지움. 사이트 페이지의 해시 셋과 76 재링크 크기를 새 값으로 고쳐 배포함(2026-12-02, 사이트 `9157805`, bokkiyaw.com에서 curl로 확인).
 
 ## 알려진 제약
 

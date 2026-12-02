@@ -6,6 +6,8 @@ other open task, are in `test.md` §1.
 
 ## Before submitting
 
+Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Left: 4 (legal call) and 5 (submit).
+
 1. **Owner — price.** App Store Connect → Pricing: $0.99, all territories. The Paid Applications agreement must be
    active (Business section; not visible through the API).
 2. **Owner — remove the in-app purchase** `com.bokki.editor.pro` ("BOKKI Editor Unlock", `READY_TO_SUBMIT`). The code
