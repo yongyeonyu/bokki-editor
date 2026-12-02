@@ -17,7 +17,7 @@ struct EditorView: View {
     var recentProjects: [EditProject] = []
     var onOpenProject: ((EditProject) -> Void)? = nil
     /// The album the + opens (exclude, add, close). Without one the plain add-videos sheet is used.
-    var picker: ((_ exclude: Set<String>, _ add: @escaping ([PHAsset]) -> Void, _ close: @escaping () -> Void) -> AnyView)? = nil
+    var picker: ((_ exclude: Set<String>, _ purpose: PickPurpose, _ add: @escaping ([PHAsset]) -> Void, _ close: @escaping () -> Void) -> AnyView)? = nil
     let onClose: () -> Void
 
     @State private var confirmDiscard = false
@@ -66,6 +66,9 @@ struct EditorView: View {
                 content
             }
         }
+        // the keyboard of the subtitle sheet must not squeeze the editor: the preview (the only flexible part) shrank to
+        // nothing and the words being typed could not be seen on the picture (2026-12-02); the sheet covers the lower rows instead
+        .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
         .task {
             // the task runs again when the editor reappears (after a full-screen cover): the loaded project stays as it is
@@ -193,9 +196,9 @@ struct EditorView: View {
     }
 
     /// An album picker (the test's stand-in when there is one).
-    @ViewBuilder private func albumPicker(exclude: Set<String>, add: @escaping ([PHAsset]) -> Void) -> some View {
+    @ViewBuilder private func albumPicker(exclude: Set<String>, purpose: PickPurpose = .clips, add: @escaping ([PHAsset]) -> Void) -> some View {
         if let picker {
-            picker(exclude, add, { ui.sheet = nil })
+            picker(exclude, purpose, add, { ui.sheet = nil })
         } else {
             AddClipsSheet(library: library, exclude: exclude, onAdd: add)
         }
@@ -208,9 +211,9 @@ struct EditorView: View {
         case .addClipsAtEnd:
             albumPicker(exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in model.startAdding(assets, atPlayhead: true, atEnd: true) }
         case .addOverlay:
-            albumPicker(exclude: []) { assets in Task { await model.addOverlays(assets) } }
+            albumPicker(exclude: [], purpose: .overlay) { assets in Task { await model.addOverlays(assets) } }
         case .addVideoSound:
-            albumPicker(exclude: []) { assets in Task { await model.addVideoSounds(assets) } }
+            albumPicker(exclude: [], purpose: .sound) { assets in Task { await model.addVideoSounds(assets) } }
         case .dissolve(let spot):
             DissolveSheet(current: spot.active, style: spot.style) { style, seconds, everywhere in
                 model.setTransition(style, seconds: seconds, afterCutID: spot.cutID, everywhere: everywhere)

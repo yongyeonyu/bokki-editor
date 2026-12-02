@@ -191,17 +191,18 @@ struct EditorToolbox {
             let spot = targetDissolveSpot
             var row = [
                 EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할")) { model.split() },
+                // right after Split: split, then delete is the whole job, and the hint for a picked cut says "Tap Delete"
+                deleteOrRestore,
                 // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
                 EditorTool(id: "adjust", symbol: "gauge.with.needle", title: tr("Speed/Volume", "속도·볼륨"),
                            disabled: target == nil || targetDeleted || target?.timelapse != nil,
                            why: target?.timelapse != nil ? tr("A timelapse has its own speed: change it in Timelapse.", "타임랩스 컷의 속도는 타임랩스에서 바꿉니다.") : offReason,
                            label: tr("Clip", "클립")) { ui.sheet = .adjust },
-                // Filter before Timelapse: it is used more, and the first three or four tools are the ones seen without scrolling
+                // Filter before Timelapse: it is used more, and the first four tools are the ones seen without scrolling
                 EditorTool(id: "look", symbol: "camera.filters", title: tr("Filter", "필터"), disabled: target == nil || targetDeleted,
                            why: offReason, accessibilityID: "lookTool") { ui.sheet = .look },
                 EditorTool(id: "timelapse", symbol: "timelapse", title: tr("Timelapse", "타임랩스"), disabled: target == nil || targetDeleted,
                            why: offReason, accessibilityID: "timelapseTool") { ui.sheet = .timelapse },
-                deleteOrRestore,
                 // the dissolve into the next cut: the same sheet the bow tie above the strip opens
                 EditorTool(id: "transition", symbol: "square.righthalf.filled", title: tr("Transition", "전환"), disabled: spot == nil,
                            why: targetDeleted ? EditorGuide.Why.deletedPiece : EditorGuide.Why.noNextPiece) { if let spot { ui.sheet = .dissolve(spot) } },

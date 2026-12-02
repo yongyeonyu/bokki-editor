@@ -303,6 +303,30 @@ final class TimelapseTests: XCTestCase {
         XCTAssertTrue(report.ok, report.failures.joined(separator: "\n"))
     }
 
+    /// 5 s · 24 fps over a whole sample (one picture, its key frame at 0 copied): the sample mp4s store that picture at
+    /// 2/24 s and show it at 0 through the edit list, and the copy looked for 0, wrote nothing and failed with "Cannot
+    /// Open" (the owner's iPhone, build 94, 2026-12-02).
+    func testOneKeyFrameCopyFromAnMp4WithAnEditListIsMade() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for i in 1...6 {
+            let url = root.appendingPathComponent("App/Sources/Resources/Samples/sample-\(i).mp4")
+            guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("missing \(url.path)") }
+            let asset = AVURLAsset(url: url)
+            let end = try await asset.loadTracks(withMediaType: .video).first!.load(.timeRange).end
+            let range = CMTimeRange(start: .zero, end: end)
+            let timelapse = Timelapse(seconds: 5, fps: 24)
+            let source = SourceRef(url: url)
+            try? FileManager.default.removeItem(at: TimelapseBaker.cacheURL(source: source, range: range, timelapse: timelapse))
+            let made: TimelapseBaker.Result
+            do { made = try await TimelapseBaker.bake(asset: asset, source: source, range: range, timelapse: timelapse) }
+            catch { XCTFail("sample-\(i): \(error)"); continue }
+            XCTAssertEqual(made.frames, 1, "sample-\(i)")
+            XCTAssertTrue(made.lossless, "sample-\(i): the key frame at 0 is copied")
+            let tracks = try await AVURLAsset(url: made.url).loadTracks(withMediaType: .video)
+            XCTAssertEqual(tracks.count, 1, "sample-\(i)")
+        }
+    }
+
     private func sampleBytes(_ asset: AVAsset, at times: [CMTime]) async throws -> [Data] {
         let track = try await asset.loadTracks(withMediaType: .video).first!
         let reader = try AVAssetReader(asset: asset)

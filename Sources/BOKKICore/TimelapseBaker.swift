@@ -131,6 +131,8 @@ public enum TimelapseBaker {
         let pictures = url.deletingPathExtension().appendingPathExtension("pictures.mov")
         defer { try? FileManager.default.removeItem(at: pictures) }
         let written = try await writePictures(asset: asset, times: times, copy: copy, inOneRun: inOneRun, fps: fps, timescale: timescale, to: pictures, progress: progress)
+        // no picture: the file is empty and opening it for the sound would only say "Cannot Open"
+        guard written > 0 else { return 0 }
         try await addSilence(to: pictures, like: audio, length: CMTime(value: CMTimeValue(written), timescale: CMTimeScale(fps)), timescale: timescale, writing: url)
         return written
     }
@@ -151,7 +153,6 @@ public enum TimelapseBaker {
             throw CoreError(tr("Couldn't prepare the timelapse.", "타임랩스를 준비하지 못했습니다."))
         }
         try track.insertTimeRange(CMTimeRange(start: .zero, end: trackRange.end), of: video, at: .zero)
-
         let config = copy ? nil : try await VideoEncoderConfig.make(for: video, format: format, bitrateScale: Reencoder.bitrateLadder[0], sourceFrameCount: times.count)
         let reader = try AVAssetReader(asset: composition)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: config.map { [kCVPixelBufferPixelFormatTypeKey as String: $0.pixelFormat] })
@@ -201,6 +202,7 @@ public enum TimelapseBaker {
         var next = 0                       // the time being looked for
         var reset = false
         var sliverIndex = 1                // the next sliver to ask the reader for
+        var tookFromThisRead = false       // copy: the key frame this sliver starts at has been taken
         while next < times.count {
             try Task.checkCancellation()
             guard let sample = output.copyNextSampleBuffer() else {
@@ -210,20 +212,27 @@ public enum TimelapseBaker {
                 while sliverIndex < ranges.count, sliverIndex < next { sliverIndex += 1 }
                 guard sliverIndex < ranges.count else { break }
                 reset = true
+                tookFromThisRead = false
                 output.reset(forReadingTimeRanges: [NSValue(timeRange: ranges[sliverIndex])])
                 sliverIndex += 1
                 continue
             }
             guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-            // a reset reader stamps its samples with a new epoch, and CMTimeCompare orders epochs before values
-            var pts = CMSampleBufferGetPresentationTimeStamp(sample)
-            pts.epoch = 0
-            // skip what the reader hands out before the wanted time (a decoder's lead-in, a sample decoded before it)
-            while next < times.count, CMTimeCompare(pts, CMTimeAdd(times[next], sliver)) >= 0 { next += 1 }   // a missed time: counted short below
-            guard next < times.count, abs(CMTimeSubtract(pts, times[next]).seconds) < 0.0005 else { continue }
             if copy {
+                // a sliver read starts at the key frame it asks for, and its first sample is that key frame. Its time is not
+                // compared: copied samples carry the time stored in the file, which the edit list can move from the time shown
+                // (the app's sample mp4s store their first picture at 2/24 s and show it at 0, so the copy looked for 0,
+                // matched nothing, wrote no picture and failed with "Cannot Open": 5 s · 24 fps, owner's iPhone, 2026-12-02)
                 let attachments = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]])?.first
-                guard !(attachments?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false) else { continue }
+                guard !tookFromThisRead, !(attachments?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false) else { continue }
+                tookFromThisRead = true
+            } else {
+                // a reset reader stamps its samples with a new epoch, and CMTimeCompare orders epochs before values
+                var pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                pts.epoch = 0
+                // skip what the reader hands out before the wanted time (a decoder's lead-in, a sample decoded before it)
+                while next < times.count, CMTimeCompare(pts, CMTimeAdd(times[next], sliver)) >= 0 { next += 1 }   // a missed time: counted short below
+                guard next < times.count, abs(CMTimeSubtract(pts, times[next]).seconds) < 0.0005 else { continue }
             }
             let at = CMTime(value: CMTimeValue(written), timescale: CMTimeScale(fps))
             var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(fps)), presentationTimeStamp: at, decodeTimeStamp: copy ? at : .invalid)

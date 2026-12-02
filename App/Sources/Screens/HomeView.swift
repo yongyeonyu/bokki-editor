@@ -23,6 +23,8 @@ struct HomeView: View {
     @Binding var visibleOrder: [String]
     /// Picker mode (opened from the editor's +): Select is always on, the button adds the picked videos, and the top bar has a close button.
     var addMode = false
+    /// What the editor is picking for: the button names the result ("Add the sound of 1 video", not "Add 1 video").
+    var purpose: PickPurpose = .clips
     /// Videos already in the project: they cannot be picked again.
     var excluded: Set<String> = []
     var onClose: (() -> Void)?
@@ -190,11 +192,14 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                 }
                 .frame(height: 56)
-                Text(tr("Press and drag to change the order", "길게 눌러 끌면 순서를 바꿀 수 있어요"))
-                    .font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
+                // with one video there is no order to change
+                if selection.count > 1 {
+                    Text(tr("Press and drag to change the order", "길게 눌러 끌면 순서를 바꿀 수 있어요"))
+                        .font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
+                }
             }
             BKPrimaryButton(title: selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
-                              : addMode ? tr("Add \(selection.count) video\(selection.count == 1 ? "" : "s")", "영상 \(selection.count)개 추가")
+                              : addMode ? purpose.addTitle(selection.count)
                               : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
                               : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
                             systemImage: addMode ? "plus" : selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus",
@@ -225,6 +230,20 @@ struct HomeView: View {
             guard let moving = items.first, let from = selection.firstIndex(of: moving), let to = selection.firstIndex(of: id), from != to else { return false }
             withAnimation(BKMotion.standard) { selection.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
             return true
+        }
+    }
+}
+
+/// Why the editor opened the album: the same grid adds cuts, overlays or the sound of a video.
+enum PickPurpose {
+    case clips, overlay, sound
+
+    func addTitle(_ n: Int) -> String {
+        let s = n == 1 ? "" : "s"
+        switch self {
+        case .clips: return tr("Add \(n) video\(s)", "영상 \(n)개 추가")
+        case .overlay: return tr("Add \(n) overlay\(s)", "오버레이 \(n)개 추가")
+        case .sound: return tr("Add the sound of \(n) video\(s)", "영상 \(n)개의 소리 추가")
         }
     }
 }

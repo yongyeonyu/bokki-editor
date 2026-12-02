@@ -618,3 +618,18 @@ rate asked for differs it converts with one `AVAudioConverter` (mastering qualit
 A first guess, that the audio mix made a mono track 3 dB louder on iOS, was ffmpeg's own stereo-to-mono downmix in the
 analysis (it sums the two channels at -3 dB): read channel by channel, the phone's mix kept the video's sound at exactly its
 level. Nothing was changed for it.
+
+## A copied key frame is taken by its read, not by its time (2026-12-02, `TimelapseBaker.writePictures`, `TimelapseTests`)
+
+The owner's iPhone (build 94) failed a 5 s · 24 fps timelapse of a 5.04 s sample cut with "Cannot Open"
+(AVFoundationErrorDomain -11829 ← -12848); 1 s and 0.5 s on the same cut worked. At 5 s the one picture sits on the
+key frame at 0, so the cut takes the lossless path (copy the key frame). Copied samples carry the time stored in the
+file, and the app's sample mp4s store their first picture at 2/24 s and show it at 0 through the edit list (the decoded
+path hands out 0, the passthrough path 0.083). The copy looked for 0, matched nothing, wrote no picture, and adding the
+silence then opened an empty file: hence "Cannot Open". The composition's segments do not show that offset (source
+start 0 for both), so no time is corrected: a sliver read starts at the key frame it asks for, and the copy now takes the
+first sync sample of each read. `write` also returns 0 before the sound pass when no picture was written, so such a case
+says "0 pictures instead of 1" instead of "Cannot Open". `testOneKeyFrameCopyFromAnMp4WithAnEditListIsMade` bakes all six
+samples at 5 s (before the fix the same bake failed with -11829 on every sample checked). Every interval of 5 s or more over a short cut from these samples took
+this path.
+

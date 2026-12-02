@@ -62,13 +62,13 @@ struct RootView: View {
                         // autosaved edits come back here: the newest first, the one being opened left out
                         recentProjects: Array(store.projects.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
                         onOpenProject: { project in Task { await open(project: project) } },
-                        picker: { exclude, add, close in
+                        picker: { exclude, purpose, add, close in
                             AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
                                              onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
                                              onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
                                              onProjects: {}, onSettings: {}, shapes: shapes,
                                              group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
-                                             addMode: true, excluded: exclude,
+                                             addMode: true, purpose: purpose, excluded: exclude,
                                              onClose: { isSelecting = false; selection = []; close() }))
                         }
                     ) { resetEditor() }
