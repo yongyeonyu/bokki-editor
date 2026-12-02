@@ -6,7 +6,7 @@ other open task, are in `test.md` §1.
 
 ## Before submitting
 
-Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Left: 4 (legal call) and 5 (submit).
+Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Item 5 (submit) was also done that day; version 1.0 with build 95 is waiting for review and releases automatically after approval. Left: 4 (legal call).
 
 1. **Owner — price.** App Store Connect → Pricing: $0.99, all territories. The Paid Applications agreement must be
    active (Business section; not visible through the API).
