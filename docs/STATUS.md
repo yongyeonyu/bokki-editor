@@ -105,7 +105,7 @@ Which build goes to review (87 as attached, or 89/91/93; not 88, 90 or 92) is th
 
 ## Decisions in force
 
-- 2026-12-02: the 28 filter looks ship as they are (owner: they are the owner's own work); store screenshots retaken on the current screens.
+- 2026-12-02: the 28 filter looks ship as they are (owner: they are the owner's own work); store screenshots retaken on the current screens. The site's editor open-source page keeps builds 95, 87, 86 and 76 (owner: every distributed build keeps its LGPL source offer); the site went live with 95 after merging origin (site `7e8515d`).
 - Design reference: Apple (getdesign.md `DESIGN.md` at the repo root), HIG first; owner's pick, 2026-12-01. Work on
   branch `design/apple-reference`, merged into main 2026-12-01 (test.md 2-12).
 - Build when the engine suite and the app compile pass; UI-test failures that are only the Mac's load are reported, not
