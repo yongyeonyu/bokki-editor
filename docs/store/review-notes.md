@@ -20,9 +20,10 @@ opens the built-in guide.
    and subtitles below it. Deleted footage stays in place, hatched, so it can be brought back. Drag a
    cut's edge to trim it; long-press and drag a tile to move it.
 5. The bottom tool row scrolls sideways: **Split**, **Delete**, **Media** (videos, photo, image file,
-   empty stretch), **Music**, **Subtitle**, subtitle file (`.srt`), subtitle list, **Overlay**, with
-   undo and redo at its right end. Selecting a cut shows its own tools (speed and volume, transition,
-   crop and turn, join, delete). A dimmed tool says why when tapped.
+   empty stretch), **Music**, **Effects** (built-in sound effects or one from Files), **Text**, subtitle
+   file (`.srt`), subtitle list, **Overlay**, with undo and redo at its right end. Selecting a cut shows
+   its own tools (split, delete, speed and volume, filter, timelapse, transition, crop and turn,
+   duplicate, join). A dimmed tool says why when tapped.
 6. **Export** (top right) asks how to save: same as the original (MOV), for a TV or another device
    (MP4), or a small file; the detailed settings are under "More settings". The result is checked
    against the sources frame by frame before it is saved as a new video; if the check finds a
@@ -42,6 +43,10 @@ in-app purchase, no subscription and no account.
 - Overlay lanes (video or a still picture as a picture-in-picture), sound lanes (music from Files, or a
   clip's own sound detached), subtitles typed in or imported from `.srt`, burned in or exported as
   `.srt`.
+- Filters (colour looks with a strength slider) per cut, and timelapse per cut (one picture every
+  0.5 s to 60 s). A cut with a filter or a re-encoded timelapse is encoded again; the other cuts stay
+  lossless.
+- Ten built-in sound effects, made by the app itself (no third-party audio).
 - Canvas 9:16 / 1:1 / 16:9 with fit or fill per clip, and a frame rate choice.
 - Import of unusual containers (AVI, WMV, DV, MKV…) through a bundled FFmpeg decoder. Open-source
   notices are in Settings → About.

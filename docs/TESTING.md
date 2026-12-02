@@ -111,9 +111,13 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 `BOKKIEditor-1.0-87-RelinkMaterials.tar.xz` 5.2MB `650fb3e155b8e7df172837954853832624e6346939886858eee0fd03b56592b4`.
 외장 exFAT 드라이브의 워크트리에서는 다시 링크한 바이너리가 16바이트 달라 스크립트가 거부했다. 사이트 오픈소스 페이지에 올림(2026-11-17).
 
-## LGPL §6 자료, 빌드 88
+## LGPL §6 자료, 빌드 95 (2026-12-02, 버전 1.0에 붙은 빌드)
 
-아직 만들지 않았다. 빌드 88을 심사에 낼 때만 만든다(`Vendor/OpenSourceCompliance/bokki/README.md`, 소스 커밋 `0a40631`).
+`d4db4fe`(소스 `2127200` + 빌드 번호) 깨끗한 워크트리(맥 디스크, `generate_xcodeproj.py`로 프로젝트를 만든 뒤)에서 `prepare_source_bundle.sh` ·
+`prepare_relink_materials.sh --build-version 95`: **72개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `0532e499…`), 링크 명령에 `/Users/` 없음.
+`BOKKIEditor-1.0-95-Source.tar.xz` 11.7MB `2e12e6a231bfc721b3fb511fd2d1fa1b6d4078bbee91f58325c6e6209ccd821a` ·
+`BOKKIEditor-1.0-95-RelinkMaterials.tar.xz` 5.8MB `5f9b463e397a63523ec0756ee459a9d2fe8af671986763e79c5479cb4f8d8405`.
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트 오픈소스 페이지에는 아직 없음(배포는 대표 허락 후).
 
 ## 알려진 제약
 

@@ -15,7 +15,8 @@ BOKKI Editor cuts iPhone videos the way they should be cut: nothing is re-encode
 • Speed from 0.25× to 16× with pitch preserved, plus volume, fades and mute for each part.
 • Subtitles — type them in or import an .srt file, burn them into the video, or export them as .srt.
 • Picture in picture — put a video or a photo over the film and drag or pinch it into place.
-• Music and sound — add music from Files, or detach a clip's own sound and place it where you want it.
+• Music and sound — add music from Files, or detach a clip's own sound and place it where you want it. Ten built-in sound effects, or your own from Files.
+• Filters and timelapse — 28 colour looks with a strength slider, and a timelapse of any cut (one picture every 0.5 s to 60 s). Only those cuts are encoded again; the rest stay lossless.
 • Canvas 9:16, 1:1 or 16:9, a frame rate from 24 to 60, and fit or fill per clip.
 • Real timeline — thumbnails, waveform, frame stepping, trim handles, drag to reorder, swipe the preview to move between videos. Deleted footage stays in place, hatched, so you can see what you cut and bring it back.
 • Transitions — dissolve, fade through black or white, push, zoom or wipe, with their length; speed curves; crop, turn and mirror each clip right on the preview.

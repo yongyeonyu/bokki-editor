@@ -11,17 +11,26 @@ other open task, are in `test.md` §1.
 2. **Owner — remove the in-app purchase** `com.bokki.editor.pro` ("BOKKI Editor Unlock", `READY_TO_SUBMIT`). The code
    has had no StoreKit since build 79; submitting the purchase with such a build would be rejected.
 3. **Owner — App Privacy questionnaire**: "Data Not Collected" (web only). EU trader status if distributing in the EU.
-4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair (`/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`,
-   SHA-256 values in `docs/TESTING.md`). Whether that is enough is the owner's legal call.
-5. **Owner — submit** version 1.0 with build 87.
+4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair; build 95's pair is in
+   `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/` (SHA-256 values in `docs/TESTING.md`) and must be
+   listed on the page before submission (site deploy: owner's word). Whether a written offer is enough is the owner's legal call.
+5. **Owner — screenshots.** The seven EN and seven KO screenshots are from 2026-11-17 (build 87's look); since build 94
+   the design is blue and the tool rows changed. Retake (`StoreShotsUITests`, `tools/store_frames.py`, `tools/asc.py shots`) or keep.
+6. **Owner — submit** version 1.0 with build 95.
 
 If a newer build replaces 87 before submission: attach it (`tools/asc.py attach`), make its LGPL pair
 (`Vendor/OpenSourceCompliance/bokki/README.md`), list the pair on the site's open-source page, and check that the
 review notes and screenshots still match the screens.
 
+## Done (2026-12-02, `tools/asc.py`, owner's "출시 준비 진행")
+
+- Build **95** attached to version 1.0 (replacing 87), read back.
+- Review notes pushed again (tool rows of 95; filters, timelapse, built-in sound effects), read back identical.
+- EN and KO description: a line for filters and timelapse, and the built-in sound effects.
+
 ## Done (2026-11-17, `tools/asc.py`, owner's picks)
 
-- Build **87** attached to version 1.0 (replacing 76, which had the purchase and trial).
+- Build **87** attached to version 1.0 (replacing 76, which had the purchase and trial); replaced by 95 on 2026-12-02.
 - Review notes pushed (`review`, from `review-notes.md`; it refuses over 4000 characters and reads the field back).
 - EN and KO description, promotional text and keywords pushed (`listing`, from `listing-en.md` / `listing-ko.md`).
 - Seven EN and seven KO screenshots uploaded (`shots`, all COMPLETE), made from the sample videos with
