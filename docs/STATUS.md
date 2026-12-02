@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-12-02)
+# BOKKI Editor — status (2026-12-03)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -43,8 +43,8 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 94 | `02c5cb4` | VALID (2026-12-02, delivery `19027464`). Over 93: the 2026-11-29 round (filters/looks, sound effects, project format 7, tool-row table), sound mixing and `PCMStream` rate conversion (music over an 8 kHz video), encoder fixes (`EncoderPortTests`), the 2026-11-30 polish (duplicate, rename, …), **디자인: Apple 레퍼런스** (blue #0066CC, corner tokens), busy cards dim the screen behind them. **Known bug: a 5 s (or longer) timelapse of a short sample cut fails with "Cannot Open" (owner's iPhone, 2026-12-02); fixed in 95.** Not attached to 1.0, no LGPL pair. |
 | 95 | `2127200` (bump `d4db4fe`) | Latest on TestFlight, VALID (2026-12-02, delivery `d209799b`). **Attached to version 1.0** (2026-12-02, owner's "출시 준비 진행"), review notes, EN/KO description (filters, timelapse, sound effects) and the EN/KO screenshots (retaken on 95's screens) updated the same day. Over 94: the timelapse key-frame copy takes the key frame by its read, not its time (ENGINE.md 2026-12-02), Delete right after Split in the cut row, the subtitle keyboard leaves the preview, the album picker names what it adds. **Submitted for review 2026-12-02** (owner). LGPL pair: see TESTING. **Not seen on a device.** |
 
-Build 95 is the build in review: version 1.0 was submitted by the owner on 2026-12-02 (`WAITING_FOR_REVIEW`, released
-automatically after approval). What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
+**Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
+(`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
 `docs/archive/STATUS-history-builds-94-95.md`.
 
 ## Decisions in force
@@ -70,7 +70,7 @@ remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-medi
 
 ## Open
 
-All in **`test.md`**: the owner's steps (§1: review result, LGPL legal call, after release), development work that waits for a
+All in **`test.md`**: the owner's steps (§1: LGPL legal call, after release), development work that waits for a
 device (§2), device checks (§3). **No device check of build 95 itself is recorded.** What has been seen on a device: filter,
 sound-effect, sound-mixing and preview runs with Debug builds (iPhone 11 Pro and iPhone 18 Pro Max, 2026-11-30 to 12-02,
 `docs/TESTING.md`), and the timelapse failures the owner met on the owner's iPhone with TestFlight builds before 95.

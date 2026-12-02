@@ -1,12 +1,12 @@
-# Release checklist — version 1.0 (submitted 2026-12-02)
+# Release checklist — version 1.0 (released, read 2026-12-03)
 
-Version 1.0 is in review; what is left is below. Items marked **owner** need a person in App Store Connect, on the
+Version 1.0 (build 95) is on the App Store (`READY_FOR_SALE` read on 2026-12-03); what is left is below. Items marked **owner** need a person in App Store Connect, on the
 website, or a legal decision; nothing here is done by an agent without the owner's word. The same items, with every
 other open task, are in `test.md` §1.
 
 ## Submission steps
 
-Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Item 5 (submit) was also done that day; version 1.0 with build 95 is waiting for review and releases automatically after approval. Left: 4 (legal call).
+Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applications agreement active, in-app purchase removed, App Privacy and EU trader status already set). Item 5 (submit) was also done that day; version 1.0 with build 95 was approved and released automatically. Left: 4 (legal call).
 
 1. **Owner — price.** App Store Connect → Pricing: $0.99, all territories. The Paid Applications agreement must be
    active (Business section; not visible through the API).
@@ -19,10 +19,9 @@ Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applica
 
 ## After submitting
 
-- Review result: if rejected, start from Apple's message. If approved, the app releases by itself; then check the store page,
-  a real purchase and install, and the site's download link (test.md 1-7).
+- Released. Check the store page, a real purchase and install, and the site's download link (test.md 1-7).
 
-If a newer build has to replace 95 (rejection, or a problem found before approval; taking it out of review is the owner's call): attach it (`tools/asc.py attach`), make its LGPL pair
+For an update (1.0.1 or later): create the version in App Store Connect with its "What's New" text (owner's word), attach the build (`tools/asc.py attach`), make its LGPL pair
 (`Vendor/OpenSourceCompliance/bokki/README.md`), list the pair on the site's open-source page, and check that the
 review notes and screenshots still match the screens.
 
