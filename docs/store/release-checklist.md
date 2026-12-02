@@ -14,9 +14,7 @@ other open task, are in `test.md` §1.
 4. **Owner — LGPL 2.1 §6.** The open-source page makes a written offer for build 87's pair; build 95's pair is in
    `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/` (SHA-256 values in `docs/TESTING.md`) and must be
    listed on the page before submission (site deploy: owner's word). Whether a written offer is enough is the owner's legal call.
-5. **Owner — screenshots.** The seven EN and seven KO screenshots are from 2026-11-17 (build 87's look); since build 94
-   the design is blue and the tool rows changed. Retake (`StoreShotsUITests`, `tools/store_frames.py`, `tools/asc.py shots`) or keep.
-6. **Owner — submit** version 1.0 with build 95.
+5. **Owner — submit** version 1.0 with build 95.
 
 If a newer build replaces 87 before submission: attach it (`tools/asc.py attach`), make its LGPL pair
 (`Vendor/OpenSourceCompliance/bokki/README.md`), list the pair on the site's open-source page, and check that the
@@ -27,6 +25,11 @@ review notes and screenshots still match the screens.
 - Build **95** attached to version 1.0 (replacing 87), read back.
 - Review notes pushed again (tool rows of 95; filters, timelapse, built-in sound effects), read back identical.
 - EN and KO description: a line for filters and timelapse, and the built-in sound effects.
+- Seven EN and seven KO screenshots retaken on build 95's screens (owner's pick) and uploaded, all COMPLETE:
+  `StoreShotsUITests` on a temporary iPhone 18 Pro Max simulator (6.9", 1320×2868; erased between languages, Photos
+  access granted before the run), framed with `tools/store_frames.py` (no TV background), uploaded with `tools/asc.py shots`
+  from a Mac folder (the exFAT drive's `._` files stop the upload). Framed files kept in
+  `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/store-shots-95/`.
 
 ## Done (2026-11-17, `tools/asc.py`, owner's picks)
 
