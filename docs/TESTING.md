@@ -113,6 +113,15 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 `BOKKIEditor-1.0.1-97-RelinkMaterials.tar.xz` 5.8MB `a4d14553131be431cab2a0b569f06005120f2c634526f28795e9636133a18ebc`.
 보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 사이트에는 아직 올리지 않음.
 
+## LGPL §6 자료, 빌드 98 (2026-12-04, 1.0.1 제출 준비)
+
+`6aa90d3`(소스 `2a4d523` + 빌드 번호) 깨끗한 워크트리(맥 디스크, `generate_xcodeproj.py`로 프로젝트를 만든 뒤; 없으면 재링크 스크립트가
+"BOKKI.xcodeproj does not exist"로 멈춘다)에서 두 스크립트 `--marketing-version 1.0.1 --build-version 98`:
+**72개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `f4bd2938…`), 링크 명령·파일 목록·메타데이터에 `/Users/` 없음.
+`BOKKIEditor-1.0.1-98-Source.tar.xz` 11.7MB `624515ba23e5f59b1ccf2ee57175fa93df679599cfd150648b35d88dd82069f0` ·
+`BOKKIEditor-1.0.1-98-RelinkMaterials.tar.xz` 5.8MB `8966bf90e8bdfe02cb857ee364e28ce1aa338cdf404e736b8035bcf63dbc224b`.
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트에는 아직 올리지 않음.
+
 ## LGPL §6 자료, 빌드 86·76 다시 만듦 (2026-12-02, 대표 결정: 사이트의 제공 약속을 지키기 위해)
 
 예전 파일은 지워져 있었다. 각 빌드의 커밋에서 깨끗한 워크트리(맥 디스크)로 같은 두 스크립트를 돌림. 링크 명령(`LINK_COMMAND.sh`)에 `/Users/` 없음.
