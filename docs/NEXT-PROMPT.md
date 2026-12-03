@@ -8,8 +8,8 @@ BOKKI Editor 작업을 이어서 한다. 한국어로 답한다.
 
 1. CLAUDE.md의 "Start of a session" 순서대로 docs/STATUS.md, test.md, git status, git log --oneline -5를 읽고
    남은 일을 먼저 보고해라(확인하지 못한 것은 따로 목록으로).
-2. 기준: 버전 1.0(빌드 95, 2127200)은 App Store에 출시됐다(2026-12-03 READY_FOR_SALE). 다음 버전은 1.0.1이다.
-   지금 상태는 App Store Connect를 읽기만 해서 확인해라(바꾸지 말 것). 빌드 95는 기기에서 본 기록이 없다.
+2. 기준: 버전 1.0(빌드 95, 2127200)은 App Store에 출시됐다(2026-12-03 READY_FOR_SALE). TestFlight 최신은 빌드 96(1.0.1, 코드는 95와 같음)이다.
+   지금 상태는 App Store Connect를 읽기만 해서 확인해라(바꾸지 말 것). 빌드 95·96은 자막·오버레이·음악 길이 조정이 안 되고(고침은 2026-12-03 코드, 새 빌드 필요, test.md L10), 기기에서 본 기록이 없다.
 3. 지금 할 일(대표 허락이 필요 없는 것만, 순서대로):
    a. App Store와 TestFlight 상태를 읽어 보고한다.
    b. 대표가 기기에서 본 결과를 주면 test.md 항목을 고치고, 문제가 있으면 재현하고 고친다(스킬 bokki-ui-test).

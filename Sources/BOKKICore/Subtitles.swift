@@ -291,20 +291,28 @@ extension EditProject {
         switch edge {
         case .start:
             var moved = min(max(delta, -startTime.seconds), length - minimum)
-            if let prev = resolvedSubtitles().last(where: { $0.id != id && CMTimeCompare($0.end, startTime) <= 0 }) { moved = max(moved, prev.end.seconds - startTime.seconds) }
-            let newStart = CMTime(seconds: startTime.seconds + moved, preferredTimescale: 600)
-            guard !subtitleOverlaps(CMTimeRange(start: newStart, duration: CMTime(seconds: length - moved, preferredTimescale: 600)), excluding: id) else { throw EditError.laneFull }
+            let prev = resolvedSubtitles().last(where: { $0.id != id && CMTimeCompare($0.end, startTime) <= 0 })
+            if let prev { moved = max(moved, prev.end.seconds - startTime.seconds) }
+            // the end stays exactly where it was and the start never rounds into the neighbour: rounded to 1/600 s, a
+            // subtitle touching the next one (SRT times are 1/1000 s) overlapped it by a hair and the trim was refused
+            var newStart = CMTime(seconds: startTime.seconds + moved, preferredTimescale: 600)
+            if let prev { newStart = CMTimeMaximum(newStart, prev.end) }
+            let end = CMTimeAdd(startTime, CMTimeSubtract(segment.end.cmTime, segment.start.cmTime))
+            guard !subtitleOverlaps(CMTimeRange(start: newStart, end: end), excluding: id) else { throw EditError.laneFull }
             segment.start = RationalTime(newStart)
-            segment.end = RationalTime(CMTime(seconds: newStart.seconds + length - moved, preferredTimescale: 600))
+            segment.end = RationalTime(end)
             subtitles![i] = anchored(segment, at: newStart)
         case .end:
             var newLength = max(length + delta, minimum)
             let endTime = startTime.seconds + length
-            if let next = resolvedSubtitles().first(where: { $0.id != id && CMTimeCompare($0.start, CMTime(seconds: endTime, preferredTimescale: 600)) >= 0 }) { newLength = min(newLength, next.start.seconds - startTime.seconds) }
+            let next = resolvedSubtitles().first(where: { $0.id != id && $0.start.seconds >= endTime - 0.002 })
+            if let next { newLength = min(newLength, next.start.seconds - startTime.seconds) }
             newLength = max(newLength, minimum)
-            guard !subtitleOverlaps(CMTimeRange(start: startTime, duration: CMTime(seconds: newLength, preferredTimescale: 600)), excluding: id) else { throw EditError.laneFull }
+            var newEnd = CMTime(seconds: startTime.seconds + newLength, preferredTimescale: 600)
+            if let next { newEnd = CMTimeMinimum(newEnd, next.start) }
+            guard !subtitleOverlaps(CMTimeRange(start: startTime, end: newEnd), excluding: id) else { throw EditError.laneFull }
             segment.start = RationalTime(startTime)
-            segment.end = RationalTime(CMTime(seconds: startTime.seconds + newLength, preferredTimescale: 600))
+            segment.end = RationalTime(newEnd)
             subtitles![i] = segment
         }
         touchModified()

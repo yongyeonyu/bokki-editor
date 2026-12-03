@@ -634,3 +634,17 @@ says "0 pictures instead of 1" instead of "Cannot Open". `testOneKeyFrameCopyFro
 samples at 5 s (before the fix the same bake failed with -11829 on every sample checked). Every interval of 5 s or more over a short cut from these samples took
 this path.
 
+
+## 2026-12-03: the ends of a lane piece trim at once
+
+Owner: a subtitle's length could not be changed (overlay and music too). All three share `EditorModel.laneTouchBegan`.
+
+- A handle waited for half a second of rest. The lane's drag gesture is reported only once the finger moves on a real
+  screen, so that move was taken for a scrub. Handles of the selected piece now trim at once, as its middle moves at once
+  (the cut strip keeps its own rule: hold, or tap the handle first).
+- The end's magnet read the piece from the drag preview, so it looked for points twice as far as the finger. It reads `project`.
+- The + pill beside a piece covered the outer half of its handle (`SideInset`, `selectedHandles`).
+- `trimSubtitleEdge`: touching SRT subtitles (1/1000 s) overlapped after rounding to 1/600 s and the trim was refused.
+- A start pulled past the timeline's beginning shifted the piece (`trimOverlayEdge`, `trimAudioEdge`); it stops there.
+
+Tests: `LayerTrimUITests`, `SubtitleClampTests`.

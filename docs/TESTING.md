@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-03 자막·오버레이·음악 길이 조정(새 `LayerTrimUITests`, BOKKI-Editor-rows, 부하 12~30) | **고치기 전** 세 종류 모두 실패(길이는 그대로, 화면만 움직임). 1차 수정 뒤 오버레이·음악 2/2, 자막 0/2(빈 칸 버튼이 손잡이 바깥쪽을 가로챔). 2차 수정 뒤 **각 5/5**. 관련 UI 네 묶음 **47/47**, 엔진 전체 **249개 중 248 통과, 1 건너뜀, 실패 0** | 2026-12-03 |
 | 2026-12-02 B7 기기 탭(`testEmptyLanePillsLetGoOfTheSelectedCutFirst` x5, iPhone 11 Pro, 빌드 95 코드, 부하 약 50) | `TEST BUILD SUCCEEDED`, 실행은 "Timed out while enabling automation mode"로 시작 못 함(암호 입력 없음, J3). 판정 없음 | 2026-12-02 |
 | 2026-12-02 스토어 스크린샷(`StoreShotsUITests`, 임시 iPhone 18 Pro Max 시뮬레이터 iOS 27.0, 빌드 95 코드, 부하 20~140) | 영어 1차 실패(사진 권한 화면에서 멈춤) → 권한을 준 뒤 **통과**. 한국어: 설치 다시 한 뒤 첫 화면이 비지 않아 2번 실패, 1번은 샘플 버튼 탭 뒤 편집 화면이 안 뜸 → 시뮬레이터를 지우고 권한을 준 뒤 **통과**(`** TEST EXECUTE SUCCEEDED **`). 14장 모두 App Store Connect에 COMPLETE. 임시 시뮬레이터는 지움 | 2026-12-02 |
 | 2026-12-02 첫 탭 빠짐(test.md 2-2) 반복, 빌드 95 코드(`2127200`) 시뮬레이터(BOKKI-Editor-rows, 부하 25~131) | `testEmptyLanePillsLetGoOfTheSelectedCutFirst` **10/10**, `testASlotLeftForACutStartsOver` **10/10**(`-test-iterations 10`, `** TEST EXECUTE SUCCEEDED **`). 실패가 없어 `raw` 처리가 실제로 쓰였는지는 이번에도 못 봄 | 2026-12-02 |

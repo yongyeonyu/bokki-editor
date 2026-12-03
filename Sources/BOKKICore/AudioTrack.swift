@@ -190,7 +190,7 @@ extension EditProject {
         var clip = audioClips![i]
         switch edge {
         case .start:
-            let newStart = min(max(clip.start.seconds + delta, 0), clip.end.seconds - minimum)
+            let newStart = min(max(clip.start.seconds + delta, clip.start.seconds - clip.timelineStart.seconds, 0), clip.end.seconds - minimum)
             let moved = newStart - clip.start.seconds
             clip.start = RationalTime(CMTime(seconds: newStart, preferredTimescale: 600))
             clip.timelineStart = RationalTime(CMTimeMaximum(CMTime(seconds: clip.timelineStart.seconds + moved, preferredTimescale: 600), .zero))

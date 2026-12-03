@@ -178,7 +178,7 @@ extension EditProject {
         switch edge {
         case .start:
             let originalStart = overlay.start.seconds
-            let newStart = min(max(originalStart + delta, 0), overlay.end.seconds - minimum)
+            let newStart = min(max(originalStart + delta, originalStart - overlay.timelineStart.seconds, 0), overlay.end.seconds - minimum)
             let moved = newStart - originalStart
             overlay.start = RationalTime(CMTime(seconds: newStart, preferredTimescale: 600))
             overlay.timelineStart = RationalTime(CMTimeMaximum(CMTime(seconds: overlay.timelineStart.seconds + moved, preferredTimescale: 600), .zero))

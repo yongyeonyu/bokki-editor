@@ -49,7 +49,7 @@ extension EditorModel {
             musicAssets[clip.id] = asset
             musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
             guard perform({ try $0.addAudio(clip) }) else { return }
-            selectedAudioID = clip.id; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil
+            selectLayer(.audio, clip.id)
             flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
         } catch {
             errorMessage = error.localizedDescription
@@ -210,8 +210,9 @@ extension EditorModel {
     }
 
     /// The pieces of a kind as the timeline draws them (the drag preview included).
-    func laneItems(_ kind: LaneKind) -> [LaneItem] {
-        let p = displayProject
+    func laneItems(_ kind: LaneKind) -> [LaneItem] { laneItems(kind, in: displayProject) }
+
+    private func laneItems(_ kind: LaneKind, in p: EditProject) -> [LaneItem] {
         switch kind {
         case .overlay:
             return p.overlayList.enumerated().map { n, o in
@@ -272,20 +273,30 @@ extension EditorModel {
         if kind != nil { selectedCutID = nil; selectedGapCutID = nil; tappedEmpty = nil }
     }
 
+    /// How far from its end a selected lane piece is grabbed by its handle.
+    private static func handleGrab(width: Double) -> Double { min(28, max(width / 3, 8)) }
+
+    /// The selected piece of a kind, and the reach of its handles (points); nil when none of that kind is selected.
+    func selectedHandles(_ kind: LaneKind) -> (start: Double, end: Double, grab: Double)? {
+        guard let selected = selectedLayer, selected.kind == kind, let item = laneItems(kind).first(where: { $0.id == selected.id }) else { return nil }
+        return (item.start, item.end, Self.handleGrab(width: geometry.x(forSeconds: item.end) - geometry.x(forSeconds: item.start)))
+    }
+
     func laneTouchBegan(kind: LaneKind, lane: Int, x: Double) {
         lastSnap = nil
-        laneHandle = nil; laneHandleHold?.cancel()
         if isPlaying { pause() }
         laneTouch = nil
         laneScrub = nil
         let items = laneItems(kind)
         // the handles of the selected piece come first: a touch near an end trims it. The grab zone is a finger wide (28 pt,
         // a third of the piece on a short one) so a trim is not mistaken for a move; only the middle of the piece moves it.
+        // It trims at once, as the middle moves at once: a wait for the finger to rest cannot work here, because on a real
+        // screen the drag is only reported once the finger moves, and that move was then taken for a scrub (ENGINE.md 2026-12-03).
         if let selected = selectedLayer, selected.kind == kind, let item = items.first(where: { $0.id == selected.id }), item.lane == lane {
             let left = geometry.x(forSeconds: item.start), right = geometry.x(forSeconds: item.end)
-            let grab = min(28, max((right - left) / 3, 8))
-            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 1); return }
-            if abs(x - right) <= grab { armLaneHandle(kind: kind, id: item.id, x: x, start: item.start, mode: 2); return }
+            let grab = Self.handleGrab(width: right - left)
+            if abs(x - left) <= grab, abs(x - left) <= abs(x - right) { laneTouch = (kind, item.id, x, item.start, false, 1); return }
+            if abs(x - right) <= grab { laneTouch = (kind, item.id, x, item.start, false, 2); return }
         }
         let seconds = geometry.seconds(forX: x)
         let hit = items.last(where: { $0.lane == lane && seconds >= $0.start && seconds <= $0.end })
@@ -299,19 +310,6 @@ extension EditorModel {
         laneScrub = (x, time.seconds, false)
     }
 
-    /// A lane handle trims once the finger has rested on it for half a second (a haptic buzz marks the moment).
-    private func armLaneHandle(kind: LaneKind, id: UUID, x: Double, start: Double, mode: Int) {
-        laneHandle = (kind, id, x, start, mode)
-        laneHandleHold?.cancel()
-        laneHandleHold = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !Task.isCancelled, let self, let handle = self.laneHandle else { return }
-            self.laneHandle = nil
-            self.laneTouch = (handle.kind, handle.id, handle.startX, handle.originStart, false, handle.mode)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-    }
-
     /// Scrubbing from the ruler: the same as from an empty part of a lane.
     func rulerTouchBegan(x: Double) {
         if isPlaying { pause() }
@@ -322,13 +320,6 @@ extension EditorModel {
     }
 
     func laneTouchMoved(x: Double) {
-        // a handle still waiting for its hold: a move before the hold scrubs, as the strip does
-        if let handle = laneHandle {
-            guard abs(x - handle.startX) > TimelineInteraction.dragThreshold else { return }
-            laneHandle = nil
-            laneHandleHold?.cancel()
-            laneScrub = (handle.startX, time.seconds, false)
-        }
         if var drag = laneScrub {
             if !drag.moved, abs(x - drag.startX) <= TimelineInteraction.dragThreshold { return }
             drag.moved = true
@@ -336,8 +327,9 @@ extension EditorModel {
             scrub(to: CMTime(seconds: scrubbedTime(origin: drag.origin, delta: x - drag.startX), preferredTimescale: 600))
             return
         }
-        guard var touch = laneTouch, let item = laneItems(touch.kind).first(where: { $0.id == touch.id }) else { return }
-        // the preview shows the item where it would land; the real item is read from `project`, not the preview
+        guard var touch = laneTouch, let item = laneItems(touch.kind, in: project).first(where: { $0.id == touch.id }) else { return }
+        // the preview shows the item where it would land; the real item is read from `project`, not the preview (read from
+        // the preview, the length already held the drag so far: the magnet then looked twice as far as the finger)
         let original = project
         if !touch.moved, abs(x - touch.startX) <= TimelineInteraction.dragThreshold { return }
         touch.moved = true
@@ -404,8 +396,6 @@ extension EditorModel {
     }
 
     func laneTouchEnded() {
-        let releasedHandle = laneHandle
-        laneHandle = nil; laneHandleHold?.cancel()
         if let scrub = laneScrub {
             laneScrub = nil
             if !scrub.moved {
@@ -417,9 +407,8 @@ extension EditorModel {
             return
         }
         defer { laneTouch = nil; previewProject = nil; snapIndicator = nil; lastSnap = nil }
-        // a handle touched but released without a trim (the finger rested on the end of a selected piece) is still a tap
-        if laneTouch == nil, let handle = releasedHandle { laneTapped(handle.kind, handle.id); return }
-        if let touch = laneTouch, !touch.moved, touch.mode == 0 { laneTapped(touch.kind, touch.id); return }   // tap on the selected piece
+        // a tap on the selected piece, its ends included
+        if let touch = laneTouch, !touch.moved { laneTapped(touch.kind, touch.id); return }
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
         undoStack.append(project)
         redoStack.removeAll()

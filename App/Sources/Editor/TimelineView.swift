@@ -336,6 +336,7 @@ struct TimelineView: View {
         case .audio: tr("Add sound here", "여기에 소리 추가")
         case .subtitle: tr("Add subtitle here", "여기에 자막 추가")
         }
+        let held = model.selectedHandles(kind)
         return ZStack(alignment: .topLeading) {
             ForEach(model.emptyGaps(kind)) { gap in
                 let chosen = model.selectedEmpty.map { $0.kind == kind && abs($0.start - gap.start) < 0.0005 } ?? false
@@ -359,7 +360,9 @@ struct TimelineView: View {
                     // yellow is the selection everywhere on the timeline: a stretch tapped once wears it, and the next tap adds to it
                     .overlay(RoundedRectangle(cornerRadius: BKRadius.sm).strokeBorder(chosen ? Color.yellow : Color.white.opacity(0.35),
                                                                             style: StrokeStyle(lineWidth: chosen ? 2 : 1, dash: chosen ? [] : [4, 3])))
-                    .contentShape(Rectangle())
+                    // the outer half of a selected piece's handle lies on the pill beside it: that part is the handle's
+                    .contentShape(SideInset(left: held.map { abs($0.end - gap.start) < 0.01 ? min($0.grab, w / 2) : 0 } ?? 0,
+                                            right: held.map { abs($0.start - gap.start - gap.length) < 0.01 ? min($0.grab, w / 2) : 0 } ?? 0))
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
@@ -965,6 +968,15 @@ final class RawTouchProbe: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+}
+
+/// A rectangle with its sides pulled in (the part of an empty-lane pill that takes touches).
+struct SideInset: Shape {
+    var left: Double
+    var right: Double
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX + left, y: rect.minY, width: max(rect.width - left - right, 0), height: rect.height))
+    }
 }
 
 /// The strip's frame on screen and what SwiftUI has said about the touch in progress (`TimelineView.rawStrip`).

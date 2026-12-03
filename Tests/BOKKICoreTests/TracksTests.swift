@@ -678,6 +678,37 @@ final class CropTests: XCTestCase {
 }
 
 final class SubtitleClampTests: XCTestCase {
+    /// Subtitles from an SRT touch each other at 1/1000 s times; every small drag of either end must be accepted.
+    func testTouchingSubtitlesAtMillisecondTimesCanBeTrimmed() throws {
+        func ms(_ v: Int64) -> CMTime { CMTime(value: v, timescale: 1000) }
+        for shift in Int64(0)..<7 {
+            var p = EditProject(name: "ms")
+            let a = try p.addSubtitle(text: "a", atTimeline: ms(1001 + shift), length: ms(2000))
+            let b = try p.addSubtitle(text: "b", atTimeline: ms(3001 + shift), length: ms(2000))
+            for step in 1...40 {
+                let d = Double(step) * 0.0317
+                var q = p
+                XCTAssertNoThrow(try q.trimSubtitleEdge(id: a, edge: .start, bySeconds: d), "start \(shift) \(d)")
+                XCTAssertEqual(q.resolvedSubtitles()[0].end, ms(3001 + shift), "the end stays")
+                XCTAssertNoThrow(try q.trimSubtitleEdge(id: a, edge: .end, bySeconds: d), "grow \(shift) \(d)")
+                XCTAssertNoThrow(try q.trimSubtitleEdge(id: b, edge: .start, bySeconds: -d), "back \(shift) \(d)")
+                XCTAssertNoThrow(try q.trimSubtitleEdge(id: a, edge: .end, bySeconds: -d / 2), "shrink \(shift) \(d)")
+                XCTAssertNoThrow(try q.trimSubtitleEdge(id: a, edge: .end, bySeconds: 5), "to the next \(shift) \(d)")
+                XCTAssertLessThanOrEqual(q.resolvedSubtitles()[0].end, q.resolvedSubtitles()[1].start)
+            }
+        }
+    }
+
+    /// Pulling the start of an overlay or a sound past the beginning of the timeline stops there; the rest does not move.
+    func testAStartPulledPastTheTimelinesBeginningStopsThere() throws {
+        func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
+        var p = EditProject(name: "zero")
+        let id = try p.addAudio(AudioClip(fileName: "m.m4a", displayName: "m", start: RationalTime(t(5)), end: RationalTime(t(9)), timelineStart: RationalTime(t(1)), kind: .music))
+        try p.trimAudioEdge(audioID: id, edge: .start, bySeconds: -3, sourceDuration: t(20))
+        XCTAssertEqual(p.audioList[0].timelineStart.seconds, 0, accuracy: 0.002)
+        XCTAssertEqual(p.audioList[0].timelineEnd.seconds, 5, accuracy: 0.002)
+    }
+
     func testTrimAndMoveStopAtNeighbours() throws {
         var p = EditProject(name: "c")
         func t(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }

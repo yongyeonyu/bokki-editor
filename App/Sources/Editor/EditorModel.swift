@@ -156,9 +156,6 @@ final class EditorModel {
     /// How close two taps on the same lane piece must be to count as a double tap (the system's own is 0.3–0.5 s).
     static let doubleTapWindow: TimeInterval = 0.4
     @ObservationIgnored var holdTask: Task<Void, Never>?
-    /// A lane's handle touched and waiting for its hold (half a second) before it trims.
-    @ObservationIgnored var laneHandle: (kind: LaneKind, id: UUID, startX: Double, originStart: Double, mode: Int)?
-    @ObservationIgnored var laneHandleHold: Task<Void, Never>?
     /// The system long-press recognizer has fired for the touch that is down. On a real screen the drag gesture only reports a touch
     /// once the finger moves, so the hold can already be over when the drag begins.
     var longPressArmed = false
