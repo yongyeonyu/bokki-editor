@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-04 세로 영상 회전·화면 비율 저장·되돌리기 멈춤 수정 뒤(BOKKI-Editor-rows, 부하 10~90) | 고치기 전 `RotatedVideoUITests` `frame=640x360`(누움), 고친 뒤 `frame=360x640` **5/5**. `CanvasSheetUITests` **3/3**. UI 전체 묶음 **61건 통과, 실패 0**(`** TEST EXECUTE SUCCEEDED **`). 엔진 전체 **250개 중 1개 건너뜀, 실패 0**(`** TEST SUCCEEDED **`; `addClips`·`canUndo` 수정 전에 돌렸고 그 둘은 앱 코드). 중간에 `LayerTrimUITests` 음악·자막 각 4/5(부하 약 60, 고른 탭이 `sel=none`, test.md 2-2), 뒤 전체 묶음에서는 통과. 손으로: 세로 영상이 똑바로 열림, 1080P로 바꾼 편집을 닫았다 열면 칩이 1080P 유지. 못 본 것: 틀을 고른 미리보기 그림(시뮬레이터 -11800), 회전 뒤 그림, 기기 | 2026-12-04 |
 | 2026-12-03 자막·오버레이·음악 길이 조정(새 `LayerTrimUITests`, BOKKI-Editor-rows, 부하 12~30) | **고치기 전** 세 종류 모두 실패(길이는 그대로, 화면만 움직임). 1차 수정 뒤 오버레이·음악 2/2, 자막 0/2(빈 칸 버튼이 손잡이 바깥쪽을 가로챔). 2차 수정 뒤 **각 5/5**. 관련 UI 네 묶음 **47/47**, 엔진 전체 **249개 중 248 통과, 1 건너뜀, 실패 0** | 2026-12-03 |
 | 2026-12-02 B7 기기 탭(`testEmptyLanePillsLetGoOfTheSelectedCutFirst` x5, iPhone 11 Pro, 빌드 95 코드, 부하 약 50) | `TEST BUILD SUCCEEDED`, 실행은 "Timed out while enabling automation mode"로 시작 못 함(암호 입력 없음, J3). 판정 없음 | 2026-12-02 |
 | 2026-12-02 스토어 스크린샷(`StoreShotsUITests`, 임시 iPhone 18 Pro Max 시뮬레이터 iOS 27.0, 빌드 95 코드, 부하 20~140) | 영어 1차 실패(사진 권한 화면에서 멈춤) → 권한을 준 뒤 **통과**. 한국어: 설치 다시 한 뒤 첫 화면이 비지 않아 2번 실패, 1번은 샘플 버튼 탭 뒤 편집 화면이 안 뜸 → 시뮬레이터를 지우고 권한을 준 뒤 **통과**(`** TEST EXECUTE SUCCEEDED **`). 14장 모두 App Store Connect에 COMPLETE. 임시 시뮬레이터는 지움 | 2026-12-02 |
@@ -103,6 +104,14 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 `BOKKIEditor-1.0-95-Source.tar.xz` 11.7MB `2e12e6a231bfc721b3fb511fd2d1fa1b6d4078bbee91f58325c6e6209ccd821a` ·
 `BOKKIEditor-1.0-95-RelinkMaterials.tar.xz` 5.8MB `5f9b463e397a63523ec0756ee459a9d2fe8af671986763e79c5479cb4f8d8405`.
 보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트 오픈소스 페이지에 올림(2026-12-02, 사이트 `7e8515d`).
+
+## LGPL §6 자료, 빌드 97 (2026-12-03, 1.0.1 제출 준비)
+
+`14affd6`(소스 `db27059` + 빌드 번호) 깨끗한 워크트리(맥 디스크)에서 두 스크립트 `--marketing-version 1.0.1 --build-version 97`:
+**72개 오브젝트**, `relinkedBinaryMatchesBuild=true` (UUID 정규화 `27aeb990…`), 링크 명령에 `/Users/` 없음.
+`BOKKIEditor-1.0.1-97-Source.tar.xz` 11.7MB `c17c261b7bf41b0293b66b7d9505010d479ee5e980da8cd9a133fd920a8c6fbb` ·
+`BOKKIEditor-1.0.1-97-RelinkMaterials.tar.xz` 5.8MB `a4d14553131be431cab2a0b569f06005120f2c634526f28795e9636133a18ebc`.
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 사이트에는 아직 올리지 않음.
 
 ## LGPL §6 자료, 빌드 86·76 다시 만듦 (2026-12-02, 대표 결정: 사이트의 제공 약속을 지키기 위해)
 

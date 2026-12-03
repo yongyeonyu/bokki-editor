@@ -129,6 +129,7 @@ extension EditorModel {
             if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
             else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
             refitIfNotZoomed()
+            await updateDissolveFrame()          // the join's reference video may be one of these
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
             lastAddedClipID = clips.last?.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }

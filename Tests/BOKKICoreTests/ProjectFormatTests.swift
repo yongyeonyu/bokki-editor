@@ -24,6 +24,16 @@ final class ProjectFormatTests: XCTestCase {
         XCTAssertEqual(saved["minReaderVersion"] as? Int, 7)
     }
 
+    /// The frame chosen for an edit (9:16, 1080p, fill) is saved with it; an edit without a choice has no such key.
+    func testTheChosenFrameIsSavedWithTheProject() throws {
+        var p = project()
+        XCTAssertNil(try object(p)["output"])
+        p.output = OutputChoice(canvas: .portrait, preset: .hd1080, fit: .fill, frameRate: 30)
+        let back = try decode(object(p))
+        XCTAssertEqual(back.output, p.output)
+        XCTAssertEqual(back.output?.canvas, "portrait")
+    }
+
     func testUnknownKeysAtEveryLevelSurviveASave() throws {
         var p = project()
         try p.addAudio(AudioClip(fileName: "song.m4a", displayName: "song", start: RationalTime(.zero), end: RationalTime(value: 600, timescale: 600),

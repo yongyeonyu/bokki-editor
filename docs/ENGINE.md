@@ -648,3 +648,20 @@ Owner: a subtitle's length could not be changed (overlay and music too). All thr
 - A start pulled past the timeline's beginning shifted the piece (`trimOverlayEdge`, `trimAudioEdge`); it stops there.
 
 Tests: `LayerTrimUITests`, `SubtitleClampTests`.
+
+## 2026-12-04: a sideways-stored first video stands upright; the chosen frame is saved
+
+Owner (iPhone 18 Pro Max, builds 95 to 97): a portrait video opened lying on its side, and Turn did not put it right.
+
+- The preview without a video composition shows the picture by `video.preferredTransform`. `EditorModel` kept that
+  transform in a field that only `load()` filled, so videos added to an **empty** edit (the start screen: `insertClips`,
+  `addClips`) got the identity and an iPhone portrait video (stored landscape, rotated 90°) lay on its side. `makeItem`
+  now takes it from `clipTransforms` of the first kept cut's clip. Export was never affected.
+- The frame chosen for an edit (9:16, 1080p, fit or fill, frame rate) lived only in `EditorModel`: closing and opening
+  the edit went back to the first video's frame. It is `EditProject.output` (`OutputChoice`, an optional key, format
+  stays 7); `outputChanged()` writes it, `init` and `load()` read it, and undo does not take it back (`apply`).
+- Undo stops at the first videos (`canUndo`): one step further was the empty start screen, which has no Redo.
+- `addClips` recomputes the dissolve frame (`updateDissolveFrame`), as `insertClips` and `load()` did.
+
+Tests: `RotatedVideoUITests` (probe field `frame=`), `CanvasSheetUITests` (probe field `out=`),
+`ProjectFormatTests.testTheChosenFrameIsSavedWithTheProject`.

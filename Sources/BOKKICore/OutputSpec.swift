@@ -72,3 +72,16 @@ public struct OutputSpec: Sendable, Equatable {
 
     public var size: CGSize { CGSize(width: width, height: height) }
 }
+
+/// The frame an edit was given (the canvas sheet's choice), kept with the project so the edit opens in the same frame.
+/// The values are the raw names of `OutputSpec.Canvas`, `.Preset` and `.Fit`; a name this build does not know reads as the default.
+public struct OutputChoice: Codable, Hashable, Sendable {
+    public var canvas: String
+    public var preset: String
+    public var fit: String
+    public var frameRate: Double?
+
+    public init(canvas: OutputSpec.Canvas, preset: OutputSpec.Preset, fit: OutputSpec.Fit, frameRate: Double?) {
+        self.canvas = canvas.rawValue; self.preset = preset.rawValue; self.fit = fit.rawValue; self.frameRate = frameRate
+    }
+}

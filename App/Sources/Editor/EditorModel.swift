@@ -118,7 +118,6 @@ final class EditorModel {
     var timelapseReady = 0
     /// Colour looks: made clips and their progress (`EditorModel+Look`).
     let looks = LookState()
-    @ObservationIgnored private var transform: CGAffineTransform = .identity
     @ObservationIgnored var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
     struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String; var bitsPerSecond: Double = 0 }
@@ -133,7 +132,7 @@ final class EditorModel {
     // Observed: the Undo and Redo buttons follow the stacks even when nothing else changes (a sheet's Done only adds an undo entry).
     var undoStack: [EditProject] = []
     var redoStack: [EditProject] = []
-    @ObservationIgnored private var fullItem: AVPlayerItem?
+    @ObservationIgnored private(set) var fullItem: AVPlayerItem?
     @ObservationIgnored private var keptItem: AVPlayerItem?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
@@ -206,6 +205,13 @@ final class EditorModel {
         // opened from the album with its videos already in: ask for the frame right away
         if startCanvasPending, !project.clips.isEmpty { startCanvasPending = false; showStartCanvas = true }
         if let playhead = project.playhead { self.time = playhead.cmTime }
+        // the frame this edit was given (no `didSet` runs here; `load` works the frame out once the videos are in)
+        if let choice = project.output {
+            outputCanvas = OutputSpec.Canvas(rawValue: choice.canvas) ?? .original
+            outputPreset = OutputSpec.Preset(rawValue: choice.preset) ?? .original
+            outputFit = OutputSpec.Fit(rawValue: choice.fit) ?? .fit
+            outputFrameRate = choice.frameRate
+        }
     }
 
     deinit {
@@ -213,7 +219,12 @@ final class EditorModel {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     }
 
-    var canUndo: Bool { !undoStack.isEmpty }
+    /// Undo stops at the first videos: one step further is the empty start screen, which has no Redo, so every edit
+    /// made since would be out of reach.
+    var canUndo: Bool {
+        guard let previous = undoStack.last else { return false }
+        return !(previous.clips.isEmpty && !project.clips.isEmpty)
+    }
     var canRedo: Bool { !redoStack.isEmpty }
     /// How far the editor can be explored: the end of the base and of every overlay, sound and subtitle (they may run past the picture).
     var duration: CMTime { project.extendedDuration }
@@ -314,11 +325,9 @@ final class EditorModel {
                 await recordInfo(of: clip)
                 AppLog.shared.crumb("load: clip \(n + 1) tracks and info")
             }
-            if let first = project.clips.first, let track = videoTracks[first.id] {
-                transform = try await track.load(.preferredTransform)
-            }
             await updateDissolveFrame()
             await loadMusicTracks()
+            if !isOutputOriginal { await refreshOutput() }
             AppLog.shared.crumb("load: before preview items")
             scheduleKinds()
             rebuildItems()
@@ -520,6 +529,10 @@ final class EditorModel {
             }
         }
         guard (explicit || !overlayWindows.isEmpty || !project.audioList.isEmpty ? composition.duration : cursor) > .zero else { return nil }
+        // the rotation of the videos shown, read at every build: kept from `load`, it was missing for a video added to an empty
+        // edit, and a portrait phone video lay on its side (with a layout below, each cut is placed by its own rotation)
+        let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID
+        let transform = reference.flatMap { clipTransforms[$0] } ?? .identity
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
@@ -1148,7 +1161,7 @@ final class EditorModel {
     }
 
     func undo() {
-        guard let previous = undoStack.popLast() else { return }
+        guard canUndo, let previous = undoStack.popLast() else { return }
         redoStack.append(project)
         apply(previous)
     }
@@ -1188,6 +1201,9 @@ final class EditorModel {
         // old item playing under a new project maps its time through the wrong cuts
         if isPlaying { pause() }
         let wasEmpty = project.clips.isEmpty
+        // the frame is the edit's setting, not a step: an undo does not take it back (the sheet's pickers would disagree)
+        var newProject = newProject
+        newProject.output = project.output
         project = newProject
         // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): whatever puts the
         // first videos in (the + flows, the samples, an undo) fits it again, or the timeline opens on a tenth of a second
@@ -1393,6 +1409,9 @@ final class EditorModel {
     var isOutputOriginal: Bool { outputCanvas == .original && outputPreset == .original && outputFrameRate == nil }
 
     private func outputChanged() {
+        // kept with the edit: without this a 9:16 edit opened again in the first video's frame
+        let choice = isOutputOriginal && outputFit == .fit ? nil : OutputChoice(canvas: outputCanvas, preset: outputPreset, fit: outputFit, frameRate: outputFrameRate)
+        if project.output != choice { project.output = choice; hasUnsavedChanges = true; scheduleAutosave() }
         Task { await refreshOutput() }
         scheduleKinds()
     }

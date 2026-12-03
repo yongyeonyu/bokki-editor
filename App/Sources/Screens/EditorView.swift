@@ -409,7 +409,7 @@ struct EditorView: View {
                 model.autosaveNow(); model.cancelExport(); onClose()
             }
             if !empty {
-                BKChip(title: frameChipTitle, systemImage: "chevron.down", imagePlacement: .trailing) { model.showStartCanvas = true }
+                BKChip(title: frameChipTitle, systemImage: "chevron.down", imagePlacement: .trailing, accessibilityID: "frameChip") { model.showStartCanvas = true }
                     .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
             }
             Spacer()

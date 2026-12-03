@@ -27,6 +27,6 @@ Buy it once and every feature is yours. No subscription and no in-app purchases.
 
 **Keywords (100):** video,trim,cut,split,join,merge,speed,lossless,editor,slow motion,timeline,mp4,mov,subtitle,music
 
-**What's new (1.0):** First release.
+**What's new (1.0.1, draft):** Fixed: you can now change the length of subtitles, overlays and music. Tap one to select it, then drag its yellow end. Portrait videos no longer open on their side. The frame shape you choose for an edit is kept when you open it again.
 
 **Category:** Photo & Video · **Age rating:** 4+ · **Price:** $0.99, paid once (no trial, no in-app purchase)

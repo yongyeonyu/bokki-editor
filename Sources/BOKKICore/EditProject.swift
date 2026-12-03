@@ -297,11 +297,13 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public var audioClips: [AudioClip]?
     /// How subtitles look (size and top/bottom), the same for all of them; nil means the default.
     public var subtitleStyle: SubtitleStyle?
+    /// The frame chosen for this edit (shape, size, fit, frame rate); absent = the first video's own.
+    public var output: OutputChoice?
     /// Top-level keys of the saved project this build does not know, written back unchanged.
     public var extra: [String: ProjectJSON]?
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case version, minReaderVersion, id, name, createdAt, modifiedAt, clips, cuts, playhead, lastExport, subtitles, tracks, overlays, clipFills, clipAdjusts, audioClips, subtitleStyle
+        case version, minReaderVersion, id, name, createdAt, modifiedAt, clips, cuts, playhead, lastExport, subtitles, tracks, overlays, clipFills, clipAdjusts, audioClips, subtitleStyle, output
     }
 
     public init(from decoder: Decoder) throws {
@@ -323,6 +325,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         clipAdjusts = try c.decodeIfPresent([UUID: ClipAdjust].self, forKey: .clipAdjusts)
         audioClips = try c.decodeIfPresent([AudioClip].self, forKey: .audioClips)
         subtitleStyle = try c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle)
+        output = try c.decodeIfPresent(OutputChoice.self, forKey: .output)
         extra = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue))
     }
 
@@ -345,6 +348,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(clipAdjusts, forKey: .clipAdjusts)
         try c.encodeIfPresent(audioClips, forKey: .audioClips)
         try c.encodeIfPresent(subtitleStyle, forKey: .subtitleStyle)
+        try c.encodeIfPresent(output, forKey: .output)
         try UnknownKeys.write(extra, to: encoder)
     }
 

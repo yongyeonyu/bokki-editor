@@ -36,7 +36,11 @@ extension EditorModel {
         func at(_ f: Double) -> CMTime { CMTime(seconds: d * f, preferredTimescale: 600) }
         let own = Set(project.clips.map(\.assetIdentifier))
         var others: [PHAsset] = []
-        library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= 3 { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
+        // UI tests trim these layers: a long video first, so that a short one in the library does not make a piece too small to grab
+        for least in CommandLine.arguments.contains("-ui-test") ? [10.0, 3] : [3] where others.count < 2 {
+            others = []
+            library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= least { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
+        }
         if which.contains("pip"), let pip = others.first {
             scrub(to: at(0.4))
             // the demo overlay is cut at the end of the picture: one that runs past it makes the movie longer (see
@@ -194,8 +198,16 @@ extension EditorModel {
         let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
         let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
+        // the size of the picture the preview shows, its rotation applied (a portrait video lying on its side is wider than tall)
+        let frame: CGSize = {
+            guard let item = fullItem else { return .zero }
+            if let layout = item.videoComposition { return layout.renderSize }
+            guard let track = item.asset.tracks(withMediaType: .video).first else { return .zero }
+            let rect = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+            return CGSize(width: abs(rect.width), height: abs(rect.height))
+        }()
         // `said`: the last toast, kept after it fades (a UI test that looks for the toast itself can miss its 2.2 s)
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, cuts) + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;frame=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, String(format: "%.0fx%.0f", frame.width, frame.height), cuts) + ";out=" + (project.output.map { "\($0.canvas)/\($0.preset)/\($0.fit)" } ?? "-") + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
     }
 }
 
