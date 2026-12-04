@@ -121,7 +121,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 `LINK_COMMAND.sh`·`BOKKI.LinkFileList`·메타데이터·README에 `/Users/` 없음(오브젝트 파일의 디버그 경로는 빌드 98과 같은 방식).
 `BOKKIEditor-1.0.1-99-Source.tar.xz` 11.7MB `e7cc3ad42d5cf9ef568dae1b8b9e13214f43d82622618f482e2728c1f66f2544` ·
 `BOKKIEditor-1.0.1-99-RelinkMaterials.tar.xz` 5.8MB `eb759450e53e89bbd529737a24e7a5fa31d3a5ddd336b49e8fb5fa296ac185ea`.
-보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트에는 아직 올리지 않음.
+보관: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/mac-build/opensource/`(복사 뒤 해시 같음). 워크트리는 지움. 사이트 오픈소스 페이지에 올림(2026-12-04, 사이트 `805b226`, bokkiyaw.com에서 curl로 확인).
 
 ## LGPL §6 자료, 빌드 98 (2026-12-04, 1.0.1 제출 준비)
 
