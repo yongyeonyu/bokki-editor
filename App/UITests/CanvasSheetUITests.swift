@@ -23,10 +23,11 @@ final class CanvasSheetUITests: XCTestCase {
         XCTAssertEqual(match.value as? String, "0", "the switch did not turn off")
         XCTAssertTrue(app.buttons["Square 1:1"].waitForExistence(timeout: 5), "the frame choices did not appear")
         app.buttons["Square 1:1"].tap()
+        app.buttons["Fill (crop)"].tap()
         app.buttons["Start"].tap()
-        let kept = expectation(for: NSPredicate(format: "label CONTAINS 'out=square/hd1080/fit'"), evaluatedWith: cutlist)
+        let kept = expectation(for: NSPredicate(format: "label CONTAINS 'out=square/hd1080/fill'"), evaluatedWith: cutlist)
         wait(for: [kept], timeout: 10)
-        // back to matching the first video: nothing is chosen any more
+        // back to matching the first video: nothing is chosen any more, the fill left from the square included
         chip.tap()
         XCTAssertTrue(match.waitForExistence(timeout: 10))
         XCTAssertEqual(match.value as? String, "0", "the sheet forgot the choice")
@@ -34,5 +35,24 @@ final class CanvasSheetUITests: XCTestCase {
         app.buttons["Start"].tap()
         let cleared = expectation(for: NSPredicate(format: "label CONTAINS 'out=-'"), evaluatedWith: cutlist)
         wait(for: [cleared], timeout: 10)
+    }
+
+    /// "Small file" in the export sheet is for that one file: the edit does not open small next time (`out=` stays `-`).
+    func testSmallFileInTheExportSheetIsNotKeptWithTheEdit() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test"]
+        app.launch()
+        let cutlist = app.descendants(matching: .any)["cutlist"].firstMatch
+        XCTAssertTrue(cutlist.waitForExistence(timeout: 60), "the editor never appeared")
+        wait(for: [expectation(for: NSPredicate(format: "label CONTAINS 'cuts=0.000-30'"), evaluatedWith: cutlist)], timeout: 60)
+        app.buttons["exportVideo"].tap()
+        let small = app.buttons["exportChoice-small"].firstMatch
+        XCTAssertTrue(small.waitForExistence(timeout: 15), "the export sheet did not open")
+        small.tap()
+        XCTAssertTrue(small.isSelected, "the tapped way is the chosen one")
+        Thread.sleep(forTimeInterval: 1)          // the choice is saved (or not) on the main actor right after the tap
+        XCTAssertTrue(cutlist.label.contains("out=-"), "the export sheet's small file was kept with the edit: \(cutlist.label)")
+        // put the file type back (the small file chose MP4, an app-wide setting)
+        app.buttons["exportChoice-original"].firstMatch.tap()
     }
 }

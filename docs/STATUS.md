@@ -46,6 +46,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 97 | `db27059` (bump `14affd6`) | VALID (2026-12-03, delivery `c1280186`). Version 1.0.1. Over 96: the ends of a selected subtitle, overlay or sound trim at once (ENGINE.md 2026-12-03). **Builds 95 (App Store) and 96 have the bug.** LGPL pair made (TESTING.md), not on the site. **Not to be submitted (sideways portrait video, fixed in 98). Not attached to a version, not seen on a device.** |
 | 98 | `2a4d523` (bump `6aa90d3`) | Latest on TestFlight, VALID (2026-12-04, delivery `f56f09b6`). Version 1.0.1. Over 97: a portrait video added to an empty edit stands upright (**builds 95, 96 and 97 show it on its side**; owner's iPhone, 2026-12-03), the chosen frame is saved with the edit, undo stops at the first videos (ENGINE.md 2026-12-04). LGPL pair made (TESTING.md), not on the site. **Not attached to a version, not seen on a device.** |
 
+**Not in a build yet (since 98)**: code-review fixes of 2026-12-04 — the export sheet's "Small file" is no longer kept
+with the edit, a leftover fit is not saved, `addClips` measures the dissolve frame before building the preview
+(ENGINE.md 2026-12-04, "After build 98"). Uncommitted until the owner asks.
+
 **Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
 (`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
 `docs/archive/STATUS-history-builds-94-95.md`.

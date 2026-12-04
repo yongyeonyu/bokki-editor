@@ -250,9 +250,9 @@ final class EditorModel {
     }
 
     /// Dissolves are measured in whole frames of the video the join is matched to (the one with the most pixels), as the
-    /// export renders them.
-    func updateDissolveFrame() async {
-        guard let reference = project.clips.enumerated().max(by: { a, b in
+    /// export renders them. `clips`: the videos the edit is about to have (adding videos measures before the preview is built).
+    func updateDissolveFrame(clips: [ClipRef]? = nil) async {
+        guard let reference = (clips ?? project.clips).enumerated().max(by: { a, b in
             let pa = a.element.pixelWidth * a.element.pixelHeight, pb = b.element.pixelWidth * b.element.pixelHeight
             return pa != pb ? pa < pb : a.offset > b.offset          // equal pixels: the earlier clip
         })?.element, let video = videos[reference.id],
@@ -1410,7 +1410,12 @@ final class EditorModel {
 
     private func outputChanged() {
         // kept with the edit: without this a 9:16 edit opened again in the first video's frame
-        let choice = isOutputOriginal && outputFit == .fit ? nil : OutputChoice(canvas: outputCanvas, preset: outputPreset, fit: outputFit, frameRate: outputFrameRate)
+        // "Small file" in the first video's own frame is the export sheet's "send in a message": it is for that one file, and
+        // kept it would open the edit small next time. With a shape chosen it is part of that frame and is kept.
+        let preset: OutputSpec.Preset = outputCanvas == .original && outputPreset == .small ? .original : outputPreset
+        // in the first video's own frame there is nothing to fit, so a fit left over from an earlier shape is not a choice
+        let choice = outputCanvas == .original && preset == .original && outputFrameRate == nil ? nil
+            : OutputChoice(canvas: outputCanvas, preset: preset, fit: outputFit, frameRate: outputFrameRate)
         if project.output != choice { project.output = choice; hasUnsavedChanges = true; scheduleAutosave() }
         Task { await refreshOutput() }
         scheduleKinds()

@@ -36,6 +36,7 @@ xcodebuild test-without-building ... -test-iterations 5 -only-testing:...
 
 | 테스트 | 결과 | 언제 |
 |---|---|---|
+| 2026-12-04 빌드 98 코드 리뷰 수정 뒤(작은 용량 비저장·남는 채우기·전환 기준 순서, BOKKI-Editor-rows, 부하 10~29) | `** TEST BUILD SUCCEEDED **`. `CanvasSheetUITests` 두 테스트 각 **3/3**. 새 테스트는 첫 수정을 끈 빌드에서 **실패**(`out=`에 작은 용량이 남음) 확인 뒤 되돌림. `GuideUITests.testExportOffersThreeWaysBeforeTheSettings`, `RotatedVideoUITests`, 영상 추가·전환 4건(`TimelineGestureUITests`) **모두 통과**. UI 전체 묶음과 엔진은 돌리지 않음(앱 코드만 바뀜) | 2026-12-04 |
 | 2026-12-04 세로 영상 회전·화면 비율 저장·되돌리기 멈춤 수정 뒤(BOKKI-Editor-rows, 부하 10~90) | 고치기 전 `RotatedVideoUITests` `frame=640x360`(누움), 고친 뒤 `frame=360x640` **5/5**. `CanvasSheetUITests` **3/3**. UI 전체 묶음 **61건 통과, 실패 0**(`** TEST EXECUTE SUCCEEDED **`). 엔진 전체 **250개 중 1개 건너뜀, 실패 0**(`** TEST SUCCEEDED **`; `addClips`·`canUndo` 수정 전에 돌렸고 그 둘은 앱 코드). 중간에 `LayerTrimUITests` 음악·자막 각 4/5(부하 약 60, 고른 탭이 `sel=none`, test.md 2-2), 뒤 전체 묶음에서는 통과. 손으로: 세로 영상이 똑바로 열림, 1080P로 바꾼 편집을 닫았다 열면 칩이 1080P 유지. 못 본 것: 틀을 고른 미리보기 그림(시뮬레이터 -11800), 회전 뒤 그림, 기기 | 2026-12-04 |
 | 2026-12-03 자막·오버레이·음악 길이 조정(새 `LayerTrimUITests`, BOKKI-Editor-rows, 부하 12~30) | **고치기 전** 세 종류 모두 실패(길이는 그대로, 화면만 움직임). 1차 수정 뒤 오버레이·음악 2/2, 자막 0/2(빈 칸 버튼이 손잡이 바깥쪽을 가로챔). 2차 수정 뒤 **각 5/5**. 관련 UI 네 묶음 **47/47**, 엔진 전체 **249개 중 248 통과, 1 건너뜀, 실패 0** | 2026-12-03 |
 | 2026-12-02 B7 기기 탭(`testEmptyLanePillsLetGoOfTheSelectedCutFirst` x5, iPhone 11 Pro, 빌드 95 코드, 부하 약 50) | `TEST BUILD SUCCEEDED`, 실행은 "Timed out while enabling automation mode"로 시작 못 함(암호 입력 없음, J3). 판정 없음 | 2026-12-02 |
