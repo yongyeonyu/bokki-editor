@@ -666,7 +666,7 @@ Owner (iPhone 18 Pro Max, builds 95 to 97): a portrait video opened lying on its
 Tests: `RotatedVideoUITests` (probe field `frame=`), `CanvasSheetUITests` (probe field `out=`),
 `ProjectFormatTests.testTheChosenFrameIsSavedWithTheProject`.
 
-After build 98 (code review, not in a build yet):
+After build 98 (code review, in build 99):
 - `outputChanged()` does not save "Small file" in the first video's own frame: that is the export sheet's "send in a
   message", for one file; kept, the edit opened small next time. With a shape chosen it is part of the frame and kept.
 - In the first video's own frame a fit left over from an earlier shape is not saved (`project.output` stays nil).

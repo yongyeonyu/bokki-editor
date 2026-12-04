@@ -8,10 +8,10 @@ BOKKI Editor 작업을 이어서 한다. 한국어로 답한다.
 
 1. CLAUDE.md의 "Start of a session" 순서대로 docs/STATUS.md, test.md, git status, git log --oneline -5를 읽고
    남은 일을 먼저 보고해라(확인하지 못한 것은 따로 목록으로).
-2. 기준: 버전 1.0(빌드 95, 2127200)은 App Store에 출시됐다(2026-12-03 READY_FOR_SALE). TestFlight 최신은 빌드 98(1.0.1, 2a4d523).
-   빌드 95~97은 세로 영상이 누워서 열리고(test.md M1) 빌드 98에서 고쳤다. 1.0.1은 빌드 98로 제출한다(test.md 1-10; LGPL 자료는 만들었고 사이트에는 아직 없음).
-   빌드 98 뒤 코드 리뷰 수정(test.md M5)은 아직 빌드에 없다: 98로 낼지 99를 만들지는 대표가 정한다.
-   App Store Connect는 읽기만 해라(바꾸지 말 것). 빌드 95~98은 기기에서 본 기록이 없다.
+2. 기준: 버전 1.0(빌드 95, 2127200)은 App Store에 출시됐다(2026-12-03 READY_FOR_SALE). TestFlight 최신은 빌드 99(1.0.1, 8d17eb2).
+   빌드 95~97은 세로 영상이 누워서 열리고(test.md M1) 빌드 98에서 고쳤다. 빌드 99에는 코드 리뷰 수정(test.md M5)이 더 있다.
+   1.0.1은 빌드 99로 제출한다(test.md 1-10; LGPL 자료는 만들었고 사이트에는 아직 없음).
+   App Store Connect는 읽기만 해라(바꾸지 말 것). 빌드 95~99는 기기에서 본 기록이 없다.
 3. 지금 할 일(대표 허락이 필요 없는 것만, 순서대로):
    a. App Store와 TestFlight 상태를 읽어 보고한다.
    b. 대표가 기기에서 본 결과를 주면 test.md 항목을 고치고, 문제가 있으면 재현하고 고친다(스킬 bokki-ui-test).
