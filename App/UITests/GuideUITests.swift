@@ -86,9 +86,13 @@ final class GuideUITests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 10))
         XCTAssertFalse(undo.isEnabled, "nothing to undo in a new edit: the tool is dimmed")
         undo.tap()
-        let toast = app.staticTexts["toast"].firstMatch
-        XCTAssertTrue(toast.waitForExistence(timeout: 5), "a dimmed tool answers a tap")
-        XCTAssertEqual(toast.label, "Nothing to undo yet.")
+        // The toast is gone 2.2 s after the tap. On a device the app never goes idle, so XCUITest's tap waits 60 s for
+        // idle before it returns and the toast has already left (iPhone 11 Pro 0/4, 2026-12-05, while the app logged the
+        // message each time). The `cutlist` probe keeps the last message (`said=`), which does not go away.
+        let cutlist = app.descendants(matching: .any)["cutlist"].firstMatch
+        let said = expectation(for: NSPredicate(format: "label CONTAINS ';said=Nothing to undo yet.;'"), evaluatedWith: cutlist)
+        let result = XCTWaiter.wait(for: [said], timeout: 10)
+        XCTAssertEqual(result, .completed, "a dimmed tool answers a tap: \(cutlist.label)")
     }
 
     func testExportOffersThreeWaysBeforeTheSettings() {
