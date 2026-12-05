@@ -672,6 +672,9 @@ After build 98 (code review, in build 99):
 - In the first video's own frame a fit left over from an earlier shape is not saved (`project.output` stays nil).
 - `addClips` measures the dissolve frame (`updateDissolveFrame(clips:)`) before `perform` builds the preview, as `load()`
   does; it used to run after, so a dissolve already in the edit was previewed in the old frame until the next edit.
+- Not changed (checked 2026-12-05): `canUndo` stops at any earlier state with no videos, not only the start. Only the
+  start can be one: `removeClip` (model and the clip strip's badge) keeps the last video, and no other edit takes a video
+  out of `clips` (`EditProject.removeClip` is the only removal).
 
 Tests: `CanvasSheetUITests.testSmallFileInTheExportSheetIsNotKeptWithTheEdit` (fails with the first change turned off),
 `testTurningMatchOffChoosesAFrameAndTheProjectKeepsIt` now picks Fill before going back to matching.
