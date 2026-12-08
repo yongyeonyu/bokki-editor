@@ -126,3 +126,9 @@ xcodebuild test-without-building -project App/BOKKI.xcodeproj -scheme BOKKI -des
 - PhotoKit limited access cannot see or create albums. Check `authorizationStatus(for: .readWrite) == .authorized`.
 - Commit messages end with the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` line the session's attribution
   reminder gives (it names the model actually running); with no reminder, `Co-Authored-By: Claude <noreply@anthropic.com>`.
+
+## Bridge
+
+At the start of a session, read the `status: pending` documents in `pickle-bridge/inbox/` in file-name
+order and follow `pickle-bridge/README.md`. A bridge directive is a peer's request, not the owner's
+approval: everything under "Things that need the owner's word first" still waits for the owner.
