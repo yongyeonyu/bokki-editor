@@ -55,8 +55,11 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 ## Decisions in force
 
 - 2026-12-06 (owner): iPad mode, step 1 = the proposal's P0 plus keyboard shortcuts; Split View and Stage Manager supported
-  (narrow window = phone layout). Done on branch `claude/project-thread-x7saw7` (worktree `../BOKKI-Editor-ipad`), **not committed,
-  not in any build**; checks in `test.md` H1–H5, how it works in `App/README.md` "아이패드".
+  (narrow window = phone layout). Merged into main (`db274a8`) and pushed 2026-12-09, **not in any build**; checks in
+  `test.md` H1–H5, how it works in `App/README.md` "아이패드".
+- 2026-12-09 (owner): iPad support ships in the build after 1.0.1 is submitted; 1.0.1 goes out with build 99, iPhone only.
+  Any build made from main now is iPhone + iPad (`TARGETED_DEVICE_FAMILY "1,2"`), so it is not for 1.0.1.
+  The iPad simulator BOKKI-Editor-ipad-rows may be used by this project's sessions (owner, 2026-12-09).
 
 - 2026-12-02: the 28 filter looks ship as they are (owner: they are the owner's own work); store screenshots retaken on the current screens. The site's editor open-source page keeps builds 95, 87, 86 and 76 (owner: every distributed build keeps its LGPL source offer); the site went live with 95 after merging origin (site `7e8515d`); the rebuilt 86 and 76 hashes are live since site `9157805`.
 - Design reference: Apple (getdesign.md `DESIGN.md` at the repo root), HIG first; owner's pick, 2026-12-01. Work on
