@@ -29,17 +29,19 @@ struct ClipStrip: View {
     /// Scrolls the strip while a dragged tile is held at an edge.
     @State private var edgeScroll: Task<Void, Never>?
 
-    /// From one tile to the next.
-    private static let step = BKLayout.clipTile + BKSpacing.sm
+    @Environment(\.bkMetrics) private var metrics
+
+    /// From one tile to the next (the tiles grow in a wide window).
+    private var step: CGFloat { metrics.clipTile + BKSpacing.sm }
 
     /// Every tile is on screen, so the strip has nothing to scroll.
     private func fits(_ count: Int) -> Bool {
-        let tiles = CGFloat(count) * Self.step - BKSpacing.sm + (onAdd == nil ? 0 : BKSpacing.sm + BKLayout.clipTileAdd)
+        let tiles = CGFloat(count) * step - BKSpacing.sm + (onAdd == nil ? 0 : BKSpacing.sm + metrics.clipTileAdd)
         return stripFrame.width > 0 && tiles + 2 * BKSpacing.md <= stripFrame.width
     }
 
     /// Where a tile dragged `dx` from place `from` would land.
-    static func landing(from: Int, dx: CGFloat, count: Int) -> Int {
+    static func landing(from: Int, dx: CGFloat, count: Int, step: CGFloat) -> Int {
         min(max(from + Int((dx / step).rounded()), 0), count - 1)
     }
 
@@ -51,9 +53,9 @@ struct ClipStrip: View {
     /// How far the tile at `index` steps aside for the one being dragged.
     private func aside(_ index: Int, count: Int) -> CGFloat {
         guard let drag, index != drag.from else { return 0 }
-        let to = Self.landing(from: drag.from, dx: travelled(drag), count: count)
-        if drag.from < to, index > drag.from, index <= to { return -Self.step }
-        if to < drag.from, index >= to, index < drag.from { return Self.step }
+        let to = Self.landing(from: drag.from, dx: travelled(drag), count: count, step: step)
+        if drag.from < to, index > drag.from, index <= to { return -step }
+        if to < drag.from, index >= to, index < drag.from { return step }
         return 0
     }
 
@@ -124,7 +126,7 @@ struct ClipStrip: View {
                 guard let current else { return }
                 position.scrollTo(id: current, anchor: .center)
             }
-            .frame(height: BKLayout.clipStrip)
+            .frame(height: metrics.clipStrip)
             .accessibilityIdentifier("clipStrip")
         }
     }
@@ -152,9 +154,9 @@ struct ClipStrip: View {
                                      drag = (id, index, dx, scrollX, fingerX)
                                  }
                                  guard let held = drag else { return }
-                                 let before = Self.landing(from: held.from, dx: travelled(held), count: order.count)
+                                 let before = Self.landing(from: held.from, dx: travelled(held), count: order.count, step: step)
                                  drag = (id, held.from, dx, held.scroll0, fingerX)
-                                 let now = Self.landing(from: held.from, dx: travelled(drag!), count: order.count)
+                                 let now = Self.landing(from: held.from, dx: travelled(drag!), count: order.count, step: step)
                                  if before != now { UISelectionFeedbackGenerator().selectionChanged() }
                                  startEdgeScrollIfNeeded()
                              },
@@ -162,7 +164,7 @@ struct ClipStrip: View {
                                  edgeScroll?.cancel()
                                  edgeScroll = nil
                                  guard let done = drag, done.id == id else { return }
-                                 let to = Self.landing(from: done.from, dx: travelled(done), count: order.count)
+                                 let to = Self.landing(from: done.from, dx: travelled(done), count: order.count, step: step)
                                  let others = order.filter { $0 != id }
                                  withAnimation(BKMotion.spring) {
                                      if to != done.from { model.moveClip(id, before: to < others.count ? others[to] : nil) }

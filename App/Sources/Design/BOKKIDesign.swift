@@ -211,6 +211,37 @@ enum BKLayout {
     static let clipStrip: CGFloat = 96
     static let sheetPadding: CGFloat = 24
     static let screenPadding: CGFloat = 16
+    /// The width of the property panel beside the preview in a wide landscape window (iPad).
+    static let sidePanel: CGFloat = 360
+}
+
+/// The editor's sizes that grow in a wide window (regular horizontal size class: iPad full screen, the larger Split View
+/// and Stage Manager windows). A narrow window keeps the phone's values (`BKLayout`), so it looks exactly like the phone.
+/// `EditorView` chooses one and hands it down as `\.bkMetrics`.
+struct BKMetrics: Equatable {
+    var strip: CGFloat
+    var laneOverlay: CGFloat
+    var laneSound: CGFloat
+    var laneText: CGFloat
+    var clipTile: CGFloat
+    var clipTileAdd: CGFloat
+    var clipStrip: CGFloat
+    var tool: CGFloat
+    var toolRow: CGFloat
+    var scrollTool: CGFloat
+    /// The tool rows show every tool side by side instead of scrolling (they still scroll when the window is too narrow).
+    var spreadsTools: Bool
+
+    static let compact = BKMetrics(strip: BKLayout.strip, laneOverlay: BKLayout.laneOverlay, laneSound: BKLayout.laneSound,
+                                   laneText: BKLayout.laneText, clipTile: BKLayout.clipTile, clipTileAdd: BKLayout.clipTileAdd,
+                                   clipStrip: BKLayout.clipStrip, tool: BKLayout.tool, toolRow: BKLayout.toolRow,
+                                   scrollTool: BKLayout.scrollTool, spreadsTools: false)
+    static let regular = BKMetrics(strip: 120, laneOverlay: 72, laneSound: 68, laneText: 62, clipTile: 88, clipTileAdd: 112,
+                                   clipStrip: 124, tool: 64, toolRow: 74, scrollTool: 80, spreadsTools: true)
+}
+
+extension EnvironmentValues {
+    @Entry var bkMetrics: BKMetrics = .compact
 }
 
 // MARK: - Materials and motion

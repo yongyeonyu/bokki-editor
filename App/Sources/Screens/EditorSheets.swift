@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 struct DissolveSheet: View {
     let current: Double?
     let apply: (TransitionStyle, Double?, Bool) -> Void
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
     @State private var seconds: Double
     /// nil: no transition
     @State private var style: TransitionStyle?
@@ -116,7 +116,7 @@ struct DissolveSheet: View {
 struct GapSheet: View {
     let add: (Double) -> Void
     @State private var seconds = 1.0
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     var body: some View {
         VStack(spacing: 18) {
@@ -148,7 +148,7 @@ struct OverlaySheet: View {
     @State private var style: OverlayStyle
     @State private var soundOn: Bool
     @State private var volume: Double
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     init(overlay: OverlayClip, apply: @escaping (OverlayStyle, Bool, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.overlay = overlay
@@ -207,7 +207,7 @@ struct AudioSheet: View {
     @State private var volume: Double
     @State private var fadeIn: Double
     @State private var fadeOut: Double
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     init(clip: AudioClip, apply: @escaping (Double, Double, Double) -> Void, cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.clip = clip
@@ -258,7 +258,7 @@ struct SubtitleSheet: View {
     var done: () -> Void = {}
     /// Splits the subtitle at the typing cursor (a character index), after the sheet has closed with what was typed.
     var splitAt: ((Int) -> Void)? = nil
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
     @FocusState private var editing: Bool
     @State private var cursor: TextSelection?
     /// The words of a subtitle that was never typed into (`EditorModel.newSubtitleText`): the field starts empty instead,

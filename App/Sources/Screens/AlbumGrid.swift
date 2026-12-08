@@ -22,7 +22,9 @@ struct AlbumGrid: View {
     /// The videos whose thumbnails are playing a quick preview, oldest first (one tap starts one; several can run at once).
     @State private var skimming: [String] = []
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    /// As many columns as fit at about 110 pt: three on every iPhone (as before), more in a wide iPad window, where three
+    /// fixed columns made each thumbnail a third of the screen.
+    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 2)]
 
     var body: some View {
         let shown = sections ?? defaultSections

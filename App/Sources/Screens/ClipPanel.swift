@@ -15,7 +15,7 @@ struct ClipPanel: View {
     let apply: (Double, [SpeedPoint]?, Double, Bool, Double, Double) -> Void
     var cancel: () -> Void = {}
     var done: () -> Void = {}
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     @State private var tab: Tab = .speed
     @State private var mode: SpeedMode

@@ -204,6 +204,7 @@ struct RecentProjectsStrip: View {
     let projects: [EditProject]
     let onOpen: (EditProject) -> Void
     var onAll: (() -> Void)?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -216,27 +217,39 @@ struct RecentProjectsStrip: View {
                 }
             }
             .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(projects) { project in
-                        Button { onOpen(project) } label: { RecentProjectCard(library: library, project: project) }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("recentProject")
-                    }
+            if horizontalSizeClass == .regular {
+                // a wide window: the projects as a grid, larger, none hidden past the edge
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], alignment: .leading, spacing: 14) {
+                    cards(wide: true)
                 }
                 .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) { cards(wide: false) }
+                        .padding(.horizontal, 16)
+                }
             }
         }
-        .frame(maxWidth: 560)
+        .frame(maxWidth: horizontalSizeClass == .regular ? 880 : 560)
         // the cards are 96 pt wide: at the largest text sizes their lines were cut to "0:…", "Edit…" (A5, 2026-11-28).
         // The rest of the start screen uses fixed sizes; this strip grows only as far as fits.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func cards(wide: Bool) -> some View {
+        ForEach(projects) { project in
+            Button { onOpen(project) } label: { RecentProjectCard(library: library, project: project, width: wide ? 150 : 96) }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("recentProject")
+        }
     }
 }
 
 private struct RecentProjectCard: View {
     let library: PhotoLibrary
     let project: EditProject
+    /// 96 on the phone; larger in the grid of a wide window.
+    var width: CGFloat = 96
     @State private var image: UIImage?
 
     var body: some View {
@@ -249,16 +262,16 @@ private struct RecentProjectCard: View {
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: BKRadius.xs)).padding(4)
                 }
-                .frame(width: 96, height: 64)
+                .frame(width: width, height: width * 2 / 3)
                 .clipShape(RoundedRectangle(cornerRadius: BKRadius.md))
             Text(RootView.cardName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
                 .accessibilityLabel(RootView.displayName(of: project))
             Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
         }
-        .frame(width: 96)
+        .frame(width: width)
         .accessibilityElement(children: .combine)
         .task(id: project.id) {
-            if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: 160) }
+            if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: width * 2) }
         }
     }
 }

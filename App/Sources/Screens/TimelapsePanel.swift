@@ -13,7 +13,7 @@ struct TimelapsePanel: View {
     /// True: made by copying key frames; false: re-encoded; nil: not known yet.
     let isLossless: (Timelapse) -> Bool?
     let apply: (Timelapse?) -> Void
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     @State private var interval: Double
     @State private var fps: Int

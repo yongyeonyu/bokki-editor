@@ -36,6 +36,10 @@ struct EditorView: View {
     @State private var showRename = false
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
+    /// The window's size class and size pick the arrangement (`EditorArrangement`): a narrow window is the phone layout.
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.undoManager) private var undoManager
+    @State private var windowSize: CGSize = .zero
 
     var body: some View {
         ZStack {
@@ -70,6 +74,17 @@ struct EditorView: View {
         // nothing and the words being typed could not be seen on the picture (2026-12-02); the sheet covers the lower rows instead
         .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
+        .environment(\.bkMetrics, arrangement == .phone ? .compact : .regular)
+        // the hardware keyboard's shortcuts (EditorCommands, listed when ⌘ is held)
+        .focusedSceneValue(\.editorKeys, keyActions)
+        // the keys without ⌘ (Space, the arrows, Delete, Esc): see EditorKeyCatcher
+        .background(EditorKeyCatcher(active: !isTyping && !isCovered, actions: keyActions).frame(width: 1, height: 1))
+        .onChange(of: ui.sheet?.id) { _, _ in
+            // a panel has no dismiss animation to wait for: its closing work runs at once (a sheet's runs in onDismiss)
+            if arrangement != .phone { sheetsClosed() }
+        }
+        .onChange(of: selectionKey) { _, _ in panelSelectionChanged() }
         .task {
             // the task runs again when the editor reappears (after a full-screen cover): the loaded project stays as it is
             guard model.loadState != .ready else { return }
@@ -128,7 +143,7 @@ struct EditorView: View {
             Text((model.timelapseFailure ?? "") + tr("\n\nUntil it is made, the preview plays the original footage.", "\n\n만들어질 때까지 미리보기는 원본 영상으로 재생됩니다."))
         }
         .logShareSheet($logShareURL)
-        .sheet(item: $ui.sheet, onDismiss: sheetsClosed) { sheet in sheetContent(sheet) }
+        .sheet(item: systemSheet, onDismiss: sheetsClosed) { sheet in sheetContent(sheet) }
         .photosPicker(isPresented: $ui.showImagePicker, selection: $pickedImage, matching: .images)
         .onChange(of: pickedImage) { _, item in
             guard let item else { return }
@@ -191,7 +206,9 @@ struct EditorView: View {
         ui.closing = []
         for sheet in closed {
             if sheet.isPropertyEdit { model.endSheetEdit(keep: true) }
-            if sheet.leavesSelection { leaveClipTools() }
+            // in the panel one property sheet can follow another of the same piece (Speed/Volume, then Filter): the piece
+            // stays selected for the next one
+            if sheet.leavesSelection, !(arrangement != .phone && ui.sheet?.leavesSelection == true) { leaveClipTools() }
         }
     }
 
@@ -324,15 +341,51 @@ struct EditorView: View {
                     .overlay(alignment: .topLeading) { uiTestProbe }
                     .animation(.easeInOut(duration: 0.2), value: model.toast)
             } else {
-                topBar
-                preview
-                controlsRow
-                ClipStrip(model: model, onAdd: nil)
-                timelineArea
-                if settings.showHints { hintBar }
-                toolbar
+                switch arrangement {
+                case .phone:
+                    topBar
+                    preview
+                    controlsRow
+                    ClipStrip(model: model, onAdd: nil)
+                    timelineArea
+                    if settings.showHints { hintBar }
+                    toolbar
+                case .wideLandscape:
+                    // three areas: the preview as large as it can be, the property panel beside it (what is a sheet on the
+                    // phone, so the picture stays in view while it changes), and the strip, timeline and tools full width
+                    topBar
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            preview
+                            controlsRow
+                        }
+                        propertyPanel
+                            .frame(width: BKLayout.sidePanel)
+                            .overlay(alignment: .leading) { Rectangle().fill(BKColor.separator).frame(width: 0.5) }
+                    }
+                    ClipStrip(model: model, onAdd: nil)
+                    timelineArea
+                    if settings.showHints { hintBar }
+                    toolbar
+                case .widePortrait:
+                    // the phone's stack, larger; a property sheet opens as a panel under the tools, not over the preview
+                    topBar
+                    preview
+                    controlsRow
+                    ClipStrip(model: model, onAdd: nil)
+                    timelineArea
+                    if settings.showHints { hintBar }
+                    toolbar
+                    if panelSheet != nil {
+                        propertyPanel
+                            .frame(height: min(max(windowSize.height * 0.34, 300), 440))
+                            .bkHairline(.top)
+                            .transition(.move(edge: .bottom))
+                    }
+                }
             }
         }
+        .animation(BKMotion.standard, value: panelSheet?.id)
         .background(Color.black.ignoresSafeArea())
     }
 
@@ -655,8 +708,9 @@ struct EditorView: View {
 
     /// Where the + sits: level with the picture track (under the ruler and the helper rows the timeline keeps space for).
     private var addTileTop: CGFloat {
-        TimelineView.rulerHeight + (model.selectedCutID != nil ? TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight : 0)
-            + CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * TimelineView.overlayLaneHeight + 6 + (TimelineView.stripHeight - 40) / 2
+        let metrics = arrangement == .phone ? BKMetrics.compact : BKMetrics.regular
+        return TimelineView.rulerHeight + (model.selectedCutID != nil ? TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight : 0)
+            + CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * metrics.laneOverlay + 6 + (metrics.strip - 40) / 2
     }
 
     /// Exposes exact numbers to XCUITest (only with `-ui-test`); invisible and ignored otherwise.
@@ -665,6 +719,7 @@ struct EditorView: View {
     }
 
     private func fitOnce(_ width: CGFloat) {
+        // (a wide window keeps its first fit too: turning the iPad does not refit a timeline that may have been zoomed)
         guard viewportWidth == 0 else { return }
         viewportWidth = width
         model.fit(width: width - 64)
@@ -736,7 +791,167 @@ struct EditorView: View {
     private func tool(_ symbol: String, _ title: String, disabled: Bool, why: String? = nil, label: String? = nil, id: String? = nil, action: @escaping () -> Void) -> some View {
         BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, accessibilityID: id,
                    onDisabledTap: why.map { text in { model.flash(text) } }, action: action)
-            .frame(width: BKLayout.scrollTool)
+            .frame(width: (arrangement == .phone ? BKMetrics.compact : BKMetrics.regular).scrollTool)
+    }
+}
+
+/// How the editor is laid out: the phone's stack (also every narrow iPad window: Split View, small Stage Manager windows),
+/// or, in a wide window, three areas side by side (landscape) or the stack with a bottom panel (portrait).
+enum EditorArrangement { case phone, wideLandscape, widePortrait }
+
+// MARK: - Wide windows (iPad) and the hardware keyboard
+
+extension EditorView {
+    var arrangement: EditorArrangement {
+        guard horizontalSizeClass == .regular, windowSize != .zero else { return .phone }
+        return windowSize.width > windowSize.height ? .wideLandscape : .widePortrait
+    }
+
+    /// The sheets that become the property panel in a wide window. The album pickers and the guide stay sheets: they are
+    /// whole screens of their own, not settings of the piece on the timeline.
+    func showsInPanel(_ sheet: EditorSheet) -> Bool {
+        guard arrangement != .phone else { return false }
+        switch sheet {
+        case .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
+        default: return true
+        }
+    }
+
+    var panelSheet: EditorSheet? { ui.sheet.flatMap { showsInPanel($0) ? $0 : nil } }
+
+    /// What `.sheet` presents: every sheet on the phone, only the ones that are not in the panel in a wide window.
+    var systemSheet: Binding<EditorSheet?> {
+        Binding(get: { ui.sheet.flatMap { showsInPanel($0) ? nil : $0 } }, set: { ui.sheet = $0 })
+    }
+
+    /// Which pieces are selected, as one value to watch.
+    var selectionKey: String {
+        [model.selectedCutID, model.selectedGapCutID, model.selectedSubtitleID, model.selectedAudioID, model.selectedOverlayID]
+            .map { $0?.uuidString ?? "-" }.joined(separator: "|")
+    }
+
+    /// The panel stays open while the timeline is used (a sheet covered it on the phone): picking another piece of the
+    /// same kind ends the edit of the first as its own undo step and shows the new one's settings; picking something the
+    /// panel cannot show, or nothing, closes it — without letting go of the new selection.
+    func panelSelectionChanged() {
+        guard let sheet = panelSheet, sheet.leavesSelection else { return }
+        model.endSheetEdit(keep: true)
+        let hasSubject: Bool = switch sheet {
+        case .subtitle: model.selectedSubtitle != nil
+        case .audio: model.selectedAudio != nil
+        case .overlay: model.selectedOverlay != nil
+        default: model.selectedCutID != nil
+        }
+        if !hasSubject {
+            ui.sheet = nil
+            ui.closing.removeAll()
+        }
+    }
+
+    /// The property panel: the open sheet's content with a close button above it, or a line saying what it is for.
+    @ViewBuilder var propertyPanel: some View {
+        VStack(spacing: 0) {
+            if let sheet = panelSheet {
+                HStack {
+                    Spacer()
+                    Button { ui.sheet = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(BKColor.onMediaSecondary)
+                            .frame(width: BKHit.icon, height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tr("Close", "닫기"))
+                    .accessibilityIdentifier("panelClose")
+                }
+                .padding(.horizontal, BKSpacing.xs)
+                panelBody(sheet)
+                    // a new piece is a new panel (its edit begins in onAppear, as a sheet's does)
+                    .id("\(sheet.id)|\(selectionKey)")
+                    .environment(\.bkPanelClose, { ui.sheet = nil })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                Spacer()
+                VStack(spacing: BKSpacing.sm) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 26)).foregroundStyle(BKColor.onMediaTertiary)
+                    Text(tr("Pick a cut, a subtitle or a sound, then a tool: its settings open here, beside the picture.",
+                            "컷·자막·소리를 고르고 도구를 누르면, 설정이 미리보기 옆 여기에 열립니다."))
+                        .font(BKFont.caption).foregroundStyle(BKColor.onMediaSecondary).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, BKSpacing.xl)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("panelEmpty")
+                Spacer()
+            }
+        }
+        .background(Color(white: 0.11))
+    }
+
+    /// A sheet's content in the panel. The short ones scroll when the panel is lower than the sheet was; the ones with a
+    /// list or a scroll of their own fill it.
+    @ViewBuilder func panelBody(_ sheet: EditorSheet) -> some View {
+        switch sheet {
+        case .subtitle, .subtitleList, .look, .soundEffects:
+            sheetContent(sheet)
+        default:
+            ScrollView { sheetContent(sheet) }.scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    // MARK: Keyboard
+
+
+    /// A text is being typed: the subtitle sheets and the rename alert. Space, Delete and the arrows are the text's then.
+    var isTyping: Bool {
+        if showRename { return true }
+        switch ui.sheet {
+        case .subtitle, .subtitleList, .subtitleTime, .subtitleSplit: return true
+        default: return false
+        }
+    }
+
+    /// Something modal covers the editor (an album, the guide, the frame, output and export sheets): no shortcut acts behind it.
+    var isCovered: Bool {
+        if let sheet = ui.sheet, !showsInPanel(sheet) { return true }
+        return model.showStartCanvas || model.showOutputOptions || model.exportStage != .idle || ui.filePick != nil
+            || ui.showImagePicker || confirmRevert || confirmDiscard
+    }
+
+    /// The shortcuts call what the buttons call; nothing here edits on its own.
+    var keyActions: EditorKeyActions {
+        let model = model, ui = ui, undoManager = undoManager
+        let ready = model.loadState == .ready && !model.project.clips.isEmpty
+        let free = ready && !isCovered && !showFullScreen
+        let typing = isTyping
+        return EditorKeyActions(
+            canPlay: ready && !isCovered && !typing,
+            canStep: ready && !isCovered && !typing,
+            canEdit: free && !typing,
+            canUndo: typing ? (undoManager?.canUndo ?? false) : (free && model.canUndo),
+            canRedo: typing ? (undoManager?.canRedo ?? false) : (free && model.canRedo),
+            canDuplicate: free && !typing && model.canDuplicateTarget,
+            canExport: free && !typing && model.project.hasKeptCuts,
+            canEscape: ready && !isCovered,
+            togglePlay: { model.togglePlay() },
+            undo: { if typing { undoManager?.undo() } else { model.undo() } },
+            redo: { if typing { undoManager?.redo() } else { model.redo() } },
+            split: { model.split() },
+            delete: {
+                // the selected piece of whatever kind; with nothing selected, the cut under the playhead (Delete on the tool row)
+                if model.selectedSubtitleID != nil { model.removeSelectedSubtitle() }
+                else if model.selectedAudioID != nil { model.removeSelectedAudio() }
+                else if model.selectedOverlayID != nil { model.removeSelectedOverlay() }
+                else if model.selectedGapCutID != nil { model.removeSelectedGap() }
+                else if let cut = model.targetCut, !cut.isDeleted { model.toggleDeleteOfTarget() }
+            },
+            stepFrames: { model.stepFrame($0) },
+            stepSeconds: { model.scrub(to: model.time + CMTime(seconds: Double($0), preferredTimescale: 600)) },
+            duplicate: { model.duplicateTargetCut() },
+            export: { Task { await model.openOutputOptions() } },
+            escape: {
+                if ui.sheet != nil { ui.sheet = nil }
+                else if ui.mediaMenu { ui.mediaMenu = false }
+                else { model.clearSelection() }
+            })
     }
 }
 
