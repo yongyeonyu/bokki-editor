@@ -2,19 +2,23 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// The app stays upright except while the full-screen preview is open (the same arrangement as in Taption Encoder:
-/// the app delegate answers with whatever `AppOrientationController` currently allows).
+/// On iPhone the app stays upright except while the full-screen preview is open (the same arrangement as in Taption
+/// Encoder: the app delegate answers with whatever `AppOrientationController` currently allows). On iPad every
+/// orientation is always allowed: an iPad app has to turn with the device and live in Split View and Stage Manager
+/// windows (TN3192), so the lock is never applied there.
 @MainActor
 final class AppOrientationController {
     static let shared = AppOrientationController()
-    private(set) var supported: UIInterfaceOrientationMask = .portrait
-    private init() {}
+    /// iPad: the lock is a phone thing. (The idiom, not the window size: a narrow iPad window must still turn.)
+    private let locks = UIDevice.current.userInterfaceIdiom == .phone
+    private(set) var supported: UIInterfaceOrientationMask
+    private init() { supported = locks ? .portrait : .all }
 
     func allowLandscape() { set([.portrait, .landscapeLeft, .landscapeRight]) }
     func restorePortrait() { set(.portrait) }
 
     private func set(_ orientations: UIInterfaceOrientationMask) {
-        guard supported != orientations else { return }
+        guard locks, supported != orientations else { return }
         supported = orientations
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }

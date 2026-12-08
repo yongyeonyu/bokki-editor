@@ -37,8 +37,10 @@ struct TimelineProjection {
 /// A waveform is drawn inside each cut.
 struct TimelineView: View {
     let model: EditorModel
-    /// The strip's height comes from the layout tokens, so the chrome above and below it stays in one scale.
-    static let stripHeight: CGFloat = BKLayout.strip
+    /// The strip's height comes from the layout tokens, so the chrome above and below it stays in one scale; a wide
+    /// window (iPad) uses the larger set (`BKMetrics.regular`).
+    @Environment(\.bkMetrics) private var metrics
+    var stripHeight: CGFloat { metrics.strip }
     /// Tapping a bow tie opens the dissolve sheet for that boundary.
     var onDissolve: ((EditorModel.DissolveSpot) -> Void)?
 
@@ -97,7 +99,7 @@ struct TimelineView: View {
                 Canvas { context, size in
                     Self.draw(&context, size: size, p: p, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, armedEdge: armedEdge, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
                 }
-                .frame(width: geo.size.width, height: Self.stripHeight)
+                .frame(width: geo.size.width, height: stripHeight)
 
             }
             .contentShape(Rectangle())
@@ -305,11 +307,11 @@ struct TimelineView: View {
     @GestureState private var laneDragAlive = false
     @State private var emptyMoving = false
 
-    static let overlayLaneHeight: CGFloat = BKLayout.laneOverlay
-    static let audioLaneHeight: CGFloat = BKLayout.laneSound
-    static let subtitleLaneHeight: CGFloat = BKLayout.laneText
+    var overlayLaneHeight: CGFloat { metrics.laneOverlay }
+    var audioLaneHeight: CGFloat { metrics.laneSound }
+    var subtitleLaneHeight: CGFloat { metrics.laneText }
 
-    static func laneHeight(_ kind: LaneKind) -> CGFloat {
+    func laneHeight(_ kind: LaneKind) -> CGFloat {
         switch kind { case .overlay: overlayLaneHeight; case .audio: audioLaneHeight; case .subtitle: subtitleLaneHeight }
     }
 
@@ -317,10 +319,10 @@ struct TimelineView: View {
     /// the strip, and below it up to 3 lanes of sound and 1 of subtitles.
     func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
         // the dissolve and speed rows take their height only while a cut is selected: no gap under the ruler otherwise
-        var h = Self.stripHeight + 12 + Self.rulerHeight + (helpers ? Self.bowTieRowHeight + Self.speedLaneHeight : 0)
-        h += CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * Self.overlayLaneHeight
-        h += CGFloat(model.laneCount(.audio) + model.emptyRowCount(.audio)) * Self.audioLaneHeight
-        h += CGFloat(model.laneCount(.subtitle) + model.emptyRowCount(.subtitle)) * Self.subtitleLaneHeight
+        var h = stripHeight + 12 + Self.rulerHeight + (helpers ? Self.bowTieRowHeight + Self.speedLaneHeight : 0)
+        h += CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * overlayLaneHeight
+        h += CGFloat(model.laneCount(.audio) + model.emptyRowCount(.audio)) * audioLaneHeight
+        h += CGFloat(model.laneCount(.subtitle) + model.emptyRowCount(.subtitle)) * subtitleLaneHeight
         return h
     }
 
@@ -328,7 +330,7 @@ struct TimelineView: View {
     /// their own line while the kind has no lane). Each pill takes its own touches: a tap inserts that stretch, a sideways drag
     /// moves the timeline first, as the strip does.
     private func emptyPills(kind: LaneKind, _ p: TimelineProjection) -> some View {
-        let height = Self.laneHeight(kind)
+        let height = laneHeight(kind)
         let symbol: String = switch kind { case .overlay: "square.on.square"; case .audio: "music.note"; case .subtitle: "textformat" }
         let rowLabel: String = switch kind { case .overlay: tr("Overlay", "오버레이"); case .audio: tr("Music", "음악"); case .subtitle: tr("Subtitle", "자막") }
         let name: String = switch kind {
@@ -490,7 +492,7 @@ struct TimelineView: View {
                 }
             }
         }
-        .frame(width: p.width, height: Self.laneHeight(kind))
+        .frame(width: p.width, height: laneHeight(kind))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -674,7 +676,7 @@ struct TimelineView: View {
         selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, armedEdge: EditProject.Edge? = nil, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
         kinds: [UUID: CutExporter.SegmentKind] = [:]
     ) {
-        let h = stripHeight
+        let h = size.height      // the canvas is exactly the strip's height (`stripHeight`)
         let originY = (size.height - h) / 2
         drawGaps(&context, p: p, project: project, selectedGap: selectedGap, originY: originY, height: h)
         drawSourceGroups(&context, p: p, project: project, originY: originY, height: h)

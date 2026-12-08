@@ -30,7 +30,7 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 | `Sources/Support` | 로그, 방향, 설정, iCloud 폴더, 크래시 추적, 볼륨, 포맷, 조인 검사, 플레이어, 스틸 무비 |
 | `Sources/Debug` | 터치 없이 도는 검증 러너 — PhotoKit 스파이크, 자산 진단, 코퍼스·포맷·슬로모 기록, 가져오기 프로브, 검증 러너, 소리 섞기 측정(`MixCheck`) |
 | `Sources/OpenSource` | FFmpeg LGPL 고지와 라이선스 원문 |
-| `UITests` | 실제 터치 테스트 (타임라인 제스처, 선택 해제, 자막, 트랜스포트, 샘플 영상, 최근 프로젝트, 사용법, 스토어 스크린샷) |
+| `UITests` | 실제 터치 테스트 (타임라인 제스처, 선택 해제, 자막, 트랜스포트, 샘플 영상, 최근 프로젝트, 사용법, 스토어 스크린샷, 아이패드 배치·키보드) |
 
 ### 도구 줄, 시트, 기능 추가 규칙 (2026-11-29)
 
@@ -46,6 +46,17 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 - **필터**: 컷 줄의 "필터"(`lookTool`) → `Screens/LookPanel.swift`. 룩 목록과 이름은 `LookCatalog`, 적용과 미리보기용 굽기는 `EditorModel+Look.swift`.
 - **효과음**: 메인 줄의 "효과음"(`soundEffectsTool`) → `Screens/SoundEffectSheet.swift`. 내장 소리는 `Resources/SFX`(`tools/make_sfx.py`가 합성), 넣는 길은 음악과 같은
   `addMusic(from:kind:named:)`에 `kind: .effect`. 타임라인에서 주황색 "✦".
+
+### 아이패드 (2026-12-06, 1단계)
+
+- 기기군 iPhone+iPad(`generate_xcodeproj.py`), iPad는 네 방향 모두, `UIRequiresFullScreen` 없음. 세로 고정(`AppOrientationController`)은 iPhone에만.
+- 배치는 `EditorView.arrangement`(`EditorArrangement`): 가로 크기 등급이 compact면 아이폰 배치 그대로(Split View 좁은 창 포함), regular면 가로는
+  미리보기 | 속성 패널(`propertyPanel`, `BKLayout.sidePanel`) 위에 전폭 스트립·타임라인·도구, 세로는 아이폰 순서에 아래 패널. 패널에 들어가는 시트는
+  `showsInPanel`(앨범·사용법은 시트로 남음); 시트의 취소·완료는 `BKDismiss`/`bkPanelClose`로 패널을 닫는다. 넓은 창의 크기 값은 `BKMetrics.regular`(`\.bkMetrics`),
+  도구 줄은 다 들어가면 스크롤 없이 펼친다.
+- 키보드: ⌘ 단축키는 `EditorCommands`(메뉴, ⌘Z/⇧⌘Z/⌘B/⌘D/⌘E/⌘⌫), ⌘ 없는 키(Space·←/→·⇧←/⇧→·Delete·Esc)는 `EditorKeyCatcher`(첫 응답자 + 시스템보다
+  앞서는 `UIKeyCommand`). 모두 `EditorView.keyActions`를 거쳐 버튼과 같은 모델 함수를 부른다. 글을 쓰는 동안(`isTyping`)에는 끈다.
+- UI 테스트 `iPadModeUITests`(가로·세로 패널은 iPad에서만, 키보드는 어디서나). 스크린샷은 `TEST_RUNNER_SHOT_DIR`.
 
 ## 디버그 실행 인자 (터치 없이 화면 상태를 재현)
 인자는 `devicectl ... process launch ... -- <인자>`처럼 `--` 뒤에, 시뮬레이터는 `xcrun simctl launch $SIM com.bokki.editor <인자>`로 줍니다.

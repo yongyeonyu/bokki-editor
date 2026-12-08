@@ -201,6 +201,7 @@ struct BKToolItem: View {
     /// Called when the tool is tapped while it is off, so the screen can say why (a dimmed tool never swallows a tap in silence).
     var onDisabledTap: (() -> Void)?
     let action: () -> Void
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         Button(action: action) {
@@ -209,7 +210,7 @@ struct BKToolItem: View {
                 Text(title).font(BKFont.micro).lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: BKLayout.tool)
+            .frame(height: metrics.tool)
             .foregroundStyle(BKColor.onMedia)
             .background(isOn ? AnyShapeStyle(Color.white.opacity(0.10)) : AnyShapeStyle(Color.clear),
                         in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
@@ -270,11 +271,12 @@ struct BKHintBar: View {
 /// The bar the tools sit in. Equal widths, a hairline on top so the timeline does not bleed into it.
 struct BKToolRow<Content: View>: View {
     @ViewBuilder var content: Content
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         HStack(spacing: 0) { content }
             .padding(.horizontal, BKSpacing.xs + 2)
-            .frame(height: BKLayout.toolRow)
+            .frame(height: metrics.toolRow)
             .background(BKColor.chrome)
             .bkHairline(.top)
     }
@@ -292,10 +294,30 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     /// More tools wait past the right edge: a › says the row slides (test.md 2-9 (g), a beginner did not find them).
     @State private var moreToTheRight = false
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         HStack(spacing: 0) {
             leading
+            if metrics.spreadsTools {
+                // a wide window (iPad): every tool in view, nothing to find by scrolling; the scrolling row is the
+                // fallback when the window is too narrow for all of them
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) { tools }.frame(maxWidth: .infinity)
+                    scrollingTools
+                }
+            } else {
+                scrollingTools
+            }
+            trailing
+        }
+        .padding(.horizontal, BKSpacing.xs + 2)
+        .frame(height: metrics.toolRow)
+        .background(BKColor.chrome)
+        .bkHairline(.top)
+    }
+
+    private var scrollingTools: some View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) { tools }
             }
@@ -327,12 +349,6 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
                         .transition(.opacity)
                 }
             }
-            trailing
-        }
-        .padding(.horizontal, BKSpacing.xs + 2)
-        .frame(height: BKLayout.toolRow)
-        .background(BKColor.chrome)
-        .bkHairline(.top)
     }
 }
 
@@ -340,6 +356,7 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
 struct BKBackTool: View {
     var accessibilityID: String?
     let action: () -> Void
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         Button(action: action) {
@@ -347,7 +364,7 @@ struct BKBackTool: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(BKColor.onMedia)
                 .frame(maxWidth: .infinity)
-                .frame(height: BKLayout.tool)
+                .frame(height: metrics.tool)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -509,6 +526,7 @@ struct BKClipTile<Thumbnail: View>: View {
     /// Just added: it pulses once while the strip scrolls it into view.
     var isFresh = false
     @ViewBuilder var thumbnail: Thumbnail
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -521,7 +539,7 @@ struct BKClipTile<Thumbnail: View>: View {
                 .shadow(radius: 2)
                 .padding(BKSpacing.xs)
         }
-        .frame(width: BKLayout.clipTile, height: BKLayout.clipTile)
+        .frame(width: metrics.clipTile, height: metrics.clipTile)
         .clipShape(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
         .overlay(alignment: .topLeading) {
             Text("\(number)")
@@ -545,13 +563,14 @@ struct BKAddTile: View {
     var accessibilityLabel: String = tr("Add videos", "영상 추가")
     var accessibilityID: String?
     let action: () -> Void
+    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "plus")
                 .font(BKFont.title)
                 .foregroundStyle(BKColor.brand)
-                .frame(width: BKLayout.clipTileAdd, height: BKLayout.clipTileAdd)
+                .frame(width: metrics.clipTileAdd, height: metrics.clipTileAdd)
                 .overlay {
                     RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous)
                         .strokeBorder(BKColor.brand.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
@@ -861,4 +880,23 @@ struct BKSheetHeight: ViewModifier {
 
 extension View {
     func bkSheetHeight(_ height: CGFloat) -> some View { modifier(BKSheetHeight(height: height)) }
+}
+
+// MARK: Panels
+
+extension EnvironmentValues {
+    /// Set while a sheet's content is drawn in the editor's property panel (a wide window, iPad) instead of a sheet: its
+    /// Cancel / Done close the panel through this.
+    @Entry var bkPanelClose: (() -> Void)? = nil
+}
+
+/// The `dismiss` of a view that is shown either as a sheet or in the editor's property panel: closes whichever it is in.
+/// Declared like the system one (`private var dismiss = BKDismiss()`), called the same way (`dismiss()`).
+struct BKDismiss: DynamicProperty {
+    @Environment(\.dismiss) private var system
+    @Environment(\.bkPanelClose) private var panel
+
+    func callAsFunction() {
+        if let panel { panel() } else { system() }
+    }
 }

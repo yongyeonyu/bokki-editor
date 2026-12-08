@@ -35,5 +35,6 @@ struct BOKKIApp: App {
                     .id(settings.language)
             }
         }
+        .commands { EditorCommands() }
     }
 }

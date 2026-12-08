@@ -10,7 +10,7 @@ struct LookPanel: View {
     /// A small still of the cut (nil while it loads, or when it cannot be read).
     let still: () async -> CGImage?
     let apply: (_ look: CutLook?, _ allCuts: Bool) -> Void
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
 
     @State private var chosen: String?
     @State private var strength: Double

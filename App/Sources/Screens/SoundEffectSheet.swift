@@ -28,7 +28,7 @@ struct BuiltInSound: Identifiable, Decodable {
 struct SoundEffectSheet: View {
     let add: (BuiltInSound) -> Void
     let importFile: () -> Void
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = BKDismiss()
     @State private var player: AVAudioPlayer?
     @State private var playing: String?
 
