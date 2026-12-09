@@ -1,7 +1,9 @@
 ---
 id: 20261208-0952-posthog-analytics-sdk
 created_at: 2026-12-08T09:52+09:00
-status: pending
+status: done
+finished_at: 2026-12-09T17:45+09:00
+commit: 534e184
 title: PostHog iOS SDK를 붙여 편집 사용 흐름·오류·성능을 익명으로 (생성 스크립트로 프로젝트에 넣기)
 from: 비야
 basis: 대표 직접 지시 (2026-12-08 오전) — 「우리 복희 엔코더를 비롯한 모든 개발 중인 앱에 포스트혹을 다 연결을 해서 사용자 패턴이나 로그나 오류나 이런 거 다 받았으면 좋겠는데」 / 같은 지시 「전부 브릿지에 추가해 줘」
@@ -160,3 +162,27 @@ SDK 설정(다른 BOKKI 앱과 같은 값): `captureScreenViews = false`, `captu
 - `pickle-bridge/README.md`, `CLAUDE.md`, `docs/STATUS.md`, `App/README.md`
 - `App/generate_xcodeproj.py`(원격 패키지·xcconfig를 넣을 자리), `App/Info-extra.plist`
 - 같은 조직의 선례: `taption-encoder`의 `ProductAnalytics.swift`, `BOKKI-CAM`의 `ProductDiagnostics.swift`
+
+## 클로드 코드 회신
+
+- 처리: 완료(키를 넣은 전송 확인은 대표 키가 있어야 함)
+- 시작·끝: 2026-12-09 오전 ~ 17:40 (KST), 워크트리 `posthog-analytics`(main `ee6e899`에서)
+- 커밋: `534e184` 작업, 이 문서 이동 커밋
+- 바꾼 파일: `App/generate_xcodeproj.py`(PostHog SPM `posthog-ios` 3.97.2 이상·앱 타깃만, `App/Config/PostHog.xcconfig`를 앱 타깃 base configuration으로),
+  `App/Config/PostHog.xcconfig`(키 빈 값, `#include? "PostHog.local.xcconfig"`; local은 `.gitignore`), `App/Info-extra.plist`(`PostHogAPIKey`·`PostHogHost`),
+  `Sources/BOKKICore/UsageEvents.swift`(닫힌 이벤트·속성 목록, 값 검사, 버킷, 분당 120건 제한), `App/Sources/Analytics/EditorAnalytics.swift`(래퍼·`PostHogSink`),
+  편집 모델·화면의 이벤트 지점(`EditorModel*.swift`, `RootView`·`EditorView`·`SettingsView`·`ExportViews`·`EditorSheets`·`SoundEffectSheet`, `BOKKIApp`),
+  `PrivacyInfo.xcprivacy`(제품 상호작용, 신원 비연결·추적 아님), `SendLog.swift` 주석, `tools/testflight.sh`(아카이브 전 패키지 받기·`._*` 지우기),
+  `App/README.md`·`docs/STATUS.md`·`test.md`(P, H6, 2-9)·`docs/TESTING.md`·`docs/NEXT-PROMPT.md`·`docs/store/release-checklist.md`·`CLAUDE.md`
+- 검증: 생성기 2회 실행 결과 같음(PostHog 항목 남음) / 엔진 `UsageEventsTests` 5/5(키 없음·시험 실행 → 무전송, 화이트리스트, 목록 밖 이벤트 폐기, 분당 제한, 버킷)
+  / 앱 빌드 통과, 빌드된 Info.plist에 `PostHogAPIKey`(빈 값)·`PostHogHost` / iPhone 시뮬레이터 UI 41건 중 39 통과, 실패 2건(`LayerTrimUITests`)은 main 빌드에서도 같은 실패라 이번 변경과 무관(test.md 2-9)
+- 지시서와 다르게 한 것:
+  - 설치 ID: `editor_analytics_install_id`를 따로 만들지 않고 PostHog SDK의 무작위 익명 ID를 그대로 씀(`personProfiles = .never`). 앱이 따로 저장하는 식별자가 없음.
+  - 이벤트 검사 로직은 `BOKKICore`(`UsageEvents.swift`)에 두어 엔진 테스트로 확인했고, `Package.swift`는 건드리지 않음(SDK는 앱 타깃에만 연결). `bokki-verify`·`bokki-cli`는 `UsageReporter`를 시작하지 않으므로 보내지 않음.
+  - SDK 자동 수집(화면·생명주기·요소 상호작용·세션 리플레이·오류 자동 수집·기능 플래그 미리 받기)은 모두 끔. 오류는 우리가 고른 곳에서 `error`(domain·code·type)만 보냄. `setBeforeSend`로 SDK 쪽에서도 목록을 다시 검사.
+  - 키 없음·XCTest·`-ui-test`이면 SDK를 아예 켜지 않음.
+- 확인하지 못한 것:
+  - 키를 넣은 빌드에서 `app_open`·`feature_used`·`perf`가 실제로 도착하는지와 파일·프로젝트 이름이 없는지(확인 기준 3~5; test.md P2)
+  - 실기기 전체
+  - 사이트 `/privacy/editor/`와 App Store Connect 앱 개인정보 라벨(대표 확인 필요, 초안은 `docs/store/release-checklist.md`; test.md P3)
+- 남은 것·확인 필요: 대표가 `App/Config/PostHog.local.xcconfig`에 키를 넣어야 전송이 켜짐(test.md P1). TestFlight·ASC·사이트는 하지 않음.
