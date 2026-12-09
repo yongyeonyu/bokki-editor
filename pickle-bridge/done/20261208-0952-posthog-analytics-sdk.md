@@ -173,9 +173,9 @@ SDK 설정(다른 BOKKI 앱과 같은 값): `captureScreenViews = false`, `captu
   `Sources/BOKKICore/UsageEvents.swift`(닫힌 이벤트·속성 목록, 값 검사, 버킷, 분당 120건 제한), `App/Sources/Analytics/EditorAnalytics.swift`(래퍼·`PostHogSink`),
   편집 모델·화면의 이벤트 지점(`EditorModel*.swift`, `RootView`·`EditorView`·`SettingsView`·`ExportViews`·`EditorSheets`·`SoundEffectSheet`, `BOKKIApp`),
   `PrivacyInfo.xcprivacy`(제품 상호작용, 신원 비연결·추적 아님), `SendLog.swift` 주석, `tools/testflight.sh`(아카이브 전 패키지 받기·`._*` 지우기),
-  `App/README.md`·`docs/STATUS.md`·`test.md`(P, H6, 2-9)·`docs/TESTING.md`·`docs/NEXT-PROMPT.md`·`docs/store/release-checklist.md`·`CLAUDE.md`
+  `App/README.md`·`docs/STATUS.md`·`test.md`(P, H6, 2-13)·`docs/TESTING.md`·`docs/NEXT-PROMPT.md`·`docs/store/release-checklist.md`·`CLAUDE.md`
 - 검증: 생성기 2회 실행 결과 같음(PostHog 항목 남음) / 엔진 `UsageEventsTests` 5/5(키 없음·시험 실행 → 무전송, 화이트리스트, 목록 밖 이벤트 폐기, 분당 제한, 버킷)
-  / 앱 빌드 통과, 빌드된 Info.plist에 `PostHogAPIKey`(빈 값)·`PostHogHost` / iPhone 시뮬레이터 UI 41건 중 39 통과, 실패 2건(`LayerTrimUITests`)은 main 빌드에서도 같은 실패라 이번 변경과 무관(test.md 2-9)
+  / 앱 빌드 통과, 빌드된 Info.plist에 `PostHogAPIKey`(빈 값)·`PostHogHost` / iPhone 시뮬레이터 UI 41건 중 39 통과, 실패 2건(`LayerTrimUITests`)은 main 빌드에서도 같은 실패라 이번 변경과 무관(test.md 2-13)
 - 지시서와 다르게 한 것:
   - 설치 ID: `editor_analytics_install_id`를 따로 만들지 않고 PostHog SDK의 무작위 익명 ID를 그대로 씀(`personProfiles = .never`). 앱이 따로 저장하는 식별자가 없음.
   - 이벤트 검사 로직은 `BOKKICore`(`UsageEvents.swift`)에 두어 엔진 테스트로 확인했고, `Package.swift`는 건드리지 않음(SDK는 앱 타깃에만 연결). `bokki-verify`·`bokki-cli`는 `UsageReporter`를 시작하지 않으므로 보내지 않음.

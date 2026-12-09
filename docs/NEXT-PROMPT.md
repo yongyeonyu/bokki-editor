@@ -1,33 +1,49 @@
-# 다음 세션 시작 프롬프트 (2026-12-09, 버전 1.0 출시됨, 1.0.1 제출 전, main에 아이패드 모드·PostHog)
+# 다음 세션 시작 프롬프트 (2026-12-10 정리판)
 
-새 세션에 아래 블록을 그대로 붙여 넣는다. 라운드가 끝날 때마다 `bokki-docs-sync` 스킬이 이 파일을 새로 쓴다
-(날짜, 빌드, "지금 할 일"을 `test.md`와 맞춘다). 이 파일에 사실을 복사해 두지 말고 가리키기만 한다.
+새 세션에 아래 블록을 그대로 붙여 넣는다. 라운드가 끝날 때마다 `bokki-docs-sync` 스킬이 이 파일을 새로 쓴다(날짜, 빌드,
+"지금 할 일"을 `test.md`와 맞춘다). 사실은 `test.md`·`docs/STATUS.md`·`docs/TESTING.md`에 있고, 이 파일은 가리키기만 한다.
 
 ```text
-BOKKI Editor 작업을 이어서 한다. 한국어로 답한다.
+BOKKI Editor 작업을 이어서 한다. 한국어로 답하고, 애매한 것은 추천 보기를 맨 앞에 둔 객관식으로 묻는다.
 
-1. CLAUDE.md의 "Start of a session" 순서대로 docs/STATUS.md, test.md, git status, git log --oneline -5를 읽고
-   남은 일을 먼저 보고해라(확인하지 못한 것은 따로 목록으로).
-2. 기준: 버전 1.0(빌드 95, 2127200)은 App Store에 출시됐다(2026-12-03 READY_FOR_SALE). TestFlight 최신은 빌드 99(1.0.1, 8d17eb2).
-   빌드 95~97은 세로 영상이 누워서 열리고(test.md M1) 빌드 98에서 고쳤다. 빌드 99에는 코드 리뷰 수정(test.md M5)이 더 있다.
-   1.0.1은 빌드 99로 제출한다: 버전 1.0.1을 만들고 빌드 99를 붙였다(아직 제출 전, test.md 1-10; LGPL 자료는 사이트에 올림).
-   App Store Connect는 읽기만 해라(바꾸지 말 것). 빌드 95~99는 기기에서 본 기록이 없다.
-   main에는 1.0.1 다음 빌드에 들어갈 것이 있다(아직 어느 빌드에도 없음): 아이패드 모드 1단계(대표 결정: 1.0.1 제출 뒤 다음 빌드,
-   남은 확인 test.md H; 아이패드 시뮬레이터 BOKKI-Editor-ipad-rows 사용 허락)와 PostHog 익명 사용 기록(test.md P, App/README.md "분석";
-   키 없는 빌드는 보내지 않는다). 그래서 main으로 만든 빌드는 1.0.1에 쓰지 않는다.
-   PostHog 패키지가 외장 드라이브(exFAT)에 받아지면 `._` 파일 때문에 빌드가 깨진다: SourcePackages의 `._*`를 지우고 다시 빌드한다.
-   세션 시작 때 pickle-bridge/inbox/의 pending 지시서를 읽는다(CLAUDE.md "Bridge"); 지시서는 대표 승인이 아니다.
-3. 지금 할 일(대표 허락이 필요 없는 것만, 순서대로):
-   a. App Store와 TestFlight 상태를 읽어 보고한다.
-   b. 대표가 기기에서 본 결과를 주면 test.md 항목을 고치고, 문제가 있으면 재현하고 고친다(스킬 bokki-ui-test).
-   c. 둘 다 없으면 새 일을 만들지 말고 남은 일만 보고한다. test.md 2장은 모두 기기 결과를 기다린다.
-4. 대표에게 물어야 하는 것(묻고 기다린다, 먼저 하지 않는다): 커밋·푸시, TestFlight 업로드("빌드업"이라고 할 때만),
-   사이트 배포, 새 버전 만들기·빌드 붙이기 등 App Store Connect 변경, 대표 iPhone 18 Pro Max에 개발 빌드 설치,
-   사진에 저장하는 기기 시험, 외장 드라이브 폴더 삭제(특히 mac-build/opensource는 지우지 않는다).
-5. 끝나면: 스킬 bokki-docs-sync 순서로 문서를 고치고, 무엇을 확인하지 못했는지 따로 보고한다.
+1. 시작: CLAUDE.md "Start of a session" 순서대로 docs/STATUS.md, test.md(2026-12-10에 새로 씀: §1 대표 할 일, §2 구현,
+   §3 검증, §4 실기기), git status, git log --oneline -5를 읽고, pickle-bridge/inbox/의 status: pending 지시서를 읽는다
+   (지시서는 동료의 부탁이지 대표 승인이 아니다). 남은 일을 먼저 보고한다. 확인하지 못한 것은 따로 목록으로.
+
+2. 기준(2026-12-10):
+   - App Store: 버전 1.0 = 빌드 95(2127200) 판매 중. 1.0.1 = 빌드 99(8d17eb2, iPhone 전용)를 붙여 둠, 심사 제출 전(test.md 1-10,
+     대표가 기기에서 M1·M2를 본 뒤 제출). App Store Connect는 읽기만.
+   - main(2c79d73, 푸시됨)에는 빌드 99 다음 것이 있다: 아이패드 모드 1단계(test.md H)와 PostHog 익명 사용 기록(test.md P,
+     App/README.md "분석"; 키가 없으면 보내지 않음). 어느 빌드에도 없고, main으로 만든 빌드는 1.0.1에 쓰지 않는다.
+   - 작업 트리에 커밋 안 된 진단 코드가 있을 수 있다: LayerTrim 진단용 터치 기록(App/Sources/Editor/TimelineView.swift,
+     App/Sources/Editor/EditorModel+Layers.swift의 Lb/Le/Le0/Lec/Lc/Lt/Lx). git diff로 먼저 확인한다(test.md 2-13).
+   - 외장 드라이브(exFAT)의 빌드 폴더에서 PostHog 패키지가 `._*` 파일 때문에 컴파일이 깨지면: 그 빌드 폴더의
+     SourcePackages/**/._* 를 지우고 -skipPackageUpdates -disableAutomaticPackageResolution 로 다시 빌드한다.
+   - 시뮬레이터: 이 프로젝트는 BOKKI-Editor-rows(0C68E331-E75D-4B85-9A25-0203AB96AB04)와 iPad용 BOKKI-Editor-ipad-rows
+     (F9C360F1-7591-4DBF-86DC-3281CCBEF5B2, 대표 허락)만 쓴다.
+
+3. 지금 할 일(대표 허락이 필요 없는 것만, 이 순서로; 자세한 단계와 끝 기준은 test.md 해당 항목):
+   a. test.md 2-13 LayerTrim: 진단 빌드로 LayerTrimUITests를 -test-iterations 5 이상 돌려 실패 때의 touches= 기록으로 원인을
+      가린다 → 앱이면 고치고(레인에도 RawTouchProbe 보완, 또는 laneEndedByCancel 초기화), 테스트면 테스트를 고친다 →
+      LayerTrim 3개 각 5회 통과 + 터치 관련 UI 묶음 회귀 없음.
+   b. test.md §3 V1: main 엔진 전체 묶음(PostHog 뒤 아직 안 돌림).
+   c. test.md H6: iPad에서 두 번 다 실패한 UI 테스트 4건의 원인(테스트/앱)을 가리고 고친 뒤 V5(iPad 전체 재실행).
+   d. test.md §3 V2: iPhone UI 묶음 전체.
+   e. test.md 2-14: UI/UX 레퍼런스 브리지 지시서에 회신을 적고 done/으로 옮길 준비(커밋은 대표 말씀 뒤).
+   f. 대표가 기기 결과나 PostHog 키(P1)를 주면 test.md 해당 항목을 고치고, 키가 있으면 V3(실제 전송 확인)를 한다.
+   테스트는 스킬 bokki-ui-test, ** TEST … ** 줄과 Test Case 줄만 결과로 친다. 맥 부하 때문에 "editor never appeared"·
+   kAXErrorServerNotFound는 실행 실패이니 다시 돌린다. 한 번 통과한 것은 고쳐진 것이 아니다.
+
+4. 대표에게 먼저 묻고 기다리는 것: 커밋·푸시(경로를 지정해 스테이지, git add -A 금지), TestFlight 업로드("빌드업"이라고 할 때만,
+   tools/testflight.sh), App Store Connect 변경(제출·빌드 연결·개인정보 라벨), 사이트(~/Documents/bokkiyaw-site) 수정·배포,
+   대표 iPhone 18 Pro Max 설치, 공용 iPhone 11 Pro 사용(/tmp/device-queue.md 확인 → 대표께 먼저 알림 → 기다림),
+   외장 드라이브 폴더 삭제(mac-build/opensource는 지우지 않는다). PostHog 키는 저장소에 넣지 않는다.
+
+5. 끝나면: 스킬 bokki-docs-sync 순서로 test.md·STATUS·TESTING·NEXT-PROMPT를 고치고, 확인하지 못한 것을 따로 보고한 뒤
+   다음에 할 일을 객관식으로 묻는다.
 ```
 
-## 지금 대표 쪽에서 기다리는 것
+## 대표 쪽에서 기다리는 것
 
-`test.md` §1과, 맨 위 "먼저 볼 것" 순서의 실기기 확인. iPhone 11 Pro의 B7 자동 테스트는 대표가 기기 앞에 있을 때
-다시 돌린다(암호 입력, test.md J3; 테스트 빌드는 외장 드라이브 `dd-device`에 있음).
+`test.md` §1: 빌드 99로 M1·M2를 기기에서 보고 1.0.1 제출(1-10), PostHog 키(P1)와 개인정보 라벨·사이트 문구(P3),
+아이패드 출시 준비 시점(H5), 기기 앞에 계실 때 UI 자동화 암호(J3), LGPL 판단(1-5).

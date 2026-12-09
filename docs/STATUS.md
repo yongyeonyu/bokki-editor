@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-12-04)
+# BOKKI Editor — status (2026-12-10)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -56,7 +56,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 
 - 2026-12-06 (owner): iPad mode, step 1 = the proposal's P0 plus keyboard shortcuts; Split View and Stage Manager supported
   (narrow window = phone layout). Merged into main (`db274a8`) and pushed 2026-12-09, **not in any build**; checks in
-  `test.md` H1–H5, how it works in `App/README.md` "아이패드".
+  `test.md` H1–H6, how it works in `App/README.md` "아이패드".
 - 2026-12-09 (owner): iPad support ships in the build after 1.0.1 is submitted; 1.0.1 goes out with build 99, iPhone only.
   Any build made from main now is iPhone + iPad (`TARGETED_DEVICE_FAMILY "1,2"`), so it is not for 1.0.1.
   The iPad simulator BOKKI-Editor-ipad-rows may be used by this project's sessions (owner, 2026-12-09).
@@ -78,18 +78,23 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
   Whether that satisfies §6 is the owner's legal call (test.md 1-5).
 - Site (`bokkiyaw.com`): product, support, privacy and open-source pages say "paid once, no trial, no in-app purchase".
 
-## Disk (owner, 2026-11-24)
+## Disk (owner, 2026-11-24; folders updated 2026-12-10)
 
 Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
 remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives,store-shots-95}` and `mac-build/opensource/` (LGPL pairs
-95, 87, 86, 76; keep, they back the site's offer). Rebuildable folders there now: `dd`, `dd-core`, `dd-app`, `dd-device`, `device-log`. LGPL materials are made on the Mac disk.
+99, 98, 97, 95, 87, 86, 76; keep, they back the site's offer). Rebuildable folders there now: `dd`, `dd-core`, `dd-app`, `dd-device`, `dd-ipad`,
+`dd-ipad-core`, `dd-posthog`, `dd-core-posthog` (the last two are spent: PostHog is on main), `device-log`. LGPL materials are made on the Mac disk.
+A package checkout on that drive gets `._*` files that break the PostHog build: delete `SourcePackages/**/._*` and build with
+`-skipPackageUpdates -disableAutomaticPackageResolution` (`CLAUDE.md` "Machine and disk"; `tools/testflight.sh` does it before an archive).
 
 ## Open
 
-All in **`test.md`**: the owner's steps (§1: LGPL legal call, after release), development work that waits for a
-device (§2), device checks (§3). **No device check of build 95 itself is recorded.** What has been seen on a device: filter,
-sound-effect, sound-mixing and preview runs with Debug builds (iPhone 11 Pro and iPhone 18 Pro Max, 2026-11-30 to 12-02,
-`docs/TESTING.md`), and the timelapse failures the owner met on the owner's iPhone with TestFlight builds before 95.
+All in **`test.md`** (rewritten 2026-12-10): the owner's steps (§1: submit 1.0.1 with build 99 after M1/M2 on a device, the
+PostHog key and privacy label, LGPL legal call), development (§2: LayerTrim test failures 2-13, the UI/UX bridge doc 2-14, the
+four iPad test failures H6; 2-2, 2-3, 2-5 wait for a device), verification the agent runs (§3: V1–V5) and device checks (§4).
+**No device check of builds 95–99 themselves is recorded.** What has been seen on a device: filter, sound-effect, sound-mixing
+and preview runs with Debug builds (iPhone 11 Pro and iPhone 18 Pro Max, 2026-11-30 to 12-02) and automatic UI tests on
+iPhone 11 Pro with build 99's code (2026-12-05), all in `docs/TESTING.md`.
 
 ## Commands
 
