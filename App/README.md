@@ -58,6 +58,16 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
   앞서는 `UIKeyCommand`). 모두 `EditorView.keyActions`를 거쳐 버튼과 같은 모델 함수를 부른다. 글을 쓰는 동안(`isTyping`)에는 끈다.
 - UI 테스트 `iPadModeUITests`(가로·세로 패널은 iPad에서만, 키보드는 어디서나). 스크린샷은 `TEST_RUNNER_SHOT_DIR`.
 
+### 분석 (PostHog 익명 사용 기록, 2026-12-09)
+
+- 대표 지시(2026-12-08, 브리지 `pickle-bridge` PHG1208A01). 무엇을 보내고 무엇을 거르는지는 `Sources/BOKKICore/UsageEvents.swift` 한 곳(이벤트 5종·화면·기능·키의 닫힌 목록,
+  값은 숫자·예/아니오·목록 단어·구간만), 시험은 `UsageEventsTests`. 앱 쪽은 `App/Sources/Analytics/EditorAnalytics.swift`(SDK 시작, `feature`·`screen`·`perf`·`error`,
+  화면은 `.analyticsScreen`). SDK는 앱 타깃에만 연결(`generate_xcodeproj.py`의 `POSTHOG_URL`); UI 테스트·`bokki-cli`·`bokki-verify`에는 없다.
+- 보내지 않는 것: 영상·사진, 프로젝트 이름, 파일 이름·경로·URL, 자막 글, 음악 제목, 오류 설명(`localizedDescription`), 기기 이름. 자동 화면·탭 수집, 세션 리플레이,
+  오류 자동 수집, 사람 프로필은 끈다. SDK가 보내기 직전에도 같은 목록으로 한 번 더 거른다(`setBeforeSend`).
+- 키: `App/Config/PostHog.xcconfig`(커밋, 값 비움)가 앱 타깃의 기본 설정이고, 그 안에서 git에 없는 `App/Config/PostHog.local.xcconfig`(`POSTHOG_API_KEY = phc_...`)를
+  읽는다. Info.plist의 `PostHogAPIKey`가 비었거나 `$(`로 남으면, XCTest나 `-ui-test` 실행이면 SDK를 켜지 않는다(앱 로그 "analytics off").
+
 ## 디버그 실행 인자 (터치 없이 화면 상태를 재현)
 인자는 `devicectl ... process launch ... -- <인자>`처럼 `--` 뒤에, 시뮬레이터는 `xcrun simctl launch $SIM com.bokki.editor <인자>`로 줍니다.
 

@@ -61,6 +61,10 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
   Any build made from main now is iPhone + iPad (`TARGETED_DEVICE_FAMILY "1,2"`), so it is not for 1.0.1.
   The iPad simulator BOKKI-Editor-ipad-rows may be used by this project's sessions (owner, 2026-12-09).
 
+- 2026-12-09 (owner, bridge PHG1208A01): anonymous usage events to PostHog (app open, screens, features, export time,
+  error codes; nothing about the video, names or text). On `main` after 1.0.1, **in no build yet**; off in any build
+  without a project token. Before a build with a token goes to review: App Privacy "Product Interaction" and the site's
+  privacy page (owner). How it works: `App/README.md` "분석"; open checks: `test.md` P.
 - 2026-12-02: the 28 filter looks ship as they are (owner: they are the owner's own work); store screenshots retaken on the current screens. The site's editor open-source page keeps builds 95, 87, 86 and 76 (owner: every distributed build keeps its LGPL source offer); the site went live with 95 after merging origin (site `7e8515d`); the rebuilt 86 and 76 hashes are live since site `9157805`.
 - Design reference: Apple (getdesign.md `DESIGN.md` at the repo root), HIG first; owner's pick, 2026-12-01. Work on
   branch `design/apple-reference`, merged into main 2026-12-01.

@@ -918,7 +918,8 @@ final class EditorModel {
             flash(tr("These cuts are not the same file in one run, so they can't be joined", "같은 파일의 이어진 컷이 아니라서 합칠 수 없습니다"))
             return
         }
-        perform { p in try p.joinWithNext(cutID: p.cuts[k].id) }
+        guard perform({ p in try p.joinWithNext(cutID: p.cuts[k].id) }) else { return }
+        EditorAnalytics.feature("join", "apply")
         flash(tr("Joined the cuts", "컷을 합쳤습니다"))
     }
 
@@ -935,7 +936,7 @@ final class EditorModel {
             }
             return
         }
-        perform { p in
+        let didSplit = perform { p in
             let under = p.layersUnder(timeline: at)
             var did = false
             if (try? p.split(atTimeline: at, snap: snap)) != nil { did = true }
@@ -944,6 +945,7 @@ final class EditorModel {
             for id in under.subtitles { if (try? p.splitSubtitle(id: id, atTimeline: at)) != nil { did = true } }
             if !did { throw EditError.onBoundary }
         }
+        if didSplit { EditorAnalytics.feature("cut", "split") }
         if let loc = project.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
     }
 
@@ -1039,12 +1041,13 @@ final class EditorModel {
     /// One undo step either way.
     func setTransition(_ style: TransitionStyle, seconds: Double?, afterCutID id: UUID, everywhere: Bool) {
         let ids = everywhere ? dissolveSpots.map(\.cutID) : [id]
-        perform { p in
+        let done = perform { p in
             for cut in ids {
                 try p.setTransition(seconds, afterCutID: cut)
                 try p.setTransitionStyle(style, afterCutID: cut)
             }
         }
+        if done { EditorAnalytics.feature("transition", seconds == nil ? "remove" : "add", seconds == nil ? [:] : ["transition_kind": style.rawValue]) }
         if everywhere { flash(tr("Transition set at \(ids.count) cuts", "\(ids.count)곳에 전환을 넣었습니다")) }
     }
 
@@ -1069,7 +1072,8 @@ final class EditorModel {
         guard let cut = targetCut else { return }
         selectedCutID = cut.id
         let deleting = !cut.isDeleted
-        perform { try $0.setDeleted(deleting, cutID: cut.id) }
+        guard perform({ try $0.setDeleted(deleting, cutID: cut.id) }) else { return }
+        if deleting { EditorAnalytics.feature("cut", "delete") }
         flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
     }
 
@@ -1164,12 +1168,14 @@ final class EditorModel {
         guard canUndo, let previous = undoStack.popLast() else { return }
         redoStack.append(project)
         apply(previous)
+        EditorAnalytics.feature("undo", "undo")
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(project)
         apply(next)
+        EditorAnalytics.feature("undo", "redo")
     }
 
     /// Makes one undoable edit. Returns false (after showing why) when the edit threw and nothing changed, so a

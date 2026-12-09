@@ -135,9 +135,13 @@ extension EditorModel {
             lastAddedClipID = clips.last?.id
             Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
             flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
+            EditorAnalytics.feature("import", "from_photos", ["value_bucket": UsageEvents.countBucket(clips.count)])
         } catch is CancellationError {
             flash(tr("Adding videos cancelled", "영상 추가를 취소했습니다"))
+            EditorAnalytics.feature("import", "from_photos", result: "cancel")
         } catch {
+            EditorAnalytics.feature("import", "from_photos", result: "fail")
+            EditorAnalytics.error(error, feature: "import")
             errorMessage = error.localizedDescription
         }
     }

@@ -49,6 +49,7 @@ extension EditorModel {
             musicAssets[clip.id] = asset
             musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
             guard perform({ try $0.addAudio(clip) }) else { return }
+            EditorAnalytics.feature(kind == .effect ? "sound_effect" : "music", "add")
             selectLayer(.audio, clip.id)
             flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
         } catch {
@@ -631,7 +632,7 @@ extension EditorModel {
             if p.subtitleStyle == nil, let saved { p.subtitleStyle = saved }
             newID = try p.addSubtitleFitting(text: Self.newSubtitleText, atTimeline: at, maxLength: maxLength)
         }
-        if let newID { selectLayer(.subtitle, newID) }
+        if let newID { selectLayer(.subtitle, newID); EditorAnalytics.feature("text", "add") }
         return newID
     }
 
@@ -650,6 +651,7 @@ extension EditorModel {
         pendingSRT = nil
         var result = (added: 0, skipped: 0, replaced: 0)
         perform { result = $0.importSRT(text, overlap: overlap) }
+        EditorAnalytics.feature("text", "add", ["value_bucket": UsageEvents.countBucket(result.added)])
         var message = tr("Imported \(result.added) subtitles", "자막 \(result.added)개를 가져왔습니다")
         if result.replaced > 0 { message += tr(", replaced \(result.replaced)", ", 기존 \(result.replaced)개를 바꿨습니다") }
         if result.skipped > 0 { message += tr(", skipped \(result.skipped) that overlap", ", 겹치는 \(result.skipped)개는 건너뛰었습니다") }

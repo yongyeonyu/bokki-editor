@@ -21,6 +21,11 @@ Done by the owner on 2026-12-02: items 1 to 3 (price $0.99 with the Paid Applica
 
 - Released. Check the store page, a real purchase and install, and the site's download link (test.md 1-7).
 
+**Draft (2026-12-09), for the first build with PostHog (the build after 1.0.1):** App Privacy must change from "Data Not
+Collected" to "Product Interaction — not linked to the user, not used for tracking, purposes App Functionality and
+Analytics" (matches `PrivacyInfo.xcprivacy`), and the site's `/privacy/editor/` page, which says there are no
+analytics, must say so too. Both are the owner's to change; a build with a project token must not go to review before.
+
 For an update (1.0.1 or later): create the version in App Store Connect with its "What's New" text (owner's word), attach the build (`tools/asc.py attach`), make its LGPL pair
 (`Vendor/OpenSourceCompliance/bokki/README.md`), list the pair on the site's open-source page, and check that the
 review notes and screenshots still match the screens.

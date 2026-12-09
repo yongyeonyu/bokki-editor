@@ -103,6 +103,10 @@ extension EditorModel {
         // started after it, nor end that run's background time
         exportRun += 1
         let run = exportRun
+        let analyticsStart = Date()
+        var analytics: [String: Any] = ["duration_bucket": UsageEvents.durationBucket(seconds: project.keptDuration.seconds), "container": outputContainer.fileExtension]
+        if let spec = outputSpec { analytics["resolution"] = UsageEvents.resolutionBucket(width: Int(spec.size.width), height: Int(spec.size.height)) }
+        EditorAnalytics.feature("export", "start", analytics)
         beginExportCare()
         defer { if run == exportRun { endExportCare() } }
         let container = outputContainer
@@ -215,6 +219,9 @@ extension EditorModel {
             save()
             notes += mixNotes
             exportStage = .done(notes: notes + report.notes)
+            analytics["size_bucket"] = UsageEvents.sizeBucket(bytes: (try? saved.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 }.map(Int64.init))
+            EditorAnalytics.feature("export", "finish", analytics)
+            EditorAnalytics.perf("export", since: analyticsStart, analytics)
             ensureLooks()   // clips the save made for cuts the preview had given up on are opened for the preview now
             AppLog.shared.log("export ok: \(project.clips.count) clips, verified \(report.ok), notes: \((notes + report.notes).joined(separator: " | "))")
             UserDefaults.standard.removeObject(forKey: Self.restoreKey)          // finished: the next launch starts empty
@@ -235,8 +242,13 @@ extension EditorModel {
             }
         } catch is CancellationError {
             if run == exportRun { exportStage = .idle }
+            EditorAnalytics.feature("export", "cancel", result: "cancel", analytics)
+            EditorAnalytics.perf("export", since: analyticsStart, result: "cancel", analytics)
         } catch {
             guard run == exportRun else { return }
+            EditorAnalytics.feature("export", "fail", result: "fail", analytics)
+            EditorAnalytics.perf("export", since: analyticsStart, result: "fail", analytics)
+            EditorAnalytics.error(error, feature: "export")
             exportStage = .failed(error.localizedDescription)
             AppLog.shared.log("export failed: \(AppLog.describe(error))")
             notifyIfAway(title: tr("Export failed", "내보내지 못했습니다"), body: error.localizedDescription)

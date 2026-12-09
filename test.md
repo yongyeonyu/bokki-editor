@@ -38,6 +38,9 @@ D0 전환 소리 → G1 저장 세 가지.
       앱이 글자를 잃는지는 모름. **기기 E7**로 판정
 - [ ] 2-5. **인코더**: 남은 것은 낮은 샘플레이트의 실제 영상(메신저·오래된 폰) 저장, 기기에서 "29.97로 바꿔 내보내기".
       `../bokki-encoder-kit`을 바꾸면 그 kit을 쓰는 앱을 모두 다시 확인해야 한다 (`docs/ENGINE.md` "Fixes taken from BOKKI Encoder")
+- [ ] 2-9. **`LayerTrimUITests` 오버레이·음악 끝 자르기가 iPhone 시뮬레이터에서 자주 실패**(2026-12-09): main 빌드 2회 중 각 2·2건, PostHog 빌드도 같음 →
+      PostHog와 무관. 실패 때 `pps=11.1429`(전체 맞춤 배율)이고 `touches=D@…`만 있고 `sel=none`; 오버레이는 15초 근처를 노린 탭이 27초에 떨어짐.
+      줌이 자리 잡기 전에 탭하는지(테스트), 첫 탭 빠짐(2-2)인지 아직 모름. 12-03에는 3/3, 12-09 병합 직후 부하 낮을 때는 통과
 - [ ] 2-7. **나중**(대표 2026-11-27): 타임랩스의 시네마틱·잔상 효과. 1.0에는 없음
 
 ## 3. 실기기 테스트
@@ -123,6 +126,16 @@ D0 전환 소리 → G1 저장 세 가지.
 - [ ] G3. 완료 화면의 공유 버튼으로 다른 앱(메시지, 파일)에 보낼 수 있음
 - [ ] G4. MP4를 TV에서 재생(AirPlay 또는 USB). Dolby Vision·공간 오디오 트랙이 든 MP4를 TV가 어떻게 다루는지
 
+### P. 분석(PostHog 익명 사용 기록, 2026-12-09, 빌드 전)
+
+- 키 없는 빌드: 엔진 `UsageEventsTests` 5/5, 앱 빌드 통과, 빌드된 Info.plist에 `PostHogAPIKey`(빈 값)·`PostHogHost`, iPhone 시뮬레이터 UI 4묶음 41건 중 39 통과(남은 2건은 main에서도 같은 실패, 아래 2-9). 전송은 미확인.
+
+- [ ] P1. (대표) 키 넣기: `App/Config/PostHog.local.xcconfig`에 `POSTHOG_API_KEY = phc_...`(git에 안 올라감). 키가 없으면 전송하지 않는다.
+- [ ] P2. 키가 든 Debug 빌드로 시뮬레이터·기기에서: 앱 열기 → `app_open`, 영상 두 개 가져와 내보내기 → `feature_used`(import·export finish)·`perf`(export),
+  자막 하나 → `text`/`add`에 `value_bucket`만. PostHog 화면에서 파일 이름·프로젝트 이름·자막 글이 없는지 본다.
+- [ ] P3. (대표) 키가 든 빌드를 심사에 내기 전: App Store Connect 앱 개인정보 "제품 상호작용(신원 비연결·추적 아님, 앱 기능·분석)",
+  사이트 `/privacy/editor/` 문구("분석 없음" → 익명 사용 기록). 초안은 `docs/store/release-checklist.md`.
+
 ### H. 기기와 화면 방향 (아이패드 모드 1단계, main에 병합 `db274a8`, 푸시·빌드 전)
 
 - 병합 뒤 iPhone 시뮬레이터 UI 묶음 전체 통과, iPad 시뮬레이터 `iPadModeUITests` 3/3 통과(2026-12-09, `docs/TESTING.md`); iPhone 세로 고정은 코드로 확인, 기기에서는 아직.
@@ -133,6 +146,10 @@ D0 전환 소리 → G1 저장 세 가지.
 - [ ] H3. 하드웨어 키보드(실제 키보드로): Space·←/→·⇧←/⇧→·⌘B·⌘Z/⇧⌘Z·⌘D는 시뮬레이터 UI 테스트 통과. **Delete·Esc·⌘⌫·⌘E와 ⌘를 길게 눌러
   나오는 목록은 미확인**(XCUITest의 Delete·Esc 키는 앱에 닿지 않음). 자막을 쓰는 중에 Space·Delete·화살표가 글에 들어가는지도.
 - [ ] H4. Split View·Stage Manager: 좁은 창은 아이폰 배치, 넓은 창은 아이패드 배치로 바뀌는지, 창 크기를 바꿀 때 패널이 맞게 열고 닫히는지(시뮬레이터에서 못 봄).
+- [ ] H6. iPad 시뮬레이터 UI 묶음 전체(2026-12-09, main 코드): 63건 중 52 통과, 실패 9 중 5는 다시 돌려 통과. **두 번 다 같은 값으로 실패한 4건**:
+  `TouchScenarioUITests.testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`(넓은 화면엔 타일 5개가 다 들어감, 테스트가 아이폰 전제),
+  `CanvasSheetUITests.testTurningMatchOffChoosesAFrameAndTheProjectKeepsIt`(스위치가 안 꺼짐), `RecentProjectsUITests.testDeletingAProjectFromTheListAsksFirst`
+  ("See all" 뒤 `closeProjects` 없음), `SampleVideosUITests.testSampleVideosOpenJoinedInTheEditor`(6개 중 0개). 앞 둘은 테스트 쪽, 뒤 둘은 앱 버그일 수 있음: iPad 빌드 전에 원인 확인.
 - [ ] H5. 아이패드 출시: 대표 결정(2026-12-09) 1.0.1(빌드 99, iPhone 전용) 제출 뒤 다음 빌드에 넣음. 남은 일: 13" 스토어 스크린샷, iPad 심사 준비.
 
 ### I. 엔진 — 실제 iPhone 원본이 필요

@@ -172,6 +172,7 @@ struct EditorView: View {
         .sheet(isPresented: Binding(get: { model.exportStage != .idle }, set: { if !$0 { model.cancelExport() } })) {
             ExportSheet(model: model).interactiveDismissDisabled(model.isExporting)
         }
+        .analyticsScreen(.editor, back: .home)
     }
 
     /// The file picker's kind while it closes (the binding is already nil when the result arrives).

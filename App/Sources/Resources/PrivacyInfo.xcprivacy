@@ -7,7 +7,27 @@
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
-	<array/>
+	<!--
+	  Anonymous usage events to PostHog (owner 2026-12-08/09, App/README.md "분석"): app launch, screen entry from a
+	  closed list, feature use with its outcome, export duration, and error domain/code. No video, file name, path,
+	  project name or subtitle text; no session replay, no person profile. Off in builds without a project token.
+	  Not linked to the user, not used for tracking. App Store Connect must declare "Product Interaction" the same way.
+	-->
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>

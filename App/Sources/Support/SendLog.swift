@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// "Send the log": the app log as one text file in the system share sheet (Mail, Messages, AirDrop, Files…). Nothing
-/// leaves the device unless the person picks where it goes, so the app still collects no data.
+/// leaves the device unless the person picks where it goes. (Anonymous usage events are separate: `EditorAnalytics`.)
 extension AppLog {
     /// The device and build, then the previous and the current log, in one file in the temporary folder.
     @MainActor static func makeShareFile() -> URL? {

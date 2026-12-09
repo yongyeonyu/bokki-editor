@@ -160,6 +160,11 @@ ok "project regenerated, CURRENT_PROJECT_VERSION = $BUILD"
 step "4/7  archive ($BUILD)"
 ARCHIVE="$OUT/BOKKI-$BUILD.xcarchive"
 rm -rf "$ARCHIVE"
+# Remote packages (PostHog) are checked out under the derived data. On the exFAT drive macOS adds `._` metadata files
+# beside every file, and the compiler reads `._*.h` as source and fails: resolve first, delete them, then archive.
+xcodebuild -resolvePackageDependencies -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI \
+  -derivedDataPath "$OUT/dd-archive" > "$LOGS/resolve.log" 2>&1 || fail "package resolution failed (log: $LOGS/resolve.log)"
+find "$OUT/dd-archive/SourcePackages" -name '._*' -delete 2>/dev/null || true
 run_marked "** ARCHIVE SUCCEEDED **" "$LOGS/archive.log" \
   xcodebuild archive -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \

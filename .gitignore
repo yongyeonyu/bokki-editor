@@ -24,3 +24,6 @@ build/
 
 # Python bytecode from the release scripts in tools/
 __pycache__/
+
+# PostHog project token (App/Config/PostHog.xcconfig includes it); never committed
+App/Config/PostHog.local.xcconfig

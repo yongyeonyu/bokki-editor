@@ -70,7 +70,8 @@ cite function and file names, not line numbers. Do not copy one fact into severa
   `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/` (`dd` UI tests, `dd-core` engine, `dd-app` app, `dd-device` device),
   and this session's logs and results are deleted when done. The drive is exFAT: APFS disk images on it fail to mount
   (error 113), so build straight into a folder there. If code signing trips over `._` files, do that one step on the
-  Mac and delete the output right after. LGPL relink materials must be made on the Mac disk (exFAT came out 16 bytes off).
+  Mac and delete the output right after. Remote packages (PostHog) checked out there get `._*.h` beside their headers
+  and the build fails ("not valid UTF-8"): delete `SourcePackages/**/._*` and build again (`tools/testflight.sh` does). LGPL relink materials must be made on the Mac disk (exFAT came out 16 bytes off).
 - The Mac's load average is often 50 to 600 from other projects. Expect slow builds, and UI tests that fail with "the
   editor never appeared" (launch over 60 s): that is a run failure, not a test failure; rerun it.
 - Shared devices (iPhone 11 Pro `00008030-001628201AD2802E`, iPhone 18 Pro Max `00008160-000E195A1140000A`, iPad):

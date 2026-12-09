@@ -390,6 +390,7 @@ struct ExportSheet: View {
             if let shareURL { ActivityView(url: shareURL).presentationDetents([.medium, .large]) }
         }
         .onDisappear { closeShare() }
+        .analyticsScreen(.export, back: .editor)
     }
 
     private var isDone: Bool { if case .done = model.exportStage { true } else { false } }

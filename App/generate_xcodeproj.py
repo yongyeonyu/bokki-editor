@@ -20,7 +20,15 @@ I = dict(build_core="A00000000000000000000001", ref_app="A0000000000000000000000
          phase_ui_frameworks="A00000000000000000000016", phase_ui_resources="A00000000000000000000017", target_ui="A00000000000000000000018",
          cfg_ui_debug="A00000000000000000000019", cfg_ui_release="A0000000000000000000001A", list_ui="A0000000000000000000001B",
          proxy_ui="A0000000000000000000001C", dep_ui="A0000000000000000000001D",
-         ref_bridge="A00000000000000000000020", build_bridge="A00000000000000000000021", group_vendor="A00000000000000000000022")
+         ref_bridge="A00000000000000000000020", build_bridge="A00000000000000000000021", group_vendor="A00000000000000000000022",
+         pkg_posthog="A00000000000000000000030", dep_posthog="A00000000000000000000031", build_posthog="A00000000000000000000032",
+         ref_posthog_cfg="A00000000000000000000033", group_config="A00000000000000000000034")
+
+# PostHog (anonymous usage events, owner 2026-12-08/09; App/README.md "분석"): the SDK is linked into the app target only,
+# never the UI tests or the package's CLI tools. The project token is not in the repo: Config/PostHog.xcconfig is the
+# app target's base configuration and includes the git-ignored Config/PostHog.local.xcconfig, where the owner puts it.
+# With no token the app never starts the SDK.
+POSTHOG_URL = "https://github.com/PostHog/posthog-ios.git"; POSTHOG_MIN = "3.97.2"
 
 # iOS 18 rather than 17: BOKKICore now depends on the shared .finalier format kit, whose manifest floors at iOS 18.
 # Nothing in the app needed 18 by itself, and 1.0 has not shipped, so no existing install is left behind.
@@ -59,10 +67,12 @@ out = f'''// !$*UTF8*$!
 		{I["build_core"]} /* BOKKICore in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep"]} /* BOKKICore */; }};
 		{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep_verify"]} /* BOKKIVerifyKit */; }};
 		{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */ = {{isa = PBXBuildFile; fileRef = {I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */; }};
+		{I["build_posthog"]} /* PostHog in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["dep_posthog"]} /* PostHog */; }};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		{I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TaptionFFmpegDecodeBridge.xcframework; path = "../Vendor/FFmpegLGPLDecodeBridge/TaptionFFmpegDecodeBridge.xcframework"; sourceTree = "<group>"; }};
+		{I["ref_posthog_cfg"]} /* PostHog.xcconfig */ = {{isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = PostHog.xcconfig; sourceTree = "<group>"; }};
 		{I["ref_app"]} /* {NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};
 		{I["ref_uitests"]} /* BOKKIUITests.xctest */ = {{isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BOKKIUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; }};
 /* End PBXFileReference section */
@@ -80,6 +90,7 @@ out = f'''// !$*UTF8*$!
 				{I["build_core"]} /* BOKKICore in Frameworks */,
 				{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */,
 				{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */,
+				{I["build_posthog"]} /* PostHog in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -99,8 +110,17 @@ out = f'''// !$*UTF8*$!
 				{I["group_sources"]} /* Sources */,
 				{I["group_uitests"]} /* UITests */,
 				{I["group_vendor"]} /* Vendor */,
+				{I["group_config"]} /* Config */,
 				{I["group_products"]} /* Products */,
 			);
+			sourceTree = "<group>";
+		}};
+		{I["group_config"]} /* Config */ = {{
+			isa = PBXGroup;
+			children = (
+				{I["ref_posthog_cfg"]} /* PostHog.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		}};
 		{I["group_vendor"]} /* Vendor */ = {{
@@ -142,6 +162,7 @@ out = f'''// !$*UTF8*$!
 			packageProductDependencies = (
 				{I["pkg_dep"]} /* BOKKICore */,
 				{I["pkg_dep_verify"]} /* BOKKIVerifyKit */,
+				{I["dep_posthog"]} /* PostHog */,
 			);
 			productName = {NAME};
 			productReference = {I["ref_app"]} /* {NAME}.app */;
@@ -209,6 +230,7 @@ out = f'''// !$*UTF8*$!
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				{I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */,
+				{I["pkg_posthog"]} /* XCRemoteSwiftPackageReference "posthog-ios" */,
 			);
 			productRefGroup = {I["group_products"]} /* Products */;
 			projectDirPath = "";
@@ -269,12 +291,14 @@ out = f'''// !$*UTF8*$!
 		}};
 		{I["cfg_tgt_debug"]} /* Debug */ = {{
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = {I["ref_posthog_cfg"]} /* PostHog.xcconfig */;
 			buildSettings = {{
 {settings({**target, **debug_only}, "				")}			}};
 			name = Debug;
 		}};
 		{I["cfg_tgt_release"]} /* Release */ = {{
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = {I["ref_posthog_cfg"]} /* PostHog.xcconfig */;
 			buildSettings = {{
 {settings(target, "				")}			}};
 			name = Release;
@@ -330,6 +354,17 @@ out = f'''// !$*UTF8*$!
 		}};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		{I["pkg_posthog"]} /* XCRemoteSwiftPackageReference "posthog-ios" */ = {{
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "{POSTHOG_URL}";
+			requirement = {{
+				kind = upToNextMajorVersion;
+				minimumVersion = {POSTHOG_MIN};
+			}};
+		}};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		{I["pkg_dep"]} /* BOKKICore */ = {{
 			isa = XCSwiftPackageProductDependency;
@@ -340,6 +375,11 @@ out = f'''// !$*UTF8*$!
 			isa = XCSwiftPackageProductDependency;
 			package = {I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */;
 			productName = BOKKIVerifyKit;
+		}};
+		{I["dep_posthog"]} /* PostHog */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {I["pkg_posthog"]} /* XCRemoteSwiftPackageReference "posthog-ios" */;
+			productName = PostHog;
 		}};
 /* End XCSwiftPackageProductDependency section */
 	}};

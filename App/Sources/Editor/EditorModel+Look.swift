@@ -86,6 +86,7 @@ extension EditorModel {
         guard let cut = targetCut, !cut.isDeleted else { return }
         looks.failed.removeAll()
         guard perform({ try $0.setLook(look, cutID: cut.id, allCuts: allCuts) }) else { return }
+        EditorAnalytics.feature("look", look == nil ? "remove" : "apply")
         if let look {
             flash(String(format: allCuts ? tr("Filter on every cut: %@", "모든 컷에 필터: %@") : tr("Filter: %@", "필터: %@"), LookCatalog.name(look.id)))
         } else {

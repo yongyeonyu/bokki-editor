@@ -10,7 +10,7 @@ struct BOKKIApp: App {
     @State private var diagnostic = AssetDiagnostic()
     @State private var importProbe = ImportProbeRunner()
 
-    init() { LookCatalog.install() }
+    init() { LookCatalog.install(); EditorAnalytics.start() }
 
     var body: some Scene {
         WindowGroup {

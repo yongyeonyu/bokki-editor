@@ -62,6 +62,7 @@ struct SoundEffectSheet: View {
         .background(Color(white: 0.11))
         .preferredColorScheme(.dark)
         .onDisappear { player?.stop() }
+        .analyticsScreen(.musicPicker, back: .editor)
     }
 
     private func row(_ sound: BuiltInSound) -> some View {

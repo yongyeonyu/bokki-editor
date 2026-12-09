@@ -370,6 +370,7 @@ struct SubtitleSheet: View {
         // the preview shows the text and look as they change
         .onChange(of: text) { _, _ in push() }
         .onChange(of: style) { _, _ in push() }
+        .analyticsScreen(.textEditor, back: .editor)
     }
 
     private func push() { apply(text.isEmpty ? (untyped ?? text) : text, style) }

@@ -134,6 +134,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .analyticsScreen(.settings, back: .home)
     }
 
     private static var version: String {

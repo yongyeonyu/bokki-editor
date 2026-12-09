@@ -1,0 +1,7 @@
+// PostHog project token for anonymous usage events (App/README.md "분석"). The base configuration of the app target,
+// set by App/generate_xcodeproj.py. Keep the token out of the repo: put it in Config/PostHog.local.xcconfig (git-ignored)
+//     POSTHOG_API_KEY = phc_...
+// or pass it to xcodebuild (`POSTHOG_API_KEY=phc_...`). Empty means the app never starts the SDK.
+POSTHOG_HOST = us.i.posthog.com
+POSTHOG_API_KEY =
+#include? "PostHog.local.xcconfig"

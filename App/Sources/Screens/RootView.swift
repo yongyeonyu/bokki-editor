@@ -225,6 +225,8 @@ struct RootView: View {
                 ZStack { BKColor.scrim.ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}; busyCard }
             }
         }
+        .onAppear { EditorAnalytics.appOpened() }
+        .analyticsScreen(.home)
     }
 
     /// A new, empty project named after the time (the editor the app starts in).
@@ -300,6 +302,7 @@ struct RootView: View {
         await closePresented()
         isSelecting = false; selection = []          // the home grid starts clean when the editor is closed again
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
+        EditorAnalytics.feature("project", isNew ? "new" : "open", ["value_bucket": UsageEvents.countBucket(project.clips.count)])
     }
 
     /// Swipe paging for a single video: opens the neighbouring album video (+1 = older). False at either end of the album.
