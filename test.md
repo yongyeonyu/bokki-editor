@@ -11,8 +11,8 @@
 |---|---|
 | App Store | 버전 1.0 = **빌드 95**(`2127200`), 2026-12-03부터 판매 중 |
 | 1.0.1 | **빌드 99**(`8d17eb2`, iPhone 전용)를 붙여 둠, **심사 제출 전**(1-10). 빌드 95~97은 세로 영상이 누움(M1), 98에서 고침 |
-| main (`2c79d73`, 푸시됨) | 빌드 99 다음: 아이패드 모드 1단계(H) + PostHog 익명 사용 기록(P). **어느 빌드에도 없음**, 1.0.1에 쓰지 않음 |
-| 작업 트리 | 커밋 안 됨: LayerTrim 진단 기록 + 레인 탭 보완 + 터치 기록 갱신 미룸(`TimelineView.swift`, `EditorModel+Layers.swift`, `EditorModel.swift`; 2-13) |
+| main (`b1f8ca9`, 푸시됨) | 빌드 99 다음: 아이패드 모드 1단계(H) + PostHog 익명 사용 기록(P) + 레인 탭 보완(2-13). **어느 빌드에도 없음**, 1.0.1에 쓰지 않음 |
+| 작업 트리 | 깨끗함. `b1f8ca9` 엔진 255건(1 건너뜀) 0 실패, iPhone UI 전체 66건(3 건너뜀) 0 실패(2026-12-10, `docs/TESTING.md`) |
 | 대기 중인 브리지 | `pickle-bridge/inbox/20261208-2041-ui-ux-reference-sites.md`(참고 자료, 2-14) |
 
 **먼저 볼 것**(대표 iPhone, 빌드 99, 약한 곳부터): M1 세로 영상 → M2 화면 비율 → L9 타임랩스 → L7 자막 → B7 탭 →
@@ -43,36 +43,6 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 
 ### 기기 없이 지금 할 수 있는 것 (순서대로)
 
-- [ ] **2-13. `LayerTrimUITests` 오버레이·음악 끝 자르기가 iPhone 시뮬레이터에서 자주 실패**
-  - 증상: 조각을 탭해 고르는 첫 단계에서 `sel=none`(`LayerTrimUITests.swift`의 `XCTAssertEqual(field("sel"), kind, …)`). 터치 기록은
-    `touches=D@…`(손가락 닿음)뿐. 12-03 3/3, 12-05 iPhone 11 Pro 3/3, 12-09 병합 직후 부하 낮을 때 통과.
-  - 지금까지(2026-12-09~10): main 빌드 2회 → 실패 2·2건, PostHog 빌드 2회 → 3·1건. **PostHog와 무관.** 실패 화면 녹화(xcresult)에서
-    탭 좌표 (265, 642)는 화면에 그려진 음악 조각 위였다 → 테스트가 엉뚱한 곳을 누른 것이 아니라, 레인의 `DragGesture`가 그 탭을
-    받지 못했거나 받고도 선택을 못 한 것으로 보임. 2-2(컷 첫 탭 빠짐)와 같은 종류로 의심: 컷 줄에는 `RawTouchProbe` 보완(`rawStrip`)이
-    있지만 레인에는 없다. 그 사이 레인 터치 코드는 아이패드 병합의 높이 값 말고는 바뀌지 않음.
-  - 진단 기록(작업 트리, 커밋 안 됨): 레인 제스처가 시작 `Lb`, 끝 `Le`(정상)·`Le0`(변화 없이 끝)·`Lec`(취소 뒤 끝), 취소 `Lc`,
-    탭 처리 `Lt`(조각 선택)·`Lx`(빈 곳, 선택 해제)를 `touches=`에 남긴다. 진단 빌드 1회차(부하 240~380) 2/2 통과, 2·3회차는 진행 중이었음
-    (결과는 `docs/TESTING.md`에 적을 것).
-  - **2026-12-10 결과**: 진단 2회차 실패는 `touches=D`뿐(`Lb` 없음) → ①의 경우(레인 제스처가 탭을 못 받음). 레인 탭 보완(`TimelineView`의
-    `RawLaneTouch`, 기록 `rawL`; 작업 트리, 커밋 안 됨)을 넣은 뒤 5회씩: **15회 중 9 통과**. 실패 6건은 모두 조각은 골라졌고(`sel=` 맞음)
-    **손잡이 끌기**가 안 먹음(`touches=D`뿐). 끌기도 같은 이유로 빠짐 → 탭 보완만으로는 끝나지 않음. 터치 묶음 20건 중 3 실패
-    (`testASlotLeftForACutStartsOver`, `testTappingTheOtherLanesSlotMovesThePickWithoutOpening`, `testEmptySubtitleSegmentInsertsAndOpensTheSheet`),
-    보완 탓인지 기존 빠짐인지 미판정(`docs/TESTING.md`).
-  - **2026-12-10 원인 가르기**(`docs/TESTING.md`): 손가락이 닿을 때 창 probe의 `fingerDown`이 `cutlist` probe를 그 자리에서 다시 그리게 해
-    SwiftUI 레인 제스처가 **끌기**를 놓쳤다(UI 테스트 장치 탓). `EditorModel.logTouch`의 갱신을 다음 메인 루프로 미뤄(`-ui-test` 전용) 끌기 실패 6/15 → 0/15.
-    레인 **탭**은 미룸만으로는 15회 중 13번 빠져(`Lb` 없음) 레인 탭 보완(`RawLaneTouch`, `rawL`)이 여전히 필요. 둘을 함께 둔 빌드: LayerTrim **15/15**,
-    터치 묶음 20건 중 19(남은 1건 `testTappingTheOtherLanesSlotMovesThePickWithoutOpening`은 빈 음악 칸 첫 탭 빠짐, 예전부터 가끔).
-  - 남은 것: 레인 탭이 XCUITest에서 왜 거의 늘 빠지는지는 모름(12-03에는 통과). 실제 손가락에서도 빠지는지는 기기 B7·L10으로 확인(§4).
-    커밋 뒤 V2(iPhone UI 전체)로 회귀 확인.
-  - 할 일: ① 진단 빌드로 `-test-iterations 5` 이상 돌려 실패를 잡고 `touches=`를 본다 ② 원인별 수정:
-    - `Lb`가 없음(제스처가 탭을 아예 못 받음) → 레인에도 `RawTouchProbe` 기반 보완(손가락 원본 기록으로 탭을 만들기, 컷 줄의 `rawStrip`과 같은 조건:
-      0.45초 미만·움직임 `dragThreshold` 미만·SwiftUI가 0.12초 안에 처리하지 않았을 때만)
-    - `Le0`/`Lec`로 끝나고 `Lt`가 없음 → `laneEndedByCancel` 상태가 앞 터치에서 남아 탭을 삼키는지 확인(취소된 드래그는 `onEnded`가 없어
-      값이 남을 수 있음) → `laneTouchBegan`에서 지우거나 `fingerDown`에서 초기화
-    - `Lx`(빈 곳으로 판정) → `geometry.seconds(forX:)`와 그려진 위치가 어긋남(배율 `pps`가 바뀌는 중) → 테스트에서 `pps`가 안정될 때까지 기다리거나 앱의 좌표 계산 수정
-    ③ 진단 기록은 남길지 정한다(2-2의 `raw` 기록처럼 `-ui-test` 전용이면 남겨도 됨; 남기면 `docs/TESTING.md` `cutlist` 설명에 글자 뜻 추가).
-  - 끝 기준: `LayerTrimUITests` 3개 각각 `-test-iterations 5` 통과(부하 기록), `TouchScenarioUITests`·`SelectionBeforeAddUITests`·`TimelineGestureUITests` 회귀 없음.
-    앱을 고쳤으면 기기 B7·L10 재확인을 §4에 추가.
 - [ ] **2-14. 브리지 지시서 `20261208-2041-ui-ux-reference-sites` 처리**: 참고 자료뿐(코드 변경 없음). `## 클로드 코드 회신`을 적고
       `status: done`·`finished_at`·`commit`을 채워 `pickle-bridge/done/`으로 `git mv`. 회신에 적을 것: 지시서 3절의 "유료 앱 첫 결제·복원" 항목은
       이 앱에 해당 없음(구매 코드·구매 복원 없음, `CLAUDE.md` "Never"). 상설 링크를 CLAUDE.md에 넣는 일은 하지 않음(지시서 6절). 커밋·푸시는 대표 말씀 뒤
@@ -89,7 +59,7 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 
 ### 기기 결과를 기다리는 것
 
-- [ ] 2-2. 컷 첫 탭 빠짐: 시뮬레이터에서 보완(`rawStrip`, 기록 `raw`) 뒤 10/10. **판정은 기기 B7**(J3 때문에 자동 판정이 밀림). 2-13의 결과가 같은 원인이면 함께 정리
+- [ ] 2-2. 컷 첫 탭 빠짐: 시뮬레이터에서 보완(`rawStrip`, 기록 `raw`) 뒤 10/10. **판정은 기기 B7**(J3 때문에 자동 판정이 밀림). 레인에도 같은 보완(2-13, `b1f8ca9`)이 들어감
 - [ ] 2-3. 자막 글자 빠짐 의심("Hello"가 "H"·"He"만 남은 일 11번 중 2번, 테스트는 10/10으로 안정). **판정은 기기 E7**
 - [ ] 2-5. 인코더: 낮은 샘플레이트의 실제 영상(메신저·오래된 폰) 저장, 기기에서 "29.97로 바꿔 내보내기". `../bokki-encoder-kit`을 바꾸면
       그 kit을 쓰는 앱을 모두 다시 확인(`docs/ENGINE.md` "Fixes taken from BOKKI Encoder")
@@ -99,8 +69,6 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 
 명령은 `CLAUDE.md` "Building and testing"과 `docs/TESTING.md`. `** TEST … **`와 `Test Case` 줄만 결과로 친다. 부하(`uptime`)를 함께 적는다.
 
-- [ ] V1. **main(`2c79d73`) 엔진 전체**: PostHog 뒤 엔진 묶음 전체는 아직 안 돌림(`UsageEventsTests` 5/5만). `xcodebuild test -scheme BOKKICore … dd-core`, 기대 약 255건 통과
-- [ ] V2. **main iPhone UI 묶음 전체**(BOKKI-Editor-rows): 2-13을 고친 뒤. PostHog 뒤로는 4묶음 41건만 돌림(39 통과, 2건 = 2-13)
 - [ ] V3. **PostHog 실제 전송**(P1 뒤): 키가 든 Debug 빌드를 시뮬레이터에서 `-ui-test` **없이** 실행 →
       ① 앱 열기 → `app_open` 1건 ② 영상 두 개 가져오기·이어 붙이기·내보내기 → `feature_used`(`import`→`join`→`export`/`finish`)와 `perf`(`export`)
       ③ 자막 하나 → `feature_used`(`text`/`add`)에 `value_bucket`만 ④ PostHog 이벤트 화면(또는 PostHog MCP의 이벤트 조회)에서 **파일 이름·프로젝트 이름·자막 글이 없는지**
@@ -139,7 +107,7 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 - [ ] B5. 도구 줄(기본·클립·레인·빈 구간)이 옆으로 스크롤되고 되돌리기·다시하기는 오른쪽 끝 고정, 잘린 도구는 흐려짐(시뮬레이터 확인)
 - [ ] B6. 확대하면 눈금자 아래 프레임 선. + 버튼은 한 번에 하나만
 - [ ] B7. **컷 하나를 탭하면 매번 선택됨**(2-2 판정). 같이: `RawTouchProbe` 뒤 스와이프·핀치·길게 눌러 옮기기가 전과 같은지(옛 L4)
-      2-13 뒤: 자막·오버레이·음악 조각을 탭하면 매번 선택되고, 한 번 탭이 두 번(열림)으로 처리되지 않으며, 양 끝 손잡이 끌기가 먹는지. 빈 칸(알약) 탭은 전과 같은지
+      2-13(레인 탭 보완 `rawL`, `b1f8ca9`) 뒤: 자막·오버레이·음악 조각을 탭하면 매번 선택되고, 한 번 탭이 두 번(열림)으로 처리되지 않으며, 양 끝 손잡이 끌기가 먹는지. 빈 칸(알약) 탭은 전과 같은지. (레인 제스처가 XCUITest 탭을 왜 거의 늘 놓치는지는 미해결, `docs/TESTING.md` 12-10)
 - [ ] B8. 전환을 넣은 뒤에도 선택한 컷의 노란 박스 오른쪽 끝과 핸들이 보임. 전환 시트 "모든 컷에 적용" 줄을 켜고 적용하면 모든 경계에 들어감
 - [ ] B9. 도구 줄 오른쪽 끝의 잘린 도구는 글자 조각 없이 서서히 사라짐. 끝까지 밀면 마지막 도구가 가려지지 않음
 

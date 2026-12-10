@@ -90,8 +90,8 @@ A package checkout on that drive gets `._*` files that break the PostHog build: 
 ## Open
 
 All in **`test.md`** (rewritten 2026-12-10): the owner's steps (§1: submit 1.0.1 with build 99 after M1/M2 on a device, the
-PostHog key and privacy label, LGPL legal call), development (§2: LayerTrim test failures 2-13, the UI/UX bridge doc 2-14, the
-four iPad test failures H6; 2-2, 2-3, 2-5 wait for a device), verification the agent runs (§3: V1–V5) and device checks (§4).
+PostHog key and privacy label, LGPL legal call), development (§2: the UI/UX bridge doc 2-14, the four iPad test failures H6; LayerTrim 2-13 fixed in `b1f8ca9`,
+engine 255/0 failures and iPhone UI 66/0 failures on 2026-12-10; 2-2, 2-3, 2-5 wait for a device), verification the agent runs (§3: V3–V5) and device checks (§4).
 **No device check of builds 95–99 themselves is recorded.** What has been seen on a device: filter, sound-effect, sound-mixing
 and preview runs with Debug builds (iPhone 11 Pro and iPhone 18 Pro Max, 2026-11-30 to 12-02) and automatic UI tests on
 iPhone 11 Pro with build 99's code (2026-12-05), all in `docs/TESTING.md`.
