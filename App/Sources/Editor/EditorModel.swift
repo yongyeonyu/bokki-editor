@@ -183,8 +183,15 @@ final class EditorModel {
     func logTouch(_ s: String) {
         guard touchLog.count < 14 else { return }
         touchLog.append(String(format: "%@@%.2f", s, Date().timeIntervalSince(touchClock)))
-        if CommandLine.arguments.contains("-ui-test") { touchLogVersion &+= 1 }
+        // Bumped on the next turn of the main loop, never inside the touch delivery that logged it: `fingerDown` runs in
+        // the window probe's `touchesBegan`, and a view update there (the `cutlist` probe redrawing) made SwiftUI's lane
+        // gestures miss whole drags in UI tests (test.md 2-13: `touches=D` only; LayerTrim 6/15 failed, 0/15 once deferred).
+        if CommandLine.arguments.contains("-ui-test"), !touchLogBumpPending {
+            touchLogBumpPending = true
+            DispatchQueue.main.async { [weak self] in self?.touchLogBumpPending = false; self?.touchLogVersion &+= 1 }
+        }
     }
+    @ObservationIgnored private var touchLogBumpPending = false
     /// Bumped with every logged touch in UI tests, so the "cutlist" probe redraws even when a touch changed nothing else.
     var touchLogVersion = 0
     @ObservationIgnored let exportOptions: @MainActor () -> ExportOptions

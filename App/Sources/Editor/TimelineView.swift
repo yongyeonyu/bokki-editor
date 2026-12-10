@@ -54,6 +54,8 @@ struct TimelineView: View {
     /// What the raw touch probe needs to make a tap of a touch the strip's drag gesture never reported (not observed:
     /// writing to it must not redraw the timeline).
     @State private var rawStrip = RawStripTouch()
+    /// The same for the lanes (subtitle, overlay, sound): their frames on screen and whether their drag gesture spoke.
+    @State private var rawLanes = RawLaneTouch()
     @GestureState private var pressing = false
     @State private var zoomStart: Double?
     @State private var laneTouching = false
@@ -106,10 +108,31 @@ struct TimelineView: View {
             .onAppear {
                 model.viewportWidth = Double(geo.size.width)
                 let raw = rawStrip
-                RawTouchProbe.install(region: { raw.frame }, onDown: { [weak model] in
+                let lanes = rawLanes
+                RawTouchProbe.install(region: { lanes.frames.values.reduce(raw.frame) { $0.union($1.frame) } }, onDown: { [weak model] in
                     raw.pressSeen = false; raw.dragSeen = false; raw.madeTap = false; raw.serial &+= 1
+                    lanes.seen = false; lanes.madeTap = false; lanes.serial &+= 1
                     model?.fingerDown()
                 }, onUp: { [weak model] down, up, seconds in
+                    // A tap on a lane piece its drag gesture never reported at all (test.md 2-13: `touches=D`, no `Lb`/`Le`;
+                    // the finger was on the piece): made from the finger's own record, like the strip's below.
+                    if let hit = lanes.frames.values.first(where: { $0.frame.contains(down) }), !raw.frame.contains(down) {
+                        let serial = lanes.serial
+                        guard seconds < 0.45, hypot(up.x - down.x, up.y - down.y) < TimelineInteraction.dragThreshold else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            guard let model, lanes.serial == serial, !lanes.seen else { return }
+                            // only on a piece (an empty pill has its own gesture), and never through a sheet or alert on top
+                            let x = Double(down.x - hit.frame.minX), at = model.geometry.seconds(forX: x)
+                            guard model.laneItems(hit.kind).contains(where: { $0.lane == hit.lane && at >= $0.start && at <= $0.end }),
+                                  UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows)
+                                    .allSatisfy({ $0.rootViewController?.presentedViewController == nil }) else { return }
+                            lanes.madeTap = true
+                            model.touchLogMark("rawL")
+                            model.laneTouchBegan(kind: hit.kind, lane: hit.lane, x: x)
+                            model.laneTouchEnded()
+                        }
+                        return
+                    }
                     // A tap the strip's long-press recognizer saw start but its drag gesture never reported, began or
                     // ended (test.md 2-2: `touches=D LPend`, no `B`, no `late`): the finger's own record is all there
                     // is, so the tap is made from it. Only on the film itself, and only once SwiftUI has had its turn.
@@ -368,6 +391,7 @@ struct TimelineView: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
+                                rawLanes.seen = true
                                 // a short press is a tap; only a sideways move begins a timeline move
                                 if !emptyMoving && abs(value.translation.width) > 6 {
                                     emptyMoving = true
@@ -376,6 +400,7 @@ struct TimelineView: View {
                                 if emptyMoving { model.touchMoved(x: Double(x0 + value.location.x)) }
                             }
                             .onEnded { value in
+                                rawLanes.seen = true
                                 if emptyMoving { model.touchEnded(x: Double(x0 + value.location.x)) }
                                 else { model.tapEmptySegment(kind, gap: gap) }
                                 emptyMoving = false
@@ -498,10 +523,15 @@ struct TimelineView: View {
             DragGesture(minimumDistance: 0)
                 .updating($laneDragAlive) { _, alive, _ in alive = true }
                 .onChanged { value in
-                    if !laneTouching { laneTouching = true; laneEndedByCancel = false; model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
+                    rawLanes.seen = true
+                    guard !rawLanes.madeTap else { return }   // the raw probe already made this tap
+                    if !laneTouching { laneTouching = true; laneEndedByCancel = false; model.touchLogMark("Lb"); model.laneTouchBegan(kind: kind, lane: lane, x: Double(value.startLocation.x)) }
                     model.laneTouchMoved(x: Double(value.location.x))
                 }
                 .onEnded { value in
+                    rawLanes.seen = true
+                    guard !rawLanes.madeTap else { laneTouching = false; return }
+                    model.touchLogMark(laneTouching ? "Le" : laneEndedByCancel ? "Lec" : "Le0")
                     if !laneTouching {
                         // a tap that ended before any change was reported is still a tap (see the strip's gesture)
                         guard !laneEndedByCancel else { laneEndedByCancel = false; return }
@@ -512,7 +542,9 @@ struct TimelineView: View {
                 }
         )
         // a cancelled drag never reports an end (see `stripDragAlive`)
-        .onChange(of: laneDragAlive) { _, alive in if !alive, laneTouching { laneTouching = false; laneEndedByCancel = true; model.laneTouchEnded() } }
+        .onChange(of: laneDragAlive) { _, alive in if !alive, laneTouching { model.touchLogMark("Lc"); laneTouching = false; laneEndedByCancel = true; model.laneTouchEnded() } }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rawLanes.frames["\(kind)-\(lane)"] = (kind, lane, $0) }
+        .onDisappear { rawLanes.frames["\(kind)-\(lane)"] = nil }
         .accessibilityIdentifier("lane-\(kind)-\(lane)")
     }
 
@@ -979,6 +1011,16 @@ struct SideInset: Shape {
     func path(in rect: CGRect) -> Path {
         Path(CGRect(x: rect.minX + left, y: rect.minY, width: max(rect.width - left - right, 0), height: rect.height))
     }
+}
+
+/// The lanes' frames on screen and whether a lane's drag gesture has said anything about the touch in progress
+/// (`TimelineView.rawLanes`).
+final class RawLaneTouch {
+    var frames: [String: (kind: LaneKind, lane: Int, frame: CGRect)] = [:]
+    var seen = false
+    /// The probe made the tap itself; a gesture report that still turns up for this touch is not a second tap.
+    var madeTap = false
+    var serial = 0
 }
 
 /// The strip's frame on screen and what SwiftUI has said about the touch in progress (`TimelineView.rawStrip`).

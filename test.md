@@ -12,7 +12,7 @@
 | App Store | 버전 1.0 = **빌드 95**(`2127200`), 2026-12-03부터 판매 중 |
 | 1.0.1 | **빌드 99**(`8d17eb2`, iPhone 전용)를 붙여 둠, **심사 제출 전**(1-10). 빌드 95~97은 세로 영상이 누움(M1), 98에서 고침 |
 | main (`2c79d73`, 푸시됨) | 빌드 99 다음: 아이패드 모드 1단계(H) + PostHog 익명 사용 기록(P). **어느 빌드에도 없음**, 1.0.1에 쓰지 않음 |
-| 작업 트리 | 커밋 안 됨: LayerTrim 진단용 터치 기록(`TimelineView.swift`, `EditorModel+Layers.swift`, `-ui-test`일 때만 의미; 2-13) |
+| 작업 트리 | 커밋 안 됨: LayerTrim 진단 기록 + 레인 탭 보완 + 터치 기록 갱신 미룸(`TimelineView.swift`, `EditorModel+Layers.swift`, `EditorModel.swift`; 2-13) |
 | 대기 중인 브리지 | `pickle-bridge/inbox/20261208-2041-ui-ux-reference-sites.md`(참고 자료, 2-14) |
 
 **먼저 볼 것**(대표 iPhone, 빌드 99, 약한 곳부터): M1 세로 영상 → M2 화면 비율 → L9 타임랩스 → L7 자막 → B7 탭 →
@@ -53,6 +53,17 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
   - 진단 기록(작업 트리, 커밋 안 됨): 레인 제스처가 시작 `Lb`, 끝 `Le`(정상)·`Le0`(변화 없이 끝)·`Lec`(취소 뒤 끝), 취소 `Lc`,
     탭 처리 `Lt`(조각 선택)·`Lx`(빈 곳, 선택 해제)를 `touches=`에 남긴다. 진단 빌드 1회차(부하 240~380) 2/2 통과, 2·3회차는 진행 중이었음
     (결과는 `docs/TESTING.md`에 적을 것).
+  - **2026-12-10 결과**: 진단 2회차 실패는 `touches=D`뿐(`Lb` 없음) → ①의 경우(레인 제스처가 탭을 못 받음). 레인 탭 보완(`TimelineView`의
+    `RawLaneTouch`, 기록 `rawL`; 작업 트리, 커밋 안 됨)을 넣은 뒤 5회씩: **15회 중 9 통과**. 실패 6건은 모두 조각은 골라졌고(`sel=` 맞음)
+    **손잡이 끌기**가 안 먹음(`touches=D`뿐). 끌기도 같은 이유로 빠짐 → 탭 보완만으로는 끝나지 않음. 터치 묶음 20건 중 3 실패
+    (`testASlotLeftForACutStartsOver`, `testTappingTheOtherLanesSlotMovesThePickWithoutOpening`, `testEmptySubtitleSegmentInsertsAndOpensTheSheet`),
+    보완 탓인지 기존 빠짐인지 미판정(`docs/TESTING.md`).
+  - **2026-12-10 원인 가르기**(`docs/TESTING.md`): 손가락이 닿을 때 창 probe의 `fingerDown`이 `cutlist` probe를 그 자리에서 다시 그리게 해
+    SwiftUI 레인 제스처가 **끌기**를 놓쳤다(UI 테스트 장치 탓). `EditorModel.logTouch`의 갱신을 다음 메인 루프로 미뤄(`-ui-test` 전용) 끌기 실패 6/15 → 0/15.
+    레인 **탭**은 미룸만으로는 15회 중 13번 빠져(`Lb` 없음) 레인 탭 보완(`RawLaneTouch`, `rawL`)이 여전히 필요. 둘을 함께 둔 빌드: LayerTrim **15/15**,
+    터치 묶음 20건 중 19(남은 1건 `testTappingTheOtherLanesSlotMovesThePickWithoutOpening`은 빈 음악 칸 첫 탭 빠짐, 예전부터 가끔).
+  - 남은 것: 레인 탭이 XCUITest에서 왜 거의 늘 빠지는지는 모름(12-03에는 통과). 실제 손가락에서도 빠지는지는 기기 B7·L10으로 확인(§4).
+    커밋 뒤 V2(iPhone UI 전체)로 회귀 확인.
   - 할 일: ① 진단 빌드로 `-test-iterations 5` 이상 돌려 실패를 잡고 `touches=`를 본다 ② 원인별 수정:
     - `Lb`가 없음(제스처가 탭을 아예 못 받음) → 레인에도 `RawTouchProbe` 기반 보완(손가락 원본 기록으로 탭을 만들기, 컷 줄의 `rawStrip`과 같은 조건:
       0.45초 미만·움직임 `dragThreshold` 미만·SwiftUI가 0.12초 안에 처리하지 않았을 때만)
@@ -128,6 +139,7 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 - [ ] B5. 도구 줄(기본·클립·레인·빈 구간)이 옆으로 스크롤되고 되돌리기·다시하기는 오른쪽 끝 고정, 잘린 도구는 흐려짐(시뮬레이터 확인)
 - [ ] B6. 확대하면 눈금자 아래 프레임 선. + 버튼은 한 번에 하나만
 - [ ] B7. **컷 하나를 탭하면 매번 선택됨**(2-2 판정). 같이: `RawTouchProbe` 뒤 스와이프·핀치·길게 눌러 옮기기가 전과 같은지(옛 L4)
+      2-13 뒤: 자막·오버레이·음악 조각을 탭하면 매번 선택되고, 한 번 탭이 두 번(열림)으로 처리되지 않으며, 양 끝 손잡이 끌기가 먹는지. 빈 칸(알약) 탭은 전과 같은지
 - [ ] B8. 전환을 넣은 뒤에도 선택한 컷의 노란 박스 오른쪽 끝과 핸들이 보임. 전환 시트 "모든 컷에 적용" 줄을 켜고 적용하면 모든 경계에 들어감
 - [ ] B9. 도구 줄 오른쪽 끝의 잘린 도구는 글자 조각 없이 서서히 사라짐. 끝까지 밀면 마지막 도구가 가려지지 않음
 

@@ -401,8 +401,8 @@ extension EditorModel {
             laneScrub = nil
             if !scrub.moved {
                 // a tap: select the piece under the finger, or clear every selection on empty space
-                if let tap = pendingLaneTap { laneTapped(tap.kind, tap.id) }
-                else { clearSelection(); lastLaneTap = nil }
+                if let tap = pendingLaneTap { logTouch("Lt"); laneTapped(tap.kind, tap.id) }
+                else { logTouch("Lx"); clearSelection(); lastLaneTap = nil }
             }
             pendingLaneTap = nil
             return
