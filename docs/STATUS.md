@@ -79,12 +79,12 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
   Whether that satisfies §6 is the owner's legal call (test.md 1-5).
 - Site (`bokkiyaw.com`): product, support, privacy and open-source pages say "paid once, no trial, no in-app purchase".
 
-## Disk (owner, 2026-11-24; folders updated 2026-12-10)
+## Disk (owner, 2026-11-24; folders updated 2026-12-14)
 
 Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
 remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives,store-shots-95}` and `mac-build/opensource/` (LGPL pairs
 100, 99, 98, 97, 95, 87, 86, 76; keep, they back the site's offer). Rebuildable folders there now: `dd`, `dd-core`, `dd-app`, `dd-device`, `dd-ipad`,
-`dd-ipad-core`, `dd-posthog`, `dd-core-posthog` (the last two are spent: PostHog is on main), `device-log`. LGPL materials are made on the Mac disk.
+`dd-ipad-core`, `tf-build`, `device-log` (`dd-posthog`, `dd-core-posthog` and old `.log` files deleted 2026-12-14). LGPL materials are made on the Mac disk.
 A package checkout on that drive gets `._*` files that break the PostHog build: delete `SourcePackages/**/._*` and build with
 `-skipPackageUpdates -disableAutomaticPackageResolution` (`CLAUDE.md` "Machine and disk"; `tools/testflight.sh` does it before an archive).
 

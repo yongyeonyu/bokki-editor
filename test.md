@@ -35,9 +35,7 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 - [ ] 1-5. LGPL 2.1 §6: 서면 제공 약속만으로 충분한지 법적 판단(빌드 100·99·98·97·95·87·86·76 자료는 외장 드라이브
       `dev-scratch/BOKKI-Editor/mac-build/opensource/`; 다른 곳의 백업은 확인 안 함)
 - [ ] 1-7. App Store 페이지(가격 $0.99, 한·영 글과 스크린샷), 실제 구입·설치, 사이트 제품 페이지 다운로드 링크 점검(사이트 수정은 말씀 뒤)
-- [ ] 1-8. (급하지 않음) `docs/store/privacy-policy.md`의 "빌드 76", "76 다음 첫 빌드부터" 같은 옛 설명을 줄일지
-- [ ] 1-9. (급하지 않음) 지워도 되는 것: 외장 드라이브의 `dd-device-b7.log`·`dd-device-bft.log`·`dd-device-*.log`·`lt-*.log`·`posthog-*.log`,
-      다 쓴 빌드 폴더 `dd-posthog`·`dd-core-posthog`(PostHog는 main에 들어가 `dd`·`dd-core`로 대신함), 사이트 저장소 `stash@{0}`
+- [ ] 1-9. (급하지 않음) 지워도 되는 것: 사이트 저장소(`~/Documents/bokkiyaw-site`) `stash@{0}` (외장 드라이브 옛 로그·`dd-posthog`·`dd-core-posthog`는 2026-12-14 정리 완료)
 
 ## 2. 구현할 것 (개발)
 
