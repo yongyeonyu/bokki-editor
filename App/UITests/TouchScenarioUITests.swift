@@ -272,13 +272,17 @@ final class TouchScenarioUITests: XCTestCase {
     /// rides the strip along to videos that were out of sight.
     func testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge() throws {
         waitForTimeline()
-        let count = addVideos(5)
+        // enough tiles to overflow this window width (5 on a phone; more on a wide iPad strip)
+        let needed = max(5, Int(ceil(width / 90.0)))
+        let count = addVideos(needed)
         try XCTSkipIf(count < 5, "the album gave \(count) video(s); the strip only overflows from five on this phone")
         let order = cutLengths()
         let strip = app.descendants(matching: .any)["clipStrip"].firstMatch
 
         tile(1).tap()                                                                            // the strip shows its start
         Thread.sleep(forTimeInterval: 1.0)
+        try XCTSkipIf(tile(count).frame.maxX <= strip.frame.maxX,
+                      "the album gave \(count) video(s), which all fit in this \(Int(strip.frame.width)) pt strip")
         XCTAssertLessThan(tile(count).frame.minX, strip.frame.maxX + 400)
         XCTAssertGreaterThan(tile(count).frame.maxX, strip.frame.maxX, "the last tile is out of sight: the strip overflows")
 

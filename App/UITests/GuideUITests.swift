@@ -116,7 +116,11 @@ final class GuideUITests: XCTestCase {
             for _ in 0..<6 where !more.isHittable { list.swipeUp() }
             more.tap()
         }
-        for _ in 0..<4 where !container.exists { list.swipeUp() }
+        // drag inside the form (not swipeUp, which starts near the sheet's bottom edge on iPad and can miss the scroll view)
+        for _ in 0..<6 where !container.exists {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)))
+        }
         XCTAssertTrue(container.waitForExistence(timeout: 5), "More settings unfolds the technical form")
         XCTAssertTrue(container.buttons["MP4"].isSelected, "the TV choice set MP4")
 

@@ -19,8 +19,20 @@ final class CanvasSheetUITests: XCTestCase {
         let match = app.switches["Match the first video"]
         XCTAssertTrue(match.waitForExistence(timeout: 10))
         XCTAssertEqual(match.value as? String, "1")
-        match.switches.firstMatch.exists ? match.switches.firstMatch.tap() : match.tap()
-        XCTAssertEqual(match.value as? String, "0", "the switch did not turn off")
+        func flip(_ sw: XCUIElement, to target: String) {
+            let knob = sw.switches.firstMatch.exists ? sw.switches.firstMatch : sw
+            knob.tap()
+            if (sw.value as? String) == target { return }
+            // iPadOS 27 Liquid Glass UISwitch in a sheet: a 0.05s center tap can be ignored; tap the open side or drag the thumb
+            let openSide = CGVector(dx: target == "0" ? 0.2 : 0.8, dy: 0.5)
+            knob.coordinate(withNormalizedOffset: openSide).tap()
+            if (sw.value as? String) == target { return }
+            let from = knob.coordinate(withNormalizedOffset: CGVector(dx: target == "0" ? 0.8 : 0.2, dy: 0.5))
+            let to = knob.coordinate(withNormalizedOffset: openSide)
+            from.press(forDuration: 0.05, thenDragTo: to)
+        }
+        flip(match, to: "0")
+        XCTAssertEqual(match.value as? String, "0", "the switch did not turn off (frame=\(match.frame), knob=\(match.switches.firstMatch.frame))")
         XCTAssertTrue(app.buttons["Square 1:1"].waitForExistence(timeout: 5), "the frame choices did not appear")
         app.buttons["Square 1:1"].tap()
         app.buttons["Fill (crop)"].tap()
@@ -31,7 +43,7 @@ final class CanvasSheetUITests: XCTestCase {
         chip.tap()
         XCTAssertTrue(match.waitForExistence(timeout: 10))
         XCTAssertEqual(match.value as? String, "0", "the sheet forgot the choice")
-        match.switches.firstMatch.exists ? match.switches.firstMatch.tap() : match.tap()
+        flip(match, to: "1")
         app.buttons["Start"].tap()
         let cleared = expectation(for: NSPredicate(format: "label CONTAINS 'out=-'"), evaluatedWith: cutlist)
         wait(for: [cleared], timeout: 10)

@@ -172,8 +172,9 @@ struct ProjectRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Color(.secondarySystemFill).frame(width: 56, height: 56)
-                .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+                .overlay { if let image { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false) } }
                 .clipShape(RoundedRectangle(cornerRadius: BKRadius.md))
+                .contentShape(RoundedRectangle(cornerRadius: BKRadius.md))
             VStack(alignment: .leading, spacing: 3) {
                 Text(RootView.displayName(of: project)).fontWeight(.medium).lineLimit(1)
                 let deleted = project.cuts.filter(\.isDeleted).count
@@ -255,7 +256,7 @@ private struct RecentProjectCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Color.white.opacity(0.1)
-                .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+                .overlay { if let image { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false) } }
                 .overlay(alignment: .bottomTrailing) {
                     Text(formatDuration(project.keptDuration.seconds))
                         .font(.caption2.monospacedDigit()).foregroundStyle(.white)
@@ -264,11 +265,13 @@ private struct RecentProjectCard: View {
                 }
                 .frame(width: width, height: width * 2 / 3)
                 .clipShape(RoundedRectangle(cornerRadius: BKRadius.md))
+                .contentShape(RoundedRectangle(cornerRadius: BKRadius.md))
             Text(RootView.cardName(of: project)).font(.caption2.weight(.medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
                 .accessibilityLabel(RootView.displayName(of: project))
             Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
         }
         .frame(width: width)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .task(id: project.id) {
             if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: width * 2) }

@@ -1,19 +1,19 @@
-# BOKKI Editor — 남은 일: 구현·검증·실기기 확인 (2026-12-10)
+# BOKKI Editor — 남은 일: 구현·검증·실기기 확인 (2026-12-14)
 
 남은 일, 구현할 것, 검증할 것, 기기에서 볼 것을 **이 파일 하나에** 모읍니다. 끝난 항목은 `[x]`와 날짜·기기·빌드를 적고,
 같은 묶음이 다 끝나면 지웁니다(기록은 git과 `docs/TESTING.md`). 지금 상태와 빌드는 `docs/STATUS.md`, 명령과 결과는
 `docs/TESTING.md`, 다음 세션 프롬프트는 `docs/NEXT-PROMPT.md`.
 지운 항목과 긴 경과 메모의 원문: `docs/archive/test-history-2026-12-10.md`(12-10 정리 직전), `docs/archive/test-history-2026-12-02.md`(옛 2-1~2-12).
 
-## 지금 (2026-12-10)
+## 지금 (2026-12-14)
 
 | 무엇 | 상태 |
 |---|---|
 | App Store | 버전 1.0 = **빌드 95**(`2127200`), 2026-12-03부터 판매 중 |
 | 1.0.1 | **빌드 99**(`8d17eb2`, iPhone 전용)를 붙여 둠, **심사 제출 전**(1-10). 빌드 95~97은 세로 영상이 누움(M1), 98에서 고침 |
-| main (`b1f8ca9`, 푸시됨) | 빌드 99 다음: 아이패드 모드 1단계(H) + PostHog 익명 사용 기록(P) + 레인 탭 보완(2-13). **어느 빌드에도 없음**, 1.0.1에 쓰지 않음 |
-| 작업 트리 | 깨끗함. `b1f8ca9` 엔진 255건(1 건너뜀) 0 실패, iPhone UI 전체 66건(3 건너뜀) 0 실패(2026-12-10, `docs/TESTING.md`) |
-| 대기 중인 브리지 | `pickle-bridge/inbox/20261208-2041-ui-ux-reference-sites.md`(참고 자료, 2-14) |
+| main (`b1f8ca9` 이후) | 빌드 99 다음: 아이패드 모드 1단계(H) + PostHog 익명 사용 기록(P) + 레인 탭 보완(2-13) + iPad H6 수정·브리지 2-14 처리. **어느 빌드에도 없음**, 1.0.1에 쓰지 않음 |
+| 검증 | 엔진 255건(1 건너뜀) 0 실패(`b1f8ca9`), iPhone UI 전체 66건 0 실패(`b1f8ca9`) + H6 회귀 5개 묶음 통과, iPad UI 전체 66건 실패 해소(`docs/TESTING.md`, 2026-12-14) |
+| 대기 중인 브리지 | 없음 (`20261208-2041-ui-ux-reference-sites`는 `pickle-bridge/done/`으로 이동 완료) |
 
 **먼저 볼 것**(대표 iPhone, 빌드 99, 약한 곳부터): M1 세로 영상 → M2 화면 비율 → L9 타임랩스 → L7 자막 → B7 탭 →
 K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
@@ -41,21 +41,7 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
 
 ## 2. 구현할 것 (개발)
 
-### 기기 없이 지금 할 수 있는 것 (순서대로)
-
-- [ ] **2-14. 브리지 지시서 `20261208-2041-ui-ux-reference-sites` 처리**: 참고 자료뿐(코드 변경 없음). `## 클로드 코드 회신`을 적고
-      `status: done`·`finished_at`·`commit`을 채워 `pickle-bridge/done/`으로 `git mv`. 회신에 적을 것: 지시서 3절의 "유료 앱 첫 결제·복원" 항목은
-      이 앱에 해당 없음(구매 코드·구매 복원 없음, `CLAUDE.md` "Never"). 상설 링크를 CLAUDE.md에 넣는 일은 하지 않음(지시서 6절). 커밋·푸시는 대표 말씀 뒤
-- [ ] **H6. iPad 시뮬레이터에서 두 번 다 같은 값으로 실패한 UI 테스트 4건**(2026-12-09, main 코드, BOKKI-Editor-ipad-rows). 1.0.1 다음 빌드 전에:
-  - `TouchScenarioUITests.testTilesThatDoNotFitMoveAtOnceAndScrollTheStripAtTheEdge`: `615.0 > 1032.0` 실패 — 넓은 화면엔 타일 5개가 다 들어가
-    줄이 넘치지 않음. 테스트가 아이폰 폭 전제 → 넘칠 만큼 영상을 넣거나(타일 수를 화면 폭에서 계산) iPad에서는 `XCTSkip`. **테스트 수정**
-  - `CanvasSheetUITests.testTurningMatchOffChoosesAFrameAndTheProjectKeepsIt`: "the switch did not turn off" — iPad 시트에서 줄 가운데를 탭해도
-    스위치가 안 바뀜. 스위치 자체 좌표(오른쪽 끝)를 탭하게 테스트를 고치고, **손가락으로 줄을 눌러도 안 바뀌면 앱 버그**(iPhone M4와 같은 종류)
-  - `RecentProjectsUITests.testDeletingAProjectFromTheListAsksFirst`: "See all" 뒤 `closeProjects` 버튼이 없음 — iPad의 최근 프로젝트 그리드가 목록을
-    다른 방식(시트 대신 전체 화면·사이드바)으로 여는지 `RootView`·`ProjectsTab`에서 확인. 다른 방식이 의도면 테스트를, 목록이 안 열리면 **앱**을 고친다
-  - `SampleVideosUITests.testSampleVideosOpenJoinedInTheEditor`: 6개 중 0개(`total=0`, `frame=0x0`) — 사진 권한 창 위치(iPad는 가운데 팝오버)나
-    샘플 버튼 탭이 빠졌는지 xcresult 화면 녹화로 먼저 본다. 샘플이 보관함에 들어갔는데 편집에 안 붙었으면 **앱 버그**
-  - 끝 기준: 4건 각각 원인(테스트/앱)을 적고, iPad 전체 묶음 재실행에서 실패 0(부하로 인한 실행 실패는 다시 돌림), iPhone 묶음 회귀 없음.
+기기 없이 지금 할 일은 모두 마쳤습니다(`2-14`, `H6`·`V5` 완료, 2026-12-14).
 
 ### 기기 결과를 기다리는 것
 
@@ -75,7 +61,6 @@ K1·K2 필터 → K4 효과음 → D0 전환 소리 → G1 저장 세 가지.
       ⑤ 키를 지운 빌드는 아무것도 안 보내는지(네트워크 기록). 결과는 `docs/TESTING.md`, P2 체크. 지시서 확인 기준 3~5의 근거가 된다
 - [ ] V4. **`tools/testflight.sh`의 `._` 정리**: 아카이브 전에 패키지를 받고 `SourcePackages/**/._*`를 지우는 단계가 실제 실행에서 도는지는 미확인.
       다음 "빌드업" 때 실행 기록에서 `** ARCHIVE SUCCEEDED **`와 함께 확인. 미리 할 수 있는 것: `tools/testflight.sh --check`
-- [ ] V5. **iPad 전체 묶음 재실행**(H6를 고친 뒤, BOKKI-Editor-ipad-rows): 지난 결과 63건 중 52 통과·2 건너뜀·9 실패 → 재실행 5 통과·4 실패(H6)
 
 ## 4. 실기기 확인
 

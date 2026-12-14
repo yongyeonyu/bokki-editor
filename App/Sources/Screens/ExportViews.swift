@@ -297,7 +297,7 @@ struct CanvasStartSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 
