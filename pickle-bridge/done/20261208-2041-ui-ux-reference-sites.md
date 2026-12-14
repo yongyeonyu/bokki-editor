@@ -1,7 +1,9 @@
 ---
 id: 20261208-2041-ui-ux-reference-sites
 created_at: 2026-12-08T20:41+09:00
-status: pending
+status: done
+finished_at: 2026-12-14T18:08+09:00
+commit: none
 title: UI/UX 레퍼런스 사이트 5곳 — 신규 화면·UI 개편 때 먼저 찾아볼 곳
 from: 비야
 basis: 대표 직접 지시 (2026-12-08 저녁) — Threads @_henryoh 글 https://www.threads.com/@_henryoh/post/DgqxszNCkq8 를 보내며 「모든 프로젝트에 브릿지 추가해」
@@ -84,3 +86,16 @@ basis: 대표 직접 지시 (2026-12-08 저녁) — Threads @_henryoh 글 https:
 - 출처: Threads `@_henryoh` (2026-12-08 확인) — 「디자인 하는 사람 주목 / 앱·웹 화면 레퍼런스 찾는 시간 줄여줄 사이트 5개」. 원문 요약은 위 1절과 같은 5곳이다.
 - 가격 정본: Mobbin <https://mobbin.com/pricing>, Page Flows <https://pageflows.com/pricing/>. Refero·Collect UI·Muzli 가격은 사이트에 표기가 없어 확인하지 못했다.
 - 다섯 곳 모두 2026-12-08 접속 확인(HTTP 200).
+
+## 클로드 코드 회신
+
+- 처리: 완료
+- 시작·끝: 2026-12-14 18:07 ~ 18:08 (KST)
+- 커밋: 없음 (참고 자료, 코드·설정 변경 없음; 문서 이동 커밋만 기록)
+- 바꾼 파일: `pickle-bridge/inbox/20261208-2041-ui-ux-reference-sites.md` → `pickle-bridge/done/20261208-2041-ui-ux-reference-sites.md`
+- 검증: 참고 자료 확인(코드 변경 없어 별도 빌드·테스트 불필요)
+- 이 앱 기준 메모:
+  - 지시서 3절의 "유료 앱 첫 결제·복원(`paywall`, `Billing & Plans`, 구매 복원)" 항목은 이 앱에 해당 없음($0.99 선결제 유료 앱으로 앱 내 구매 코드·구매 복원 없음, `CLAUDE.md` "Never").
+  - 지시서 6절대로 이 문서만으로 `CLAUDE.md`·`docs/`에 상설 링크를 넣지 않음.
+- 확인하지 못한 것: 각 사이트의 현재 가격·무료 범위·접속 여부 재확인(지시서 7절의 2026-12-08 기준 그대로 참고 자료로 보관).
+- 남은 것·확인 필요: 없음. `CLAUDE.md`·`docs/`에 상설 링크 추가가 필요하면 대표님 확인 뒤 별도 지시서로 진행.
