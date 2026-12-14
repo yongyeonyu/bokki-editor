@@ -47,7 +47,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 98 | `2a4d523` (bump `6aa90d3`) | VALID (2026-12-04, delivery `f56f09b6`). Version 1.0.1. Over 97: a portrait video added to an empty edit stands upright (**builds 95, 96 and 97 show it on its side**; owner's iPhone, 2026-12-03), the chosen frame is saved with the edit, undo stops at the first videos (ENGINE.md 2026-12-04). LGPL pair made (TESTING.md), not on the site. **Not attached to a version, not seen on a device.** |
 
 | 99 | `8d17eb2` (bump `63fb386`) | VALID (2026-12-04, delivery `c5564ac4`). Version 1.0.1 (iPhone only). Over 98: code-review fixes — the export sheet's "Small file" is no longer kept with the edit, a leftover fit is not saved, `addClips` measures the dissolve frame before building the preview (ENGINE.md 2026-12-04, "After build 98"). LGPL pair made and on the site (TESTING.md). **Attached to version 1.0.1** (created 2026-12-04, release after approval; What's New from the listing drafts, not submitted). **Not seen on a device.** |
-| 100 | `e46cd02` (bump `3df1311`) | Latest on TestFlight, VALID (2026-12-14, delivery `bae4858a`). Version 1.0.1 (iPhone + iPad, `TARGETED_DEVICE_FAMILY "1,2"`). Over 99: iPad mode step 1 (`H`), PostHog anonymous usage events (off without key, `P`), lane tap fallback (`RawLaneTouch`, `b1f8ca9`), `RecentProjectCard` hit-testing fix and `CanvasStartSheet` `[.medium, .large]` detents (`aa9077d`). `tools/testflight.sh` `._*` cleanup verified (`V4`). **Not attached to a version (not for 1.0.1 — iPad included), no LGPL pair, not seen on a device.** |
+| 100 | `e46cd02` (bump `3df1311`) | Latest on TestFlight, VALID (2026-12-14, delivery `bae4858a`). Version 1.0.1 (iPhone + iPad, `TARGETED_DEVICE_FAMILY "1,2"`). Over 99: iPad mode step 1 (`H`), PostHog anonymous usage events (off without key, `P`), lane tap fallback (`RawLaneTouch`, `b1f8ca9`), `RecentProjectCard` hit-testing fix and `CanvasStartSheet` `[.medium, .large]` detents (`aa9077d`). `tools/testflight.sh` `._*` cleanup verified (`V4`). LGPL pair made (TESTING.md), not on the site. **Not attached to a version (not for 1.0.1 — iPad included), not seen on a device.** |
 
 **Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
 (`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
@@ -83,7 +83,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 
 Everything that is not source and can be rebuilt was deleted on the Mac and the external HDD; the repo's `build/` is gone. What
 remains outside git: `/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/{store-media,creatives,store-shots-95}` and `mac-build/opensource/` (LGPL pairs
-99, 98, 97, 95, 87, 86, 76; keep, they back the site's offer). Rebuildable folders there now: `dd`, `dd-core`, `dd-app`, `dd-device`, `dd-ipad`,
+100, 99, 98, 97, 95, 87, 86, 76; keep, they back the site's offer). Rebuildable folders there now: `dd`, `dd-core`, `dd-app`, `dd-device`, `dd-ipad`,
 `dd-ipad-core`, `dd-posthog`, `dd-core-posthog` (the last two are spent: PostHog is on main), `device-log`. LGPL materials are made on the Mac disk.
 A package checkout on that drive gets `._*` files that break the PostHog build: delete `SourcePackages/**/._*` and build with
 `-skipPackageUpdates -disableAutomaticPackageResolution` (`CLAUDE.md` "Machine and disk"; `tools/testflight.sh` does it before an archive).

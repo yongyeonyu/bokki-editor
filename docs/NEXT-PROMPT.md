@@ -15,7 +15,7 @@ BOKKI Editor 작업을 이어서 한다. 한국어로 답하고, 애매한 것�
      대표가 기기에서 M1·M2를 본 뒤 제출). App Store Connect는 읽기만.
    - TestFlight 최신: 빌드 100(e46cd02, bump 3df1311, iPhone+iPad) VALID(2026-12-14, delivery bae4858a).
      아이패드 모드 1단계(test.md H), PostHog 익명 사용 기록(test.md P, 키 없어 꺼짐), 레인 탭 보완(b1f8ca9),
-     iPad H6 수정(aa9077d), 브리지 2-14 이동(e46cd02) 포함. 1.0.1에 쓰지 않음, LGPL 자료 미생성, 실기기 미확인.
+     iPad H6 수정(aa9077d), 브리지 2-14 이동(e46cd02) 포함. 1.0.1에 쓰지 않음, LGPL 자료 생성 완료(사이트 미등록), 실기기 미확인.
      엔진 255건 0 실패(12-10), iPhone UI 전체 66건 0 실패(12-10) + H6 회귀 5개 묶음 통과(12-14), iPad UI 전체 66건 실패 해소(12-14).
    - 외장 드라이브(exFAT)의 빌드 폴더에서 PostHog 패키지가 `._*` 파일 때문에 컴파일이 깨지면: 그 빌드 폴더의
      SourcePackages/**/._* 를 지우고 -skipPackageUpdates -disableAutomaticPackageResolution 로 다시 빌드한다.
