@@ -4,7 +4,7 @@
 
 `bokki-byoa-editor://connect`만 설정의 편집 도우미로 이동한다. 쿼리, 추가 경로, 다른 호스트를 붙인 링크는 처리하지 않는다. 기존 Creator 링크와 일반 영상 파일 열기는 유지한다. plist 형식, Swift 구문, URL 5개 합성 사례가 통과했다. 링크 자체는 인증, 등록, 복원을 수행하지 않는다. 실제 앱 화면 전환과 관리 앱 간 왕복은 아직 확인하지 않았다.
 
-공용 Swift SDK는 비공개 `bokki-byoa-swift`의 rc.6 커밋 `fe08c2fc8e790b39c65397a39771f3d3676061f7`로 고정했다. Package.resolved 및 앱 빌드 결과는 아래에 별도로 기록한다.
+공용 Swift SDK는 비공개 `bokki-byoa-swift`의 rc.6 커밋 `fe08c2fc8e790b39c65397a39771f3d3676061f7`로 고정했다. SwiftPM `resolve`가 이 커밋을 선택했고 루트 `Package.resolved`에 기록했다. 앱 Xcode 빌드는 공용 빌드 잠금이 다른 프로젝트에 점유되어 시작하지 못했다. 실제 앱 컴파일과 관리 앱 왕복은 후속 검증이 필요하다.
 
 ## 2026-12-19 · 실촬영 HLG 형식 보존 재검증
 
