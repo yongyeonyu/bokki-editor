@@ -12,9 +12,9 @@ The app registers `bokki-byoa-editor://connect` and opens Settings → Editing a
 
 ## Editor assistant · post-102 development
 
-The removed-scene screen can preview a bounded restoration from a local Korean or English request. It uses a separate EditorAgent target and the sibling BOKKI BYOA package. Confirmation rechecks the project snapshot, command and frame selection before one undoable edit. Editor has no authenticated ticket issuer. Remote connection stays off. No account, paid model, device footage or release build was used. See App/README.md and test.md for scope and gates.
+The removed-scene screen can preview a bounded restoration from a local Korean or English request. It uses a separate EditorAgent target and the pinned remote BOKKI BYOA SDK. Confirmation rechecks the project snapshot, command and frame selection before one undoable edit. Editor has no authenticated ticket issuer. Remote connection stays off. No account or paid model was used for this assistant path. See App/README.md and test.md for scope and gates.
 
-## Local changes after 102 (2026-12-18)
+## Development changes after 102 (committed on main, 2026-12-19)
 
 The verifier reuses the winning PCM alignment score, still checks AAC boundaries and length, and overlaps sound with picture checks for short single-source high-resolution copies with one audio track.
 

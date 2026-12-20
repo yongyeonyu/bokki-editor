@@ -1,4 +1,8 @@
-# BOKKI Editor — 테스트 명령과 결과 기록 (2026-12-19 갱신)
+# BOKKI Editor — 테스트 명령과 결과 기록 (2026-12-20 갱신)
+
+## 2026-12-20 · Editor 전용 임시 빌드 공간 정리
+
+실제 마운트를 확인하고 사용이 끝난 외장 HDD `dev-scratch/BOKKI-Editor/tf-build/dd-archive`(재생성 가능한 DerivedData 약 2.0GiB)와 `TaptionEncoderWork2/EditorRC6`(해석 캐시·대기 로그 약 644KiB)을 정리했다. 두 마운트의 여유 공간 표시는 같은 공유 저장 공간을 반영해 중복 합산하지 않는다. 정리 전 약 6.8GiB에서 후 약 8.8GiB로 증가했다. 앱 아카이브·배포본, 실촬영본과 시험 결과, 소스는 보존했고 Git 작업 트리는 깨끗했다.
 
 ## 2026-12-19 · BYOA 전용 앱 열기와 rc.6 의존성
 
