@@ -5,7 +5,7 @@ import SwiftUI
 /// What the editor shows over itself: one sheet at a time, one file picker at a time. A feature adds a case here and a
 /// row in `EditorToolbox`; `EditorView` draws whatever is asked for and holds no flag per feature.
 enum EditorSheet: Identifiable {
-    case addClips, addClipsAtEnd, addOverlay, addVideoSound
+    case speechStudio, stickers, removedScenes, cameraInfo, placeCard, addClips, addClipsAtEnd, addOverlay, addVideoSound
     case dissolve(EditorModel.DissolveSpot)
     case subtitle(SubtitleSheet.Part)
     case subtitleList
@@ -16,6 +16,11 @@ enum EditorSheet: Identifiable {
 
     var id: String {
         switch self {
+        case .speechStudio: "speechStudio"
+        case .stickers: "stickers"
+        case .removedScenes: "removedScenes"
+        case .cameraInfo: "cameraInfo"
+        case .placeCard: "placeCard"
         case .addClips: "addClips"
         case .addClipsAtEnd: "addClipsAtEnd"
         case .addOverlay: "addOverlay"
@@ -65,6 +70,7 @@ final class EditorUI {
     @ObservationIgnored var closing: [EditorSheet] = []
     var filePick: EditorFilePick?
     var showImagePicker = false
+    var chooseScenes = false
     var showAudioMenu = false
     /// The media submenu of the main row (videos, photo, image file, empty space), VLLO-style.
     var mediaMenu = false
@@ -225,8 +231,18 @@ struct EditorToolbox {
         case .media:
             // VLLO's media tab: everything that goes onto the picture track
             return [
+                EditorTool(id: "mixed", symbol: "photo.on.rectangle.angled", title: tr("Scenes", "영상·사진")) { ui.mediaMenu = false; addFlow { ui.chooseScenes = true } },
+                EditorTool(id: "placeCard", symbol: "map", title: tr("Map", "지도"), disabled: empty, accessibilityID: "insertPlaceCard") {
+                    ui.mediaMenu = false
+                    addFlow { model.pause(); ui.sheet = .placeCard }
+                },
+                EditorTool(id: "freeze", symbol: "pause.rectangle", title: tr("Freeze 3s", "3초 멈춤"), disabled: empty,
+                           label: tr("Freeze this frame for 3 seconds", "현재 화면을 3초간 멈추기"), accessibilityID: "insertFreeze") {
+                    ui.mediaMenu = false
+                    addFlow { model.freezeFrame() }
+                },
                 EditorTool(id: "mediaVideos", symbol: "video.badge.plus", title: tr("Videos", "영상"), label: tr("Add videos", "영상 추가"), accessibilityID: "mediaAddVideos") { ui.mediaMenu = false; addFlow { ui.sheet = .addClips } },
-                EditorTool(id: "mediaPhoto", symbol: "photo", title: tr("Photo", "사진"), disabled: empty) { ui.mediaMenu = false; addFlow { ui.showImagePicker = true } },
+                EditorTool(id: "mediaPhoto", symbol: "photo", title: tr("Photo overlay", "사진 겹치기"), disabled: empty) { ui.mediaMenu = false; addFlow { ui.showImagePicker = true } },
                 EditorTool(id: "mediaImageFile", symbol: "doc.richtext", title: tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { ui.mediaMenu = false; addFlow { ui.filePick = .image } },
                 EditorTool(id: "mediaEmpty", symbol: "rectangle.dashed", title: tr("Empty", "빈 구간"), disabled: empty, label: tr("Add empty space", "빈 구간 추가")) { ui.mediaMenu = false; addFlow { ui.sheet = .gap } },
             ]
@@ -236,7 +252,10 @@ struct EditorToolbox {
             var row = [
                 EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할"), disabled: empty) { model.split() },
                 deleteOrRestore,
-                EditorTool(id: "media", symbol: "photo.on.rectangle", title: tr("Media", "미디어"), accessibilityID: "mediaTool") { model.clearSelection(); ui.mediaMenu = true },
+                EditorTool(id: "media", symbol: "photo.on.rectangle", title: tr("Add", "추가"), accessibilityID: "mediaTool") { model.clearSelection(); ui.mediaMenu = true },
+                EditorTool(id: "speech", symbol: "waveform.badge.mic", title: tr("Voice & AI", "음성·AI"), accessibilityID: "speechStudio") { addFlow { model.pause(); ui.sheet = .speechStudio } },
+                EditorTool(id: "stickers", symbol: "face.smiling", title: tr("Stickers", "꾸미기"), disabled: empty,
+                           accessibilityID: "stickersTool") { addFlow { model.pause(); ui.sheet = .stickers } },
                 EditorTool(id: "music", symbol: "music.note", title: tr("Music", "음악"), disabled: empty) { addFlow { ui.showAudioMenu = true } },
                 EditorTool(id: "soundEffects", symbol: "sparkles", title: tr("Effects", "효과음"), disabled: empty, label: tr("Sound effects", "효과음"),
                            accessibilityID: "soundEffectsTool") { addFlow { ui.sheet = .soundEffects } },

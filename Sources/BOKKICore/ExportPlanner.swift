@@ -4,6 +4,10 @@ public struct ExportOptions: Sendable, Equatable {
     /// Re-encode the first GOP of every cut that starts between keyframes, so the footage the user deleted
     /// before the cut is not left in the file as hidden lead-in frames. Everything after the next keyframe is copied.
     public var privacyCut: Bool
+    /// Never encode an intermediate or silently retry with a different output path.
+    public var copyOnly = false
+    /// Application exports must not retain unavailable pre-roll as hidden frames.
+    public var requireCleanCuts = false
     /// Segments (by index in the plan) that must be rendered even though they could be copied. Used as the
     /// fallback after a lossless copy failed verification.
     public var forceRender: Set<Int>
@@ -68,6 +72,10 @@ enum ExportPlanner {
                 return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: segment.speed == 1)
             }
             var resolved = resolveCopy(segment, grids: grids, options: options, index: index)
+            if options.requireCleanCuts && resolved.privacyUnavailable {
+                // Keep preview and export in sync. Copy-only rejects renderAll before encoding starts.
+                return ResolvedSegment(segment: segment, head: nil, copy: nil, renderAll: true, forcedFallback: true)
+            }
             let sound = grids[segment.source]?.audioRange
             let hasSound = sound.map { let o = segment.range.intersection($0); return !o.isEmpty && o.duration.seconds > 0.001 } ?? false   // no sound track: nothing to change
             resolved.renderAudio = (segment.volume != 1 || segment.hasFade) && hasSound
@@ -110,18 +118,18 @@ enum ExportPlanner {
             if grid.isVariableRate, let first = grid.times.first, CMTimeCompare(range.start, first) > 0 {
                 return ResolvedSegment(segment: segment, head: range, copy: nil)
             }
-            let clean = grid.cleanSyncTimes
+            let nextSync = grid.cleanSync(atOrAfter: range.start)
             // a copy starts exactly on a clean key frame, or at the very first frame of the track (nothing precedes it)
             let atTrackStart = grid.times.first.map { CMTimeCompare(range.start, $0) <= 0 } ?? true
-            let startsOnKeyFrame = atTrackStart || clean.contains { CMTimeCompare($0, range.start) == 0 }
+            let startsOnKeyFrame = atTrackStart || nextSync == range.start
             if startsOnKeyFrame { return ResolvedSegment(segment: segment, head: nil, copy: range) }
             // B-frame sources take the same path: the head is re-encoded and the copy starts on a clean key frame (see
             // cleanSyncTimes). Only a cut with no clean key frame left to start from cannot be made private.
-            if skipped || (grid.hasReordering && clean.isEmpty) { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
+            if skipped || (grid.hasReordering && grid.cleanSyncTimes.isEmpty) { return ResolvedSegment(segment: segment, head: nil, copy: range, privacyUnavailable: true) }
 
             // The re-encoded head runs up to the first clean key frame, so an open GOP at the cut (its leading pictures)
             // is re-encoded with the head and the copy starts where nothing earlier is needed.
-            if let next = clean.first(where: { CMTimeCompare($0, range.start) > 0 }), CMTimeCompare(next, range.end) < 0 {
+            if let next = nextSync, CMTimeCompare(next, range.end) < 0 {
                 return ResolvedSegment(segment: segment,
                                        head: CMTimeRange(start: range.start, end: next),
                                        copy: CMTimeRange(start: next, end: range.end))
@@ -179,8 +187,7 @@ extension CutExporter {
         grids knownGrids: [SourceRef: FrameGrid]? = nil
     ) async throws -> [SegmentKind] {
         let assets = SourceAssets(provider: provider)
-        let grids: [SourceRef: FrameGrid]
-        if let knownGrids { grids = knownGrids } else { grids = try await loadGrids(plan, assets: assets) }
+        let grids = try await loadGrids(plan, assets: assets, known: knownGrids)
         let conform = try await conformedSources(plan: plan, options: options, provider: provider)
         return ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform).map { item in
             if item.segment.prerendered || item.segment.filler || item.renderAll { return .render }
@@ -190,13 +197,15 @@ extension CutExporter {
         }
     }
 
+    /// Reuse the editor's grids for estimates only. Newly rendered sources still need their own grid.
     public static func preview(
         plan: EditPlan,
         options: ExportOptions = ExportOptions(),
-        provider: SourceAssetProvider = FileSourceProvider()
+        provider: SourceAssetProvider = FileSourceProvider(),
+        grids known: [SourceRef: FrameGrid]? = nil
     ) async throws -> ExportPreview {
         let assets = SourceAssets(provider: provider)
-        let grids = try await loadGrids(plan, assets: assets)
+        let grids = try await loadGrids(plan, assets: assets, known: known)
         let conform = try await conformedSources(plan: plan, options: options, provider: provider)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
         var items: [ExportPreview.Item] = []
@@ -236,5 +245,55 @@ extension CutExporter {
         }
         return ExportPreview(totalSeconds: plan.totalDuration.seconds, copiedSeconds: copied, reencodedVideoSeconds: video, reencodedAudioSeconds: audio,
                              items: items, warnings: warnings.sorted())
+    }
+}
+
+extension CutExporter {
+    /// Dry-run the same strict check used immediately before writing. A nil result still requires output verification.
+    public static func copyObstacle(plan: EditPlan, options: ExportOptions,
+                                    provider: SourceAssetProvider = FileSourceProvider(),
+                                    grids known: [SourceRef: FrameGrid]? = nil) async throws -> String? {
+        guard !plan.segments.isEmpty else { return tr("No cuts left to save.", "저장할 장면이 없어요.") }
+        let issues = try await Compatibility.issues(for: plan.originalSources, weights: plan.sourceWeights, provider: provider)
+        let assets = SourceAssets(provider: provider)
+        let grids = try await loadGrids(plan, assets: assets, known: known)
+        if !plan.segments.contains(where: \.filler) { try requireFrameAligned(plan, grids: grids) }
+        let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options)
+        return copyObstacle(plan: plan, options: options, resolved: resolved, issues: issues)
+    }
+
+    static func copyObstacle(plan: EditPlan, options: ExportOptions, resolved: [ResolvedSegment], issues: [SourceIssues]) -> String? {
+        if plan.cameraPictureRendered && !plan.segments.contains(where: { $0.look != nil }) {
+            return tr("This edit already contains rendered frames.", "이미 새로 만든 화면이 포함돼 무인코딩으로 저장할 수 없어요.")
+        }
+        guard options.privacyCut else { return tr("Clean cuts are required.", "삭제한 장면을 제외하는 검사가 필요해요.") }
+        if options.output != nil { return tr("Changing the output format requires encoding.", "출력 설정을 바꾸면 영상을 다시 만들어요.") }
+        if !plan.overlays.isEmpty { return tr("Layers change the picture.", "겹쳐 놓은 장면을 합쳐야 해요.") }
+        if !plan.audio.isEmpty { return tr("Added sound needs mixing.", "추가한 소리를 섞어야 해요.") }
+        if resolved.contains(where: { $0.segment.source.id.hasPrefix(ClipRef.imagePrefix) }) {
+            return tr("Photos and maps become video scenes.", "사진과 지도는 영상으로 만들어 넣어요.")
+        }
+        if let mismatch = issues.first, let issue = mismatch.issues.first {
+            let n = (plan.segments.firstIndex { $0.source == mismatch.source } ?? 0) + 1
+            return tr("Scene \(n) needs conversion. ", "\(n)번째 장면을 변환해야 해요. ") + issue.message
+        }
+        for (i, item) in resolved.enumerated() {
+            let s = item.segment
+            if s.filler || s.prerendered || (s.transitionOut ?? 0) != 0 {
+                return tr("Gaps and transitions need new frames.", "빈 구간과 전환 효과에는 새 화면이 필요해요.")
+            }
+            if s.source.isAdjusted || s.speed != 1 || s.look != nil || s.timelapse != nil {
+                return tr("Scene \(i + 1) has picture or speed changes.", "\(i + 1)번째 장면의 화면이나 속도가 바뀌었어요.")
+            }
+            if item.renderAudio || s.hasFade || s.volume != 1 {
+                return tr("Scene \(i + 1) has audio changes.", "\(i + 1)번째 장면의 소리가 바뀌었어요.")
+            }
+            if item.privacyUnavailable || item.head != nil || item.tail != nil || (item.renderAll && !options.forceRender.contains(i)) {
+                return tr("Scene \(i + 1) needs encoding at the cut to exclude deleted frames.",
+                          "지운 화면이 파일에 남지 않도록 \(i + 1)번째 장면의 자른 부분을 다시 만들어야 해요.")
+            }
+            if item.renderAll || s.needsRender { return tr("This edit needs encoding.", "이 편집에는 인코딩이 필요해요.") }
+        }
+        return nil
     }
 }

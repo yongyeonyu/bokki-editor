@@ -1,4 +1,5 @@
 import AVFoundation
+import BokkiEncoderCore
 
 /// Renders segments that cannot be copied: speed changes (picture and sound are retimed, pitch preserved)
 /// and volume changes (only the sound is re-encoded; the picture stays a copy elsewhere).
@@ -58,7 +59,9 @@ struct ConformTarget {
     /// The CLOSEST standard rate wins: 30 and 29.97 are both within 0.2 % of each other, and taking the first match
     /// used to render 30 fps material at 29.97, a drift of a frame every 33 s.
     static func frameDuration(fps: Double) -> CMTime {
-        guard fps > 1 else { return CMTime(value: 1, timescale: 30) }
+        guard fps.isFinite, fps > 1, fps < 1_000_000 else { return CMTime(value: 1, timescale: 30) }
+        let exact = EncoderOutputPolicy.frameDuration(framesPerSecond: fps)
+        if exact.value == 1001 { return exact }
         let standard = [(1001, 24000), (1001, 30000), (1001, 60000), (1001, 120000), (1, 24), (1, 25), (1, 30), (1, 48), (1, 50), (1, 60), (1, 120), (1, 240)]
         if let (v, t) = standard.min(by: { abs(fps - Double($0.1) / Double($0.0)) < abs(fps - Double($1.1) / Double($1.0)) }),
            abs(fps - Double(t) / Double(v)) < 0.002 * fps {
@@ -221,7 +224,7 @@ public enum Renderer {
         let reader = try AVAssetReader(asset: composition)
         let videoOut: AVAssetReaderOutput
         if let conform {
-            // The video composition resamples to the first clip's frame rate and places the picture in its frame.
+            // Place the picture on the reference canvas. The reader can omit repeated frames.
             let natural = try await video.load(.naturalSize), sourceTransform = try await video.load(.preferredTransform)
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: cv)
             layer.setTransform(conform.layerTransform(forSource: natural, transform: sourceTransform, clipFill: segment.source.fill, adjust: segment.source.adjust), at: .zero)
@@ -232,6 +235,7 @@ public enum Renderer {
             instruction.layerInstructions = [layer]
             let vc = AVMutableVideoComposition()
             vc.renderSize = conform.storedSize
+            vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
             vc.frameDuration = conform.frameDuration
             vc.instructions = [instruction]
             if let p = CMFormatDescriptionGetExtension(conform.format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String,
@@ -300,7 +304,7 @@ public enum Renderer {
         // The sound must run to the very end of the cut: a resampled (conformed) render can come out a few samples
         // short, and a shortfall under one movie tick (1/600 s) would pull every later cut's sound one tick early.
         await pump(pairs: pairs, videoInput: videoIn, counter: counter, keepVideo: keep, retimeVideo: retime, captureVideo: captureVideo, transformVideo: transformVideo,
-                   holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
+                   frameStep: conform?.frameDuration, holdLastVideoFrameUntil: includeVideo ? outEnd : nil, padAudioUntil: soundEnd, trimAudioAt: soundEnd)
         try stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to render.", "렌더링할 영상을 읽지 못했습니다.")) }
         var sessionEnd = includeVideo ? outEnd : segment.duration   // a frame held to the end of the cut keeps its full length
@@ -315,6 +319,9 @@ public enum Renderer {
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CoreError(tr("Rendering failed.", "렌더링에 실패했습니다.")) }
         guard !includeVideo || counter.count > 0 else { throw CoreError(tr("Rendering produced no frames.", "렌더링 결과에 프레임이 없습니다.")) }
+        if includeVideo, let conform, CMTimeMultiply(conform.frameDuration, multiplier: Int32(clamping: counter.count)) < outEnd {
+            throw CoreError(tr("The converted clip ended before its last frame.", "변환한 영상이 마지막 프레임 전에 끝났어요."))
+        }
         return Info(frames: counter.count, hasAudio: audioInput != nil, skippedAudioTracks: max(audioTracks.count - 1, 0))
     }
 
@@ -346,7 +353,7 @@ public enum Renderer {
         asset: AVAsset, segment: CutSegment, grid: FrameGrid, bitrateScale: Double,
         captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil
     ) async throws -> Pieces {
-        let frames = grid.times.filter { segment.range.containsTime($0) }
+        let frames = grid.frameTimes(in: segment.range)
         let step = Int(segment.speed)
         let keptTotal = keptCount(frames.count, speed: segment.speed)
         // two pieces: a third would bring little (decoding scales to about two sessions) and each join rounds the piece's
@@ -357,8 +364,8 @@ public enum Renderer {
         for k in 1..<pieces { starts.append((keptTotal * k / pieces) * step) }
         var ranges: [(outIndex: Int, range: CMTimeRange)] = []
         for (k, s) in starts.enumerated() {
-            let end = k + 1 < starts.count ? frames[starts[k + 1]] : segment.range.end
-            ranges.append((s / step, CMTimeRange(start: frames[s], end: end)))
+            let end = k + 1 < starts.count ? frames[frames.startIndex + starts[k + 1]] : segment.range.end
+            ranges.append((s / step, CMTimeRange(start: frames[frames.startIndex + s], end: end)))
         }
         let folder = FileManager.default.temporaryDirectory
         let audioURL = folder.appendingPathComponent("bokki-piece-audio-\(UUID().uuidString).mov")
@@ -585,24 +592,64 @@ public enum Renderer {
         return CMTime(value: fine.value * out.value / max(src.value, 1), timescale: retimedTimescale)
     }
 
+    /// AVAssetReaderVideoCompositionOutput can skip unchanged ticks (every second tick
+    /// for 29.97 → 59.94). Hold the last composed picture up to the next one's PTS.
+    /// Pull one frame at a time so writer back pressure also applies to repeats.
+    /// Each instance is accessed only from the video input's serial pump queue.
+    private final class ConformedFrames: @unchecked Sendable {
+        let step: CMTime
+        let end: CMTime
+        private var time = CMTime.zero
+        private var current: CMSampleBuffer?
+        private var upcoming: CMSampleBuffer?
+
+        init(step: CMTime, end: CMTime) {
+            self.step = step
+            self.end = end
+        }
+
+        func next(from output: AVAssetReaderOutput) -> CMSampleBuffer? {
+            guard time < end else { return nil }
+            if current == nil {
+                guard let first = output.copyNextSampleBuffer() else { return nil }
+                current = first
+                upcoming = output.copyNextSampleBuffer()
+            }
+            while let next = upcoming, next.presentationTimeStamp <= time {
+                current = next
+                upcoming = output.copyNextSampleBuffer()
+            }
+            guard let current else { return nil }
+            let duration = CMTimeMinimum(step, CMTimeSubtract(end, time))
+            let pts = time
+            time = CMTimeAdd(time, step)
+            if current.presentationTimeStamp == pts, current.duration == duration { return current }
+            var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+            var frame: CMSampleBuffer?
+            CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: current, sampleTimingEntryCount: 1,
+                                                 sampleTimingArray: &timing, sampleBufferOut: &frame)
+            return frame
+        }
+    }
+
     static func pump(pairs: [(AVAssetWriterInput, AVAssetReaderOutput)], videoInput: AVAssetWriterInput?, counter: Reencoder.FrameCounter,
                              keepVideo: (@Sendable (Int, Int) -> Bool)?, retimeVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
                              captureVideo: (@Sendable (Int, CVPixelBuffer) -> Void)? = nil,
                              transformVideo: (@Sendable (CMSampleBuffer) -> CMSampleBuffer?)? = nil,
-                             holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
+                             frameStep: CMTime? = nil, holdLastVideoFrameUntil: CMTime? = nil, padAudioUntil: CMTime? = nil,
                              trimAudioAt: CMTime? = nil) async {
-        await cancellable { cancel in
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let group = DispatchGroup()
-            let lanes = PumpLanes(count: pairs.count, group: group)
+        await PumpLanes.run(count: pairs.count) { lanes in
             for (lane, (input, output)) in pairs.enumerated() {
-                group.enter()
                 var sourceIndex = 0, written = 0, outIndex = 0
                 var held: CMSampleBuffer?
                 var ended = false
                 var audioEnd = CMTime.invalid
                 var audioFormat: CMFormatDescription?
                 let isVideo = input === videoInput
+                let frames: ConformedFrames?
+                if isVideo, let frameStep, let end = holdLastVideoFrameUntil {
+                    frames = ConformedFrames(step: frameStep, end: end)
+                } else { frames = nil }
                 // A failed append means the writer has failed: it never asks for more data again, so this input is
                 // finished here, or the pump would wait forever. The caller reads the writer's error.
                 // A failed append ends every input of the pump, not just its own: once the writer has failed it never asks
@@ -616,12 +663,12 @@ public enum Renderer {
                     guard lanes.enter(lane) else { return }
                     defer { lanes.exit(lane) }
                     while !lanes.isEnded(lane), input.isReadyForMoreMediaData {
-                        if cancel.isSet { finish(); return }   // the export was cancelled: the caller cancels the writer
                         if ended {   // the held last frame was waiting for room
                             if let last = held, let end = holdLastVideoFrameUntil { if input.append(holding(last, until: end)) { counter.increment() } }
                             held = nil; finish(); return
                         }
-                        guard let raw = output.copyNextSampleBuffer() else {
+                        let next = frames == nil ? output.copyNextSampleBuffer() : frames?.next(from: output)
+                        guard let raw = next else {
                             if isVideo, held != nil, holdLastVideoFrameUntil != nil { ended = true; continue }
                             // Only a resampler's rounding is filled in (a few samples). Sound that genuinely ends before the cut
                             // does (a screen recording, a clip whose audio stops early) is left short, as the source has it.
@@ -658,7 +705,7 @@ public enum Renderer {
                             guard let stamped = retimeVideo(sample) else { continue }
                             sample = stamped
                         }
-                        if isVideo, holdLastVideoFrameUntil != nil {
+                        if isVideo, frames == nil, holdLastVideoFrameUntil != nil {
                             if let previous = held {
                                 guard input.append(previous) else { fail(); return }
                                 counter.increment()
@@ -671,16 +718,7 @@ public enum Renderer {
                     }
                 }
             }
-            group.notify(queue: .global()) { done.resume() }
         }
-        }
-    }
-
-    /// Runs a pump with a flag that turns on when the calling task is cancelled. The pumps feed their writers from GCD
-    /// queues, which never see a task's cancellation: without the flag a cancelled export kept encoding to the end.
-    static func cancellable(_ body: (CancelFlag) async -> Void) async {
-        let flag = CancelFlag()
-        await withTaskCancellationHandler { await body(flag) } onCancel: { flag.set() }
     }
 
     /// After a pump: when the task was cancelled, stops the reader and the writer, deletes the half-written `url` and throws.
@@ -702,7 +740,46 @@ final class PumpLanes: @unchecked Sendable {
     private var inside: [Bool]
     private var left: [Bool]
     private let group: DispatchGroup
+    /// Reserve every lane before registering the first writer callback. A failure
+    /// can arrive immediately, and cancellation may precede all callbacks.
+    static func run(count: Int, register: (PumpLanes) -> Void) async {
+        let group = DispatchGroup()
+        let lanes = PumpLanes(count: count, group: group)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                if !Task.isCancelled { register(lanes) }
+                group.notify(queue: .global()) { done.resume() }
+            }
+        } onCancel: {
+            // A blocked writer may never request more samples. Only callbacks
+            // already inside the writer need to drain before stopIfCancelled.
+            lanes.endAll()
+        }
+    }
+
+    enum Step { case more, finished, failed }
+
+    func feed(_ lane: Int, input: AVAssetWriterInput, queue: String, step: @escaping () -> Step) {
+        guard !isEnded(lane) else { return }
+        input.requestMediaDataWhenReady(on: DispatchQueue(label: queue)) { [self] in
+            guard enter(lane) else { return }
+            defer { exit(lane) }
+            while !isEnded(lane), input.isReadyForMoreMediaData {
+                switch step() {
+                case .more: continue
+                case .finished:
+                    if end(lane) { input.markAsFinished() }
+                    return
+                case .failed:
+                    endAll()
+                    return
+                }
+            }
+        }
+    }
+
     init(count: Int, group: DispatchGroup) {
+        for _ in 0..<count { group.enter() }
         self.count = count
         ended = Array(repeating: false, count: count); inside = ended; left = ended
         self.group = group
@@ -710,7 +787,7 @@ final class PumpLanes: @unchecked Sendable {
     /// The input's block starts; false when the input has ended (the block returns at once).
     func enter(_ lane: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard !ended[lane] else { return false }
+        guard !ended[lane], !inside[lane] else { return false }
         inside[lane] = true
         return true
     }
@@ -734,14 +811,6 @@ final class PumpLanes: @unchecked Sendable {
         left[lane] = true
         return true
     }
-}
-
-/// Set once when the task that started a render is cancelled; the pump queues check it between samples.
-final class CancelFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    func set() { lock.lock(); value = true; lock.unlock() }
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 /// The output frame duration a dissolve is measured in for this footage (the same value the export uses).

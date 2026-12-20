@@ -30,13 +30,13 @@ public enum DissolvePlan {
         // timelapses first, then looks: a timelapse with a look is graded as the made timelapse
         let plan = try await LookBaker.substitute(try await TimelapseBaker.substitute(wanted, provider: provider), provider: provider)
         guard plan.segments.contains(where: { $0.transitionOut != nil || $0.filler }) || !plan.overlays.isEmpty || (burnSubtitles && !plan.subtitles.isEmpty) else {
-            return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
+            return PreparedPlan(plan: plan.preparedPicture(from: wanted), notes: [], dissolveSeconds: 0, files: [])
         }
         let assets = SourceAssets(provider: provider)
         let grids = try await CutExporter.loadGrids(plan, assets: assets)
         // the dissolve is rendered in the format the whole join is exported in, so it is copied like the rest
         guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else {
-            return PreparedPlan(plan: plan, notes: [], dissolveSeconds: 0, files: [])
+            return PreparedPlan(plan: plan.preparedPicture(from: wanted), notes: [], dissolveSeconds: 0, files: [])
         }
         let target = try await ConformTarget.make(asset: try await assets.asset(for: join.reference), output: output)
         let frame = target.frameDuration
@@ -193,7 +193,7 @@ public enum DissolvePlan {
             notes.append(String(format: tr("Dissolves: %.2f s re-encoded; the cuts around them are still exact copies.", "디졸브: %.2f초만 재인코딩했고, 주변 컷은 그대로 복사합니다."), rendered))
         }
         prepared = true
-        return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio, subtitles: plan.subtitles, subtitleStyle: plan.subtitleStyle), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
+        return PreparedPlan(plan: EditPlan(segments: result, overlays: [], audio: plan.audio, subtitles: plan.subtitles, subtitleStyle: plan.subtitleStyle).preparedPicture(from: wanted), notes: notes, dissolveSeconds: rendered + gapSeconds + overlaySeconds, files: files)
     }
 }
 
@@ -427,48 +427,27 @@ extension Renderer {
         let counter = Reencoder.FrameCounter()
         final class Cursor: @unchecked Sendable { var next = 0 }
         let cursor = Cursor()
-        let waits = FillerWaits()
-        // The picture and the silence are fed at the same time, each on its own queue. Fed one after the other (all the
-        // picture, then the sound) the writer stops taking picture once it is far ahead of the sound and never asks
-        // again: a one-minute stretch hung for good (`EncoderPortTests`, the flaw of BOKKI Encoder `4473680`).
-        await cancellable { cancel in
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                        guard waits.add(0, done) else { return }
-                        videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler")) {
-                            guard waits.enter(0) else { return }
-                            defer { waits.exit(0) }
-                            while videoIn.isReadyForMoreMediaData {
-                                if cursor.next >= frames || cancel.isSet { videoIn.markAsFinished(); waits.end(0); return }
-                                let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
-                                guard adaptor.append(black, withPresentationTime: time) else { waits.endAll(); return }
-                                cursor.next += 1
-                                counter.increment()
-                            }
-                        }
-                    }
-                }
-                if let audioIn, let silentFormat {
-                    group.addTask {
-                        // one second of silence at a time, up to the length of the picture
-                        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                            guard waits.add(1, done) else { return }
-                            final class Position: @unchecked Sendable { var at = CMTime.zero }
-                            let position = Position()
-                            audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.render.filler.audio")) {
-                                guard waits.enter(1) else { return }
-                                defer { waits.exit(1) }
-                                while audioIn.isReadyForMoreMediaData {
-                                    if CMTimeCompare(position.at, length) >= 0 || cancel.isSet { audioIn.markAsFinished(); waits.end(1); return }
-                                    let end = CMTimeMinimum(CMTimeAdd(position.at, CMTime(value: 1, timescale: 1)), length)
-                                    guard let chunk = silence(from: position.at, to: end, format: silentFormat) else { audioIn.markAsFinished(); waits.end(1); return }
-                                    guard audioIn.append(chunk) else { waits.endAll(); return }
-                                    position.at = end
-                                }
-                            }
-                        }
-                    }
+        // Start picture and sound together. A writer can stall the leading
+        // track until the other catches up, even for a silent gap.
+        let hasAudio = audioIn != nil && silentFormat != nil
+        await PumpLanes.run(count: hasAudio ? 2 : 1) { lanes in
+            lanes.feed(0, input: videoIn, queue: "bokki.render.filler") {
+                guard cursor.next < frames else { return .finished }
+                let time = CMTimeMultiply(target.frameDuration, multiplier: Int32(cursor.next))
+                guard adaptor.append(black, withPresentationTime: time) else { return .failed }
+                cursor.next += 1
+                counter.increment()
+                return .more
+            }
+            if let audioIn, let silentFormat {
+                var at = CMTime.zero
+                lanes.feed(1, input: audioIn, queue: "bokki.render.filler.audio") {
+                    guard at < length else { return .finished }
+                    let end = CMTimeMinimum(CMTimeAdd(at, CMTime(value: 1, timescale: 1)), length)
+                    guard let chunk = silence(from: at, to: end, format: silentFormat) else { return .finished }
+                    guard audioIn.append(chunk) else { return .failed }
+                    at = end
+                    return .more
                 }
             }
         }
@@ -503,48 +482,5 @@ extension Renderer {
             }
         }
         return true
-    }
-}
-
-/// The filler's picture and sound waits. A failed append ends both: the failed writer never asks the other input for
-/// data again, and its wait never ended (the same flaw as `PumpLanes` in `Renderer.pump`). A wait ends only while its
-/// own block is not running, so nothing appends after the filler has returned.
-final class FillerWaits: @unchecked Sendable {
-    private let lock = NSLock()
-    private var waits: [Int: CheckedContinuation<Void, Never>] = [:]
-    private var ended: Set<Int> = []
-    private var inside: Set<Int> = []
-    private var failed = false
-    /// Registers a wait; false (and the wait ended at once) when the writer has already failed.
-    func add(_ id: Int, _ wait: CheckedContinuation<Void, Never>) -> Bool {
-        lock.lock()
-        guard !failed else { lock.unlock(); wait.resume(); return false }
-        waits[id] = wait
-        lock.unlock()
-        return true
-    }
-    /// The input's block starts; false when its wait has ended.
-    func enter(_ id: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard !ended.contains(id) else { return false }
-        inside.insert(id)
-        return true
-    }
-    /// The input's block returns: an ended wait resumes now.
-    func exit(_ id: Int) {
-        lock.lock(); inside.remove(id); let wait = takeIfDone(id); lock.unlock()
-        wait?.resume()
-    }
-    func end(_ id: Int) { lock.lock(); ended.insert(id); let wait = takeIfDone(id); lock.unlock(); wait?.resume() }
-    func endAll() {
-        lock.lock(); failed = true
-        let ready = Array(waits.keys).compactMap { id -> CheckedContinuation<Void, Never>? in ended.insert(id); return takeIfDone(id) }
-        lock.unlock()
-        ready.forEach { $0.resume() }
-    }
-    /// Under the lock: the wait of `id` when it has ended and its block is not running.
-    private func takeIfDone(_ id: Int) -> CheckedContinuation<Void, Never>? {
-        guard ended.contains(id), !inside.contains(id) else { return nil }
-        return waits.removeValue(forKey: id)
     }
 }

@@ -22,16 +22,18 @@ extension CutVerifier {
         // the source's grid, or display times off by a hair. Hidden footage and the quality floor always fail.
         func edgeProblem(_ text: String) { if let edgeFail { edgeFail(text) } else { fail(text) } }
         let range = segment.range
-        let inRange = grid.times.filter { CMTimeCompare($0, range.start) >= 0 && CMTimeCompare($0, range.end) < 0 }
-        var kept = Array(inRange.indices)
-        if segment.speed > 1 {
-            kept = []
-            while case let i = Renderer.keptIndex(kept.count, speed: segment.speed), i < inRange.count { kept.append(i) }
-        }
+        let inRange = grid.frameTimes(in: range)
         // the rendered length is a whole number of ticks, so the effective speed differs from the nominal one by a hair
         let effective = segment.sourceDuration.seconds / segment.duration.seconds
-        let expected = kept.map { CMTimeSubtract(inRange[$0], range.start).seconds / effective }
-        let mapping = try await outputTrack.load(.segments)
+        var expected: [Double] = []
+        if segment.speed > 1 {
+            while case let offset = Renderer.keptIndex(expected.count, speed: segment.speed), offset < inRange.count {
+                expected.append(CMTimeSubtract(inRange[inRange.startIndex + offset], range.start).seconds / effective)
+            }
+        } else {
+            expected = inRange.map { CMTimeSubtract($0, range.start).seconds / effective }
+        }
+        let mapping = MediaEditIndex(segments: try await outputTrack.load(.segments))
         let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
         var worst = 0.0
         if read.shown.count != expected.count {
@@ -83,11 +85,12 @@ extension CutVerifier {
         if let chosenRate { fps = chosenRate }
         let frameSeconds = ConformTarget.frameDuration(fps: fps).seconds
         let expected = segment.duration.seconds / frameSeconds
-        let mapping = try await outputTrack.load(.segments)
+        let mapping = MediaEditIndex(segments: try await outputTrack.load(.segments))
         let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
-        // Footage that does not deliver a frame every tick (screen recordings) gives fewer frames, never more.
-        guard Double(read.shown.count) <= expected + 1.01, !read.shown.isEmpty else {
-            fail("\(label): " + tr("converted cut has \(read.shown.count) frames, at most \(Int(expected.rounded())) expected", "변환한 컷의 프레임이 \(read.shown.count)개입니다 (최대 \(Int(expected.rounded()))개 예상)"))
+        // The compositor may skip repeated pictures, but the writer now fills every tick.
+        // Allow one partial frame at the cut boundary.
+        guard abs(Double(read.shown.count) - expected) <= 1.01, !read.shown.isEmpty else {
+            fail("\(label): " + tr("converted cut has \(read.shown.count) frames, about \(Int(expected.rounded())) expected", "변환한 컷의 프레임이 \(read.shown.count)개입니다 (약 \(Int(expected.rounded()))개 예상)"))
             return
         }
         var worst = 0.0

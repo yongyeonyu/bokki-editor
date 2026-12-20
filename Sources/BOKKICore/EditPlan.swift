@@ -162,6 +162,36 @@ public struct EditPlan: Codable, Hashable, Sendable {
     public var subtitles: [SubtitleCue]
     public var subtitleStyle: SubtitleStyle
 
+    // Rendered intermediates replace the camera URL, and can make a montage appear
+    // to have a single source. Retain the original scope only for this prepared plan.
+    // This is deliberately absent from CodingKeys and invalidated by picture edits.
+    struct PreparedPicture: Hashable, Sendable {
+        let source: SourceRef?
+        let graded: Bool
+        let segments: [CutSegment]
+    }
+    private var preparedPicture: PreparedPicture?
+
+    var cameraSource: SourceRef? {
+        guard overlays.isEmpty else { return nil }
+        if let preparedPicture {
+            return segments == preparedPicture.segments ? preparedPicture.source : nil
+        }
+        guard let first = segments.first?.source, segments.allSatisfy({
+            !$0.prerendered && !$0.filler && $0.source.id == first.id && $0.source.url == first.url
+        }) else { return nil }
+        return first
+    }
+    var cameraLookBaked: Bool { preparedPicture?.graded ?? segments.contains { $0.look != nil } }
+    var cameraPictureRendered: Bool { preparedPicture != nil || cameraLookBaked }
+
+    func preparedPicture(from input: EditPlan) -> EditPlan {
+        guard segments != input.segments || overlays != input.overlays else { return self }
+        var plan = self
+        plan.preparedPicture = PreparedPicture(source: input.cameraSource, graded: input.cameraLookBaked, segments: segments)
+        return plan
+    }
+
     public init(segments: [CutSegment], overlays: [OverlaySegment] = [], audio: [AudioSegment] = [], subtitles: [SubtitleCue] = [], subtitleStyle: SubtitleStyle = .default) {
         self.segments = segments; self.overlays = overlays; self.audio = audio; self.subtitles = subtitles; self.subtitleStyle = subtitleStyle
     }

@@ -13,6 +13,45 @@ import Foundation
 public enum FinalierExport {
     public static let appBuildPrefix = "bokki-"
 
+    /// The full main-track files travel even when trimmed, muted or deleted.
+    /// Use the same selection when copying media and when building the manifest.
+    public static func sourcesForPackage(_ project: EditProject) -> [ClipRef] {
+        let used = Set(project.cuts.map(\.clipID))
+        return project.clips.filter { used.contains($0.id) }
+    }
+
+    /// Report omissions before any files are copied. Deleted cuts can be
+    /// restored in the receiving app, so count their edits as well.
+    public static func editNotes(_ project: EditProject) -> [String] {
+        var notes = [String]()
+        let cuts = project.cuts
+        let deleted = cuts.filter(\.isDeleted).count
+        if deleted > 0 {
+            notes.append(tr("\(deleted) deleted \(deleted == 1 ? "cut is" : "cuts are") kept for recovery.",
+                            "지운 구간 \(deleted)개도 복원할 수 있어요."))
+        }
+        var omitted = [String]()
+        let pictures = project.overlayList.count, sounds = project.audioList.count
+        if pictures > 0 { omitted.append(tr("stickers and overlays (\(pictures))", "스티커·겹친 화면 \(pictures)개")) }
+        if sounds > 0 { omitted.append(tr("added sounds (\(sounds))", "추가한 소리 \(sounds)개")) }
+        if cuts.contains(where: { $0.isMuted || $0.volume != 1 || $0.fadeIn > 0 || $0.fadeOut > 0 }) {
+            omitted.append(tr("mute, volume and fades", "음소거·음량·페이드"))
+        }
+        if cuts.contains(where: { $0.look != nil }) { omitted.append(tr("filters", "필터")) }
+        if cuts.contains(where: { project.clipAdjusts?[$0.clipID] != nil }) {
+            omitted.append(tr("rotation, mirror and crop", "회전·반전·자르기"))
+        }
+        if cuts.contains(where: { $0.speed != 1 || $0.timelapse != nil || $0.speedGroup != nil }) {
+            omitted.append(tr("speed and timelapse", "속도·타임랩스"))
+        }
+        if cuts.contains(where: { ($0.gapBefore?.seconds ?? 0) > 0 }) { omitted.append(tr("gaps", "빈 구간")) }
+        if !omitted.isEmpty {
+            let list = omitted.joined(separator: ", ")
+            notes.append(tr("The project leaves out \(list).", "프로젝트에서 제외되는 항목은 \(list)입니다."))
+        }
+        return notes
+    }
+
     /// One source video as FINALiER describes it. `fileName` is the file the caller copied to `Builder.mediaURL`.
     public struct Source: Sendable {
         public var clipID: UUID
@@ -44,8 +83,8 @@ public enum FinalierExport {
         case missingMedia(String)
         public var errorDescription: String? {
             switch self {
-            case .nothingToExport: "No kept cuts to export."
-            case .missingMedia(let name): "The video file is missing: \(name)"
+            case .nothingToExport: tr("No kept cuts to export.", "내보낼 장면이 없습니다.")
+            case .missingMedia(let name): tr("Could not find \(name).", "\(name) 파일을 찾을 수 없습니다.")
             }
         }
     }
@@ -86,32 +125,21 @@ public enum FinalierExport {
             defer { try? FileManager.default.removeItem(at: staging) }     // after the rename this is a no-op
             let fm = FileManager.default
             let bySource = Dictionary(uniqueKeysWithValues: sources.map { ($0.clipID, $0) })
-            // A deleted cut becomes a record too: it keeps its frames and says
-            // `is_deleted`. Both readers project the flag away — this app's
-            // import skips the record, FINALiER hides its frames — so the film
-            // reads the same in both, and the delete stays reversible. Dropping
-            // the record instead is what made a delete unrecoverable once the
-            // package left this app: the sibling editor was handed a shorter
-            // timeline with nothing in it saying a cut had ever been there.
-            let records = project.cuts.filter { bySource[$0.clipID] != nil }
+            // A missing source would silently discard even the record that makes a deletion reversible.
+            let records = project.cuts
+            if let missing = records.first(where: { bySource[$0.clipID] == nil }) {
+                throw ExportError.missingMedia(project.clip(missing.clipID)?.filename ?? missing.clipID.uuidString)
+            }
             let kept = records.filter { !$0.isDeleted }
             // Nothing to export when nothing is kept: a package of nothing but
             // tombstones opens as an empty film, which is not what "save my
             // edit" means. The tombstones only travel beside kept footage.
-            guard let first = kept.first, let reference = bySource[first.clipID] else { throw ExportError.nothingToExport }
-            var notes: [String] = []
-            let deletedCount = records.count - kept.count
-            if deletedCount > 0 {
-                notes.append("\(deletedCount) deleted \(deletedCount == 1 ? "cut is" : "cuts are") kept in the file so the delete can be undone.")
-            }
-            if kept.contains(where: { $0.speed != 1 }) { notes.append("Speed changes are not included (the cuts are exported at their normal speed).") }
-            if !project.overlayList.isEmpty { notes.append("Overlay videos are not included (FINALiER has one video track).") }
-            if kept.contains(where: { project.clipAdjusts?[$0.clipID] != nil }) { notes.append("Turned, mirrored or cropped pictures are not included (the videos are sent as filmed).") }
-            if kept.contains(where: { $0.look != nil }) { notes.append("Filters (colour looks) are not included (the videos are sent as filmed).") }
-            if !project.audioList.isEmpty { notes.append("The audio track (music, detached sound) is not included.") }
-            if kept.contains(where: { $0.volume != 1 || $0.isMuted || $0.fadeIn > 0 || $0.fadeOut > 0 }) { notes.append("Volume, mute and fades are not included.") }
+            let firstVideo = kept.first { project.clip($0.clipID)?.isImage == false }
+            guard let first = firstVideo ?? kept.first, let reference = bySource[first.clipID] else { throw ExportError.nothingToExport }
+            var notes = FinalierExport.editNotes(project)
             if Set(kept.compactMap { bySource[$0.clipID].map { "\($0.fpsNumerator)/\($0.fpsDenominator)" } }).count > 1 {
-                notes.append("The videos have different frame rates; the timeline uses the first video's (\(reference.fpsNumerator)/\(reference.fpsDenominator)).")
+                let rate = "\(reference.fpsNumerator)/\(reference.fpsDenominator)"
+                notes.append(tr("Frame rates differ. The timeline uses \(rate) fps.", "영상마다 프레임 수가 달라 타임라인을 초당 \(rate)프레임으로 맞췄어요."))
             }
 
             let projectID = project.id

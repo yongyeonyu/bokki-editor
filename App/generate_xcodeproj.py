@@ -10,7 +10,7 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 NAME = "BOKKI"; BUNDLE_ID = "com.bokki.editor"
 PHOTO_USAGE = "BOKKI Editor reads videos from your library so you can cut them, and saves your edited video back as a new item. Your originals are never changed."
 PHOTO_ADD_USAGE = "BOKKI Editor saves the videos you export to your photo library as new items."
-I = dict(build_core="A00000000000000000000001", ref_app="A00000000000000000000002", group_sources="A00000000000000000000003",
+I = dict(build_agent="A00000000000000000000F03", pkg_dep_agent="A00000000000000000000F04", build_core="A00000000000000000000001", ref_app="A00000000000000000000002", group_sources="A00000000000000000000003",
          phase_frameworks="A00000000000000000000004", group_main="A00000000000000000000005", group_products="A00000000000000000000006",
          target="A00000000000000000000007", project="A00000000000000000000008", phase_resources="A00000000000000000000009",
          phase_sources="A0000000000000000000000A", cfg_proj_debug="A0000000000000000000000B", cfg_proj_release="A0000000000000000000000C",
@@ -42,7 +42,7 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": '"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad": '"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
-          "MARKETING_VERSION": "1.0.1", "CURRENT_PROJECT_VERSION": "100", "TARGETED_DEVICE_FAMILY": '"1,2"', "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
+          "MARKETING_VERSION": "1.0.1", "CURRENT_PROJECT_VERSION": "102", "TARGETED_DEVICE_FAMILY": '"1,2"', "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
           "CODE_SIGN_ENTITLEMENTS": "BOKKI.entitlements", "INFOPLIST_FILE": "Info-extra.plist",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 
@@ -65,6 +65,7 @@ out = f'''// !$*UTF8*$!
 
 /* Begin PBXBuildFile section */
 		{I["build_core"]} /* BOKKICore in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep"]} /* BOKKICore */; }};
+		{I["build_agent"]} /* EditorAgent in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep_agent"]} /* EditorAgent */; }};
 		{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["pkg_dep_verify"]} /* BOKKIVerifyKit */; }};
 		{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */ = {{isa = PBXBuildFile; fileRef = {I["ref_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework */; }};
 		{I["build_posthog"]} /* PostHog in Frameworks */ = {{isa = PBXBuildFile; productRef = {I["dep_posthog"]} /* PostHog */; }};
@@ -88,6 +89,7 @@ out = f'''// !$*UTF8*$!
 			buildActionMask = 2147483647;
 			files = (
 				{I["build_core"]} /* BOKKICore in Frameworks */,
+				{I["build_agent"]} /* EditorAgent in Frameworks */,
 				{I["build_verify"]} /* BOKKIVerifyKit in Frameworks */,
 				{I["build_bridge"]} /* TaptionFFmpegDecodeBridge.xcframework in Frameworks */,
 				{I["build_posthog"]} /* PostHog in Frameworks */,
@@ -161,6 +163,7 @@ out = f'''// !$*UTF8*$!
 			name = {NAME};
 			packageProductDependencies = (
 				{I["pkg_dep"]} /* BOKKICore */,
+				{I["pkg_dep_agent"]} /* EditorAgent */,
 				{I["pkg_dep_verify"]} /* BOKKIVerifyKit */,
 				{I["dep_posthog"]} /* PostHog */,
 			);
@@ -370,6 +373,11 @@ out = f'''// !$*UTF8*$!
 			isa = XCSwiftPackageProductDependency;
 			package = {I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */;
 			productName = BOKKICore;
+		}};
+		{I["pkg_dep_agent"]} /* EditorAgent */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {I["pkg_ref"]} /* XCLocalSwiftPackageReference ".." */;
+			productName = EditorAgent;
 		}};
 		{I["pkg_dep_verify"]} /* BOKKIVerifyKit */ = {{
 			isa = XCSwiftPackageProductDependency;

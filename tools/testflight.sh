@@ -3,6 +3,8 @@
 #
 #   tools/testflight.sh              normal release: bump, archive, export, upload, wait for VALID
 #   tools/testflight.sh --check      credentials + tooling only, nothing is built
+#   tools/testflight.sh --prepare-only   archive the working tree and export locally, never upload or commit
+#   tools/testflight.sh --upload-prepared PATH --build N   upload that exact local export without rebuilding
 #   tools/testflight.sh --build 80   force a build number
 #   tools/testflight.sh --allow-dirty    build with uncommitted changes (they are named in the report)
 #
@@ -19,6 +21,8 @@ GEN="$APP_DIR/generate_xcodeproj.py"
 ASC="$ROOT/tools/asc.py"
 
 CHECK_ONLY=0
+PREPARE_ONLY=0
+PREPARED_IPA=""
 ALLOW_DIRTY=0
 DO_COMMIT=1
 DO_PUSH=0
@@ -29,17 +33,26 @@ WAIT_TIMEOUT=900
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
+    --prepare-only) PREPARE_ONLY=1 ;;
+    --upload-prepared)
+      shift
+      [[ "${1:-}" == /*.ipa && -f "$1" ]] || exit 64
+      PREPARED_IPA="$1" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --no-commit) DO_COMMIT=0 ;;
     --push) DO_PUSH=1 ;;
     --skip-wait) SKIP_WAIT=1 ;;
-    --build) shift; FORCED_BUILD="${1:-}" ;;
-    --timeout) shift; WAIT_TIMEOUT="${1:-900}" ;;
+    --build) shift; FORCED_BUILD="${1:-}"; [[ "$FORCED_BUILD" =~ ^[1-9][0-9]*$ ]] || exit 64 ;;
+    --timeout) shift; WAIT_TIMEOUT="${1:-}"; [[ "$WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || exit 64 ;;
     -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 64 ;;
   esac
   shift
 done
+if [ -n "$PREPARED_IPA" ]; then
+  [[ "$PREPARE_ONLY" == 0 && -n "$FORCED_BUILD" && "$DO_PUSH" == 0 ]] || exit 64
+  DO_COMMIT=0
+fi
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 # Archive, derived data, IPA and logs go here. BOKKI_BUILD_ROOT points it off the Mac's disk (the external drive).
@@ -70,10 +83,10 @@ run_marked() {
 
 step "1/7  credentials"
 [ -x "$ASC" ] || fail "tools/asc.py is missing or not executable"
-AUTH=$("$ASC" auth 2>&1) || { say "$AUTH"; fail "credentials rejected (see above)"; }
-say "$AUTH"
+AUTH=$("$ASC" auth 2>&1) || fail "App Store Connect authentication or build lookup failed"
 LATEST=$(printf '%s\n' "$AUTH" | sed -n 's/^latest build on ASC: //p')
-LATEST=${LATEST:-0}
+[ "$LATEST" != none ] || LATEST=0
+[[ "$LATEST" =~ ^[0-9]+$ ]] || fail "could not determine latest build on App Store Connect"
 ok "key/issuer answer, latest build on App Store Connect: $LATEST"
 
 if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "Apple Distribution"; then
@@ -104,16 +117,16 @@ step "2/7  working tree"
 DIRTY=$(git status --porcelain | grep -v '^?? build/' || true)
 if [ -n "$DIRTY" ]; then
   say "$DIRTY" | head -30
-  if [ "$ALLOW_DIRTY" = 0 ]; then
+  if [ "$ALLOW_DIRTY" = 0 ] && [ "$PREPARE_ONLY" = 0 ]; then
     fail "uncommitted changes — commit them, or pass --allow-dirty (the build then carries no commit id)"
   fi
-  printf '\033[33mwarn\033[0m building with uncommitted changes (--allow-dirty)\n' | tee -a "$SUMMARY"
+  printf '\033[33mwarn\033[0m building with uncommitted changes\n' | tee -a "$SUMMARY"
   HEAD_SHA="$(git rev-parse --short HEAD)-dirty"
 else
   HEAD_SHA=$(git rev-parse --short HEAD)
   ok "clean at $HEAD_SHA"
 fi
-say "source: $HEAD_SHA"
+say "working tree: $HEAD_SHA"
 
 step "3/7  build number"
 CURRENT=$(python3 - "$GEN" <<'PY'
@@ -132,6 +145,7 @@ elif [ "$CURRENT" -gt "$LATEST" ]; then
 else
   BUILD=$((LATEST + 1))
 fi
+build_and_export() {
 if [ "$BUILD" != "$CURRENT" ]; then
   python3 - "$GEN" "$BUILD" <<'PY' || fail "could not write the build number into generate_xcodeproj.py"
 import re, sys
@@ -158,24 +172,31 @@ fi
 ok "project regenerated, CURRENT_PROJECT_VERSION = $BUILD"
 
 step "4/7  archive ($BUILD)"
-ARCHIVE="$OUT/BOKKI-$BUILD.xcarchive"
-rm -rf "$ARCHIVE"
+PRODUCTS="$OUT"
+PROVISION=-allowProvisioningUpdates
+if [ "$PREPARE_ONLY" = 1 ]; then
+  PRODUCTS=$(mktemp -d "$OUT/local-$BUILD.XXXXXX") || fail "could not reserve local output directory"
+  PROVISION=""
+  say "Local export only, using existing signing profiles: $PRODUCTS"
+fi
+ARCHIVE="$PRODUCTS/BOKKI-$BUILD.xcarchive"
+if [ "$PREPARE_ONLY" = 0 ]; then rm -rf "$ARCHIVE"; fi
 # Remote packages (PostHog) are checked out under the derived data. On the exFAT drive macOS adds `._` metadata files
 # beside every file, and the compiler reads `._*.h` as source and fails: resolve first, delete them, then archive.
-xcodebuild -resolvePackageDependencies -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI \
+xcodebuild -resolvePackageDependencies -jobs 1 -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI \
   -derivedDataPath "$OUT/dd-archive" > "$LOGS/resolve.log" 2>&1 || fail "package resolution failed (log: $LOGS/resolve.log)"
 find "$OUT/dd-archive/SourcePackages" -name '._*' -delete 2>/dev/null || true
 run_marked "** ARCHIVE SUCCEEDED **" "$LOGS/archive.log" \
-  xcodebuild archive -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI -configuration Release \
+  xcodebuild archive -jobs 1 -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
-    -derivedDataPath "$OUT/dd-archive" -allowProvisioningUpdates \
+    -derivedDataPath "$OUT/dd-archive" $PROVISION \
     OTHER_SWIFT_FLAGS="-disable-sandbox" \
   || fail "archive failed (log: $LOGS/archive.log)"
 
 step "5/7  export IPA"
-EXPORT_DIR="$OUT/export-$BUILD"
+EXPORT_DIR="$PRODUCTS/export-$BUILD"
 OPTS="$LOGS/ExportOptions.plist"
-rm -rf "$EXPORT_DIR"
+if [ "$PREPARE_ONLY" = 0 ]; then rm -rf "$EXPORT_DIR"; fi
 cat > "$OPTS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -191,16 +212,39 @@ cat > "$OPTS" <<PLIST
 </plist>
 PLIST
 run_marked "** EXPORT SUCCEEDED **" "$LOGS/export.log" \
-  xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" \
-    -exportOptionsPlist "$OPTS" -allowProvisioningUpdates \
+  xcodebuild -exportArchive -jobs 1 -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" \
+    -exportOptionsPlist "$OPTS" $PROVISION \
   || fail "export failed (log: $LOGS/export.log)"
 IPA="$EXPORT_DIR/BOKKI.ipa"
+}
+
+if [ -n "$PREPARED_IPA" ]; then
+  [ "$BUILD" = "$CURRENT" ] || fail "requested build differs from the project"
+  IPA="$PREPARED_IPA"
+  PRODUCTS=$(dirname "$(dirname "$IPA")")
+  ARCHIVE="$PRODUCTS/BOKKI-$BUILD.xcarchive"
+  [[ "$IPA" == "$OUT"/local-"$BUILD".*/export-"$BUILD"/BOKKI.ipa && -d "$ARCHIVE" ]] || fail "expected a local Editor export and matching archive"
+  EXPECTED=$(cat "$PRODUCTS/ipa.sha256") || fail "missing local IPA checksum"
+  ACTUAL=$(cd "$PRODUCTS" && shasum -a 256 "export-$BUILD/BOKKI.ipa") || fail "cannot hash local IPA"
+  [ "$ACTUAL" = "$EXPECTED" ] || fail "local IPA checksum mismatch"
+  ok "using existing local export, no rebuild or commit"
+else
+  build_and_export
+fi
 [ -f "$IPA" ] || fail "no BOKKI.ipa in $EXPORT_DIR"
 # What App Store Connect reads is this plist, not the filename and not our intentions.
 unzip -p "$IPA" Payload/BOKKI.app/Info.plist > "$LOGS/ipa-info.plist" 2>/dev/null || fail "could not read the IPA's Info.plist"
 IPA_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$LOGS/ipa-info.plist" 2>/dev/null)
+IPA_BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$LOGS/ipa-info.plist" 2>/dev/null)
+[ "$IPA_BUNDLE" = com.bokki.editor ] || fail "unexpected app identifier in IPA"
 [ "$IPA_VERSION" = "$BUILD" ] || fail "the IPA says CFBundleVersion '$IPA_VERSION' but this run is build $BUILD — not uploading it"
 ok "$(basename "$IPA") $(du -h "$IPA" | cut -f1), CFBundleVersion $IPA_VERSION"
+
+if [ "$PREPARE_ONLY" = 1 ]; then
+  (cd "$PRODUCTS" && shasum -a 256 "export-$BUILD/BOKKI.ipa" > ipa.sha256) || fail "could not checksum local IPA"
+  say "Prepared locally only (no upload, commit or push): $IPA"
+  exit 0
+fi
 
 step "6/7  upload"
 # altool needs the key id and the issuer id; both come from the same place asc.py reads.
@@ -243,7 +287,7 @@ fi
 
 step "done"
 say "build     $BUILD  (marketing version from generate_xcodeproj.py)"
-say "source    $HEAD_SHA"
+say "working tree    $HEAD_SHA"
 say "ipa       $IPA"
 say "archive   $ARCHIVE"
 say "delivery  ${DELIVERY:-unknown}"

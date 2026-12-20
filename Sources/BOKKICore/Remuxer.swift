@@ -1,14 +1,10 @@
 import AVFoundation
 import BokkiEncoderCore
 
-public enum OutputContainer: String, CaseIterable, Identifiable, Sendable {
-    case mov
-    case mp4
+public typealias OutputContainer = EncoderOutputPolicy.Container
 
-    public var id: String { rawValue }
-    public var fileExtension: String { rawValue }
+extension EncoderOutputPolicy.Container {
     public var label: String { self == .mov ? tr("MOV (keeps everything)", "MOV (원본 유지)") : "MP4" }
-    var fileType: AVFileType { self == .mov ? .mov : .mp4 }
 }
 
 public struct CoreError: LocalizedError {
@@ -49,7 +45,7 @@ public enum Remuxer {
         let throttle = ProgressThrottle(total: duration, report: progress)
         do {
             try await LosslessCopy.copy(source: source, destination: destination, fileType: container.fileType,
-                                        options: .init(copiesMetadataTracks: container == .mov)) { throttle.update($0) }
+                                        options: .init(copiesMetadataTracks: container == .mov, preservesOriginalContainer: true)) { throttle.update($0) }
         } catch let failure as LosslessCopy.Failure {
             switch failure {
             case .nothingToCopy: throw CoreError(tr("There are no video or audio tracks to copy.", "복사할 수 있는 영상/오디오 트랙이 없습니다."))

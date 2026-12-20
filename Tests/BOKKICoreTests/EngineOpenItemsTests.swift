@@ -157,6 +157,15 @@ final class EngineOpenItemsTests: XCTestCase {
         XCTAssertThrowsError(try CutExporter.checkFreeSpace(need: render, free: Int64(render.total / 2)))
     }
 
+    func testExternalVolumeZeroEstimateUsesActualFreeBytes() {
+        XCTAssertEqual(CutExporter.availableSpace(important: 0, capacity: 80_000_000_000), 80_000_000_000)
+        XCTAssertEqual(CutExporter.availableSpace(important: 0, capacity: 0), 0)
+        XCTAssertEqual(CutExporter.availableSpace(important: 0, capacity: nil), 0)
+        XCTAssertEqual(CutExporter.availableSpace(important: nil, capacity: 12), 12)
+        XCTAssertEqual(CutExporter.availableSpace(important: 12, capacity: 40), 12)
+        XCTAssertNil(CutExporter.availableSpace(important: nil, capacity: nil))
+    }
+
     // MARK: - 4. Decode check across a B-frame join
 
     /// An H.264 copy of A1 with B-frames (frame reordering) and a key frame every 30 frames, picture only.

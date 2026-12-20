@@ -3,8 +3,8 @@ import FinalierPackageIO
 import FinalierProjectFormatKit
 import Foundation
 
-/// Reads a FINALiER `.finalier` project package: the newest generation that validates, its video clips in order, and the
-/// media files that sit inside the package (managed media). Subtitles, speech analysis and settings are ignored for now.
+/// Reads a FINALiER `.finalier` project package: the newest generation that validates, its video clips in order, subtitles, transitions and
+/// media files inside the package (managed media). Speech analysis and settings are ignored.
 /// Media that FINALiER only references (external bookmarks) cannot be read here and is reported.
 ///
 /// Which generation is the truth — and whether its ledger, file hashes and blobs check out — is decided by the format

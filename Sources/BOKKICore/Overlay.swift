@@ -86,6 +86,31 @@ public struct OverlayClip: Codable, Hashable, Identifiable, Sendable {
 extension EditProject {
     public var overlayList: [OverlayClip] { overlays ?? [] }
 
+    /// A sticker and its optional sound are inserted as one edit, then remain
+    /// individually editable on the existing lanes. Neither extends the shot.
+    @discardableResult
+    public mutating func addSticker(_ image: ClipRef, atTimeline time: CMTime, sound: AudioClip? = nil) throws -> UUID {
+        guard time.isNumeric, let position = location(atTimeline: time), !cuts[position.index].isDeleted else {
+            throw CoreError(tr("Move to a scene you kept to add a sticker.", "남긴 장면으로 이동한 뒤 스티커를 넣어 주세요."))
+        }
+        let range = timelineRange(ofCutAt: position.index)
+        let end = CMTimeMinimum(range.end, timelineStart(ofCutAt: position.index + 1))
+        let length = CMTimeMinimum(end - time, CMTimeMinimum(image.duration.cmTime, CMTime(value: 3, timescale: 1)))
+        guard length.isNumeric, length.seconds >= 0.001 else { throw EditError.onBoundary }
+        var next = self
+        let id = try next.addOverlay(image, atTimeline: time, range: CMTimeRange(start: .zero, duration: length),
+                                     style: OverlayStyle(opacity: 1, scale: 0.34, centerX: 0.5, centerY: 0.5))
+        if var sound {
+            guard sound.duration.isNumeric, sound.duration > .zero else { throw EditError.onBoundary }
+            sound.kind = .effect
+            sound.timelineStart = RationalTime(time)
+            sound.end = RationalTime(CMTimeMinimum(sound.end.cmTime, sound.start.cmTime + length))
+            try next.addAudio(sound)
+        }
+        self = next
+        return id
+    }
+
     /// Puts a whole video (or the range given) on the overlay track starting at timeline position `t`.
     @discardableResult
     public mutating func addOverlay(_ clip: ClipRef, atTimeline t: CMTime, range: CMTimeRange? = nil, style: OverlayStyle = .default) throws -> UUID {

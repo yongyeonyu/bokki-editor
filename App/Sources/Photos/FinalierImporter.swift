@@ -3,7 +3,7 @@ import Foundation
 import Photos
 
 /// Opens a FINALiER `.finalier` project: its videos (kept inside the package) are added to the Photos library as new items,
-/// and the timeline becomes a BOKKI edit with one cut per clip. Subtitles are not imported. The package is never changed.
+/// and the timeline becomes a BOKKI edit with one cut per clip. Subtitle cues follow the project timeline. The package is never changed.
 @MainActor
 enum FinalierImporter {
     enum ImportError: LocalizedError {
@@ -39,6 +39,10 @@ enum FinalierImporter {
             package = relinked.package
         }
 
+        if !library.hasAccess { await library.requestAccess() }
+        guard library.hasAccess else {
+            throw ImportError.photos(tr("Allow Photos access before importing the project.", "프로젝트를 열기 전에 사진 접근을 허용해 주세요."))
+        }
         var refs: [UUID: ClipRef] = [:]
         let files = package.media.filter { $0.fileURL != nil }
         for (index, media) in files.enumerated() {
@@ -65,7 +69,7 @@ enum FinalierImporter {
             return tr(note, note == "Analysis and settings are not imported." ? "분석 정보와 설정은 가져오지 않았습니다." : note)
         }
         let subtitleCount = project.subtitles?.count ?? 0
-        if subtitleCount > 0 { notes.insert(tr("\(subtitleCount) subtitles kept (no subtitle editing yet).", "자막 \(subtitleCount)개를 보존했습니다 (자막 편집은 아직 없습니다)."), at: 0) }
+        if subtitleCount > 0 { notes.insert(tr("\(subtitleCount) subtitles imported.", "자막 \(subtitleCount)개를 가져왔습니다."), at: 0) }
         return (project, notes)
     }
 

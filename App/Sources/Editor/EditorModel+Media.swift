@@ -12,6 +12,10 @@ extension EditorModel {
 
     func startThumbnails(for clip: ClipRef) {
         guard let video = videos[clip.id] else { return }
+        if let picture = stillPictures[clip.id] {
+            thumbnails[clip.id] = ThumbnailSet(times: [.zero], images: [picture])
+            return
+        }
         let seconds = clip.duration.seconds
         // bounded per clip (about 100 small images): many long clips must not add up to hundreds of MB
         let count = max(8, min(100, Int(seconds / 0.5)))
@@ -79,8 +83,8 @@ extension EditorModel {
     /// Takes a video (with all its cuts) out of the edit. Undoable; the last video stays.
     func removeClip(_ id: UUID) {
         guard project.clips.count > 1 else { return }
-        perform { $0.removeClip(id) }
-        flash(tr("Video removed. Undo brings it back.", "영상을 삭제했습니다. 실행 취소로 되돌릴 수 있습니다."))
+        guard perform({ try $0.excludeScenes(from: id) }) else { return }
+        flash(tr("Open Removed scenes to restore it.", "지운 장면에서 다시 보거나 복원할 수 있어요."))
     }
 
     /// Adds videos (at the playhead or after the last cut) as a task the progress card can cancel.
@@ -97,6 +101,30 @@ extension EditorModel {
         for (n, asset) in assets.enumerated() {
             try Task.checkCancellation()
             addProgress = AddProgress(done: n, total: assets.count, download: nil)
+            if asset.mediaType == .image {
+                let options = PHImageRequestOptions()
+                options.deliveryMode = .highQualityFormat
+                options.isNetworkAccessAllowed = true
+                let bytes: Data? = await withCheckedContinuation { continuation in
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                        continuation.resume(returning: data)
+                    }
+                }
+                try Task.checkCancellation()
+                guard let bytes, let image = StillMovie.image(from: bytes, maxSide: 4096) else { throw PhotoError.notFound }
+                let file = try await StillMovie.makeScene(from: image, seconds: 3)
+                let movie = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
+                var ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: tr("Photo", "사진"),
+                                  creationDate: asset.creationDate, pixelWidth: image.width, pixelHeight: image.height,
+                                  duration: RationalTime(value: 3, timescale: 1))
+                // Photos edits can change the pixels while leaving original EXIF intact.
+                if !asset.mediaSubtypes.contains(.photoLive),
+                   !PHAssetResource.assetResources(for: asset).contains(where: { $0.type == .adjustmentData }) {
+                    ref.photoLook = BokkiCapture.photoLook(in: bytes)
+                }
+                added.append((ref, movie))
+                continue
+            }
             added.append(try await library.makeClip(for: asset, progress: { [weak self] f in
                 Task { @MainActor in self?.addProgress?.download = f }
             }))
@@ -127,7 +155,6 @@ extension EditorModel {
             // the join's reference video may be one of these: measured before `perform` builds the preview with it
             await updateDissolveFrame(clips: project.clips + clips)
             perform { p in clips.forEach { p.addClip($0) } }
-            noteFirstVideos(wasEmpty: wasEmpty)
             if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
             else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
             refitIfNotZoomed()

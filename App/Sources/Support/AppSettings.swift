@@ -12,6 +12,8 @@ final class AppSettings {
     }
 
     private static let languageKey = "BOKKI.language"
+    static let followSceneKey = "BOKKI.followInsertedScene"
+    static var followInsertedScene: Bool { UserDefaults.standard.object(forKey: followSceneKey) as? Bool ?? true }
 
     var languageChoice: LanguageChoice {
         // the whole app is rebuilt in the new language: the open edit is saved first (it reopens from there)
@@ -24,7 +26,11 @@ final class AppSettings {
 
     /// Deleted footage never stays hidden before a cut (privacy cut is always on; it is not a user choice).
     /// Videos of different formats are joined by re-encoding only the ones that differ.
-    func exportOptions() -> ExportOptions { ExportOptions(privacyCut: true, conformJoins: true, joinFade: smoothJoins ? 0.008 : 0) }
+    func exportOptions() -> ExportOptions {
+        var options = ExportOptions(privacyCut: true, conformJoins: true, joinFade: smoothJoins ? 0.008 : 0)
+        options.requireCleanCuts = true
+        return options
+    }
 
     private static let smoothKey = "BOKKI.smoothJoins"
     /// Very short sound fades at cut joins against clicks (re-encodes the sound at those joins), off by default.

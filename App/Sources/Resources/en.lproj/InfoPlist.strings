@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "BOKKI Editor";
 "NSPhotoLibraryUsageDescription" = "BOKKI Editor reads videos from your library so you can cut them, and saves your edited video back as a new item. Your originals are never changed.";
 "NSPhotoLibraryAddUsageDescription" = "BOKKI Editor saves the videos you export to your photo library as new items.";
+"NSMicrophoneUsageDescription" = "Record your narration for this video.";

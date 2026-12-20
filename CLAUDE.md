@@ -8,6 +8,7 @@ A beginner's cut editor: join videos, cut, a transition, simple text, music; the
 1. `docs/STATUS.md`: what the product is, the builds, what each round changed.
 2. `test.md`: what is left, the owner's steps, every device check. "남은 작업 확인" means: read these two, then report.
 3. `git status` and `git log --oneline -5`: other sessions share this working tree and may have changes in it.
+4. For CAM, Filter and Color interoperability, check [the shared app notes](../BOKKI%20Cam/docs/bokki-apps.md). Keep capture settings, lens calibration and QR processing independent.
 
 `docs/NEXT-PROMPT.md` holds the prompt this project's next session starts from; keep it current (skill `bokki-docs-sync`).
 

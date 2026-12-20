@@ -6,36 +6,7 @@ import SwiftUI
 
 /// The looks the app ships (`Resources/Looks/*.cubebin`) with the names shown on screen, in the order shown.
 enum LookCatalog {
-    static let all: [(id: String, name: String)] = [
-        ("summer_platform", "Seoul"),
-        ("santorini_airy", "Santorini"),
-        ("copenhagen_blossom", "Copenhagen"),
-        ("night_glow", "Bangkok"),
-        ("golden_years_film", "Rome"),
-        ("pirate_gold", "Paris"),
-        ("faded_memories", "Havana"),
-        ("marrakech_desert", "Marrakech"),
-        ("hero_cinema", "Los Angeles"),
-        ("prague_dusk", "Prague"),
-        ("tokyo_street", "Tokyo"),
-        ("hanoi_90s", "Hanoi"),
-        ("barcelona_kodachrome", "Barcelona"),
-        ("budapest_bleach", "Budapest"),
-        ("bali_infrared", "Bali"),
-        ("sydney_print", "Sydney"),
-        ("maldives_vivid", "Maldives"),
-        ("oslo_fjord", "Oslo"),
-        ("helsinki_blue", "Helsinki"),
-        ("stockholm_night", "Stockholm"),
-        ("berlin_gray", "Berlin"),
-        ("dublin_green", "Dublin"),
-        ("vienna_duotone", "Vienna"),
-        ("istanbul_sepia", "Istanbul"),
-        ("reykjavik_mono", "Reykjavik"),
-        ("singapore_neon", "Singapore"),
-        ("amsterdam_cross", "Amsterdam"),
-        ("dubai_cyber", "Dubai")
-    ]
+    static let all = CameraLookCatalog.available
     static func name(_ id: String) -> String { all.first { $0.id == id }?.name ?? id }
     /// Called once at launch: the engine reads the tables from the app bundle.
     static func install() { LookLibrary.folder = Bundle.main.resourceURL }

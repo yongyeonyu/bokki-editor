@@ -164,13 +164,14 @@ public enum QualityVerifier {
             throw CoreError(tr("No video track to compare.", "비교할 영상 트랙이 없습니다."))
         }
         let rate = Double(try await sv.load(.nominalFrameRate))
-        return try await Task.detached(priority: .utility) {
+        return try await CutVerifier.readChecked {
             let half = 0.5 / max(rate, 1)
             let a = try Frames(asset: source, track: sv, range: sourceRange, tenBit: false)
             let b = try Frames(asset: output, track: ov, range: outputRange, tenBit: false)
             var expected = 0, matched = 0, minimum = 99.0
             var pending = b.next()
             while let frame = a.next() {
+                try Task.checkCancellation()
                 let at = CMTimeSubtract(frame.time, sourceRange.start).seconds
                 // the reader can hand out a picture that starts just before the range: it is not part of the stretch
                 guard at > -half, CMTimeCompare(frame.time, sourceRange.end) < 0 else { continue }
@@ -178,11 +179,41 @@ public enum QualityVerifier {
                 while let p = pending, CMTimeSubtract(p.time, outputRange.start).seconds < at - half { pending = b.next() }
                 guard let p = pending, abs(CMTimeSubtract(p.time, outputRange.start).seconds - at) <= half else { continue }
                 matched += 1
-                minimum = min(minimum, metrics(lumaGrid(frame.picture, stride: stride), lumaGrid(p.picture, stride: stride)).psnr)
+                minimum = min(minimum, joinPSNR(frame.picture, p.picture, stride: stride))
                 pending = b.next()
             }
             return DecodeMatch(expected: expected, matched: matched, minimumPSNR: matched > 0 ? minimum : 0)
-        }.value
+        }
+    }
+
+    /// Copy joins only use PSNR. Compare the same sampled luma values directly,
+    /// skipping arithmetic on identical rows. Keep full SSIM for rendered frames.
+    static func joinPSNR(_ a: CVPixelBuffer, _ b: CVPixelBuffer, stride: Int) -> Double {
+        let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard CVPixelBufferGetPixelFormatType(a) == format, CVPixelBufferGetPixelFormatType(b) == format else {
+            return metrics(lumaGrid(a, stride: stride), lumaGrid(b, stride: stride)).psnr
+        }
+        let w = min(CVPixelBufferGetWidthOfPlane(a, 0), CVPixelBufferGetWidthOfPlane(b, 0))
+        let h = min(CVPixelBufferGetHeightOfPlane(a, 0), CVPixelBufferGetHeightOfPlane(b, 0))
+        guard w > 0, h > 0, stride > 0, CVPixelBufferLockBaseAddress(a, .readOnly) == kCVReturnSuccess else { return 0 }
+        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return 0 }
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        guard let pa = CVPixelBufferGetBaseAddressOfPlane(a, 0),
+              let pb = CVPixelBufferGetBaseAddressOfPlane(b, 0) else { return 0 }
+        let ra = CVPixelBufferGetBytesPerRowOfPlane(a, 0), rb = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        var sum = 0.0
+        for y in Swift.stride(from: 0, to: h, by: stride) {
+            let lhs = pa.advanced(by: y * ra).assumingMemoryBound(to: UInt8.self)
+            let rhs = pb.advanced(by: y * rb).assumingMemoryBound(to: UInt8.self)
+            if memcmp(lhs, rhs, w) == 0 { continue }
+            for x in Swift.stride(from: 0, to: w, by: stride) {
+                let d = Double(lhs[x]) - Double(rhs[x])
+                sum += d * d
+            }
+        }
+        let count = ((w - 1) / stride + 1) * ((h - 1) / stride + 1)
+        return sum == 0 ? 99 : min(99, 10 * log10(65025 / (sum / Double(count))))
     }
 
     /// Compares the output frames named by `references` (read in order from `outputRange`) with the source grids captured
@@ -315,6 +346,7 @@ public enum QualityVerifier {
             reader.timeRange = range
             let pixel = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixel])
+            output.alwaysCopiesSampleData = false
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video for the quality check.", "화질 확인을 위해 영상을 읽지 못했습니다.")) }
         }

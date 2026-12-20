@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "BOKKI Editor";
 "NSPhotoLibraryUsageDescription" = "BOKKI Editor는 라이브러리의 영상을 불러와 컷 편집하고, 편집한 영상을 새 항목으로 저장합니다. 원본은 절대 변경되지 않습니다.";
 "NSPhotoLibraryAddUsageDescription" = "BOKKI Editor는 내보낸 영상을 사진 라이브러리에 새 항목으로 저장합니다.";
+"NSMicrophoneUsageDescription" = "내 목소리를 녹음해 편집 중인 영상에 넣습니다.";

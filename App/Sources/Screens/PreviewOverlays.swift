@@ -1,5 +1,51 @@
 import BOKKICore
+import CoreMedia
 import SwiftUI
+
+/// These images have no motion or sound. Display them on the same canvas as their handles.
+/// Mixed video layers and images extending past the base stay in the video composition.
+struct StillLayers: View {
+    let model: EditorModel
+    var body: some View {
+        if model.drawsStillLayers, let canvas = model.canvasDisplaySize {
+            GeometryReader { area in
+                ForEach(model.project.overlayList.sorted { $0.lane < $1.lane }) { layer in
+                    if model.time >= layer.timelineStart.cmTime, model.time < layer.timelineEnd,
+                       let image = model.stillPictures[layer.clipID], let size = model.displaySize(of: layer.clipID) {
+                        let layout = OverlayHandles.Layout(canvas: canvas, picture: size, area: area.size)
+                        let style = layer.style
+                        let frame = layout.frame(for: style)
+                        let clipped = CGRect(x: frame.minX + frame.width * style.cropLeft,
+                                             y: frame.minY + frame.height * style.cropTop,
+                                             width: frame.width * (1 - style.cropLeft - style.cropRight),
+                                             height: frame.height * (1 - style.cropTop - style.cropBottom))
+                            .intersection(layout.canvasRect)
+                        if !clipped.isEmpty {
+                            Image(uiImage: image).resizable()
+                                .frame(width: frame.width, height: frame.height)
+                                .position(x: frame.midX, y: frame.midY)
+                                .mask(Rectangle().frame(width: clipped.width, height: clipped.height)
+                                    .position(x: clipped.midX, y: clipped.midY))
+                                .opacity(style.opacity)
+                                .accessibilityLabel(tr("Picture overlay", "화면 위 이미지"))
+                                .accessibilityIdentifier("stillLayer")
+                                #if DEBUG
+                                .onAppear {
+                                    // XCTest can sample the accessibility tree less frequently
+                                    // than a short sticker is visible. Record actual view entry.
+                                    if model.isPlaying && CommandLine.arguments.contains("-ui-test") {
+                                        model.touchLogMark(String(format: "stillShown=%.3f", model.time.seconds))
+                                    }
+                                }
+                                #endif
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
 
 /// The selected overlay's frame on the preview: drag the body to move it, pinch to resize, drag a corner handle to resize in proportion,
 /// drag a side handle to stretch one way. The picture follows when the finger lifts (one undo step); while the finger is down the frame

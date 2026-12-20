@@ -12,7 +12,9 @@ struct FullScreenPreview: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PlayerView(player: model.player).ignoresSafeArea()
+            EditorPlayer(model: model).ignoresSafeArea()
+            StillLayers(model: model).ignoresSafeArea()
+            SubtitleOverlay(model: model).ignoresSafeArea().allowsHitTesting(false)
             Color.clear.contentShape(Rectangle()).onTapGesture { showControls() }
                 .ignoresSafeArea()
                 .accessibilityIdentifier("fullScreenSurface")

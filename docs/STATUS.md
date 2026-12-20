@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-12-14)
+# BOKKI Editor — status (2026-12-19)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -6,7 +6,151 @@ check is in `test.md`**; **the prompt to start the next session with is `docs/NE
 Working rules: `CLAUDE.md`. Finished rounds and plans: `docs/archive/` (rounds of builds 82–87 and 94–95 are in
 `STATUS-history-builds-82-87.md` and `STATUS-history-builds-94-95.md`).
 
-## What the product is (owner's decision, 2026-11-14)
+## BYOA integration · post-102 development
+
+The app registers `bokki-byoa-editor://connect` and opens Settings → Editing assistant only for that exact URL. The link carries no credentials or edit command. The editor's Swift package dependency is pinned to the `bokki-byoa-swift` rc.6 commit `fe08c2fc8e790b39c65397a39771f3d3676061f7`. Authentication, registration, and applying a proposed restore remain separate user actions. See `docs/TESTING.md` for verification and remaining gates.
+
+## Editor assistant · post-102 development
+
+The removed-scene screen can preview a bounded restoration from a local Korean or English request. It uses a separate EditorAgent target and the sibling BOKKI BYOA package. Confirmation rechecks the project snapshot, command and frame selection before one undoable edit. Editor has no authenticated ticket issuer. Remote connection stays off. No account, paid model, device footage or release build was used. See App/README.md and test.md for scope and gates.
+
+## Local changes after 102 (2026-12-18)
+
+The verifier reuses the winning PCM alignment score, still checks AAC boundaries and length, and overlaps sound with picture checks for short single-source high-resolution copies with one audio track.
+
+Single-file copy joins can batch video and fully covered audio. The verifier indexes ordered edit lists and overlaps independent short-cut checks within a device budget. Reports retain timeline order. No change to the copy eligibility rules or quality thresholds.
+
+The join planner scores duplicate format signatures once. Verification reuses its own format analysis, shortens PCM alignment searches and combines short B-frame checks. These changes are local. See TESTING.md for the synthetic HDR handoff and outstanding physical capture check.
+
+## TestFlight 1.0.1 (102), 2026-12-18
+
+FrameGrid now computes variable frame rate once and finds cut boundaries by binary search. Export previews reuse matching source grids. During export, each stage checks the local APFS file version before reusing the editor’s frame index. The verifier still reads and compares the actual media. See ENGINE.md for the implementation and TESTING.md for timing by cut count. Build 102 also improves join checks, preserves fractional cut timing and shows estimated picture copy percentage. Apple processing is VALID.
+
+## Beginner and FINALiER (2.0 in development, 2026-12-15)
+
+The play triangle on the glass B stands for starting a first edit. The app icon matches
+`design/icons/Beginner-play.png`. The demo in `design/preview/` uses six bundled samples.
+The preview at `design/preview/?speech=1` plays the selected parts of the sample audio
+with a three-second pause for a photo and optional added effects. It inserts sample captions,
+simulates saving and uses browser speech for narration.
+Do not describe the demo as the App Store version. The last recorded shipping version is 1.0 (95).
+
+Frame shape and size now previews one thumbnail per affected source, with a per-source Fit/Fill choice
+and an estimate of the combined edge crop. The export sheet offers another review before saving.
+Mixed-size SDR edits have an optional H.264 MP4 sharing choice. It keeps the framing and re-encodes the whole movie.
+For a rendered prefix and a complete H.264 clip with B-frames, MixedMovieTiming can unify
+the MOV video edit list for seeking without changing compressed samples. See ENGINE.md for limits.
+The local demo at `design/preview/?frame=1` starts with six sample videos in a square frame.
+
+The development app registers for MOV and MP4 file opens. Confirming saves a copy to
+Photos and appends it. Editor uses the shared encoder's capture parser and render policy.
+CAM still-photo look settings can travel in an Editor project. The 64 display names include
+formula and photo-only looks. Editor has 28 matching cube files. See the Looks README.
+Mixed exports no longer inherit the first take's Photos location.
+2026-12-15 MAX11 · 28 synthetic checks passed on iPhone 11 Pro in the isolated host, including overlay frame boundaries. The dedicated simulator passed five Creator import/export iterations. The installed Editor 99 remained unchanged. Native Files approval, real Photos round trips and 18 Pro Max capture verification remain open.
+Creator imports now expose progress, cancellation and a Photos Settings shortcut. A failed load can be retried without saving empty history. A pending Files result is ignored after a new CAM link. Camera project refresh protects redo-only edits as well as the active project. The isolated Editor Checks host uses synthetic assets and does not replace the installed Editor.
+Creator resolves only the requested Photos IDs. The album video list is loaded on demand and invalidated on library changes.
+CAM can share a local Creator v1 project by folder, file or ID. Editor reads the same device’s Photos references, arranges shots and protects open or modified edits. The project list counts videos and photos separately.
+The 2.0 development features are in TestFlight 1.0.1 (102). Earlier simulator tests used a local build numbered 100. The public App Store build remains separate.
+A complete unchanged local QuickTime MOV can use the Encoder kit’s intact copy path to retain B-frame timing. External drives reporting zero important-usage capacity get a second free-space check.
+Editor render callbacks share PumpLanes so cancellation can release stalled video and audio inputs.
+See App/README.md for the controls and ENGINE.md for the update rules. A 709 transfer can now be distinguished from a 601 matrix in shooting details.
+
+The video album's Trips view groups adjacent shooting times up to 36 hours apart and lists
+each group oldest first. Undated shots stay separate. Add → Map previews an OpenStreetMap
+card on request, with an approximate pin by default. The card becomes a 2, 3 or 5 second
+scene at the playhead. More → BOKKI shooting details can preview one CAM recipe on compatible,
+ungraded clips and apply it to one or all of them as a single undoable edit. The web demo
+at `design/preview/?trip=1` uses example dates, a fixed Jeju location and a simulated look.
+
+Add → Freeze 3s inserts a silent scene from the source frame. The frame stays in the project.
+By default, adding a scene shifts later captions, sounds and overlays with the footage. Settings
+can keep their timeline positions, including visible captions imported from FINALiER. Subtitle export uses the selected text color.
+
+The editor can combine ordered photos and videos and review deleted scenes. The sample lesson
+opens the bundled videos without Photos access. It walks through splitting, deleting,
+reviewing, restoring and saving. Export settings can be dismissed without ending the lesson.
+The done screen plays the newly saved asset from Photos. A photo becomes a three-second movie.
+The starter library has 150 searchable Lucide symbols, 100 sounds and 20 text styles.
+Stickers can carry an optional sound. Insertion is a single undo step, then the two layers
+can be moved separately. Removed scenes show the picture, sound and caption counts for
+the selected range. Tips can be dismissed individually or switched off until re-enabled.
+The optional speech
+tools support local recording and a key-free preview of the actual M4A before uploading.
+Captions use the main video's kept audio by default. Added audio and overlays are opt-in.
+The user confirms before sending audio or narration text to ElevenLabs. Saving a personal key
+in this device's Keychain is optional. The offline fixture does not verify the live service. The shared encoder package must include `EncoderOutputPolicy.swift`. Copy-only
+export stops if the chosen picture or audio requires encoding or verification fails.
+The output sheet checks the source format and cut points before export. Photos and maps use
+the same still writer. The app can reopen recent cut undo and redo steps when the footage and
+layers match. See ENGINE.md for the local history limits.
+
+Import a Filter result saved to Photos. Export a FINALiER project from Projects to iCloud Drive
+→ BOKKI Editor → Projects. The package includes the source files (including deleted footage),
+cut order, deletion flags, caption text and timing. New photos travel as generated movies.
+Speed, Editor filters, crop, overlay graphics, audio tracks and volume edits do not transfer.
+The export dialog warns about full source files and original sound. It lists the affected
+edits before iCloud copying begins, including the counts of overlays and added sounds.
+Share a finished video when the recipient should never receive the deleted material.
+
+### Editor 2.0 demo and media paths
+
+- For the ten-second mixed example, use `BOKKI-Editor-Seek-10s.mov` or
+  `BOKKI-Editor-Share-10s.mp4` in the same folder below. The older Mixed MOV is
+  a regression case. The two videos and the photo are derived from bundled samples.
+- The local 36.25 s sample export and a four-frame preview are
+  `BOKKI-Editor-Travel-36s.mov` and `BOKKI-Editor-Travel-36s.png` under
+  `~/.codex/visualizations/2026/12/14/01a27503-91da-7522-ad9b-76598afe19be/`.
+  They show the 2.0 simulator output from six bundled clips, a fixed example city, a
+  freeze frame and a sticker. The Welcome! text is an offline caption fixture. Keep the
+  OpenStreetMap credit visible. No live speech request or personal location was used.
+- The development icon is `design/icons/Beginner-play.png`. The app uses the same bytes in
+  `App/Sources/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png`.
+- Serve `design/preview/` with the resource paths from `design/preview/index.html` and `preview.js`.
+  `?lesson=1` starts the guided edit. `?trip=1` starts the Jeju example. `?mix=1` opens a 3-second photo
+  between two videos with Copy only enabled. Remove the photo to compare the estimates.
+  `?freeze=1` starts at 2.5 seconds with the freeze action open. Play after inserting to see the arrow
+  resume. The browser keeps the captured picture only in the current tab.
+  `?stickers=1` opens the sticker and sound picker. Include `App/Sources/Resources/stickers.json`,
+  `App/Sources/Resources/SFX/sfx.json` and the SFX directory's M4A files at the same relative
+  paths. The web sample supports one sticker and one effect per scene. The app has separate lanes.
+  The six MP4s live in
+  `App/Sources/Resources/Samples/`. The website simulates saving. It cannot write to Photos.
+  These are development assets, separate from the 1.0 store screenshots.
+- In the app, StartScreen → One-minute sample walkthrough → Split → Delete → Removed →
+  original thumbnail → Middle half → Play selection → Restore selection → Save → Export →
+  Play saved video. See `App/Sources/Screens/{StartScreen,EditorView,RemovedScenes,ExportViews}.swift`.
+  Check simulator and device coverage separately in TESTING.md and test.md.
+- The native input to `EditProject.editPlan` is a local AVURLAsset per ClipRef. Sources include
+  Photos, bundled clips, and app-created still movies. `EditorModel+Export` passes the timeline to
+  `CutExporter.exportVerified`, then saves the result to Photos. `Remuxer` calls the sibling
+  `BokkiEncoderCore.LosslessCopy`. `EncoderOutputPolicy` supplies codec, dimensions and container.
+  Keep clean cut eligibility, exact source ranges, transforms, color and metadata checks across
+  shared core updates. Copy-only must stop when encoding is required. FINALiER project export
+  packages the media separately. The sample lesson does not change the encoder API.
+
+### BOKKI CAM → Editor → Filter
+
+See [the four-app conventions](../../BOKKI%20Cam/docs/bokki-apps.md).
+Editor reads the selected videos locally through Photos. A CAM software prefix or capture
+dictionary identifies likely CAM footage. The source track supplies resolution, orientation,
+color and frame rate. The More menu shows shooting details and can sort untouched camera
+takes by their Photos dates in one undo step. It leaves ties in selection order. The export
+sheet can reset format choices to original MOV without undoing the edit.
+
+The CAM look selection, the v1 full-frame applied flag, the calibration matrix's applied flag
+and Filter's QR-consumed marker have different meanings. Editor does not apply a LUT automatically.
+A single-source MOV preserves the source's flags on a direct copy. When the encoder changes
+any pictures, including a cut boundary, it removes the editable-original flag and recipe
+version from an unapplied recipe. Mixed-source output must not inherit one take's CAM
+software, capture dictionary, calibration or QR status. MP4 and Photos round trips can lose metadata.
+Editor excludes conflicting roles and duplicate recipe keys from color matching. It verifies
+the actual camera fields after the MOV write and audio mix. Conforming a lower-rate source
+now fills repeated frame times on the reference clock. See `docs/ENGINE.md` for the rules.
+The web demo at `design/preview/?cam=1` uses illustrative times and CSS color settings.
+It shows two originals and a processed shot. Sorting keeps the chosen strength.
+
+## Earlier product scope (2026-11-14)
 
 **A cut-only video editor for complete beginners.** Someone who can't edit joins the videos they shot into one file
 and watches it on a TV. Five things, nothing more: join videos, cut out what isn't wanted (split, reorder and move
@@ -22,7 +166,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 - "Dimming" meant the dissolve; there is no separate fade-to-black transition.
 - MOV by default, MP4 as a choice. Turn, mirror and crop per clip.
 - Paid app, **$0.99**, every feature from the first launch.
-- No pro features and no automatic subtitles.
+- Automatic subtitles were outside the original scope. The 2.0 direction above supersedes this.
 - The encoder core is shared with BOKKI Encoder and FINALiER through `../bokki-encoder-kit` (`BokkiEncoderCore`
   01.00.00, one commit `d07b3e2`). Newer encoder fixes live in the BOKKI Encoder app; what was taken from it is in
   ENGINE.md "Fixes taken from BOKKI Encoder". Changing the kit means rechecking every app that uses it.
@@ -47,7 +191,9 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 98 | `2a4d523` (bump `6aa90d3`) | VALID (2026-12-04, delivery `f56f09b6`). Version 1.0.1. Over 97: a portrait video added to an empty edit stands upright (**builds 95, 96 and 97 show it on its side**; owner's iPhone, 2026-12-03), the chosen frame is saved with the edit, undo stops at the first videos (ENGINE.md 2026-12-04). LGPL pair made (TESTING.md), not on the site. **Not attached to a version, not seen on a device.** |
 
 | 99 | `8d17eb2` (bump `63fb386`) | VALID (2026-12-04, delivery `c5564ac4`). Version 1.0.1 (iPhone only). Over 98: code-review fixes — the export sheet's "Small file" is no longer kept with the edit, a leftover fit is not saved, `addClips` measures the dissolve frame before building the preview (ENGINE.md 2026-12-04, "After build 98"). LGPL pair made and on the site (TESTING.md). **Attached to version 1.0.1** (created 2026-12-04, release after approval; What's New from the listing drafts, not submitted). **Not seen on a device.** |
-| 100 | `e46cd02` (bump `3df1311`) | Latest on TestFlight, VALID (2026-12-14, delivery `bae4858a`). Version 1.0.1 (iPhone + iPad, `TARGETED_DEVICE_FAMILY "1,2"`). Over 99: iPad mode step 1 (`H`), PostHog anonymous usage events (off without key, `P`), lane tap fallback (`RawLaneTouch`, `b1f8ca9`), `RecentProjectCard` hit-testing fix and `CanvasStartSheet` `[.medium, .large]` detents (`aa9077d`). `tools/testflight.sh` `._*` cleanup verified (`V4`). LGPL pair made (TESTING.md), not on the site. **Not attached to a version (not for 1.0.1 — iPad included), not seen on a device.** |
+| 100 | `e46cd02` (bump `3df1311`) | VALID (2026-12-14, delivery `bae4858a`). Version 1.0.1 (iPhone + iPad, `TARGETED_DEVICE_FAMILY "1,2"`). Over 99: iPad mode step 1 (`H`), PostHog anonymous usage events (off without key, `P`), lane tap fallback (`RawLaneTouch`, `b1f8ca9`), `RecentProjectCard` hit-testing fix and `CanvasStartSheet` `[.medium, .large]` detents (`aa9077d`). `tools/testflight.sh` `._*` cleanup verified (`V4`). LGPL pair made (TESTING.md), not on the site. **Not attached to a version (not for 1.0.1 — iPad included), not seen on a device.** |
+| 101 | Working tree based on `ceb38fb`, no release commit | VALID (2026-12-15, delivery `3c788693`). Version 1.0.1 for iPhone and iPad. Includes Creator v1 import, camera look handling, timeline recovery, captions, narration and Beginner icon. PostHog disabled. No new tester groups, App Store attachment or review submission. No LGPL pair yet. Build 101 has not been run on a device. See TESTING.md for the signed IPA and source hashes. |
+| 102 | Working tree based on `ceb38fb`, no release commit | Latest TestFlight 1.0.1 for iPhone and iPad. VALID (2026-12-18, delivery `56f06381`). Release IPA from `local-102.ZESwSZ`. No App Store submission. |
 
 **Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
 (`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in

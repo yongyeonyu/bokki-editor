@@ -71,6 +71,14 @@ final class EditorModel {
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?
     var thumbnails: [UUID: ThumbnailSet] = [:]
+    // One decoded picture replaces repeated decoding of the same image by the player.
+    var stillPictures: [UUID: UIImage] = [:]
+    var drawsStillLayers: Bool {
+        let layers = project.overlayList
+        guard !layers.isEmpty else { return false }
+        let end = project.timelineDuration
+        return layers.allSatisfy { stillPictures[$0.clipID] != nil && $0.timelineEnd <= end && audioTracks[$0.clipID] == nil }
+    }
     var peaks: [UUID: [Float]] = [:]
     var exportStage: ExportStage = .idle { didSet { if case .failed(let m) = exportStage { AppLog.shared.log("export stage failed: \(m)") } } }
     /// What the pending (or just finished) export copies and re-encodes; shown before and after.
@@ -121,7 +129,30 @@ final class EditorModel {
     @ObservationIgnored var naturalSizes: [UUID: CGSize] = [:]
     /// What the info line shows for a video: its name, size, frame rate, sound and bit rate.
     struct ClipInfo { var name: String; var size: String; var frameRate: String; var audio: String; var bitRate: String; var bitsPerSecond: Double = 0 }
+    @ObservationIgnored private var sdrClips = Set<UUID>()
+    var offersSharingEncode: Bool {
+        hasMixedFrames && project.cuts.allSatisfy { $0.isDeleted || sdrClips.contains($0.clipID) }
+    }
     private(set) var clipInfo: [UUID: ClipInfo] = [:]
+    struct CaptureInfo {
+        let capture: BokkiCapture
+        let color: String
+        let codec: String
+    }
+    private(set) var captureInfo: [UUID: CaptureInfo] = [:]
+    var cameraIDs: Set<UUID> { Set(captureInfo.compactMap { $0.value.capture.fromCamera ? $0.key : nil }) }
+    var bokkiSources: [ClipRef] {
+        var seen: Set<String> = []
+        return project.cuts.compactMap { cut in
+            guard !cut.isDeleted, captureInfo[cut.clipID] != nil, let clip = project.clip(cut.clipID),
+                  seen.insert(clip.assetIdentifier).inserted else { return nil }
+            return clip
+        }
+    }
+    var hasMixedPicture: Bool {
+        let ids = project.cuts.compactMap { $0.isDeleted ? nil : project.clip($0.clipID)?.assetIdentifier }
+        return Set(ids).count > 1 || !project.overlayList.isEmpty
+    }
     private(set) var clipFPS: [UUID: Double] = [:]
     /// The info of the video under the playhead (the first video when the timeline is empty or the playhead is past the end).
     var currentInfo: ClipInfo? {
@@ -205,18 +236,16 @@ final class EditorModel {
         self.store = store
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
-        self.startCanvasPending = isNew && !CommandLine.arguments.contains("-ui-test")
         // UI tests make each timelapse afresh, not from a clip an earlier run left
         // (once per launch: an editor made again during the run must not delete a clip being made)
         if CommandLine.arguments.contains("-ui-test") { _ = Self.uiTestTimelapseCacheCleared; _ = Self.uiTestLookCacheCleared }
         // opened from the album with its videos already in: ask for the frame right away
-        if startCanvasPending, !project.clips.isEmpty { startCanvasPending = false; showStartCanvas = true }
         if let playhead = project.playhead { self.time = playhead.cmTime }
         // the frame this edit was given (no `didSet` runs here; `load` works the frame out once the videos are in)
         if let choice = project.output {
             outputCanvas = OutputSpec.Canvas(rawValue: choice.canvas) ?? .original
             outputPreset = OutputSpec.Preset(rawValue: choice.preset) ?? .original
-            outputFit = OutputSpec.Fit(rawValue: choice.fit) ?? .fit
+            outputFit = outputCanvas == .original ? .fit : (OutputSpec.Fit(rawValue: choice.fit) ?? .fit)
             outputFrameRate = choice.frameRate
         }
     }
@@ -275,6 +304,12 @@ final class EditorModel {
         let shown = natural.applying(transform)
         let fps = Double((try? await video.load(.nominalFrameRate)) ?? 0)
         clipFPS[clip.id] = fps
+        if let formats = try? await video.load(.formatDescriptions), !formats.isEmpty,
+           !formats.contains(where: Reencoder.needsTenBit) {
+            sdrClips.insert(clip.id)
+        } else {
+            sdrClips.remove(clip.id)
+        }
         let videoRate = Double((try? await video.load(.estimatedDataRate)) ?? 0)
         var audio = tr("no sound", "소리 없음"), audioRate = 0.0
         if let track = audioTracks[clip.id] {
@@ -301,6 +336,22 @@ final class EditorModel {
             name: clip.filename, size: "\(Int(abs(shown.width)))×\(Int(abs(shown.height)))",
             frameRate: fps > 0 ? String(format: "%.2f fps", fps).replacingOccurrences(of: ".00 fps", with: " fps") : "— fps",
             audio: audio, bitRate: bit.isEmpty ? "—" : bit, bitsPerSecond: videoRate + audioRate)
+        if clip.isImage {
+            if let look = clip.photoLook {
+                captureInfo[clip.id] = CaptureInfo(capture: look.capture, color: "—", codec: "—")
+            }
+            return
+        }
+        guard let asset = videos[clip.id], let items = try? await asset.load(.metadata) else { return }
+        #if DEBUG
+        let capture = await BokkiCapture.read(Self.cameraTestTags(for: clip) ?? items)
+        #else
+        let capture = await BokkiCapture.read(items)
+        #endif
+        guard capture.recognized else { return }
+        let signature = try? await FormatSignature.read(asset)
+        let color = signature?.colorDescription ?? "—"
+        captureInfo[clip.id] = CaptureInfo(capture: capture, color: color, codec: signature?.codec ?? "—")
     }
 
     func load() async {
@@ -308,9 +359,12 @@ final class EditorModel {
         AppLog.shared.crumb("load: start, \(project.clips.count) clips, \(project.cuts.count) cuts")
         do {
             for (n, clip) in project.clips.enumerated() {
+                try Task.checkCancellation()
                 if videos[clip.id] == nil {
-                    if let image = clip.imageFileName {                      // a picture used as an overlay: its own little movie
-                        let url = StillMovie.folder.appendingPathComponent(image)
+                    if let photoID = clip.creatorPhotoID {
+                        guard let photo = library.asset(id: photoID) else { throw PhotoError.notFound }
+                        videos[clip.id] = try await library.creatorStill(photo, clipID: clip.id)
+                    } else if let url = clip.editorFile {
                         guard FileManager.default.fileExists(atPath: url.path) else { throw PhotoError.notFound }
                         videos[clip.id] = AVURLAsset(url: url)
                     } else {
@@ -329,12 +383,25 @@ final class EditorModel {
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
                 try await recordGeometry(of: clip)
+                if clip.isImage, project.overlayList.contains(where: { $0.clipID == clip.id }) {
+                    let generator = AVAssetImageGenerator(asset: video)
+                    generator.maximumSize = CGSize(width: 768, height: 768)
+                    generator.appliesPreferredTrackTransform = true
+                    if let frame = try? await generator.image(at: .zero).image {
+                        stillPictures[clip.id] = UIImage(cgImage: frame)
+                    }
+                }
                 await recordInfo(of: clip)
                 AppLog.shared.crumb("load: clip \(n + 1) tracks and info")
             }
             await updateDissolveFrame()
             await loadMusicTracks()
-            if !isOutputOriginal { await refreshOutput() }
+            if !isNewProject, undoStack.isEmpty, redoStack.isEmpty, let previous = store.history(for: project) {
+                undoStack = previous.undo
+                redoStack = previous.redo
+            }
+            if !isOutputOriginal || hasMixedFrames { await refreshOutput() }
+            try Task.checkCancellation()
             AppLog.shared.crumb("load: before preview items")
             scheduleKinds()
             rebuildItems()
@@ -377,7 +444,38 @@ final class EditorModel {
 
     // MARK: - Player items
 
-    private func makeItem(kept: Bool) -> AVPlayerItem? {
+    /// Use the playback timing and fades, but omit additional layers unless explicitly selected.
+    func writeCaptionAudio(_ url: URL, includeLayers: Bool) async throws {
+        let silent = PhotoError.unsupported(tr("No sound found. Check the volume or include added audio.",
+                                               "소리가 없어요. 영상의 음량을 확인하거나 추가한 소리도 포함해 주세요."))
+        guard project.hasKeptCuts, let item = makeItem(kept: true, includeLayers: includeLayers) else { throw silent }
+        do {
+            try await CaptionAudio.write(asset: item.asset, mix: item.audioMix, duration: project.keptDuration, to: url)
+        } catch CaptionAudio.Failure.noAudio { throw silent }
+        catch CaptionAudio.Failure.invalidDuration {
+            throw PhotoError.unsupported(tr("The sound and picture lengths differ. No audio was sent.",
+                                            "소리와 영상의 길이가 달라 전송하지 않았어요."))
+        }
+    }
+
+    // A single track needs only a player layer for straight cuts. Keep the
+    // compositor for effects, where more than one picture can be visible.
+    private(set) var layerFraming = false
+
+    private var canFrameOnLayer: Bool {
+        guard !project.hasExplicitPlacement, project.overlayList.isEmpty || drawsStillLayers,
+              let reference = referenceClipID, let rotation = clipTransforms[reference] else { return false }
+        var needsLayout = outputSpec != nil
+        for cut in project.cuts {
+            guard cut.transitionOut == nil, project.clipAdjusts?[cut.clipID] == nil,
+                  let t = clipTransforms[cut.clipID], let size = naturalSizes[cut.clipID],
+                  size.width > 0, size.height > 0 else { return false }
+            if t != rotation || size != naturalSizes[reference] { needsLayout = true }
+        }
+        return needsLayout
+    }
+
+    private func makeItem(kept: Bool, includeLayers: Bool = true) -> AVPlayerItem? {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -488,7 +586,8 @@ final class EditorModel {
         // videos drawn over the picture (the second track): each on its own composition track at its place on the timeline
         var overlayWindows: [OverlayWindow] = []
         var overlayGains: [AVMutableAudioMixInputParameters] = []
-        for ov in project.overlayList {
+        let composeOverlays = includeLayers && !drawsStillLayers
+        for ov in project.overlayList where composeOverlays {
             guard let source = videoTracks[ov.clipID] else { continue }
             // in the kept preview the overlay is in parts around deleted footage, as the export has it
             let pieces: [(timeline: CMTimeRange, outputStart: CMTime)] = kept
@@ -510,7 +609,7 @@ final class EditorModel {
             }
         }
         // the audio track: music and videos' sound, each on its own track at its place
-        for clip in project.audioList {
+        for clip in project.audioList where includeLayers {
             let source: AVAssetTrack? = clip.clipID.flatMap { audioTracks[$0] } ?? musicTracks[clip.id]
             guard let source else { continue }
             // in the kept preview the sound is in parts around deleted footage, as the export has it
@@ -538,12 +637,12 @@ final class EditorModel {
         guard (explicit || !overlayWindows.isEmpty || !project.audioList.isEmpty ? composition.duration : cursor) > .zero else { return nil }
         // the rotation of the videos shown, read at every build: kept from `load`, it was missing for a video added to an empty
         // edit, and a portrait phone video lay on its side (with a layout below, each cut is placed by its own rotation)
-        let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID
-        let transform = reference.flatMap { clipTransforms[$0] } ?? .identity
+        let reference = referenceClipID ?? project.cuts.first?.clipID
+        let transform = layerFraming ? .identity : (reference.flatMap { clipTransforms[$0] } ?? .identity)
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
         let item = AVPlayerItem(asset: composition)
-        if let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows) {
+        if !layerFraming, let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows) {
             item.videoComposition = layout
         }
         item.audioTimePitchAlgorithm = .spectral
@@ -585,11 +684,16 @@ final class EditorModel {
         var shown = project.cuts.filter { !(kept && $0.isDeleted) }
         // explicit placement: in timeline order, with a plain (black) instruction over every empty stretch
         if let placed { shown.sort { CMTimeCompare(placed[$0.id]?.start ?? .zero, placed[$1.id]?.start ?? .zero) < 0 } }
-        guard let reference = shown.first(where: { !$0.isDeleted })?.clipID ?? shown.first?.clipID,
+        guard let reference = referenceClipID ?? shown.first?.clipID,
               let refSize = naturalSizes[reference], let refTransform = clipTransforms[reference] else { return nil }
         let differs = shown.contains { cut in
             guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
-            return size != refSize || t != refTransform
+            guard t == refTransform else { return true }
+            if size == refSize { return false }
+            // A full-frame still of the same shape only needs the player's
+            // aspect-fit scaling. Avoid an extra compositor for that case.
+            let sameShape = size.height > 0 && refSize.height > 0 && size.width * refSize.height == refSize.width * size.height
+            return !(sameShape && t.isIdentity && project.clip(cut.clipID)?.isImage == true)
         }
         // a chosen canvas: the preview shows the frame the export will have (every picture placed in it, fit or fill)
         var layoutSize = refSize, layoutTransform = refTransform
@@ -722,6 +826,7 @@ final class EditorModel {
     func rebuildItems() {
         ensureTimelapses()
         ensureLooks()
+        layerFraming = canFrameOnLayer
         fullItem = makeItem(kept: false)
         keptItem = makeItem(kept: true)
         // a preview that cannot be built says so instead of staying blank — but only the item in the player is on screen,
@@ -1217,6 +1322,16 @@ final class EditorModel {
         // the frame is the edit's setting, not a step: an undo does not take it back (the sheet's pickers would disagree)
         var newProject = newProject
         newProject.output = project.output
+        // A split gives the right half a new ID but it still reads the same
+        // file. Keep the preview audible immediately, including after undo.
+        if newProject.audioClips != project.audioClips {
+            for piece in newProject.audioList where musicTracks[piece.id] == nil {
+                guard let file = piece.fileName,
+                      let source = project.audioList.first(where: { $0.fileName == file && musicTracks[$0.id] != nil }) else { continue }
+                musicTracks[piece.id] = musicTracks[source.id]
+                musicAssets[piece.id] = musicAssets[source.id]
+            }
+        }
         project = newProject
         // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): whatever puts the
         // first videos in (the + flows, the samples, an undo) fits it again, or the timeline opens on a tenth of a second
@@ -1283,7 +1398,7 @@ final class EditorModel {
     private static let hintsKey = "shownHints"
     func hint(_ key: String, _ text: String) {
         var shown = UserDefaults.standard.stringArray(forKey: Self.hintsKey) ?? []
-        guard !shown.contains(key), !CommandLine.arguments.contains("-ui-test") else { return }
+        guard UserDefaults.standard.object(forKey: "BOKKI.showHints") as? Bool != false, !shown.contains(key), !CommandLine.arguments.contains("-ui-test") else { return }
         shown.append(key)
         UserDefaults.standard.set(shown, forKey: Self.hintsKey)
         flash(text)
@@ -1320,13 +1435,32 @@ final class EditorModel {
         }
     }
 
+    /// Match the source keys built by editPlanWithMap. Rendered transitions and effects have
+    /// different URLs, so the planner will read those files even if the clip ID is unchanged.
+    var previewGrids: [SourceRef: FrameGrid] {
+        var known: [SourceRef: FrameGrid] = [:]
+        for clip in project.clips {
+            guard let video = videos[clip.id], let grid = grids[clip.id] else { continue }
+            var source = SourceRef(id: clip.assetIdentifier, url: video.url)
+            source.fill = project.clipFills?[clip.id]
+            source.adjust = project.clipAdjusts?[clip.id]
+            known[source] = grid
+        }
+        return known
+    }
+
     private func refreshKinds() async {
         guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil && grids[$0.id] != nil }) else { cutKinds = [:]; return }
         let measured = project
+        // The first kept cut may be a photo, a smaller movie or in another
+        // orientation. Re-evaluate the encoder's reference after edits.
+        if referenceCuts != project.cuts && (hasMixedFrames || referenceSize != referenceClipID.flatMap({ displaySize(of: $0) })) {
+            await refreshOutput()
+            guard !Task.isCancelled, measured == project else { return }
+        }
         do {
-            let (plan, segmentOfCut) = try project.editPlanWithMap(source: { SourceRef(url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
-            var known: [SourceRef: FrameGrid] = [:]
-            for clip in project.clips { if let video = videos[clip.id], let grid = grids[clip.id] { known[SourceRef(url: video.url)] = grid } }
+            let (plan, segmentOfCut) = try project.editPlanWithMap(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportJoinFade)
+            let known = previewGrids
             let kinds = try await CutExporter.segmentKinds(plan: plan, options: await options(for: plan), grids: known)
             // an edit landed while this ran: its own refresh follows, and these kinds belong to the old cut list
             guard !Task.isCancelled, measured == project else { return }
@@ -1372,6 +1506,8 @@ final class EditorModel {
 
     // MARK: - Output (canvas and size presets)
 
+    var copyOnly = false { didSet { scheduleKinds() } }
+    var exportJoinFade: Double { copyOnly ? 0 : exportOptions().joinFade }
     /// Draw the subtitles into the picture on export (otherwise they are only offered as an .srt file).
     var burnSubtitles = false
     var hasSubtitles: Bool { !(project.subtitles ?? []).isEmpty }
@@ -1381,6 +1517,7 @@ final class EditorModel {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(project.name.isEmpty ? "BOKKI" : project.name).srt")
         do { try project.srt().write(to: url, atomically: true, encoding: .utf8); return url } catch { return nil }
     }
+    var outputCodec: OutputSpec.Codec = .source { didSet { outputChanged() } }
     var outputCanvas: OutputSpec.Canvas = .original { didSet { outputChanged() } }
     var outputPreset: OutputSpec.Preset = .original { didSet { outputChanged() } }
     var outputFit: OutputSpec.Fit = .fit { didSet { outputChanged() } }
@@ -1397,15 +1534,8 @@ final class EditorModel {
     var exportedContainer: OutputContainer = .mov
 
     var showOutputOptions = false
-    /// A new edit starts by asking for the frame (shape, size) or to match the first video.
+    /// Start in the original frame. The chip in the editor opens the canvas on demand.
     var showStartCanvas = false
-    /// A new edit asks for its frame once the first videos are in (there is no first video to match before that).
-    @ObservationIgnored private var startCanvasPending = false
-    func noteFirstVideos(wasEmpty: Bool) {
-        guard wasEmpty, !project.clips.isEmpty, startCanvasPending else { return }
-        startCanvasPending = false
-        showStartCanvas = true
-    }
     /// Display size of the reference clip (the picture size the export has without a choice), filled in by `refreshOutput`.
     private(set) var referenceSize: CGSize?
     /// What the current choice gives: the frame and the estimated file size (nil spec = the export stays as it is).
@@ -1413,20 +1543,61 @@ final class EditorModel {
     private(set) var outputEstimateBytes: Int64 = 0
     /// nil keeps the reference clip's frame rate; otherwise every cut is re-encoded at this rate.
     var outputFrameRate: Double? = nil { didSet { outputChanged() } }
-    /// The rates offered: the usual ones up to the first video's own (a higher rate would only repeat frames).
+    private var outputReference: UUID?
+    @ObservationIgnored private var referenceCuts: [Cut] = []
+    var referenceClipID: UUID? {
+        let kept = project.cuts.filter { !$0.isDeleted }
+        if let id = outputReference, kept.contains(where: { $0.clipID == id }) { return id }
+        return kept.first(where: { project.clip($0.clipID)?.isImage == false })?.clipID ?? kept.first?.clipID
+    }
+    /// The usual frame rates up to that of the footage selected by the encoder.
     var frameRateChoices: [Double] {
-        let reference = project.cuts.first(where: { !$0.isDeleted }).flatMap { clipFPS[$0.clipID] } ?? 30
+        let reference = referenceClipID.flatMap { clipFPS[$0] } ?? 30
         return [24, 25, 29.97, 30, 50, 59.94, 60].filter { $0 <= reference + 0.1 }
     }
     static func frameRateLabel(_ fps: Double) -> String { fps == fps.rounded() ? "\(Int(fps)) fps" : String(format: "%.2f fps", fps) }
-    var isOutputOriginal: Bool { outputCanvas == .original && outputPreset == .original && outputFrameRate == nil }
+    var isOutputOriginal: Bool { outputCodec == .source && outputCanvas == .original && outputPreset == .original && outputFrameRate == nil }
+
+    private var hasMixedFrames: Bool {
+        guard let id = referenceClipID, let size = displaySize(of: id) else { return false }
+        return project.cuts.contains { !$0.isDeleted && displaySize(of: $0.clipID) != size }
+    }
+
+    // The canvas sheet holds a draft. Committing several pickers together
+    // should only scan the sources once, with the final values.
+    @ObservationIgnored private var applyingFrame = false
+    func applyFrame(canvas: OutputSpec.Canvas, preset: OutputSpec.Preset, fit: OutputSpec.Fit,
+                    fps: Double?, codec: OutputSpec.Codec, container: OutputContainer, overrides: [UUID: Bool]) {
+        applyingFrame = true
+        outputCanvas = canvas
+        outputPreset = preset
+        outputFit = fit
+        outputFrameRate = fps
+        outputCodec = codec
+        outputContainer = container
+        applyingFrame = false
+        let changes = Set(overrides.keys).union(project.clipFills?.keys.map { $0 } ?? [])
+            .filter { overrides[$0] != project.clipFills?[$0] }
+        if !changes.isEmpty {
+            perform { project in
+                for id in changes { project.setClipFill(clipID: id, fill: overrides[id]) }
+            }
+        }
+        outputChanged()
+    }
 
     private func outputChanged() {
+        guard !applyingFrame else { return }
+        if outputCanvas == .original && outputFit == .fill {
+            applyingFrame = true
+            outputFit = .fit
+            applyingFrame = false
+        }
         // kept with the edit: without this a 9:16 edit opened again in the first video's frame
         // "Small file" in the first video's own frame is the export sheet's "send in a message": it is for that one file, and
         // kept it would open the edit small next time. With a shape chosen it is part of that frame and is kept.
         let preset: OutputSpec.Preset = outputCanvas == .original && outputPreset == .small ? .original : outputPreset
-        // in the first video's own frame there is nothing to fit, so a fit left over from an earlier shape is not a choice
+        // In automatic mode, only per-source overrides can crop a mismatched picture.
         let choice = outputCanvas == .original && preset == .original && outputFrameRate == nil ? nil
             : OutputChoice(canvas: outputCanvas, preset: preset, fit: outputFit, frameRate: outputFrameRate)
         if project.output != choice { project.output = choice; hasUnsavedChanges = true; scheduleAutosave() }
@@ -1436,13 +1607,31 @@ final class EditorModel {
 
     /// Recomputes the frame and size estimate for the choice made in the output sheet.
     func refreshOutput() async {
+        let cuts = project.cuts
+        let previousReference = referenceClipID
         guard project.hasKeptCuts, project.clips.allSatisfy({ videos[$0.id] != nil }),
               let plan = try? project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }),
-              let size = try? await CutExporter.referenceDisplaySize(plan: plan) else { outputSpec = nil; return }
+              let picture = try? await CutExporter.referencePicture(plan: plan) else {
+            guard !Task.isCancelled, project.cuts == cuts else { return }
+            outputSpec = nil
+            previewSpec = nil
+            referenceCuts = []
+            outputReference = nil
+            referenceSize = nil
+            outputEstimateBytes = 0
+            return
+        }
+        guard !Task.isCancelled, project.cuts == cuts else { return }
+        referenceCuts = cuts
+        outputReference = cuts.first { !$0.isDeleted && project.clip($0.clipID)?.assetIdentifier == picture.source.id }?.clipID
+        let size = picture.size
         referenceSize = size
-        outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate)
+        outputSpec = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate, codec: outputCodec)
         outputEstimateBytes = estimateExportBytes(spec: outputSpec)
-        if outputSpec != previewSpec { previewSpec = outputSpec; rebuildItems() }       // the preview shows the chosen frame
+        if outputSpec != previewSpec || referenceClipID != previousReference {
+            previewSpec = outputSpec
+            if loadState == .ready { rebuildItems() }
+        }
     }
     @ObservationIgnored private var previewSpec: OutputSpec?
 
@@ -1452,11 +1641,12 @@ final class EditorModel {
 
     var outputSummary: OutputSummary? {
         let kept = project.cuts.filter { !$0.isDeleted }
-        guard let first = kept.first, let info = clipInfo[first.clipID] else { return nil }
+        guard let id = referenceClipID, let info = clipInfo[id] else { return nil }
         let seconds = kept.reduce(0.0) { $0 + $1.timelineDuration.seconds }
         let quality: String
         switch outputPreset {
         case .original: quality = outputSpec == nil ? tr("Original quality", "원본 화질") : tr("Original-based", "원본 기준")
+        case .uhd2160: quality = "4K"
         case .hd1080: quality = "1080p"
         case .hd720: quality = "720p"
         case .small: quality = tr("Small file", "작은 용량")
@@ -1470,10 +1660,39 @@ final class EditorModel {
     /// The export options for `plan`: the settings' options plus the chosen canvas and preset.
     func options(for plan: EditPlan) async -> ExportOptions {
         var options = exportOptions()
+        options.copyOnly = copyOnly
+        options.joinFade = exportJoinFade
         if !isOutputOriginal, let size = try? await CutExporter.referenceDisplaySize(plan: plan) {
-            options.output = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate)
+            options.output = OutputSpec.make(canvas: outputCanvas, preset: outputPreset, fit: outputFit, reference: size, frameRate: outputFrameRate, codec: outputCodec)
         }
         return options
+    }
+
+    /// Settings independent of the source scan. Only subtitles that survive the cuts can change the picture.
+    var copyBlocker: String? {
+        if !isOutputOriginal { return tr("Changing codec, size or frame rate requires encoding.", "코덱, 크기나 프레임을 바꾸면 영상 전체를 다시 만들어요.") }
+        if hasSubtitles && burnSubtitles && !project.keptSubtitleCues.isEmpty {
+            return tr("To copy the video, turn off Burn into the video and share captions as SRT.",
+                      "무인코딩으로 저장하려면 ‘영상에 입히기’를 끄고 자막을 SRT로 공유하세요.")
+        }
+        return nil
+    }
+
+    /// Evaluate the strict path even when the switch is off. The optional automatic join fades are disabled on that path.
+    func checkOriginalCopy() async throws -> String? {
+        var sources: [UUID: SourceRef] = [:]
+        for clip in project.clips {
+            guard let url = videos[clip.id]?.url else { throw PhotoError.notFound }
+            let source = SourceRef(id: clip.assetIdentifier, url: url)
+            sources[clip.id] = source
+        }
+        guard project.cuts.allSatisfy({ sources[$0.clipID] != nil }) else { throw PhotoError.notFound }
+        let plan = try project.editPlan(source: { sources[$0.id]! }, joinFade: 0,
+                                        audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
+        var options = exportOptions()
+        options.copyOnly = true
+        options.joinFade = 0
+        return try await CutExporter.copyObstacle(plan: plan, options: options, grids: previewGrids)
     }
 
     /// The Export button: opens the output sheet (canvas, size), where the export is started.
@@ -1532,9 +1751,11 @@ final class EditorModel {
     /// Writes the edit now (no pause, no toast). An empty project is never written.
     func autosaveNow() {
         autosaveTask?.cancel()
-        guard !project.clips.isEmpty else { return }
+        // Opening Settings or dismissing a failed load must not replace saved undo
+        // history with the empty stacks present before media loading completes.
+        guard loadState == .ready, !project.clips.isEmpty else { return }
         project.playhead = RationalTime(time)
-        guard store.save(project) else { return }
+        guard store.save(project, undo: undoStack, redo: redoStack) else { return }
         hasUnsavedChanges = false
         isNewProject = false
         UserDefaults.standard.set(project.id.uuidString, forKey: Self.restoreKey)
@@ -1544,9 +1765,10 @@ final class EditorModel {
     /// Writes the edit data (JSON) into the app. The Photos original is untouched.
     @discardableResult
     func save() -> Bool {
+        guard loadState == .ready else { return false }
         if isPlaying { pause() }
         project.playhead = RationalTime(time)
-        guard store.save(project) else { flash(tr("Couldn't save", "저장하지 못했습니다")); return false }
+        guard store.save(project, undo: undoStack, redo: redoStack) else { flash(tr("Couldn't save", "저장하지 못했습니다")); return false }
         hasUnsavedChanges = false
         isNewProject = false
         return true

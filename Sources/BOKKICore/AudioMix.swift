@@ -183,8 +183,12 @@ public enum AudioMix {
         session.outputURL = destination
         session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
-        if container == .mov { session.metadata = try await src.load(.metadata) }
-        do { try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) }) }
+        let movieTags = container == .mov ? try await src.load(.metadata) : []
+        if container == .mov { session.metadata = movieTags }
+        do {
+            try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
+            if container == .mov { try await BokkiCapture.verifyMovieMetadata(movieTags, in: AVURLAsset(url: destination)) }
+        }
         catch { try? FileManager.default.removeItem(at: destination); throw error }   // no half-written file left as the result
         notes.append(String(format: tr("Sound mixed in: %d layer(s); the picture is unchanged.", "소리 섞기: %d개 레이어. 영상은 그대로입니다."), layers.count))
         // The mix replaces the file's sound with one track. Extra sound tracks (an iPhone's spatial audio) would play
@@ -244,8 +248,8 @@ public enum AudioMix {
         // picture
         if let va = try await a.loadTracks(withMediaType: .video).first, let vb = try await b.loadTracks(withMediaType: .video).first {
             let whole = CMTimeRange(start: .zero, duration: durationA)
-            let ra = try await CutVerifier.videoFrames(asset: a, track: va, range: whole, origin: .zero, mapping: try await va.load(.segments))
-            let rb = try await CutVerifier.videoFrames(asset: b, track: vb, range: whole, origin: .zero, mapping: try await vb.load(.segments))
+            let ra = try await CutVerifier.videoFrames(asset: a, track: va, range: whole, origin: .zero, mapping: MediaEditIndex(segments: try await va.load(.segments)))
+            let rb = try await CutVerifier.videoFrames(asset: b, track: vb, range: whole, origin: .zero, mapping: MediaEditIndex(segments: try await vb.load(.segments)))
             if let problem = CutVerifier.compareVideo(ra, rb, tolerance: 1.0 / 600) { failures.append(tr("picture: \(problem)", "영상: \(problem)")) }
             else { details.append(tr("picture: \(ra.shown.count) frames identical in data and display time", "영상: \(ra.shown.count)프레임이 데이터와 표시 시각까지 동일")) }
         } else { failures.append(tr("picture: no video track", "영상 트랙 없음")) }

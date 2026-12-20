@@ -7,9 +7,10 @@ import SwiftUI
 struct StartScreen: View {
     let library: PhotoLibrary
     var recentProjects: [EditProject] = []
-    /// The samples are on their way into Photos (the button shows it and takes no second tap).
+    /// The sample clips are being opened directly from the bundle.
     var addingSamples = false
     let onChoose: () -> Void
+    let onAlbum: () -> Void
     let onSamples: () -> Void
     var onOpenProject: ((EditProject) -> Void)?
     var onProjects: (() -> Void)?
@@ -37,10 +38,11 @@ struct StartScreen: View {
 
     private var header: some View {
         VStack(spacing: BKSpacing.sm) {
-            Text(tr("Cut out what you don't need.\nKeep the quality.", "필요 없는 부분만 빼고,\n화질은 그대로"))
+            Text("BOKKI  ·  B for Beginner").font(BKFont.subhead).foregroundStyle(BKColor.onMediaSecondary)
+            Text(tr("Make a video.\nKeep every moment.", "영상 편집,\n처음이어도 괜찮아요."))
                 .font(BKFont.display).foregroundStyle(BKColor.onMedia)
                 .multilineTextAlignment(.center).minimumScaleFactor(0.8)
-            Text(tr("Three steps. Your original video is never changed.", "세 걸음이면 됩니다. 원본 영상은 바뀌지 않습니다."))
+            Text(tr("Replay and restore removed scenes at any time.", "지운 장면도 언제든 다시 보고 복원할 수 있어요."))
                 .font(BKFont.body).foregroundStyle(BKColor.onMediaSecondary)
                 .multilineTextAlignment(.center)
         }
@@ -51,7 +53,7 @@ struct StartScreen: View {
     /// Choose → delete → save: the whole job, as a picture.
     private var steps: some View {
         HStack(alignment: .top, spacing: BKSpacing.xs) {
-            step(1, "photo.on.rectangle.angled", tr("Choose", "고르기"), tr("Videos from your library", "앨범에서 영상 선택"))
+            step(1, "photo.on.rectangle.angled", tr("Choose", "고르기"), tr("Videos and photos", "영상과 사진 선택"))
             arrow
             step(2, "scissors", tr("Delete", "지우기"), tr("The parts you don't need", "필요 없는 부분 삭제"))
             arrow
@@ -88,11 +90,13 @@ struct StartScreen: View {
 
     private var actions: some View {
         VStack(spacing: BKSpacing.md) {
-            BKPrimaryButton(title: tr("Choose videos", "영상 고르기"), systemImage: "plus", accessibilityID: "addFirstVideos", action: onChoose)
+            BKPrimaryButton(title: tr("Start with videos & photos", "영상·사진으로 시작하기"), systemImage: "plus", accessibilityID: "startWithScenes", action: onChoose)
+            Button(tr("Browse video albums", "영상 앨범에서 고르기"), action: onAlbum)
+                .accessibilityIdentifier("addFirstVideos")
             Button(action: onSamples) {
                 HStack(spacing: BKSpacing.sm) {
                     if addingSamples { ProgressView().tint(.white) } else { Image(systemName: "sparkles") }
-                    Text(tr("Practice with sample videos", "샘플 영상으로 연습하기"))
+                    Text(tr("One-minute sample walkthrough", "샘플로 1분 만에 배워보기"))
                 }
                 .font(BKFont.callout).foregroundStyle(BKColor.onMedia)
                 .frame(maxWidth: .infinity).frame(height: BKHit.min)
@@ -101,8 +105,10 @@ struct StartScreen: View {
             }
             .buttonStyle(.plain)
             .disabled(addingSamples)
-            .accessibilityHint(tr("Adds six short sample videos to Photos and opens them here.", "샘플 영상 6개를 사진 앱에 넣고 여기서 엽니다."))
+            .accessibilityHint(tr("Opens six sample videos without accessing Photos.", "사진 접근 없이 샘플 영상 6개를 여기서 엽니다."))
             .accessibilityIdentifier("trySamples")
+            Text(tr("Practice without giving access to Photos.", "사진 접근 없이 연습할 수 있어요."))
+                .font(BKFont.caption).foregroundStyle(BKColor.onMediaSecondary)
         }
         .padding(.horizontal, BKSpacing.xl)
         .frame(maxWidth: 420)

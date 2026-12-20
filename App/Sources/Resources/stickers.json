@@ -1,0 +1,1052 @@
+[
+ {
+  "id": "arrow-up",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위쪽 화살표"
+ },
+ {
+  "id": "arrow-down",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "아래쪽 화살표"
+ },
+ {
+  "id": "arrow-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "오른쪽 화살표"
+ },
+ {
+  "id": "arrow-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "왼쪽 화살표"
+ },
+ {
+  "id": "arrow-up-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "오른쪽 위 화살표"
+ },
+ {
+  "id": "arrow-up-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "왼쪽 위 화살표"
+ },
+ {
+  "id": "arrow-down-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "오른쪽 아래 화살표"
+ },
+ {
+  "id": "arrow-down-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "왼쪽 아래 화살표"
+ },
+ {
+  "id": "arrow-right-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "좌우 화살표"
+ },
+ {
+  "id": "arrow-up-down",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위아래 화살표"
+ },
+ {
+  "id": "arrows-up-from-line",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위로 올리기"
+ },
+ {
+  "id": "move-up-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "오른쪽 위로 이동"
+ },
+ {
+  "id": "move-down-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "왼쪽 아래로 이동"
+ },
+ {
+  "id": "corner-down-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "아래에서 왼쪽으로"
+ },
+ {
+  "id": "corner-down-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "아래에서 오른쪽으로"
+ },
+ {
+  "id": "corner-up-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위에서 왼쪽으로"
+ },
+ {
+  "id": "corner-up-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위에서 오른쪽으로"
+ },
+ {
+  "id": "undo-2",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "되돌리기"
+ },
+ {
+  "id": "redo-2",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "다시 실행"
+ },
+ {
+  "id": "chevrons-right",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "오른쪽 이중 화살표"
+ },
+ {
+  "id": "chevrons-left",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "왼쪽 이중 화살표"
+ },
+ {
+  "id": "chevrons-up",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "위쪽 이중 화살표"
+ },
+ {
+  "id": "chevrons-down",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "아래쪽 이중 화살표"
+ },
+ {
+  "id": "refresh-cw",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "새로고침"
+ },
+ {
+  "id": "rotate-ccw",
+  "ko": "화살표",
+  "en": "Arrows",
+  "glyph": "",
+  "nameKO": "반시계 방향 회전"
+ },
+ {
+  "id": "minus",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "가로선 빼기"
+ },
+ {
+  "id": "equal",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "등호"
+ },
+ {
+  "id": "slash",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "사선"
+ },
+ {
+  "id": "move-horizontal",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "가로 양방향"
+ },
+ {
+  "id": "move-vertical",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "세로 양방향"
+ },
+ {
+  "id": "circle",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "원 동그라미"
+ },
+ {
+  "id": "square",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "정사각형 네모"
+ },
+ {
+  "id": "triangle",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "삼각형"
+ },
+ {
+  "id": "diamond",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "다이아몬드 마름모"
+ },
+ {
+  "id": "hexagon",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "육각형"
+ },
+ {
+  "id": "pentagon",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "오각형"
+ },
+ {
+  "id": "octagon",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "팔각형"
+ },
+ {
+  "id": "rectangle-horizontal",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "가로 직사각형"
+ },
+ {
+  "id": "rectangle-vertical",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "세로 직사각형"
+ },
+ {
+  "id": "circle-dashed",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "점선 원"
+ },
+ {
+  "id": "square-dashed",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "점선 사각형"
+ },
+ {
+  "id": "shapes",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "여러 도형"
+ },
+ {
+  "id": "cross",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "십자가"
+ },
+ {
+  "id": "plus",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "더하기"
+ },
+ {
+  "id": "x",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "엑스"
+ },
+ {
+  "id": "infinity",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "무한대"
+ },
+ {
+  "id": "asterisk",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "별표"
+ },
+ {
+  "id": "percent",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "퍼센트"
+ },
+ {
+  "id": "hash",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "해시태그"
+ },
+ {
+  "id": "equal-not",
+  "ko": "선·도형",
+  "en": "Shapes",
+  "glyph": "",
+  "nameKO": "같지 않음"
+ },
+ {
+  "id": "heart",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "하트 사랑"
+ },
+ {
+  "id": "heart-crack",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "깨진 하트"
+ },
+ {
+  "id": "heart-handshake",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "악수 하트"
+ },
+ {
+  "id": "heart-pulse",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "심장 박동"
+ },
+ {
+  "id": "smile",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "미소"
+ },
+ {
+  "id": "laugh",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "웃음"
+ },
+ {
+  "id": "angry",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "화남"
+ },
+ {
+  "id": "frown",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "슬픔"
+ },
+ {
+  "id": "meh",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "무표정"
+ },
+ {
+  "id": "smile-plus",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "웃는 얼굴 추가"
+ },
+ {
+  "id": "annoyed",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "짜증"
+ },
+ {
+  "id": "biceps-flexed",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "근육 힘내"
+ },
+ {
+  "id": "thumbs-up",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "엄지 척 좋아요"
+ },
+ {
+  "id": "thumbs-down",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "싫어요"
+ },
+ {
+  "id": "hand",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "손바닥"
+ },
+ {
+  "id": "hand-heart",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "손 하트"
+ },
+ {
+  "id": "hand-metal",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "록 손짓"
+ },
+ {
+  "id": "hand-helping",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "도움의 손길"
+ },
+ {
+  "id": "party-popper",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "축하 폭죽"
+ },
+ {
+  "id": "gift",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "선물"
+ },
+ {
+  "id": "sparkles",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "반짝임"
+ },
+ {
+  "id": "star",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "별"
+ },
+ {
+  "id": "crown",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "왕관"
+ },
+ {
+  "id": "trophy",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "우승컵 트로피"
+ },
+ {
+  "id": "medal",
+  "ko": "감정",
+  "en": "Reactions",
+  "glyph": "",
+  "nameKO": "메달"
+ },
+ {
+  "id": "badge-check",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "인증 배지"
+ },
+ {
+  "id": "check",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "체크 표시"
+ },
+ {
+  "id": "circle-check",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "확인 체크"
+ },
+ {
+  "id": "circle-x",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "취소 엑스"
+ },
+ {
+  "id": "circle-help",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "물음표"
+ },
+ {
+  "id": "circle-alert",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "느낌표"
+ },
+ {
+  "id": "triangle-alert",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "주의 경고"
+ },
+ {
+  "id": "badge-alert",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "주의 배지"
+ },
+ {
+  "id": "badge-info",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "정보 배지"
+ },
+ {
+  "id": "info",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "정보 안내"
+ },
+ {
+  "id": "message-circle",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "둥근 말풍선"
+ },
+ {
+  "id": "message-square",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "네모 말풍선"
+ },
+ {
+  "id": "message-square-more",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "대화 말풍선"
+ },
+ {
+  "id": "messages-square",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "채팅"
+ },
+ {
+  "id": "quote",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "인용 부호"
+ },
+ {
+  "id": "speech",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "말하기"
+ },
+ {
+  "id": "megaphone",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "확성기"
+ },
+ {
+  "id": "bell",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "알림 종"
+ },
+ {
+  "id": "bell-ring",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "울리는 종"
+ },
+ {
+  "id": "alarm-clock",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "알람 시계"
+ },
+ {
+  "id": "timer",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "타이머"
+ },
+ {
+  "id": "eye",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "눈"
+ },
+ {
+  "id": "target",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "과녁 목표"
+ },
+ {
+  "id": "scan",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "스캔"
+ },
+ {
+  "id": "focus",
+  "ko": "강조",
+  "en": "Labels",
+  "glyph": "",
+  "nameKO": "초점"
+ },
+ {
+  "id": "plane",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "비행기"
+ },
+ {
+  "id": "car",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "자동차"
+ },
+ {
+  "id": "train-front",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "기차"
+ },
+ {
+  "id": "bus",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "버스"
+ },
+ {
+  "id": "bike",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "자전거"
+ },
+ {
+  "id": "ship",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "배"
+ },
+ {
+  "id": "sailboat",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "돛단배"
+ },
+ {
+  "id": "tent",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "캠핑 텐트"
+ },
+ {
+  "id": "mountain",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "산"
+ },
+ {
+  "id": "mountain-snow",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "눈 덮인 산"
+ },
+ {
+  "id": "sun",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "태양 해"
+ },
+ {
+  "id": "moon",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "달"
+ },
+ {
+  "id": "cloud",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "구름"
+ },
+ {
+  "id": "cloud-rain",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "비구름"
+ },
+ {
+  "id": "snowflake",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "눈송이"
+ },
+ {
+  "id": "umbrella",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "우산"
+ },
+ {
+  "id": "rainbow",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "무지개"
+ },
+ {
+  "id": "waves",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "바다 파도"
+ },
+ {
+  "id": "sunset",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "일몰 노을"
+ },
+ {
+  "id": "sunrise",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "일출 해돋이"
+ },
+ {
+  "id": "map",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "지도"
+ },
+ {
+  "id": "map-pin",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "위치 핀"
+ },
+ {
+  "id": "compass",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "나침반"
+ },
+ {
+  "id": "camera",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "카메라"
+ },
+ {
+  "id": "luggage",
+  "ko": "여행",
+  "en": "Travel",
+  "glyph": "",
+  "nameKO": "여행 가방"
+ },
+ {
+  "id": "coffee",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "커피"
+ },
+ {
+  "id": "cup-soda",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "탄산음료"
+ },
+ {
+  "id": "beer",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "맥주"
+ },
+ {
+  "id": "wine",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "와인"
+ },
+ {
+  "id": "cake",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "생일 케이크"
+ },
+ {
+  "id": "ice-cream-cone",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "아이스크림"
+ },
+ {
+  "id": "pizza",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "피자"
+ },
+ {
+  "id": "sandwich",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "샌드위치"
+ },
+ {
+  "id": "apple",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "사과"
+ },
+ {
+  "id": "cherry",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "체리"
+ },
+ {
+  "id": "candy",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "사탕"
+ },
+ {
+  "id": "fish",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "물고기"
+ },
+ {
+  "id": "dog",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "강아지 개"
+ },
+ {
+  "id": "cat",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "고양이"
+ },
+ {
+  "id": "rabbit",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "토끼"
+ },
+ {
+  "id": "bird",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "새"
+ },
+ {
+  "id": "paw-print",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "발자국"
+ },
+ {
+  "id": "music",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "음표 음악"
+ },
+ {
+  "id": "mic",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "마이크"
+ },
+ {
+  "id": "headphones",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "헤드폰"
+ },
+ {
+  "id": "clapperboard",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "촬영 슬레이트"
+ },
+ {
+  "id": "film",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "영화 필름"
+ },
+ {
+  "id": "gamepad",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "게임기"
+ },
+ {
+  "id": "book-open",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "책"
+ },
+ {
+  "id": "house",
+  "ko": "일상",
+  "en": "Everyday",
+  "glyph": "",
+  "nameKO": "집"
+ }
+]

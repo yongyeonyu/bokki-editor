@@ -38,9 +38,11 @@ enum SubtitleBurn {
                 return CTParagraphStyleCreate(&setting, 1)
             }
         }()
-        var attributes: [NSAttributedString.Key: Any] = [
+        // Core Text snapshots the attributes when creating the framesetter.
+        let rgb = style.rgb
+        let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1),
             NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
         ]
         let framesetter = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
@@ -59,15 +61,13 @@ enum SubtitleBurn {
         let textRect = box.insetBy(dx: fontSize / 2, dy: fontSize * 0.25)
         let path = CGPath(rect: textRect, transform: nil)
         if style.outline > 0 {
-            // the outline first (stroked black, as wide as the style says), the white letters over it
+            // Draw the outline first, then the styled letters.
             var stroked = attributes
             stroked[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 1)
             stroked[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = CGFloat(style.outline) * 100 * 2   // percent of the font size, both sides
             let outline = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: stroked))
             CTFrameDraw(CTFramesetterCreateFrame(outline, CFRange(location: 0, length: 0), path, nil), context)
         }
-        let rgb = style.rgb
-        attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
         CTFrameDraw(frame, context)
         return context.makeImage()

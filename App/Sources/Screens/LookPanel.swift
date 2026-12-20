@@ -26,8 +26,8 @@ struct LookPanel: View {
     }
 
     private var look: CutLook? { chosen.map { CutLook(id: $0, intensity: strength) } }
-    /// Changes with the choice and (in steps of 5%) the strength: the big picture is drawn again for each.
-    private var previewKey: String { "\(chosen ?? "-")|\(Int((strength * 20).rounded()))|\(picture == nil ? 0 : 1)" }
+    /// Keep the camera's exact setting until the user adjusts the slider.
+    private var previewKey: String { "\(chosen ?? "-")|\(strength.bitPattern)|\(picture == nil ? 0 : 1)" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,9 +46,9 @@ struct LookPanel: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text(tr("Strength", "강도")).font(.subheadline).foregroundStyle(.secondary)
-                            Slider(value: $strength, in: 0.1...1, step: 0.05)
+                            Slider(value: $strength, in: min(0.001, current?.intensity ?? 1)...1, step: 0.001)
                                 .accessibilityIdentifier("lookStrength")
-                            Text("\(Int((strength * 100).rounded()))%").font(.subheadline.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                            Text(strength, format: .percent.precision(.fractionLength(0...2))).font(.subheadline.monospacedDigit()).frame(minWidth: 52, alignment: .trailing)
                         }
                         .disabled(chosen == nil).opacity(chosen == nil ? 0.4 : 1)
                         Toggle(tr("Apply to every cut", "모든 컷에 적용"), isOn: $allCuts)
@@ -82,6 +82,8 @@ struct LookPanel: View {
         .task(id: previewKey) {
             guard let picture else { return }
             guard let look, let table = LookLibrary.look(id: look.id) else { preview = picture; return }
+            try? await Task.sleep(for: .milliseconds(65))
+            guard !Task.isCancelled else { return }
             let made = await Task.detached(priority: .userInitiated) { LookGrader(look: table, intensity: look.intensity).graded(picture) }.value
             if !Task.isCancelled, let made { preview = made }
         }

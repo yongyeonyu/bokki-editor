@@ -202,7 +202,7 @@ public enum LookBaker {
 
     public static func cacheURL(source: SourceRef, range: CMTimeRange, look: CutLook) -> URL {
         func t(_ x: CMTime) -> String { "\(x.value)/\(x.timescale)" }
-        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(look.id)|\(Int((look.intensity * 1000).rounded()))|\(source.adjust.map { "\($0)" } ?? "")|v1"
+        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(look.id)|\(look.intensity.bitPattern)|\(source.adjust.map { "\($0)" } ?? "")|v2"
         var hash: UInt64 = 0xcbf29ce484222325                    // FNV-1a: stable across launches
         for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return cacheDirectory.appendingPathComponent(String(format: "look-%016llx.mov", hash))
@@ -299,7 +299,7 @@ extension LookBaker {
     /// What a made clip holds, written beside it (`look-<hash>.json`): a cut that is split or shortened after the filter
     /// went on is found inside the clip made for the longer cut, so cutting does not make the clip again.
     struct Made: Codable, Equatable {
-        var source: String, look: String, strength: Int, adjust: String
+        var source: String, look: String, strengthBits: UInt64, adjust: String
         var start: RationalTime, end: RationalTime
     }
 
@@ -308,7 +308,7 @@ extension LookBaker {
     nonisolated(unsafe) private static var index: [String: Made]?
 
     private static func made(source: SourceRef, range: CMTimeRange, look: CutLook) -> Made {
-        Made(source: "\(source.id)", look: look.id, strength: Int((look.intensity * 1000).rounded()), adjust: source.adjust.map { "\($0)" } ?? "",
+        Made(source: "\(source.id)", look: look.id, strengthBits: look.intensity.bitPattern, adjust: source.adjust.map { "\($0)" } ?? "",
              start: RationalTime(range.start), end: RationalTime(range.end))
     }
 
@@ -341,7 +341,7 @@ extension LookBaker {
         let want = made(source: source, range: range, look: look)
         let all = indexLock.withLock { loaded() }
         for (name, entry) in all.sorted(by: { $0.key < $1.key }) {
-            guard entry.source == want.source, entry.look == want.look, entry.strength == want.strength, entry.adjust == want.adjust,
+            guard entry.source == want.source, entry.look == want.look, entry.strengthBits == want.strengthBits, entry.adjust == want.adjust,
                   CMTimeCompare(entry.start.cmTime, range.start) <= 0, CMTimeCompare(entry.end.cmTime, range.end) >= 0 else { continue }
             let url = cacheDirectory.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }

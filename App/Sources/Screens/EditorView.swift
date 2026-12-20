@@ -1,12 +1,17 @@
 import BOKKICore
 import Photos
 import PhotosUI
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct EditorView: View {
     @State var model: EditorModel
     let library: PhotoLibrary
+    let incoming: IncomingMovies
+    let creator: CreatorInbox
+    let canReceive: Bool
+    @State private var offeredMovie: IncomingMovies.Request?
     /// Set when this is a single album video: swiping past the video moves to the neighbouring album video
     /// (delta, current asset id) and returns false at either end of the album.
     var onAlbumStep: ((Int, String) -> Bool)?
@@ -26,22 +31,27 @@ struct EditorView: View {
     @Environment(AppSettings.self) private var settings
     /// Which sheet, file picker and submenu is open (`EditorSheet`); `-home` opens the album straight away (screenshots).
     @State private var ui = EditorUI(sheet: CommandLine.arguments.contains("-home") ? .addClips : nil)
-    /// Adding the bundled sample videos (they go into Photos first, which takes a moment).
+    /// Loading the bundled sample videos.
     @State private var addingSamples = false
     @State private var logShareURL: URL?
     @State private var pickedImage: PhotosPickerItem?
+    @State private var sceneItems: [PhotosPickerItem] = []
+    @State private var lesson = 0
+    @State private var dismissedHints = Set<String>()
+    @State private var choosingTips = false
     @State private var confirmRevert = false
     /// The name being typed in "Rename project…" (nil: the alert is closed).
     @State private var renameText = ""
     @State private var showRename = false
     @State private var viewportWidth: CGFloat = 0
     @State private var pageOffset: CGFloat = 0
+    @State private var loadAttempt = 0
     /// The window's size class and size pick the arrangement (`EditorArrangement`): a narrow window is the phone layout.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.undoManager) private var undoManager
     @State private var windowSize: CGSize = .zero
 
-    var body: some View {
+    private var editorStage: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             switch model.loadState {
@@ -61,11 +71,25 @@ struct EditorView: View {
                 }
                 .padding(.horizontal, 32)
             case .failed(let message):
-                VStack(spacing: 16) {
-                    Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
-                    Text(message).multilineTextAlignment(.center).padding(.horizontal, 32)
-                    Button(tr("Close", "닫기"), action: onClose).buttonStyle(.borderedProminent)
-                }
+                ScrollView {
+                    VStack(spacing: 16) {
+                        Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
+                        Text(message).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        if model.project.isCreatorProject {
+                            Text(tr("Check that the original shots are available on this device. Your saved edit is unchanged.",
+                                    "이 기기의 사진 앱에서 원본을 확인해 주세요. 저장된 편집은 그대로 남아 있어요."))
+                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            if let settings = URL(string: UIApplication.openSettingsURLString) {
+                                Link(tr("Check Photos access", "사진 접근 설정 확인"), destination: settings)
+                            }
+                        }
+                        Button(tr("Try again", "다시 시도")) {
+                            library.refreshAuthorization()
+                            loadAttempt += 1
+                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("retryProjectLoad")
+                        Button(tr("Close", "닫기"), action: onClose).buttonStyle(.bordered)
+                    }.padding(24).frame(maxWidth: .infinity)
+                }.scrollBounceBehavior(.basedOnSize)
             case .ready:
                 content
             }
@@ -84,11 +108,32 @@ struct EditorView: View {
             // a panel has no dismiss animation to wait for: its closing work runs at once (a sheet's runs in onDismiss)
             if arrangement != .phone { sheetsClosed() }
         }
+    }
+
+    private var monitoredEditor: some View {
+        editorStage
+        .onChange(of: model.project.cuts) { old, new in
+            guard lesson != 0 else { return }
+            guard !new.isEmpty else { lesson = 0; return }
+            let removed = Set(old.filter(\.isDeleted).map(\.id))
+            if new.contains(where: { !$0.isDeleted && removed.contains($0.id) }) {
+                lesson = 4
+            } else if new.contains(where: { $0.isDeleted && !removed.contains($0.id) }) {
+                lesson = 3
+            } else if lesson != 4 {
+                if new.contains(where: \.isDeleted) { lesson = 3 }
+                else { lesson = Set(new.map(\.clipID)).count < new.count ? 2 : 1 }
+            }
+        }
+        .onChange(of: model.exportStage) { _, stage in
+            if case .done = stage { lesson = 0 }
+        }
         .onChange(of: selectionKey) { _, _ in panelSelectionChanged() }
-        .task {
+        .task(id: loadAttempt) {
             // the task runs again when the editor reappears (after a full-screen cover): the loaded project stays as it is
             guard model.loadState != .ready else { return }
             await model.load()
+            guard !Task.isCancelled, model.loadState == .ready else { return }
             let args = CommandLine.arguments
             if args.contains("-demo") { await model.runDemo() }
             if args.contains("-speed2") { model.applyDemoAdjustments() }
@@ -102,6 +147,10 @@ struct EditorView: View {
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
         .onReceive(NotificationCenter.default.publisher(for: .bokkiWillSwitchLanguage)) { _ in model.autosaveNow() }
+    }
+
+    private var editorDialogs: some View {
+        monitoredEditor
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -144,6 +193,107 @@ struct EditorView: View {
         }
         .logShareSheet($logShareURL)
         .sheet(item: systemSheet, onDismiss: sheetsClosed) { sheet in sheetContent(sheet) }
+    }
+
+    private var canPresentImport: Bool {
+        guard canReceive, scenePhase == .active, model.loadState == .ready,
+              !isCovered, !showFullScreen, ui.sheet == nil, !ui.chooseScenes, !addingSamples,
+              !showRename, !ui.showAudioMenu, model.pendingSRT == nil, model.timelapseFailure == nil,
+              logShareURL == nil, model.errorMessage == nil, model.addProgress == nil else { return false }
+        return true
+    }
+
+    private var nextMovieID: UUID? {
+        canPresentImport && !creator.wantsProjects ? incoming.first?.id : nil
+    }
+
+    private func acceptMovie(_ request: IncomingMovies.Request) {
+        guard incoming.begin(request) else { return }
+        if model.isPlaying { model.pause() }
+        let editID = model.project.id
+        model.addProgress = .init(done: 0, total: 1, download: nil)
+        model.addTask = Task {
+            defer {
+                model.addProgress = nil
+                incoming.finish(request)
+            }
+            if !library.hasAccess { await library.requestAccess() }
+            guard library.hasAccess else {
+                model.errorMessage = tr("Allow Photos access before adding this movie.", "이 영상을 추가하려면 사진 접근을 허용해 주세요.")
+                return
+            }
+            var saved = false
+            let savedNotice = tr("The copy is in Photos. You can add it from there.",
+                                 "사본은 사진 앱에 저장됐어요. 사진 앱에서 다시 선택할 수 있어요.")
+            do {
+                try Task.checkCancellation()
+                let result = try await ExternalVideoImport.add(request.url, library: library, nativeOnly: true)
+                saved = true
+                try Task.checkCancellation()
+                let clips = try await model.makeClips([result.asset])
+                guard model.project.id == editID else { throw CancellationError() }
+                let inserted = try await model.insertPrepared(clips, atEnd: true)
+                if !inserted {
+                    model.errorMessage = savedNotice
+                }
+            } catch is CancellationError {
+                model.flash(saved ? savedNotice : tr("Import cancelled", "가져오기를 취소했어요."))
+            } catch {
+                model.errorMessage = saved ? error.localizedDescription + "\n" + savedNotice : error.localizedDescription
+            }
+        }
+    }
+
+    private var canShowCreator: Bool {
+        guard creator.wantsProjects, offeredMovie == nil else { return false }
+        if case .failed = model.loadState { return canReceive && scenePhase == .active }
+        return canPresentImport
+    }
+
+    private var incomingPrompt: some View {
+        editorDialogs
+            .task(id: canShowCreator) {
+                guard canShowCreator else { return }
+                if model.isPlaying { model.pause() }
+                onProjects?()
+            }
+            .task(id: nextMovieID) {
+                guard let id = nextMovieID else { return }
+                // Let a cold launch restore its project and any previous alert finish dismissing.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, id == nextMovieID else { return }
+                offeredMovie = incoming.first
+            }
+            .alert(tr("Open in BOKKI Editor?", "BOKKI Editor에서 열까요?"),
+                   isPresented: Binding(get: { offeredMovie != nil }, set: { if !$0 { offeredMovie = nil } }),
+                   presenting: offeredMovie) { request in
+                Button(tr("Add to Photos and edit", "사진에 저장하고 편집")) { acceptMovie(request) }
+                Button(tr("Cancel", "취소"), role: .cancel) { incoming.finish(request) }
+            } message: { request in
+                let name = request.url.lastPathComponent
+                Text(model.project.cuts.isEmpty
+                     ? tr("Save a copy of \(name) in Photos and start editing.", "\(name) 사본을 사진 보관함에 저장하고 편집을 시작해요.")
+                     : tr("Save a copy of \(name) in Photos and append it to this edit.", "\(name) 사본을 사진 보관함에 저장하고 현재 편집의 맨 뒤에 붙여요."))
+            }
+    }
+
+    private var mediaPickers: some View {
+        incomingPrompt
+        .photosPicker(isPresented: $ui.chooseScenes, selection: $sceneItems, maxSelectionCount: nil, selectionBehavior: .ordered,
+                      matching: .any(of: [.videos, .images]), photoLibrary: .shared())
+        .onChange(of: sceneItems) { _, items in
+            guard !items.isEmpty else { return }
+            sceneItems = []
+            Task {
+                if !library.hasAccess { await library.requestAccess() }
+                let assets = items.compactMap { $0.itemIdentifier.flatMap { library.asset(id: $0) } }
+                guard assets.count == items.count else {
+                    model.errorMessage = tr("Give BOKKI access to all selected items in Photos settings and try again.", "사진 접근 설정에 선택한 항목을 추가하고 다시 시도해 주세요.")
+                    return
+                }
+                model.startAdding(assets, atPlayhead: true)
+            }
+        }
         .photosPicker(isPresented: $ui.showImagePicker, selection: $pickedImage, matching: .images)
         .onChange(of: pickedImage) { _, item in
             guard let item else { return }
@@ -160,6 +310,10 @@ struct EditorView: View {
             picked(url, as: kind)
         }
         .onChange(of: ui.filePick) { _, kind in if let kind { lastFilePick = kind } }
+    }
+
+    var body: some View {
+        mediaPickers
         .onChange(of: model.propertiesRequest) { _, kind in
             guard let kind else { return }
             switch kind { case .subtitle: ui.sheet = .subtitle(.text); case .audio: ui.sheet = .audio; case .overlay: ui.sheet = .overlay }
@@ -215,7 +369,9 @@ struct EditorView: View {
 
     /// An album picker (the test's stand-in when there is one).
     @ViewBuilder private func albumPicker(exclude: Set<String>, purpose: PickPurpose = .clips, add: @escaping ([PHAsset]) -> Void) -> some View {
-        if let picker {
+        if !library.hasAccess {
+            AccessView(library: library)
+        } else if let picker {
             picker(exclude, purpose, add, { ui.sheet = nil })
         } else {
             AddClipsSheet(library: library, exclude: exclude, onAdd: add)
@@ -224,6 +380,11 @@ struct EditorView: View {
 
     @ViewBuilder private func sheetContent(_ sheet: EditorSheet) -> some View {
         switch sheet {
+        case .speechStudio: SpeechStudio(model: model)
+        case .stickers: StickerShelf(model: model)
+        case .removedScenes: RemovedScenes(model: model)
+        case .cameraInfo: CaptureDetails(model: model)
+        case .placeCard: PlaceCardSheet(model: model)
         case .addClips:
             albumPicker(exclude: Set(model.project.clips.map(\.assetIdentifier))) { assets in model.startAdding(assets, atPlayhead: true) }
         case .addClipsAtEnd:
@@ -328,7 +489,8 @@ struct EditorView: View {
                 // nothing to edit yet: the start screen (docs/UX-MODEL.md), not the editor's empty bars and rows
                 startTopBar
                 StartScreen(library: library, recentProjects: recentProjects, addingSamples: addingSamples,
-                            onChoose: { addFlow { ui.sheet = .addClips } },
+                            onChoose: { addFlow { ui.chooseScenes = true } },
+                            onAlbum: { addFlow { ui.sheet = .addClips } },
                             onSamples: { addFlow { trySamples() } },
                             onOpenProject: onOpenProject, onProjects: onProjects,
                             onHelp: { ui.sheet = .help })
@@ -349,7 +511,7 @@ struct EditorView: View {
                     controlsRow
                     ClipStrip(model: model, onAdd: nil)
                     timelineArea
-                    if settings.showHints { hintBar }
+                    if settings.showHints || lesson > 0 { hintBar }
                     toolbar
                 case .wideLandscape:
                     // three areas: the preview as large as it can be, the property panel beside it (what is a sheet on the
@@ -366,7 +528,7 @@ struct EditorView: View {
                     }
                     ClipStrip(model: model, onAdd: nil)
                     timelineArea
-                    if settings.showHints { hintBar }
+                    if settings.showHints || lesson > 0 { hintBar }
                     toolbar
                 case .widePortrait:
                     // the phone's stack, larger; a property sheet opens as a panel under the tools, not over the preview
@@ -375,7 +537,7 @@ struct EditorView: View {
                     controlsRow
                     ClipStrip(model: model, onAdd: nil)
                     timelineArea
-                    if settings.showHints { hintBar }
+                    if settings.showHints || lesson > 0 { hintBar }
                     toolbar
                     if panelSheet != nil {
                         propertyPanel
@@ -412,8 +574,45 @@ struct EditorView: View {
     /// One sentence about what can be done right now, above the tools; a tap opens the guide.
     private var hintBar: some View {
         let hint = EditorGuide.hint(for: model, mediaMenu: ui.mediaMenu)
-        return BKHintBar(symbol: hint.symbol, text: hint.text, stateID: hint.id, accessibilityID: "editorHint") { ui.sheet = .help }
-            .animation(BKMotion.quick, value: hint.id)
+        return Group {
+            if lesson > 0 {
+                HStack {
+                    Text(lessonText).font(BKFont.subhead).frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("sampleStep-\(lesson)")
+                    Button(tr("Skip", "건너뛰기")) { lesson = 0 }.font(BKFont.caption)
+                        .frame(minHeight: 44).accessibilityIdentifier("skipLesson")
+                }.padding(10).background(BKColor.stageControl)
+            } else if !dismissedHints.contains(hint.id) {
+                HStack(spacing: 0) {
+                    if choosingTips {
+                        Button { choosingTips = false; dismissedHints.insert(hint.id) } label: {
+                            Text(tr("Dismiss this tip", "이 팁 닫기")).frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button { choosingTips = false; settings.showHints = false } label: {
+                            Text(tr("Turn off tips", "모든 팁 끄기")).frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button { choosingTips = false } label: {
+                            Text(tr("Cancel", "취소")).frame(minWidth: 64, minHeight: 44)
+                        }.foregroundStyle(.secondary)
+                    } else {
+                        BKHintBar(symbol: hint.symbol, text: hint.text, stateID: hint.id, accessibilityID: "editorHint") { ui.sheet = .help }
+                        Button { choosingTips = true } label: { Image(systemName: "xmark.circle").frame(width: 44, height: 44) }
+                            .accessibilityLabel(tr("Hide tips", "팁 숨기기"))
+                    }
+                }
+                .font(.subheadline)
+                .onChange(of: hint.id) { choosingTips = false }
+            }
+        }
+    }
+
+    private var lessonText: String {
+        switch lesson {
+        case 1: tr("1/4  Tap Split to make two scenes.", "1/4  분할을 눌러 장면을 둘로 나눠 보세요.")
+        case 2: tr("2/4  Tap Delete. Your original is safe.", "2/4  삭제를 눌러 보세요. 원본은 그대로예요.")
+        case 3: tr("3/4  Open Removed, play a scene and restore it.", "3/4  위의 지운 장면에서 재생하고 복원해 보세요.")
+        default: tr("4/4  Save, then play the saved video.", "4/4  저장한 뒤 완성 영상을 재생해 보세요.")
+        }
     }
 
     /// Laid over the picture, or over the start screen while the first videos come in: the adding card and the toast.
@@ -467,7 +666,17 @@ struct EditorView: View {
                     .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
             }
             Spacer()
-            if !empty {
+            let removed = model.project.cuts.filter(\.isDeleted).count
+            if removed > 0 {
+                Button {
+                    if model.isPlaying { model.pause() }
+                    ui.sheet = .removedScenes
+                } label: {
+                    Label(tr("Removed \(removed)", "지운 장면 \(removed)"), systemImage: "clock.arrow.circlepath")
+                        .font(BKFont.caption).lineLimit(1).minimumScaleFactor(0.8)
+                }.accessibilityIdentifier("removedScenes")
+            }
+            if !empty && removed == 0 {
                 // the grid over the preview: off, thirds, quarters, sixths, centre cross
                 BKIconButton(systemImage: model.grid == .off ? "grid" : (model.grid == .cross ? "plus" : "grid"),
                              size: BKHit.iconDense, style: .plain, isActive: model.grid != .off,
@@ -482,6 +691,35 @@ struct EditorView: View {
                 }
             }
             Menu {
+                if model.project.isCreatorProject,
+                   model.project.overlayList.contains(where: { model.project.clip($0.clipID)?.creatorPhotoID != nil }) {
+                    Button {
+                        model.pause()
+                        if model.perform({ edit in
+                            let ids = Set(edit.clips.filter { $0.creatorPhotoID != nil }.map(\.id))
+                            edit.overlays?.removeAll { ids.contains($0.clipID) }
+                            if edit.overlays?.isEmpty == true { edit.overlays = nil }
+                            let keep = Set(edit.cuts.map(\.clipID) + edit.audioList.compactMap(\.clipID))
+                            edit.clips.removeAll { ids.contains($0.id) && !keep.contains($0.id) }
+                            edit.touchNow()
+                        }) {
+                            model.clearSelection()
+                            model.flash(tr("Photos hidden. Undo brings them back.", "사진을 뺐어요. 되돌리기로 다시 넣을 수 있어요."))
+                        }
+                    } label: { Label(tr("Exclude Creator photos", "Creator 사진 제외"), systemImage: "photo.badge.minus") }
+                    .accessibilityIdentifier("excludeCreatorPhotos")
+                }
+                if !model.bokkiSources.isEmpty {
+                    Button {
+                        model.pause()
+                        ui.sheet = .cameraInfo
+                    } label: { Label(tr("BOKKI shooting details", "BOKKI 촬영 정보"), systemImage: "camera.aperture") }
+                    .accessibilityIdentifier("cameraInfo")
+                }
+                Button { addFlow { ui.chooseScenes = true } } label: { Label(tr("Add videos & photos", "영상·사진 추가"), systemImage: "photo.on.rectangle.angled") }
+                if removed > 0 {
+                    Button { model.cycleGrid() } label: { Label(tr("Grid (\(gridLabel))", "그리드 (\(gridLabel))"), systemImage: "grid") }
+                }
                 Button { addFlow { ui.sheet = .addClips } } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
                 if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
@@ -500,7 +738,7 @@ struct EditorView: View {
             .tint(.white)
             .accessibilityLabel(tr("More", "더 보기"))
             // Export is on the bar, not in the menu: it is what the edit is for
-            BKPrimaryButton(title: tr("Export", "내보내기"), size: .compact, fillsWidth: false,
+            BKPrimaryButton(title: tr("Save", "저장"), size: .compact, fillsWidth: false,
                             isEnabled: model.project.hasKeptCuts, accessibilityID: "exportVideo") {
                 Task { await model.openOutputOptions() }
             }
@@ -515,8 +753,11 @@ struct EditorView: View {
 
     /// What the frame chip says: the output preset or the video's own size, like "1080P" / "4K".
     private var frameChipTitle: String {
-        if let info = model.currentInfo, model.isOutputOriginal { return Self.shortSize(info.size) }
+        if let size = model.canvasDisplaySize {
+            return Self.shortSize("\(Int(size.width))×\(Int(size.height))")
+        }
         switch model.outputPreset {
+        case .uhd2160: return "4K"
         case .hd1080: return "1080P"
         case .hd720: return "720P"
         case .small: return tr("Small", "작은 용량")
@@ -554,8 +795,9 @@ struct EditorView: View {
     private var preview: some View {
         ZStack {
             Color.black
-            PlayerView(player: model.player)
+            EditorPlayer(model: model)
                 .modifier(PictureTwoFingerGesture(model: model))
+            StillLayers(model: model)
             SubtitleOverlay(model: model)
             OverlayHandles(model: model)
             PictureCropOverlay(model: model)
@@ -683,6 +925,7 @@ struct EditorView: View {
         // The tab already let go of the selection when it was pressed, so this menu never has a selected cut to offer
         // "detach its sound" for — that action lives in the clip row's More menu, where a cut really is selected.
         .confirmationDialog(tr("Audio", "오디오"), isPresented: $ui.showAudioMenu, titleVisibility: .hidden) {
+            Button(tr("Record or generate narration", "직접 녹음·AI 내레이션")) { addFlow { model.pause(); ui.sheet = .speechStudio } }
             Button(tr("Add music from Files…", "파일 앱에서 음악 추가…")) { addFlow { ui.filePick = .music } }
             Button(tr("Add sound of an album video…", "앨범 영상의 소리 추가…")) { addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; ui.sheet = .addVideoSound } }
         }
@@ -762,22 +1005,26 @@ struct EditorView: View {
         return tr("Downloading from iCloud \(percent)%", "iCloud에서 내려받는 중 \(percent)%")
     }
 
-    /// The bundled samples: into Photos (once), then joined here like videos picked in the album.
     private func trySamples() {
+        guard !addingSamples, model.project.clips.isEmpty else { return }
         addingSamples = true
-        Task {
-            defer { addingSamples = false }
-            if !library.hasAccess { await library.requestAccess() }
-            guard library.hasAccess else {
-                // denied (now or before): the tap must not end in silence
-                model.errorMessage = tr("Allow photo access in Settings to try the sample videos.",
-                                        "설정에서 사진 접근을 허용하면 샘플 영상을 써 볼 수 있습니다.")
-                return
-            }
+        model.addProgress = .init(done: 0, total: SampleVideos.numbers.count, download: nil)
+        model.addTask = Task {
+            defer { addingSamples = false; model.addProgress = nil }
             do {
-                let assets = try await SampleVideos.assets(library: library)
-                model.startAdding(assets, atPlayhead: true)
-                await model.addTask?.value
+                var clips: [(ClipRef, AVURLAsset)] = []
+                for n in SampleVideos.numbers {
+                    try Task.checkCancellation()
+                    clips.append(try await SampleVideos.clip(n))
+                    model.addProgress?.done = n
+                }
+                guard model.project.clips.isEmpty, try await model.insertPrepared(clips, atEnd: false),
+                      let first = model.project.cuts.first else { return }
+                model.time = model.snapped(CMTime(seconds: first.timelineDuration.seconds / 2, preferredTimescale: 600))
+                model.seekFull(model.time)
+                lesson = 1
+            } catch is CancellationError {
+                return
             } catch {
                 model.errorMessage = error.localizedDescription
             }
@@ -813,7 +1060,7 @@ extension EditorView {
     func showsInPanel(_ sheet: EditorSheet) -> Bool {
         guard arrangement != .phone else { return false }
         switch sheet {
-        case .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
+        case .speechStudio, .stickers, .removedScenes, .cameraInfo, .placeCard, .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
         default: return true
         }
     }

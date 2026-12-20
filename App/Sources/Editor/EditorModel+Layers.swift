@@ -29,29 +29,47 @@ extension EditorModel {
         }
     }
 
-    /// Copies a music file into the app's own folder (the app never touches the original) and puts it on the audio track at the playhead.
-    /// `kind: .effect` is a sound effect: the same file handling, marked as an effect so the timeline draws it as one.
-    func addMusic(from url: URL, kind: AudioClip.Kind = .music, named: String? = nil) async {
+    /// Prepare a private copy and its preview track. The caller commits it with
+    /// the rest of the edit or discards it if either lane is unavailable.
+    private func prepareSound(from url: URL, kind: AudioClip.Kind, named: String?, at position: CMTime) async throws -> AudioClip {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let stored = "\(UUID().uuidString)-\(url.lastPathComponent)"
+        let target = Self.audioFolder.appendingPathComponent(stored)
+        try FileManager.default.copyItem(at: url, to: target)
         do {
-            let stored = "\(UUID().uuidString)-\(url.lastPathComponent)"
-            let target = Self.audioFolder.appendingPathComponent(stored)
-            try FileManager.default.copyItem(at: url, to: target)
             let asset = AVURLAsset(url: target)
             guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-                try? FileManager.default.removeItem(at: target)
                 throw PhotoError.unsupported(tr("That file has no sound.", "그 파일에는 소리가 없습니다."))
             }
             let length = try await asset.load(.duration)
+            try Task.checkCancellation()
             let clip = AudioClip(fileName: stored, displayName: named ?? url.deletingPathExtension().lastPathComponent, start: RationalTime(.zero), end: RationalTime(length),
-                                 timelineStart: RationalTime(time), kind: kind)
+                                 timelineStart: RationalTime(position), kind: kind)
             musicAssets[clip.id] = asset
             musicTracks[clip.id] = track                         // before the edit: the preview it rebuilds needs the track
-            guard perform({ try $0.addAudio(clip) }) else { return }
+            return clip
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+    }
+
+    private func discardPreparedSound(_ clip: AudioClip) {
+        musicTracks[clip.id] = nil
+        musicAssets[clip.id] = nil
+        if let url = musicURL(for: clip) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    func addMusic(from url: URL, kind: AudioClip.Kind = .music, named: String? = nil) async {
+        do {
+            let clip = try await prepareSound(from: url, kind: kind, named: named, at: time)
+            guard perform({ try $0.addAudio(clip) }) else { discardPreparedSound(clip); return }
             EditorAnalytics.feature(kind == .effect ? "sound_effect" : "music", "add")
             selectLayer(.audio, clip.id)
             flash(tr("Added \(clip.displayName). Drag it on the sound lane to move it.", "\(clip.displayName)을(를) 추가했습니다. 소리 줄에서 끌어 옮길 수 있습니다."))
+        } catch is CancellationError {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -162,10 +180,10 @@ extension EditorModel {
         if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
     }
 
-    /// The picture frame everything is drawn in: the first base video's display size (its natural size with its rotation).
+    /// The picture frame everything is drawn in: the encoder reference's display size (its natural size with its rotation).
     var canvasDisplaySize: CGSize? {
         if let spec = outputSpec { return spec.size }
-        guard let reference = project.cuts.first(where: { !$0.isDeleted })?.clipID ?? project.cuts.first?.clipID else { return nil }
+        guard let reference = referenceClipID ?? project.cuts.first?.clipID else { return nil }
         return displaySize(of: reference)
     }
 
@@ -508,28 +526,67 @@ extension EditorModel {
 
 extension EditorModel {
     /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
-    func addImageOverlay(data: Data, name: String) async {
+    @discardableResult
+    func addImageOverlay(data: Data, name: String, sticker: Bool = false, sound: BuiltInSound? = nil) async -> Bool {
+        let at = time, projectID = project.id, cuts = project.cuts
         do {
             guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
             let file = try await StillMovie.make(from: image)
             let video = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
             let ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: name, creationDate: nil, pixelWidth: image.width, pixelHeight: image.height,
                               duration: RationalTime(value: 60, timescale: 1))
+            var effect: AudioClip?
+            var added = false
+            defer {
+                if !added {
+                    if let effect { discardPreparedSound(effect) }
+                    videos[ref.id] = nil
+                    grids[ref.id] = nil
+                    videoTracks[ref.id] = nil
+                    stillPictures[ref.id] = nil
+                    naturalSizes[ref.id] = nil
+                    clipTransforms[ref.id] = nil
+                    try? FileManager.default.removeItem(at: video.url)
+                }
+            }
+            if sticker, let sound {
+                guard let url = sound.url else { throw PhotoError.unsupported(tr("Sound unavailable.", "효과음을 불러오지 못했어요.")) }
+                effect = try await prepareSound(from: url, kind: .effect, named: sound.name, at: at)
+            }
             videos[ref.id] = video
             grids[ref.id] = try await FrameGrid.load(video.url)
-            videoTracks[ref.id] = try await video.loadTracks(withMediaType: .video).first
+            guard let track = try await video.loadTracks(withMediaType: .video).first else { throw EditError.cutNotFound }
+            videoTracks[ref.id] = track
             audioTracks[ref.id] = nil
             try await recordGeometry(of: ref)
-            var newID: UUID?
-            let at = time
-            perform { p in
-                newID = try p.addOverlay(ref, atTimeline: at, range: CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600)),
-                                         style: OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.5, centerY: 0.5))
+            try Task.checkCancellation()
+            guard project.id == projectID, project.cuts == cuts else {
+                throw PhotoError.unsupported(tr("The edit changed. Choose the scene again.", "편집 내용이 바뀌었어요. 장면을 다시 골라 주세요."))
             }
+            if sticker { stillPictures[ref.id] = UIImage(cgImage: image) }
+            var newID: UUID?
+            added = perform { p in
+                if sticker {
+                    newID = try p.addSticker(ref, atTimeline: at, sound: effect)
+                } else {
+                    newID = try p.addOverlay(ref, atTimeline: at, range: CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600)),
+                                             style: OverlayStyle(opacity: 1, scale: 0.5, centerX: 0.5, centerY: 0.5))
+                }
+            }
+            guard added, let newID else { return false }
             startThumbnails(for: ref)
-            if let newID { selectLayer(.overlay, newID); flash(tr("Picture added. Drag its ends to change how long it shows.", "사진을 추가했습니다. 양끝을 끌어 표시 시간을 바꿀 수 있습니다.")) }
+            selectLayer(.overlay, newID)
+            if effect != nil {
+                flash(tr("Sticker and sound added. Undo removes both.", "스티커와 효과음을 넣었어요. 한 번에 되돌릴 수 있어요."))
+            } else {
+                flash(tr("Drag the ends to change how long the picture shows.", "양끝을 끌어 표시 시간을 바꿀 수 있어요."))
+            }
+            return true
+        } catch is CancellationError {
+            return false
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 

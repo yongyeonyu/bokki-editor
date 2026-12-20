@@ -43,6 +43,10 @@ struct HomeView: View {
             topBar
             controls
             if group != .none, !sections.isEmpty { tabBar }
+            if group == .trip, let trip = shownSections?.first, trip.id.hasPrefix("trip-"),
+               trip.assets.first?.creationDate != nil {
+                tripActions(trip)
+            }
             AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection, excluded: excluded,
                       sections: shownSections, onOpen: onOpen,
                       onEnterSelect: { asset in isSelecting = true; selection = [asset.localIdentifier] })
@@ -125,6 +129,24 @@ struct HomeView: View {
     private var videos: [PHAsset] {
         let all = library.videos
         return (0..<all.count).map { all.object(at: $0) }
+    }
+
+    private func tripActions(_ trip: AssetSection) -> some View {
+        let chosen = Set(selection)
+        let available = trip.assets.map(\.localIdentifier).filter { !excluded.contains($0) && !chosen.contains($0) }
+        return HStack {
+            Text(tr("Shots within 36 hours of each other, oldest first.",
+                    "촬영 간격이 36시간 이내인 영상들을 시간순으로 묶었어요."))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button(tr("Select \(available.count)", "\(available.count)개 선택")) {
+                isSelecting = true
+                selection.append(contentsOf: available)
+            }
+            .disabled(available.isEmpty).buttonStyle(.bordered)
+            .accessibilityIdentifier("selectTrip")
+        }
+        .padding(.horizontal).padding(.bottom, 6)
     }
 
     /// Group menu and filter chips. Both only change what is listed; the selection and the merge order stay as they are.

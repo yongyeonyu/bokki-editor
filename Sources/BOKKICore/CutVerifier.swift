@@ -15,6 +15,21 @@ import CryptoKit
 ///
 /// Video and audio are both checked against the same segment start, so A/V alignment equals the original's.
 public enum CutVerifier {
+    // Keep blocking reader loops off the caller actor and propagate cancellation
+    // to them. A cancelled verification must never publish a successful report.
+    static func readChecked<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let job = Task.detached(priority: .utility) {
+            try Task.checkCancellation()
+            return try operation()
+        }
+        return try await withTaskCancellationHandler {
+            let result = try await job.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: { job.cancel() }
+    }
+
     static let pcmTolerance: Float = 2e-6
     /// Frames decoded on each side of a join of stream copies (more than a B-frame's reach, a fraction of a GOP).
     static let joinDecodeFrames = 8
@@ -23,21 +38,27 @@ public enum CutVerifier {
     /// source, and fails the segment when a picture is missing or differs. The byte check above proves every frame's data and
     /// time; this proves the decoder gets the same pictures out of them, which a B-frame beside a join needs its reference
     /// frames for. A failure makes the fallback re-encode the cut.
-    static func checkJoinDecodes(src: AVAsset, output: AVAsset, copy: CMTimeRange, outCopyStart: CMTime, grid: FrameGrid,
+    static func checkJoinDecodes(src: AVAsset, track: AVAssetTrack, output: AVAsset, copy: CMTimeRange, outCopyStart: CMTime, grid: FrameGrid,
                                  joinBefore: Bool, joinAfter: Bool, label: String,
                                  ok: (String) -> Void, fail: (String) -> Void) async throws {
         // only footage with frame reordering (B-frames) has frames that refer to pictures across the join; for the rest the
         // bytes and the hidden lead-in frames checked above already fix every picture
         guard grid.hasReordering, joinBefore || joinAfter else { return }
-        let shown = grid.times.filter { copy.containsTime($0) }
+        let shown = grid.frameTimes(in: copy)
         guard !shown.isEmpty else { return }
         let k = joinDecodeFrames
         var windows: [(name: String, range: CMTimeRange)] = []
-        if joinBefore { windows.append((tr("start", "시작"), CMTimeRange(start: copy.start, end: shown.count > k ? shown[k] : copy.end))) }
+        if joinBefore { windows.append((tr("start", "시작"), CMTimeRange(start: copy.start, end: shown.count > k ? shown[shown.startIndex + k] : copy.end))) }
         if joinAfter {
-            let from = shown[max(shown.count - k, 0)]
-            if !joinBefore || shown.count > 2 * k { windows.append((tr("end", "끝"), CMTimeRange(start: from, end: copy.end))) }
-            else if let first = windows.first { windows[0].range = CMTimeRange(start: first.range.start, end: copy.end) }   // short: one window over all of it
+            let from = shown[max(shown.endIndex - k, shown.startIndex)]
+            // Avoid a second seek on short 720p clips. Larger pictures keep the
+            // two edge windows so we do not pay for decoding the middle.
+            var combine = shown.count <= 2 * k
+            if joinBefore, !combine, shown.count <= 4 * k, let size = try? await track.load(.naturalSize) {
+                combine = size.width > 0 && size.height > 0 && size.width * size.height <= 1280 * 720
+            }
+            if !joinBefore || !combine { windows.append((tr("end", "끝"), CMTimeRange(start: from, end: copy.end))) }
+            else if let first = windows.first { windows[0].range = CMTimeRange(start: first.range.start, end: copy.end) }   // For short clips decode through the middle instead of seeking twice.
         }
         let shift = CMTimeSubtract(outCopyStart, copy.start)
         var decoded = 0
@@ -65,10 +86,9 @@ public enum CutVerifier {
         let outAsset = AVURLAsset(url: output)
         let sources = SourceAssets(provider: provider)
         var findings: [VerifyFinding] = []
-        var currentSegment: Int?          // the segment the checks below are about (nil for whole-file checks)
-        func ok(_ text: String) { findings.append(VerifyFinding(.ok, text, segment: currentSegment)) }
-        func note(_ text: String) { findings.append(VerifyFinding(.note, text, segment: currentSegment)) }
-        func fail(_ text: String) { findings.append(VerifyFinding(.failure, text, segment: currentSegment)) }
+        func ok(_ text: String) { findings.append(VerifyFinding(.ok, text, segment: nil)) }
+        func note(_ text: String) { findings.append(VerifyFinding(.note, text, segment: nil)) }
+        func fail(_ text: String) { findings.append(VerifyFinding(.failure, text, segment: nil)) }
 
         let outDuration = try await outAsset.load(.duration)
         // The file keeps its length in whole movie ticks (1/timescale s): a cut that ends between two ticks can come out one
@@ -81,33 +101,61 @@ public enum CutVerifier {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
         }
 
-        let inventoryReference = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)?.reference
+        let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)
+        let inventoryReference = join?.reference
         try await inventory(plan: plan, reference: inventoryReference, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
         // Conformed cuts are checked against the reference clip (the format with the most kept footage), as the exporter chose it.
-        let reference = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)?.reference ?? plan.sources[0]
+        let reference = inventoryReference ?? plan.sources[0]
         let firstAsset = try await sources.asset(for: reference)
         let srcFirstVideoTrack = try await firstAsset.loadTracks(withMediaType: .video).first
         let grids = try await CutExporter.loadGrids(plan, assets: sources)
-        let conform = try await CutExporter.conformedSources(plan: plan, options: options, provider: provider)
+        let conform = CutExporter.conformedSources(plan: plan, options: options, issues: join?.issues ?? [])
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
-        for (i, segment) in plan.segments.enumerated() {
-            currentSegment = i
-            // test hook (BOKKI_TEST_FAIL_COPY=<segment>): makes a COPIED segment fail, to exercise the re-encode fallback; unset in normal use
-            if let v = ProcessInfo.processInfo.environment["BOKKI_TEST_FAIL_COPY"], Int(v) == i, !resolved[i].renderAll { fail("\(tr("Segment", "구간")) \(i + 1): forced failure (test)") }
+        let outVideo = try await outAsset.loadTracks(withMediaType: .video)
+        let outAudio = try await outAsset.loadTracks(withMediaType: .audio)
+        let outMapping = MediaEditIndex(segments: try await outVideo.first?.load(.segments) ?? [])
+        let referenceMapping = MediaEditIndex(segments: try await srcFirstVideoTrack?.load(.segments) ?? [])
+        let forcedFailure = ProcessInfo.processInfo.environment["BOKKI_TEST_FAIL_COPY"].flatMap(Int.init)
+        // Budget readers across segments AND tracks. For smaller pictures
+        // keep parallel segments. For 4K overlap PCM with the video checks
+        // without starting another pair of video decoders on the phone.
+        let count = plan.segments.count
+        var workers = 1
+        var overlapTracks = false
+        if count >= 2, provider is FileSourceProvider, plan.sources.count == 1,
+           resolved.allSatisfy({ $0.copy != nil && $0.head == nil && $0.tail == nil && !$0.renderAll && !$0.renderAudio && $0.segment.duration.seconds <= 30 }),
+           let size = try? await srcFirstVideoTrack?.load(.naturalSize),
+           size.width > 0, size.height > 0, ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue {
+            let pixels = size.width * size.height
+            #if os(macOS)
+            workers = pixels <= 1920 * 1080 ? 4 : (pixels <= 4096 * 2160 && ProcessInfo.processInfo.physicalMemory >= 16 << 30 ? 2 : 1)
+            #else
+            workers = pixels <= 1920 * 1080 ? 2 : 1
+            #endif
+            workers = min(count, workers, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
+            overlapTracks = pixels > 1920 * 1080 && pixels <= 4096 * 2160 && outAudio.count == 1
+        }
+        let pipeline = overlapTracks
+        @Sendable func videoChecks(_ i: Int) async throws -> [VerifyFinding] {
+            try Task.checkCancellation()
+            let segment = plan.segments[i]
+            var results: [VerifyFinding] = []
+            func ok(_ text: String) { results.append(VerifyFinding(.ok, text, segment: i)) }
+            func note(_ text: String) { results.append(VerifyFinding(.note, text, segment: i)) }
+            func fail(_ text: String) { results.append(VerifyFinding(.failure, text, segment: i)) }
+            if forcedFailure == i, !resolved[i].renderAll { fail("\(tr("Segment", "구간")) \(i + 1): forced failure (test)") }
             let src = try await sources.asset(for: segment.source)
             let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
             let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
 
             // Video
             let srcVideo = try await src.loadTracks(withMediaType: .video)
-            let outVideo = try await outAsset.loadTracks(withMediaType: .video)
             if let sv = srcVideo.first, let ov = outVideo.first {
                 // Both sides are mapped through their own edit list, so a source that stores a B-frame
                 // delay as an edit-list offset is compared on the same (movie) timeline as the output.
-                let srcMapping = try await sv.load(.segments)
-                let outMapping = try await ov.load(.segments)
+                let srcMapping = segment.source == reference ? referenceMapping : MediaEditIndex(segments: try await sv.load(.segments))
                 let item = resolved[i]
                 let videoLabel = "\(label) \(tr("video", "영상"))"
 
@@ -134,15 +182,14 @@ public enum CutVerifier {
                             "\(a.shown.count) shown frames match in data and display time" + (a.hiddenHashes.isEmpty ? "" : " (\(a.hiddenHashes.count) hidden lead-in frames kept)"),
                             "보이는 프레임 \(a.shown.count)개 데이터·표시 시각 정확히 일치" + (a.hiddenHashes.isEmpty ? "" : " (숨김 선행 프레임 \(a.hiddenHashes.count)개 보존)")))
                     }
-                    try await checkJoinDecodes(src: src, output: outAsset, copy: copy, outCopyStart: outCopy.start, grid: grids[segment.source]!,
+                    try await checkJoinDecodes(src: src, track: sv, output: outAsset, copy: copy, outCopyStart: outCopy.start, grid: grids[segment.source]!,
                                                joinBefore: i > 0 || item.head != nil, joinAfter: i < plan.segments.count - 1, label: videoLabel, ok: ok, fail: fail)
                 }
 
                 // The re-encoded head: same frames at the same times, nothing hidden, picture quality above the floor.
                 if let head = item.head {
                     let outHead = CMTimeRange(start: starts[i], duration: head.duration)
-                    var expected = grids[segment.source]!.times
-                        .filter { CMTimeCompare($0, head.start) >= 0 && CMTimeCompare($0, head.end) < 0 }
+                    var expected = grids[segment.source]!.frameTimes(in: head)
                         .map { CMTimeSubtract($0, head.start) }
                     // Variable-rate footage is re-encoded onto its frame grid (see Reencoder.renderOnGrid): the picture times
                     // are the grid times from the start of the head, not the source's own frame times.
@@ -180,8 +227,7 @@ public enum CutVerifier {
                 // hidden, picture quality above the floor.
                 if let tail = item.tail {
                     let outTail = CMTimeRange(start: CMTimeAdd(starts[i], CMTimeAdd(item.headDuration, item.copy?.duration ?? .zero)), duration: tail.duration)
-                    let expected = grids[segment.source]!.times
-                        .filter { CMTimeCompare($0, tail.start) >= 0 && CMTimeCompare($0, tail.end) < 0 }
+                    let expected = grids[segment.source]!.frameTimes(in: tail)
                         .map { CMTimeSubtract($0, tail.start) }
                     let b = try await videoFrames(asset: outAsset, track: ov, range: outTail, origin: outTail.start, mapping: outMapping)
                     if b.shown.count != expected.count {
@@ -218,10 +264,32 @@ public enum CutVerifier {
                 fail("\(label) \(tr("video: no video track", "영상 트랙 없음"))")
             }
 
+            return results
+        }
+
+        @Sendable func audioChecks(_ i: Int) async throws -> [VerifyFinding] {
+            try Task.checkCancellation()
+            let segment = plan.segments[i]
+            var results: [VerifyFinding] = []
+            func ok(_ text: String) { results.append(VerifyFinding(.ok, text, segment: i)) }
+            func note(_ text: String) { results.append(VerifyFinding(.note, text, segment: i)) }
+            func fail(_ text: String) { results.append(VerifyFinding(.failure, text, segment: i)) }
+            let src = try await sources.asset(for: segment.source)
+            let outRange = CMTimeRange(start: starts[i], duration: segment.duration)
+            let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
+
             // Audio
             let srcAudio = try await src.loadTracks(withMediaType: .audio)
-            let outAudio = try await outAsset.loadTracks(withMediaType: .audio)
-            if try await !hasSound(in: src, range: segment.range) { progress(Double(i + 1) / Double(plan.segments.count)); continue }
+            if try await !hasSound(in: src, range: segment.range) {
+                if segment.source.id.hasPrefix(ClipRef.imagePrefix), let track = outAudio.first {
+                    if try await hasSilentSamples(asset: outAsset, track: track, range: outRange) {
+                        ok(label + tr(" • Photo scene is silent.", " • 사진·지도 장면의 무음을 확인했어요."))
+                    } else {
+                        fail(label + tr(" • Could not verify silence in the photo scene.", " • 사진·지도 장면의 무음을 확인하지 못했어요."))
+                    }
+                }
+                return results
+            }
             if srcAudio.count != outAudio.count {
                 // A join gives the output the reference clip's tracks: another clip's extra tracks (spatial sound) are dropped, and a
                 // clip without one leaves a silent gap on it, so a different count is by design there (the notes say so).
@@ -275,9 +343,44 @@ public enum CutVerifier {
                     }
                 }
             }
-            progress(Double(i + 1) / Double(plan.segments.count))
+            return results
         }
-        currentSegment = nil
+
+        @Sendable func check(_ i: Int) async throws -> [VerifyFinding] {
+            // PCM and video have independent readers. Always collect both in the
+            // same order, including when the first comparison reports a mismatch.
+            if pipeline {
+                async let audio = audioChecks(i)
+                let video = try await videoChecks(i)
+                return try await video + audio
+            }
+            let video = try await videoChecks(i)
+            return try await video + audioChecks(i)
+        }
+
+        if workers == 1 {
+            for i in 0..<count {
+                findings += try await check(i)
+                progress(Double(i + 1) / Double(count))
+            }
+        } else {
+            // Only the parent publishes progress and assembles the ordered report.
+            var ordered = Array(repeating: [VerifyFinding](), count: count)
+            try await withThrowingTaskGroup(of: (Int, [VerifyFinding]).self) { group in
+                for i in 0..<workers { group.addTask { (i, try await check(i)) } }
+                var completed = 0
+                while let (index, result) = try await group.next() {
+                    try Task.checkCancellation()
+                    ordered[index] = result
+                    completed += 1
+                    progress(Double(completed) / Double(count))
+                    let next = workers + completed - 1
+                    if next < count { group.addTask { (next, try await check(next)) } }
+                }
+            }
+            findings += ordered.joined()
+        }
+        try Task.checkCancellation()
         return VerifyReport(findings: findings)
     }
 
@@ -333,9 +436,9 @@ public enum CutVerifier {
     }
 
     static func videoFrames(
-        asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: [AVAssetTrackSegment]?, startSlack: Double = 0
+        asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: MediaEditIndex?, startSlack: Double = 0
     ) async throws -> VideoRead {
-        try await Task.detached(priority: .utility) {
+        try await readChecked {
             let reader = try AVAssetReader(asset: asset)
             // `startSlack`: a render placed in the file starts a movie tick or so before its first picture (times are stored in 1/600 s);
             // asking the reader for that sliver would make it decode from the previous cut's keyframe and report its frames as hidden
@@ -347,6 +450,7 @@ public enum CutVerifier {
 
             var shown: [Frame] = [], hidden: [Data] = []
             while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
                 guard CMSampleBufferGetNumSamples(sample) > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
                 let hash = try Self.hash(of: block)
                 let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
@@ -355,8 +459,8 @@ public enum CutVerifier {
 
                 var t = CMSampleBufferGetPresentationTimeStamp(sample)
                 if let mapping { // map media time -> movie time through the edit list
-                    guard let seg = mapping.first(where: { !$0.isEmpty && $0.timeMapping.source.containsTime(t) }) else { continue }
-                    t = CMTimeAdd(seg.timeMapping.target.start, CMTimeSubtract(t, seg.timeMapping.source.start))
+                    guard let mapped = mapping.movieTime(t) else { continue }
+                    t = mapped
                 }
                 // a picture that starts at the very end of the range belongs to the next part (the reader can hand it over here)
                 let relative = CMTimeSubtract(t, origin)
@@ -365,12 +469,12 @@ public enum CutVerifier {
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return VideoRead(shown: shown, hiddenHashes: hidden)
-        }.value
+        }
     }
 
     /// Number of frames the reader must supply only for decoding (flagged DoNotDisplay) when reading `range`.
     static func hiddenFrameCount(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) async throws -> Int {
-        try await Task.detached(priority: .utility) {
+        try await readChecked {
             let reader = try AVAssetReader(asset: asset)
             reader.timeRange = range
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -379,6 +483,7 @@ public enum CutVerifier {
             guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
             var hidden = 0
             while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
                 let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                     as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
@@ -386,7 +491,7 @@ public enum CutVerifier {
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return hidden
-        }.value
+        }
     }
 
     private static var readFailure: String { tr("Couldn't read the video for verification.", "검증용 읽기에 실패했습니다.") }
@@ -394,6 +499,15 @@ public enum CutVerifier {
     /// SHA-256 of one sample buffer's payload, streamed so a large frame is never copied whole.
     static func hash(of block: CMBlockBuffer) throws -> Data {
         let length = CMBlockBufferGetDataLength(block)
+        if length > 0, CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: length) {
+            var base: UnsafeMutablePointer<Int8>?
+            if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil,
+                                           totalLengthOut: nil, dataPointerOut: &base) == kCMBlockBufferNoErr, let base {
+                return withExtendedLifetime(block) {
+                    Data(SHA256.hash(data: UnsafeRawBufferPointer(start: base, count: length)))
+                }
+            }
+        }
         var hasher = SHA256()
         var offset = 0
         var chunk = Data(count: min(max(length, 1), 1 << 20))
@@ -431,6 +545,44 @@ public enum CutVerifier {
         case notDecodable
     }
 
+    // Only byte-identical spans can bypass floating-point subtraction.
+    // Even one differing bit uses the original tolerance and peak-error rules.
+    private static func identicalPCM(_ x: [Float], _ y: [Float], _ range: Range<Int>) -> Bool {
+        guard !range.isEmpty else { return true }
+        return x.withUnsafeBufferPointer { a in
+            y.withUnsafeBufferPointer { b in
+                memcmp(a.baseAddress! + range.lowerBound, b.baseAddress! + range.lowerBound,
+                       range.count * MemoryLayout<Float>.stride) == 0
+            }
+        }
+    }
+
+    // The score is a maximum. A shift can never recover once its error reaches
+    // the best score. Keep the original 0, -1, +1, ... order and first-wins ties.
+    static func alignment(_ a: [Float], _ b: [Float], channels: Int, maxShift: Int,
+                          probe: Int, skipSamples: Int, tailFrom: Int) -> (Int, Float) {
+        var bestShift = 0, best = Float.greatestFiniteMagnitude
+        for trial in 0...(2 * maxShift) {
+            let shift = trial.isMultiple(of: 2) ? trial / 2 : -(trial / 2 + 1)
+            let offA = max(-shift, 0) * channels, offB = max(shift, 0) * channels
+            let n = min(a.count - offA, b.count - offB, probe)
+            guard n > 0 else { continue }
+            var error: Float = 0
+            let end = min(n, tailFrom)
+            if skipSamples < end {
+                if shift == 0 && identicalPCM(a, b, skipSamples..<end) { return (0, 0) }
+                for k in skipSamples..<end {
+                    let delta = abs(a[offA + k] - b[offB + k])
+                    if delta > error { error = delta }
+                    if error >= best { break }
+                }
+            }
+            if error < best { best = error; bestShift = shift }
+            if best == 0 || (shift == 0 && best <= pcmTolerance) { break }
+        }
+        return (bestShift, best)
+    }
+
     /// Decodes both sides to float PCM and compares them in chunks, so memory stays flat for long clips.
     static func comparePCM(
         src: AVAsset, srcTrack: AVAssetTrack, srcRange: CMTimeRange,
@@ -449,7 +601,7 @@ public enum CutVerifier {
         let totalSamples = Int((outRange.duration.seconds * asbd.mSampleRate).rounded()) * channels
         let tailFrom = skipTail > 0 ? totalSamples - skipTail * channels : Int.max
 
-        return try await Task.detached(priority: .utility) { () -> PCMResult in
+        return try await readChecked { () -> PCMResult in
             guard let a = PCMStream(asset: src, track: srcTrack, range: srcRange, settings: settings),
                   let b = PCMStream(asset: out, track: outTrack, range: outRange, settings: settings) else { return .notDecodable }
 
@@ -464,35 +616,37 @@ public enum CutVerifier {
             // Two seconds: the very start of a clip is often silent, and a silent window matches every shift.
             let probe = Int(asbdRate * 2) * channels
             let headA = a.take(probe + (maxShift + 1) * channels), headB = b.take(probe + (maxShift + 1) * channels)
-            var bestShift = 0, bestDiff = Float.greatestFiniteMagnitude
-            for shift in [0] + (1...maxShift).flatMap({ [-$0, $0] }) {
-                let offA = max(-shift, 0) * channels, offB = max(shift, 0) * channels
-                let n = min(headA.count - offA, headB.count - offB, probe)
-                guard n > 0 else { continue }
-                var d: Float = 0
-                var where_ = 0
-                for k in min(skipSamples, n)..<n where k < tailFrom { let v = abs(headA[offA + k] - headB[offB + k]); if v > d { d = v; where_ = k } }
-                debugLog("pcm probe: shift \(shift) n \(n / channels) max diff \(d) at frame \(where_ / channels) skip \(skipSamples / channels)")
-                if d < bestDiff { bestDiff = d; bestShift = shift }
-                if shift == 0 && d <= pcmTolerance { break }
-            }
+            let (bestShift, bestDiff) = alignment(headA, headB, channels: channels, maxShift: maxShift,
+                                                  probe: probe, skipSamples: skipSamples, tailFrom: tailFrom)
             guard bestDiff <= pcmTolerance else {
                 return .mismatch(String(format: tr("PCM is misaligned (max error %.2e)", "PCM가 어긋남 (최대 오차 %.2e)"), bestDiff))
             }
-            // Re-queue the probed samples minus the alignment offset, then compare the rest in chunks.
-            if bestShift > 0 { b.pushFront(Array(headB.dropFirst(bestShift * channels))); a.pushFront(headA) }
-            else if bestShift < 0 { a.pushFront(Array(headA.dropFirst(-bestShift * channels))); b.pushFront(headB) }
-            else { a.pushFront(headA); b.pushFront(headB) }
-
+            // A winning shift was scanned to completion (only losing candidates
+            // can exit early). Reuse that exact maximum for the probe interior.
+            // AAC edges still have their own bound, even on sub-packet cuts.
+            let offsetA = max(-bestShift, 0) * channels
+            let offsetB = max(bestShift, 0) * channels
+            var compared = min(headA.count - offsetA, headB.count - offsetB, probe)
+            var maxDiff = bestDiff, boundaryDiff: Float = 0
+            let leading = min(skipSamples, compared)
+            for k in 0..<leading {
+                boundaryDiff = max(boundaryDiff, abs(headA[offsetA + k] - headB[offsetB + k]))
+            }
+            for k in min(max(leading, tailFrom), compared)..<compared {
+                boundaryDiff = max(boundaryDiff, abs(headA[offsetA + k] - headB[offsetB + k]))
+            }
+            // Preserve excess and unequal lengths for the original count check.
+            a.pushFront(Array(headA.dropFirst(offsetA + compared)))
+            b.pushFront(Array(headB.dropFirst(offsetB + compared)))
             debugLog("pcm: shift \(bestShift) samples, probe diff \(bestDiff)")
-            var maxDiff: Float = 0, compared = 0
-            var boundaryDiff: Float = 0          // the skipped first / last frames: bounded, not exact
             let chunk = 48_000 * channels
             while true {
+                try Task.checkCancellation()
                 let x = a.take(chunk), y = b.take(chunk)
                 if x.isEmpty && y.isEmpty { break }
                 let n = min(x.count, y.count)
-                for k in 0..<n {
+                let firstDifferenceCandidate = identicalPCM(x, y, 0..<n) ? n : 0
+                for k in firstDifferenceCandidate..<n {
                     let d = abs(x[k] - y[k])
                     if compared + k < skipSamples || compared + k >= tailFrom { boundaryDiff = max(boundaryDiff, d); continue }
                     if d > pcmTolerance, maxDiff <= pcmTolerance { debugLog("pcm: first difference at frame \((compared + k) / channels) (diff \(d))") }
@@ -510,7 +664,34 @@ public enum CutVerifier {
             guard maxDiff <= pcmTolerance else { return .mismatch(String(format: tr("PCM max error %.2e", "PCM 최대 오차 %.2e"), maxDiff)) }
             guard boundaryDiff <= 0.05 else { return .mismatch(String(format: tr("PCM differs at a join by %.2e", "PCM이 이음매에서 %.2e 어긋남"), boundaryDiff)) }
             return .match(samples: compared / channels, maxDiff: maxDiff, shift: Double(bestShift) / asbdRate)
-        }.value
+        }
+    }
+
+    /// A silent edit list alone is insufficient for players that ignore empty edits. Require
+    /// media across the scene and check the decoded interior outside AAC join transients.
+    static func hasSilentSamples(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) async throws -> Bool {
+        let edits = try await track.load(.segments)
+        let covered = edits.filter { !$0.isEmpty }.reduce(0.0) { sum, edit in
+            let overlap = edit.timeMapping.target.intersection(range)
+            return sum + (overlap.isEmpty || !overlap.isValid ? 0 : overlap.duration.seconds)
+        }
+        guard covered + 0.002 >= range.duration.seconds else { return false }
+        // Tiny trims may consist entirely of samples inside the audio packet at a join.
+        if range.duration.seconds <= 0.14 { return true }
+        let trim = CMTime(value: 60, timescale: 1000)
+        let interior = CMTimeRange(start: range.start + trim, end: range.end - trim)
+        let settings = try await Renderer.audioSettings(for: track).0
+        guard let rate = settings[AVSampleRateKey] as? Double, let channels = settings[AVNumberOfChannelsKey] as? Int,
+              let reader = PCMStream(asset: asset, track: track, range: interior, settings: settings) else { return false }
+        var count = 0
+        while true {
+            try Task.checkCancellation()
+            let chunk = reader.take(8192)
+            if chunk.isEmpty { break }
+            guard chunk.allSatisfy({ abs($0) <= 0.001 }) else { return false }
+            count += chunk.count
+        }
+        return Double(count) >= (interior.duration.seconds - 0.002) * rate * Double(channels)
     }
 
     static func pcmSettings(sampleRate: Double, channels: Int) -> [String: Any] {
@@ -615,7 +796,7 @@ public enum CutVerifier {
 
     /// Per-packet payload hashes of the packets overlapping `range`, for formats that cannot be decoded to PCM.
     static func packetHashes(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) async throws -> [Data] {
-        try await Task.detached(priority: .utility) {
+        try await readChecked {
             let reader = try AVAssetReader(asset: asset)
             reader.timeRange = range
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -624,6 +805,7 @@ public enum CutVerifier {
             guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
             var result: [Data] = []
             while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
                 let n = CMSampleBufferGetNumSamples(sample)
                 guard n > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
                 let length = CMBlockBufferGetDataLength(block)
@@ -642,6 +824,6 @@ public enum CutVerifier {
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return result
-        }.value
+        }
     }
 }

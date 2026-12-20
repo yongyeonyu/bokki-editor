@@ -8,6 +8,56 @@ import UIKit
 
 /// Starting, cancelling and finishing an export: the verified export, the unverified save, the sound mix, the save to Photos.
 extension EditorModel {
+    /// Inspect the file after any audio remux, before the handoff to Photos.
+    private func checkCameraOutput(_ url: URL, container: OutputContainer, strict: Bool) async throws -> [String] {
+        var notes: [String] = []
+        if (hasMixedPicture || container == .mp4) && bokkiSources.contains(where: { captureInfo[$0.id]?.capture.qrProcessed == true }) {
+            notes.append(tr("Filter may read a QR again in this file. Trim the opening chart before importing it back into Filter.",
+                            "Filter에서 QR을 다시 읽을 수 있어요. 다시 가져오기 전에 영상 앞에 남은 차트를 잘라 주세요."))
+        }
+        guard !hasMixedPicture, let clip = bokkiSources.first, !clip.isImage, let source = videos[clip.id],
+              let recorded = captureInfo[clip.id]?.capture else { return notes }
+        let result = AVURLAsset(url: url)
+        if container == .mov {
+            let written = await BokkiCapture.read((try? await result.load(.metadata)) ?? [])
+            let removedUnusedLens = recorded.calibrationApplied == false && written.calibrationApplied == nil &&
+                project.cuts.contains { !$0.isDeleted && $0.look != nil }
+            if recorded.qrProcessed != written.qrProcessed || (recorded.calibrationApplied != written.calibrationApplied && !removedUnusedLens) {
+                notes.append(tr("Color processing details changed. Check the look before using Filter again.",
+                                "색보정 표시가 달라졌어요. Filter로 다시 가져올 때 룩을 확인하세요."))
+            } else if removedUnusedLens {
+                notes.append(tr("The look is saved in the picture. Use the CAM original for lens correction in Filter.",
+                                "룩을 영상에 적용했어요. Filter에서 렌즈 색보정을 하려면 CAM 원본을 사용하세요."))
+            } else if recorded.lookApplied == false && written.lookApplied == nil {
+                notes.append(tr("Keep the original to adjust the CAM look in Filter.", "Filter에서 촬영 룩을 조절하려면 CAM 원본을 사용하세요."))
+            } else if recorded.fromCamera && !written.fromCamera {
+                notes.append(tr("The camera identification was lost.", "촬영 앱 정보가 유지되지 않았어요."))
+            }
+        }
+        if let a = try? await FormatSignature.read(source), let b = try? await FormatSignature.read(result) {
+            if a.primaries != b.primaries || a.matrix != b.matrix || a.transfer != b.transfer ||
+                a.dolbyVisionProfile != b.dolbyVisionProfile || a.fullRange != b.fullRange {
+                let message = tr("The output color tags differ from the recording.", "저장할 영상의 색 공간 또는 HDR 정보가 촬영본과 달라요.")
+                if strict { throw PhotoError.unsupported(message) }
+                notes.append(message)
+            }
+            if strict && (a.transform != b.transform || a.width != b.width || a.height != b.height || a.codec != b.codec) {
+                throw PhotoError.unsupported(tr("Camera format or rotation changed. Nothing was saved.", "촬영 형식 또는 회전이 달라 저장하지 않았어요."))
+            }
+        } else if strict {
+            throw PhotoError.unsupported(tr("Could not verify camera settings.", "촬영 설정을 확인하지 못해 저장하지 않았어요."))
+        }
+        return notes
+    }
+
+    // A single recording may keep its Photos location. Never label the whole
+    // montage with the location of whichever scene happens to come first.
+    private var exportOriginal: PHAsset? {
+        guard !hasMixedPicture, let cut = project.cuts.first(where: { !$0.isDeleted }),
+              let clip = project.clip(cut.clipID), !clip.isImage else { return nil }
+        return library.asset(id: clip.assetIdentifier)
+    }
+
     // MARK: - Export (lossless, verified before it reaches the album)
 
     /// "Save as video" starts the export right away; what is copied and what is re-encoded is shown while it runs
@@ -16,10 +66,17 @@ extension EditorModel {
         guard !isExporting else { return }          // a second tap while one runs must not start another on top of it
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
+        if !library.hasAccess { await library.requestAccess() }
+        guard library.hasAccess else {
+            exportStage = .failed(tr("Allow Photos access in Settings to save a new video. Your edit is still here.",
+                                     "새 영상을 저장하려면 설정에서 사진 접근을 허용해 주세요. 편집한 내용은 그대로 남아 있어요."))
+            return
+        }
+        guard !Task.isCancelled, !isExporting else { return }
         do {
-            let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade)
+            let plan = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportJoinFade)
             // the preview is estimated without rendering the dissolves (that happens in the export itself)
-            exportPreview = try await CutExporter.preview(plan: plan, options: await options(for: plan))
+            exportPreview = try await CutExporter.preview(plan: plan, options: await options(for: plan), grids: previewGrids)
             canFallBack = false
             startExport()
         } catch {
@@ -72,9 +129,8 @@ extension EditorModel {
                     notes += mix.notes
                     if mix.mixed { saved = mixedURL }
                 }
-                let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
-                let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
-                let id = try await library.saveVideo(at: saved, like: original)
+                notes += try await checkCameraOutput(saved, container: kept.url.pathExtension == "mp4" ? .mp4 : .mov, strict: false)
+                let id = try await library.saveVideo(at: saved, like: exportOriginal)
                 exportElapsed = nil
                 project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: false)
                 save()
@@ -115,7 +171,7 @@ extension EditorModel {
         defer { try? FileManager.default.removeItem(at: temp) }
         do {
             // dissolves are rendered first, as short clips the rest of the export copies like any other footage
-            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportOptions().joinFade,
+            let wanted = try project.editPlan(source: { SourceRef(id: $0.assetIdentifier, url: self.videos[$0.id]!.url) }, joinFade: exportJoinFade,
                                               audioFile: { self.musicURL(for: $0).map { SourceRef(url: $0) } })
             // Timing of every export goes to the app log (a few lines per cut), so an uploaded log shows where a slow export
             // spent its time; the -export harness also writes them to Documents/export-perf.log.
@@ -130,7 +186,20 @@ extension EditorModel {
                 h.seekToEndOfFile(); h.write(Data((stamped + "\n").utf8)); try? h.close()
             }
             defer { CutExporter.perfTrace = nil }
+            let provider = FileSourceProvider(grids: previewGrids)
             var options = await options(for: wanted)
+            if !isOutputOriginal && options.output == nil {
+                throw PhotoError.unsupported(tr("Could not read the source dimensions for this export.", "원본 영상의 크기를 확인할 수 없어 출력 설정을 적용할 수 없어요."))
+            }
+            if options.copyOnly {
+                if let why = copyBlocker { throw PhotoError.unsupported(why) }
+                if let reason = try await CutExporter.copyObstacle(plan: wanted, options: options, provider: provider) {
+                    throw PhotoError.unsupported(reason)
+                }
+                guard !fallback else {
+                    throw PhotoError.unsupported(tr("A cut or format needs encoding. Change the cut or turn off Copy only.", "자른 위치나 영상 형식 때문에 인코딩이 필요해요. 컷을 조정하거나 무인코딩만 허용을 꺼 주세요."))
+                }
+            }
             estimatedExportBytes = estimateExportBytes(spec: options.output)
             // A look clip the preview is still making is waited for, not made a second time beside it: before, a save started
             // while "applying the filter" spent its first 50 s making a second copy of the same 4K clip (iPhone 11 Pro,
@@ -156,15 +225,15 @@ extension EditorModel {
                 }
                 guard run == exportRun else { return }
             }
-            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles)
+            let prepared = try await DissolvePlan.prepare(wanted, output: options.output, burnSubtitles: burnSubtitles, provider: provider)
             defer { prepared.cleanup() }
             let plan = prepared.plan
             if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
-            exportPreview = try await CutExporter.preview(plan: plan, options: options)
+            exportPreview = try await CutExporter.preview(plan: plan, options: options, provider: provider)
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
             // the cuts that verified stay exact copies.
-            let (exportNotes, report, _) = try await CutExporter.exportVerified(
-                plan: plan, destination: temp, container: container, options: options,
+            let (exportNotes, report, usedOptions) = try await CutExporter.exportVerified(
+                plan: plan, destination: temp, container: container, options: options, provider: provider,
                 onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
                 progress: { [weak self] p in
                     Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
@@ -172,6 +241,10 @@ extension EditorModel {
                 verifyProgress: { [weak self] p in
                     Task { @MainActor in if let self, self.exportStage != .idle, self.exportStage != .saving { self.exportStage = .verifying(p) } }
                 })
+            if usedOptions != options, run == exportRun {
+                let actual = try? await CutExporter.preview(plan: plan, options: usedOptions, provider: provider)
+                if run == exportRun { exportPreview = actual }
+            }
             var notes = prepared.notes + exportNotes
             var mixedFiles: [URL] = []
             // removed whatever happens next (a failed mix or check included): a mixed copy is as big as the export
@@ -210,10 +283,10 @@ extension EditorModel {
                 }
             }
             try Task.checkCancellation()
+            notes += try await checkCameraOutput(saved, container: container, strict: options.copyOnly)
+            try Task.checkCancellation()
             exportStage = .saving
-            let firstClipID = project.cuts.first(where: { !$0.isDeleted })?.clipID
-            let original = project.clip(firstClipID ?? UUID()).flatMap { library.asset(id: $0.assetIdentifier) }
-            let id = try await library.saveVideo(at: saved, like: original)
+            let id = try await library.saveVideo(at: saved, like: exportOriginal)
             exportElapsed = exportStartedAt.map { Date().timeIntervalSince($0) }
             project.lastExport = ExportRecord(assetIdentifier: id, date: Date(), verified: true)
             save()

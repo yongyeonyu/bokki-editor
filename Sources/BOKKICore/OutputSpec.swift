@@ -1,3 +1,4 @@
+import BokkiEncoderCore
 import CoreGraphics
 import Foundation
 
@@ -24,11 +25,12 @@ public struct OutputSpec: Sendable, Equatable {
 
     /// Size and quality preset.
     public enum Preset: String, Sendable, CaseIterable {
-        case original, hd1080, hd720, small
+        case original, uhd2160, hd1080, hd720, small
         /// Shorter side of the frame in pixels (1080p: 1080), nil for the reference clip's own
         public var shortSide: Double? {
             switch self {
             case .original: nil
+            case .uhd2160: 2160
             case .hd1080: 1080
             case .hd720: 720
             case .small: 480
@@ -38,6 +40,7 @@ public struct OutputSpec: Sendable, Equatable {
         public var bitsPerPixel: Double? {
             switch self {
             case .original: nil
+            case .uhd2160: 0.09
             case .hd1080: 0.09
             case .hd720: 0.1
             case .small: 0.06
@@ -46,6 +49,8 @@ public struct OutputSpec: Sendable, Equatable {
     }
 
     /// Display size of the output in pixels (even numbers).
+    public typealias Codec = EncoderOutputPolicy.Codec
+    public var codec: Codec = .source
     public var width: Int
     public var height: Int
     public var fit: Fit
@@ -59,15 +64,14 @@ public struct OutputSpec: Sendable, Equatable {
 
     /// The spec for a choice, or nil when the choice leaves the export exactly as it would be (original canvas and preset).
     /// `reference` is the display size of the reference clip. The frame's shorter side is the preset's (never more than the reference's own).
-    public static func make(canvas: Canvas, preset: Preset, fit: Fit, reference: CGSize, frameRate: Double? = nil) -> OutputSpec? {
-        guard canvas != .original || preset != .original || frameRate != nil, reference.width > 0, reference.height > 0 else { return nil }
-        let ratio = canvas.ratio ?? Double(reference.width / reference.height)
-        let referenceShort = Double(min(reference.width, reference.height))
-        let short = min(preset.shortSide ?? referenceShort, referenceShort)
-        var w = ratio >= 1 ? short * ratio : short
-        var h = ratio >= 1 ? short : short / ratio
-        w = (w / 2).rounded() * 2; h = (h / 2).rounded() * 2
-        return OutputSpec(width: max(Int(w), 2), height: max(Int(h), 2), fit: fit, bitsPerPixel: preset.bitsPerPixel, frameRate: frameRate)
+    public static func make(canvas: Canvas, preset: Preset, fit: Fit, reference: CGSize,
+                            frameRate: Double? = nil, codec: Codec = .source) -> OutputSpec? {
+        guard canvas != .original || preset != .original || frameRate != nil || codec != .source,
+              reference.width > 0, reference.height > 0 else { return nil }
+        let size = EncoderOutputPolicy.dimensions(reference: reference, ratio: canvas.ratio, shortSide: preset.shortSide)
+        var spec = OutputSpec(width: Int(size.width), height: Int(size.height), fit: fit, bitsPerPixel: preset.bitsPerPixel, frameRate: frameRate)
+        spec.codec = codec
+        return spec
     }
 
     public var size: CGSize { CGSize(width: width, height: height) }

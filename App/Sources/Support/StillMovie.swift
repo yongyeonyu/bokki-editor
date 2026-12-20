@@ -1,9 +1,8 @@
-import AVFoundation
+import BOKKICore
 import ImageIO
 import UIKit
 
-/// A picture turned into a short silent movie of its own, so it can sit on the overlay lanes like any video (the same preview and
-/// export path). One frame per second for `seconds` seconds; a picture with transparency is kept transparent (HEVC with alpha).
+/// Stores photo and map scenes in Application Support. The engine also writes picture overlays.
 enum StillMovie {
     static var folder: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Images", isDirectory: true)
@@ -18,51 +17,21 @@ enum StillMovie {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    static func hasAlpha(_ image: CGImage) -> Bool {
-        switch image.alphaInfo { case .none, .noneSkipFirst, .noneSkipLast: false; default: true }
+    /// Main-track photos always cover the background. Even opaque UIKit
+    /// drawings can have an alpha channel, which requests a second HEVC layer.
+    static func makeScene(from image: CGImage, seconds: Int) async throws -> String {
+        try await make(from: image, seconds: seconds, fps: 30, preserveAlpha: false)
     }
 
-    /// Writes the movie and returns its file name inside `folder`.
-    static func make(from image: CGImage, seconds: Int = 60) async throws -> String {
+    static func make(from image: CGImage, seconds: Int = 60, fps: Int32 = 1, preserveAlpha: Bool = true) async throws -> String {
         let name = "\(UUID().uuidString).mov"
         let url = folder.appendingPathComponent(name)
-        let width = max(image.width / 2 * 2, 2), height = max(image.height / 2 * 2, 2)       // even sizes
-        let alpha = hasAlpha(image)
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: alpha ? AVVideoCodecType.hevcWithAlpha : AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        writer.startSession(atSourceTime: .zero)
-        var buffer: CVPixelBuffer?
-        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
-        guard let pixels = buffer else { throw CocoaError(.fileWriteUnknown) }
-        CVPixelBufferLockBaseAddress(pixels, [])
-        if let context = CGContext(data: CVPixelBufferGetBaseAddress(pixels), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixels),
-                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
-            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        do {
+            try await BOKKICore.StillMovie.write(image, seconds: seconds, fps: fps, preserveAlpha: preserveAlpha, to: url)
+            return name
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
         }
-        CVPixelBufferUnlockBaseAddress(pixels, [])
-
-        final class Counter: @unchecked Sendable { var next = 0 }
-        let counter = Counter()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.still")) {
-                while input.isReadyForMoreMediaData {
-                    if counter.next >= seconds { input.markAsFinished(); done.resume(); return }
-                    guard adaptor.append(pixels, withPresentationTime: CMTime(value: Int64(counter.next), timescale: 1)) else { input.markAsFinished(); done.resume(); return }
-                    counter.next += 1
-                }
-            }
-        }
-        writer.endSession(atSourceTime: CMTime(value: Int64(seconds), timescale: 1))
-        await writer.finishWriting()
-        guard writer.status == .completed else { try? FileManager.default.removeItem(at: url); throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        return name
     }
 }

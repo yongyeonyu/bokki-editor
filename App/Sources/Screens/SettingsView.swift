@@ -1,15 +1,19 @@
 import BOKKICore
+import EditorAgent
 import SwiftUI
 
 struct SettingsView: View {
     let library: PhotoLibrary
     var onClose: (() -> Void)?
+    var openAgentRequest = 0
     @Environment(AppSettings.self) private var settings
     @State private var diagnostic = AssetDiagnostic()
     @State private var showDiagnostic = false
+    @State private var showAgentConnection = false
     @Environment(ProjectStore.self) private var store
     @State private var cloud = CloudFolder()
     @State private var chosenProject: EditProject?
+    @AppStorage(AppSettings.followSceneKey) private var followScene = true
 
     var body: some View {
         @Bindable var settings = settings
@@ -31,6 +35,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        agentSettings
+                    } label: {
+                        Label(tr("Editing assistant", "편집 도우미"), systemImage: "text.bubble")
+                    }.accessibilityIdentifier("editorAgentSettings")
+                }
+
+                Section {
                     Picker(tr("Language", "언어"), selection: $settings.languageChoice) {
                         Text(tr("Automatic (device language)", "자동 (기기 언어)")).tag(AppSettings.LanguageChoice.system)
                         Text(AppLanguage.en.displayName).tag(AppSettings.LanguageChoice.en)
@@ -42,6 +54,14 @@ struct SettingsView: View {
                     Text(tr("Language", "언어"))
                 } footer: {
                     BKSectionFooter(text: tr("Changes the app's menus and messages right away.", "앱의 메뉴와 메시지가 바로 바뀝니다."))
+                }
+
+                Section {
+                    Toggle(tr("Keep edits with their scenes", "장면과 함께 자막·소리 이동"), isOn: $followScene)
+                        .accessibilityIdentifier("followInsertedScene")
+                } footer: {
+                    BKSectionFooter(text: tr("Insert a scene and captions, overlays and added sounds pause, then resume with the video. Turn this off to keep their timeline positions.",
+                                             "중간에 장면을 넣으면 자막·스티커·추가한 소리가 잠시 멈추고 원래 영상과 함께 이어져요. 기존 시간에 그대로 두려면 꺼 주세요."))
                 }
 
                 Section {
@@ -102,6 +122,7 @@ struct SettingsView: View {
                     BKSectionFooter(text: tr("Lossless first. Your originals are never modified, and your photos stay on this device unless you upload them from the iCloud Drive section.", "무손실 우선. 원본은 절대 변경되지 않고, 사진은 위 iCloud Drive에서 직접 올리지 않는 한 이 기기를 벗어나지 않습니다."))
                 }
             }
+            .navigationDestination(isPresented: $showAgentConnection) { agentSettings }
             .navigationTitle(tr("Settings", "설정"))
             .toolbar {
                 if let onClose { ToolbarItem(placement: .topBarTrailing) { Button(tr("Done", "완료"), action: onClose).fontWeight(.semibold).accessibilityIdentifier("closeSettings") } }
@@ -134,7 +155,19 @@ struct SettingsView: View {
                 }
             }
         }
+        .onAppear { showAgentConnection = openAgentRequest > 0 }
+        .onChange(of: openAgentRequest) { _, request in showAgentConnection = request > 0 }
         .analyticsScreen(.settings, back: .home)
+    }
+
+    private var agentSettings: some View {
+        Form {
+            Section {
+                Text(tr("Open Removed scenes, choose a scene and tap Describe range. Try “last 2 seconds”. Play the preview before approving the restore.",
+                        "지운 장면에서 장면을 고른 뒤 오른쪽 위 범위 입력을 눌러 ‘마지막 2초’를 입력하세요. 미리 재생한 뒤 승인하면 복원됩니다."))
+            } header: { Text(tr("On this device", "기기에서 범위 입력")) }
+            AgentConnectionView(korean: AppLanguage.current == .ko)
+        }.navigationTitle(tr("Editing assistant", "편집 도우미"))
     }
 
     private static var version: String {

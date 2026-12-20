@@ -1,8 +1,80 @@
 import AVFoundation
+import Darwin
+
+/// Only trust a grid built from an unchanged regular local file. An external volume
+/// with coarse timestamps can miss a same-size rewrite, so keep rescanning there.
+private struct GridFileVersion: Equatable, Sendable {
+    let url: URL
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modified, changed: Int
+    let modifiedNS, changedNS: Int
+
+    init?(_ url: URL) {
+        guard url.isFileURL else { return nil }
+        var file = stat(), volume = statfs()
+        let eligible = url.withUnsafeFileSystemRepresentation { path -> Bool in
+            guard let path, lstat(path, &file) == 0, file.st_mode & S_IFMT == S_IFREG,
+                  statfs(path, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return false }
+            return withUnsafeBytes(of: volume.f_fstypename) { $0.starts(with: "apfs\0".utf8) }
+        }
+        guard eligible else { return nil }
+        self.url = url
+        device = file.st_dev
+        inode = file.st_ino
+        size = file.st_size
+        modified = file.st_mtimespec.tv_sec
+        modifiedNS = file.st_mtimespec.tv_nsec
+        changed = file.st_ctimespec.tv_sec
+        changedNS = file.st_ctimespec.tv_nsec
+    }
+}
+
+/// Movie edit lists usually have disjoint, ascending media ranges. Repeated or
+/// out-of-order edits retain the original first-match rule, including gaps.
+struct MediaEditIndex: Sendable {
+    let edits: [CMTimeMapping]
+    private let ordered: Bool
+
+    init(_ edits: [CMTimeMapping]) {
+        self.edits = edits
+        ordered = edits.allSatisfy { $0.source.start.isNumeric && $0.source.end.isNumeric && $0.source.isValid }
+            && zip(edits, edits.dropFirst()).allSatisfy { $0.source.end <= $1.source.start }
+    }
+
+    init(segments: [AVAssetTrackSegment]) {
+        self.init(segments.compactMap { $0.isEmpty ? nil : $0.timeMapping })
+    }
+
+    func movieTime(_ time: CMTime) -> CMTime? {
+        let edit: CMTimeMapping
+        if ordered && edits.count > 1 {
+            var lo = 0, hi = edits.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if edits[mid].source.end <= time { lo = mid + 1 } else { hi = mid }
+            }
+            guard lo < edits.count, edits[lo].source.containsTime(time) else { return nil }
+            edit = edits[lo]
+        } else {
+            guard let first = edits.first(where: { $0.source.containsTime(time) }) else { return nil }
+            edit = first
+        }
+        return CMTimeAdd(edit.target.start, CMTimeSubtract(time, edit.source.start))
+    }
+}
 
 /// The presentation times of every displayed video frame of one file. Cut points must sit on this
 /// grid: the engine keeps whole frames only, so a cut between two frames is exact and lossless.
 public struct FrameGrid: Sendable {
+    private var version: GridFileVersion?
+
+    func matchesFile(_ url: URL) -> Bool {
+        guard let version, version.url == url else { return false }
+        return version == GridFileVersion(url)
+    }
+
     public let times: [CMTime]
     /// Presentation times of the key (sync) frames: the only places a copy can start without hidden lead-in frames.
     public let syncTimes: [CMTime]
@@ -30,7 +102,10 @@ public struct FrameGrid: Sendable {
     /// A camera that drops or doubles a frame now and then keeps its frame rate: only when more than 2 % of the intervals
     /// (and at least 4) are more than 25 % away from the typical one is the footage variable-rate. A single long interval
     /// used to be enough, which sent every later cut of an ordinary 60 fps clip to a full re-encode.
-    public var isVariableRate: Bool {
+    public let isVariableRate: Bool
+
+    // The grid is immutable. All cuts of this source share the same interval distribution.
+    private static func variableRate(_ times: [CMTime]) -> Bool {
         guard times.count > 30 else { return false }
         var intervals: [Double] = []
         intervals.reserveCapacity(times.count)
@@ -48,10 +123,14 @@ public struct FrameGrid: Sendable {
          audioRange: CMTimeRange? = CMTimeRange(start: .zero, duration: CMTime(value: 1_000_000, timescale: 1))) {
         self.times = times; self.syncTimes = syncTimes; self.cleanSyncTimes = cleanSyncTimes ?? syncTimes; self.cleanEndTimes = cleanEndTimes
         self.hasReordering = hasReordering; self.end = end; self.audioRange = audioRange
+        self.isVariableRate = Self.variableRate(times)
     }
 
     public static func load(_ url: URL) async throws -> FrameGrid {
-        try await load(AVURLAsset(url: url), name: url.lastPathComponent)
+        let before = GridFileVersion(url)
+        var grid = try await load(AVURLAsset(url: url), name: url.lastPathComponent)
+        if let before, before == GridFileVersion(url) { grid.version = before }
+        return grid
     }
 
     public static func load(_ asset: AVAsset, name: String = "") async throws -> FrameGrid {
@@ -61,7 +140,7 @@ public struct FrameGrid: Sendable {
         let end = try await track.load(.timeRange).end
         // Cut ranges are movie times; samples carry media times. A leading edit (iPhone files often start the
         // picture 25 ms in) shifts one against the other, so every time is mapped through the edit list.
-        let edits = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
+        let edits = MediaEditIndex(segments: try await track.load(.segments))
         let audioRange = try await soundRange(of: asset)
         return try await Task.detached(priority: .utility) {
             let reader = try AVAssetReader(asset: asset)
@@ -69,7 +148,7 @@ public struct FrameGrid: Sendable {
             output.alwaysCopiesSampleData = false
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the frame list.", "프레임 목록을 읽을 수 없습니다.")) }
-            var times: [CMTime] = [], sync: [CMTime] = []
+            var sync: [CMTime] = []
             var decodeOrder: [(pts: CMTime, sync: Bool)] = []
             var reordered = false
             while let sample = output.copyNextSampleBuffer() {
@@ -81,11 +160,10 @@ public struct FrameGrid: Sendable {
                     var pts = CMSampleBufferGetPresentationTimeStamp(sample)
                     let dts = CMSampleBufferGetDecodeTimeStamp(sample)
                     if dts.isValid, CMTimeCompare(dts, pts) != 0 { reordered = true }
-                    if !edits.isEmpty {
-                        guard let edit = edits.first(where: { $0.source.containsTime(pts) }) else { continue }   // trimmed away by the edit list
-                        pts = CMTimeAdd(edit.target.start, CMTimeSubtract(pts, edit.source.start))
+                    if !edits.edits.isEmpty {
+                        guard let mapped = edits.movieTime(pts) else { continue }
+                        pts = mapped
                     }
-                    times.append(pts)
                     decodeOrder.append((pts, !notSync))
                     if !notSync { sync.append(pts) }
                 }
@@ -110,7 +188,7 @@ public struct FrameGrid: Sendable {
                 if earlierMaximum < laterMinimum[k] { cleanEnds.append(decodeOrder[index].pts) }
                 earlierMaximum = max(earlierMaximum, index)
             }
-            return FrameGrid(times: times.sorted(by: order), syncTimes: sync.sorted(by: order), cleanSyncTimes: clean.sorted(by: order),
+            return FrameGrid(times: display.map { decodeOrder[$0].pts }, syncTimes: sync.sorted(by: order), cleanSyncTimes: clean.sorted(by: order),
                              cleanEndTimes: reordered ? cleanEnds : nil,
                              hasReordering: reordered, end: end, audioRange: audioRange)
         }.value
@@ -124,29 +202,59 @@ public struct FrameGrid: Sendable {
         return try await track.load(.timeRange)
     }
 
+    /// The time lists are sorted by presentation time. Compare rational times directly, including equal
+    /// timestamps with different timescales. An upper bound skips every frame exactly at the target.
+    private static func bound(_ list: [CMTime], _ t: CMTime, upper: Bool = false) -> Int {
+        var lo = 0, hi = list.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let cmp = CMTimeCompare(list[mid], t)
+            if cmp < 0 || (upper && cmp == 0) { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    func containsFrame(at t: CMTime) -> Bool {
+        let i = Self.bound(times, t)
+        return i < times.count && CMTimeCompare(times[i], t) == 0
+    }
+
+    /// Half-open source range. The slice keeps its original indices.
+    func frameTimes(in range: CMTimeRange) -> ArraySlice<CMTime> {
+        guard range.isValid, !range.isEmpty else { return times[0..<0] }
+        let start = Self.bound(times, range.start)
+        let end = Self.bound(times, range.end)
+        return times[start..<max(start, end)]
+    }
+
+    func cleanSync(atOrAfter t: CMTime) -> CMTime? {
+        let i = Self.bound(cleanSyncTimes, t)
+        return i < cleanSyncTimes.count ? cleanSyncTimes[i] : nil
+    }
+
     /// True when a copy may end at `t` without keeping a later frame (see `cleanEndTimes`); the track's end always can.
     public func isCleanEnd(_ t: CMTime) -> Bool {
         guard let ends = cleanEndTimes, CMTimeCompare(t, end) < 0, let last = times.last, CMTimeCompare(t, last) <= 0 else { return true }
-        return ends.contains { CMTimeCompare($0, t) == 0 }
+        let i = Self.bound(ends, t)
+        return i < ends.count && CMTimeCompare(ends[i], t) == 0
     }
 
     /// The latest clean end in (after, t], if any.
     public func cleanEnd(atOrBefore t: CMTime, after: CMTime) -> CMTime? {
         guard let ends = cleanEndTimes else { return t }
-        return ends.last { CMTimeCompare($0, t) <= 0 && CMTimeCompare($0, after) > 0 }
+        let i = Self.bound(ends, t, upper: true)
+        return i > 0 && CMTimeCompare(ends[i - 1], after) > 0 ? ends[i - 1] : nil
     }
 
     /// Start time of the first frame at or after `t` (a cut-in lands here). `end` if `t` is past the last frame.
     public func ceil(_ t: CMTime) -> CMTime {
-        var lo = 0, hi = times.count
-        while lo < hi { let mid = (lo + hi) / 2; if CMTimeCompare(times[mid], t) < 0 { lo = mid + 1 } else { hi = mid } }
+        let lo = Self.bound(times, t)
         return lo < times.count ? times[lo] : end
     }
 
     /// Start time of the last frame at or before `t`. Zero-length grids return `.zero`.
     public func floor(_ t: CMTime) -> CMTime {
-        var lo = 0, hi = times.count
-        while lo < hi { let mid = (lo + hi) / 2; if CMTimeCompare(times[mid], t) <= 0 { lo = mid + 1 } else { hi = mid } }
+        let lo = Self.bound(times, t, upper: true)
         return lo > 0 ? times[lo - 1] : (times.first ?? .zero)
     }
 

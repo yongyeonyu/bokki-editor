@@ -51,16 +51,16 @@ final class Once: @unchecked Sendable {
 @MainActor @Observable
 final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
     var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    private(set) var videos = PHFetchResult<PHAsset>()
+    @ObservationIgnored private var cachedAlbum: PHFetchResult<PHAsset>?
     private(set) var revision = 0
+    @ObservationIgnored private var observing = false
     @ObservationIgnored private let imageManager = PHCachingImageManager()
 
     var hasAccess: Bool { status == .authorized || status == .limited }
 
     override init() {
         super.init()
-        if hasAccess { reload() }
-        PHPhotoLibrary.shared().register(self)
+        observeIfAllowed()
     }
 
     nonisolated func photoLibraryDidChange(_ change: PHChange) {
@@ -69,18 +69,47 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
 
     func requestAccess() async {
         status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        if hasAccess { reload() }
+        observeIfAllowed()
+        reload()
     }
 
+    /// Returning from Settings must not require an app restart or an album query.
+    func refreshAuthorization() {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard current != status else { return }
+        status = current
+        observeIfAllowed()
+        reload()
+    }
+
+    private func observeIfAllowed() {
+        guard hasAccess, !observing else { return }
+        PHPhotoLibrary.shared().register(self)
+        observing = true
+    }
+
+    /// Authorization, imports and change notifications only invalidate the album.
+    /// Opening a Creator project uses its explicit Photos IDs even after an album visit.
     func reload() {
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        videos = PHAsset.fetchAssets(with: .video, options: options)
+        cachedAlbum = nil
         revision += 1
     }
 
+    /// Only album views and explicit album navigation need the full list.
+    var videos: PHFetchResult<PHAsset> {
+        _ = revision  // Observe invalidation without publishing a change during view rendering.
+        guard hasAccess else { return PHFetchResult<PHAsset>() }
+        if let cachedAlbum { return cachedAlbum }
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let album = PHAsset.fetchAssets(with: .video, options: options)
+        cachedAlbum = album
+        return album
+    }
+
     func asset(id: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        guard hasAccess, !id.hasPrefix("bokki-") else { return nil }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
     }
 
     /// The size the video is shown at, with its rotation applied (Photos returns display-oriented thumbnails),

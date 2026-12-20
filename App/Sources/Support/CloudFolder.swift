@@ -58,6 +58,9 @@ final class CloudFolder {
                 var copied: [URL] = []
                 let projects = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BOKKI/Projects")
                 for file in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
+                    // The shared Creator ID and its Photos references stay on the device.
+                    guard let bytes = try? Data(contentsOf: file), let edit = try? EditProject.decode(bytes),
+                          !edit.isCreatorProject else { continue }
                     var copy = destination.appendingPathComponent("project-" + file.lastPathComponent)
                     copy.deletePathExtension(); copy.appendPathExtension("json.txt")
                     try? fm.removeItem(at: copy)
@@ -100,6 +103,12 @@ final class CloudFolder {
             var entries: [Entry] = []
             for (index, item) in wanted.enumerated() {
                 state = .working(tr("Uploading \(index + 1) of \(wanted.count)…", "\(index + 1)/\(wanted.count) 올리는 중…"))
+                if let file = project.clips.first(where: { $0.assetIdentifier == item.id })?.editorFile {
+                    let target = destination.appendingPathComponent("\(item.label)-\(file.lastPathComponent)")
+                    try FileManager.default.copyItem(at: file, to: target)
+                    entries.append(try await Task.detached { try Entry(file: target) }.value)
+                    continue
+                }
                 guard let asset = library.asset(id: item.id) else { continue }
                 let resources = PHAssetResource.assetResources(for: asset)
                 guard let resource = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else { continue }
@@ -137,21 +146,33 @@ final class CloudFolder {
             // whose video is absent would be read as a broken clip rather than as a deleted one. In the usual case the
             // deleted cut is a piece of a video that is already being copied, so this adds no bytes.
             guard project.cuts.contains(where: { !$0.isDeleted }) else { state = .failed(tr("No kept cuts to export.", "남아 있는 컷이 없습니다.")); return }
-            let usedIDs = Set(project.cuts.map(\.clipID))
-            let used = project.clips.filter { usedIDs.contains($0.id) }
+            let used = FinalierExport.sourcesForPackage(project)
             var sources: [FinalierExport.Source] = []
             for (index, clip) in used.enumerated() {
                 state = .working(tr("Copying video \(index + 1) of \(used.count)…", "영상 \(index + 1)/\(used.count) 복사하는 중…"))
-                guard let asset = library.asset(id: clip.assetIdentifier),
-                      let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .fullSizeVideo })
-                        ?? PHAssetResource.assetResources(for: asset).first(where: { $0.type == .video }) else {
-                    throw PhotoError.notFound
+                let target: URL, name: String
+                if let key = clip.creatorPhotoID {
+                    guard let photo = library.asset(id: key) else { throw PhotoError.notFound }
+                    let still = try await library.creatorStill(photo, clipID: clip.id)
+                    name = "photo.mov"
+                    target = try builder.mediaURL(clipID: clip.id, fileName: name)
+                    try FileManager.default.copyItem(at: still.url, to: target)
+                } else if let file = clip.editorFile {
+                    name = file.lastPathComponent
+                    target = try builder.mediaURL(clipID: clip.id, fileName: name)
+                    try FileManager.default.copyItem(at: file, to: target)
+                } else {
+                    guard let asset = library.asset(id: clip.assetIdentifier),
+                          let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .fullSizeVideo })
+                            ?? PHAssetResource.assetResources(for: asset).first(where: { $0.type == .video }) else {
+                        throw PhotoError.notFound
+                    }
+                    name = resource.originalFilename
+                    target = try builder.mediaURL(clipID: clip.id, fileName: name)
+                    let options = PHAssetResourceRequestOptions()
+                    options.isNetworkAccessAllowed = true
+                    try await PHAssetResourceManager.default().writeData(for: resource, toFile: target, options: options)
                 }
-                let name = resource.originalFilename
-                let target = try builder.mediaURL(clipID: clip.id, fileName: name)
-                let options = PHAssetResourceRequestOptions()
-                options.isNetworkAccessAllowed = true
-                try await PHAssetResourceManager.default().writeData(for: resource, toFile: target, options: options)
                 let video = AVURLAsset(url: target)
                 let fps = Double((try? await video.loadTracks(withMediaType: .video).first?.load(.nominalFrameRate)) ?? 0)
                 let rate = FinalierExport.rational(fromFPS: fps)

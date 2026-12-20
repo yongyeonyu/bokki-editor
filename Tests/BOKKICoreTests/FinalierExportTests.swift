@@ -38,7 +38,7 @@ final class FinalierExportTests: XCTestCase {
         let result = try builder.finish(project: p, sources: sources, appBuild: "bokki-test")
         XCTAssertEqual(result.clipCount, 2, "the film is two cuts; the deleted one is written but is not one of them")
         XCTAssertEqual(result.totalFrames, 480, "4 s + 6 s + 6 s at 30 fps: the deleted cut keeps its frames")
-        XCTAssertTrue(result.notes.contains { $0.contains("deleted cut is kept") }, "the extra record is reported, not silent")
+        XCTAssertTrue(result.notes.contains { $0.contains(tr("deleted cut is kept", "지운 구간 1개")) }, "the extra record is reported, not silent")
         XCTAssertEqual(result.packageURL.lastPathComponent, "Trip.finalier")
         let generations = try FileManager.default.contentsOfDirectory(atPath: result.packageURL.appendingPathComponent("Generations").path)
         XCTAssertEqual(generations.count, 1)
@@ -416,5 +416,42 @@ final class FinalierExportTests: XCTestCase {
         }
         root["clips"] = .array(clips)
         return .object(root)
+    }
+}
+
+extension FinalierExportTests {
+    func testLeadingMapDoesNotSetFrameRateOrHideAMissingDeletedClip() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let map = ClipRef(assetIdentifier: ClipRef.imagePrefix + "map.mov", filename: "map.mov", creationDate: nil,
+                          pixelWidth: 1920, pixelHeight: 1080, duration: RationalTime(value: 3, timescale: 1))
+        let video = ClipRef(assetIdentifier: "camera", filename: "camera.mov", creationDate: nil,
+                            pixelWidth: 1920, pixelHeight: 1080, duration: RationalTime(value: 5, timescale: 1))
+        var project = EditProject(name: "Trip")
+        project.addClip(map)
+        project.addClip(video)
+        let builder = try FinalierExport.Builder(parent: parent, name: "Trip")
+        let sources = try [map, video].map { clip -> FinalierExport.Source in
+            let file = try builder.mediaURL(clipID: clip.id, fileName: clip.filename)
+            try Data(repeating: 8, count: 2048).write(to: file)
+            let fps = clip.isImage ? 30 : 24
+            return .init(clipID: clip.id, fileName: clip.filename, fpsNumerator: fps, fpsDenominator: 1,
+                         frameCount: Int(clip.duration.seconds) * fps, width: 1920, height: 1080)
+        }
+        let written = try builder.finish(project: project, sources: sources, appBuild: "bokki-test")
+        let received = try FinalierImport.read(written.packageURL)
+        XCTAssertEqual(received.fpsNumerator, 24)
+        XCTAssertEqual(received.clips.map(\.sourceEndFrame), [90, 120])
+        XCTAssertEqual(written.totalFrames, 192)
+        try project.setDeleted(true, cutID: project.cuts[0].id)
+        let incomplete = try FinalierExport.Builder(parent: parent, name: "Missing")
+        let videoFile = try incomplete.mediaURL(clipID: video.id, fileName: video.filename)
+        try Data(repeating: 8, count: 2048).write(to: videoFile)
+        XCTAssertThrowsError(try incomplete.finish(project: project, sources: [sources[1]], appBuild: "bokki-test")) { error in
+            guard case FinalierExport.ExportError.missingMedia("map.mov") = error else {
+                return XCTFail("Expected a missing source error, got \(error)")
+            }
+        }
     }
 }

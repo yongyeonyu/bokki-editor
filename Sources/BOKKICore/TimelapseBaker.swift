@@ -101,7 +101,8 @@ public enum TimelapseBaker {
             guard let timelapse = segment.timelapse else { continue }
             try Task.checkCancellation()
             let asset = try await provider.asset(for: segment.source)
-            let made = try await bake(asset: asset, source: segment.source, range: segment.range, timelapse: timelapse)
+            let grid = (provider as? FileSourceProvider)?.currentGrid(for: segment.source)
+            let made = try await bake(asset: asset, source: segment.source, range: segment.range, timelapse: timelapse, grid: grid)
             var ref = SourceRef(url: made.url)
             ref.fill = segment.source.fill
             ref.adjust = segment.source.adjust

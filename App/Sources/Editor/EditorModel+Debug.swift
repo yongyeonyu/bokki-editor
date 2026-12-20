@@ -9,6 +9,29 @@ import UIKit
 // MARK: - Debug scripting (launch arguments), used to capture UI states without touch input
 
 extension EditorModel {
+    #if DEBUG
+    /// Synthetic capture flags only for the bundled, local sample lesson. No Photos writes.
+    static func cameraTestTags(for clip: ClipRef) -> [AVMetadataItem]? {
+        guard CommandLine.arguments.contains("-ui-test"), CommandLine.arguments.contains("-camera-fixture"),
+              SampleVideos.url(for: clip.assetIdentifier) != nil else { return nil }
+        func tag(_ name: String, _ text: String) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = AVMetadataIdentifier(rawValue: "mdta/" + name)
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.value = text as NSString
+            return item
+        }
+        let n = clip.assetIdentifier.split(separator: ":").last
+        let role = n == "2" || n == "4" ? "processed" : "original"
+        let look = n == "6" ? "future_look" : "golden_years_film"
+        let flag = n == "2" ? "1" : "0"
+        let value = #"{"lutRecipeVersion":"1","lutIdentifier":"shotguide-\#(look)","lutIntensity":"0.8","lutScope":"full_frame","lutApplied":"\#(flag)","outputRole":"\#(role)"}"#
+        var items = [tag("com.taption.shotguide.capture", value)]
+        if n == "3" { items.append(tag("com.bokki.look.applied", "1")) }
+        return items
+    }
+    #endif
+
     func runDemo() async {
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         let d = duration.seconds
@@ -196,18 +219,20 @@ extension EditorModel {
         let order = clipOrder.map { String($0.uuidString.prefix(6)) }.joined(separator: ",")
         // layers on the timeline: subtitles start-end, overlays and sounds start+length (a timelapse moves and shrinks them)
         let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
+        let stills = drawsStillLayers ? project.overlayList.filter { time >= $0.timelineStart.cmTime && time < $0.timelineEnd }.count : 0
         let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         // the size of the picture the preview shows, its rotation applied (a portrait video lying on its side is wider than tall)
         let frame: CGSize = {
             guard let item = fullItem else { return .zero }
+            if layerFraming, let size = canvasDisplaySize { return size }
             if let layout = item.videoComposition { return layout.renderSize }
             guard let track = item.asset.tracks(withMediaType: .video).first else { return .zero }
             let rect = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
             return CGSize(width: abs(rect.width), height: abs(rect.height))
         }()
         // `said`: the last toast, kept after it fades (a UI test that looks for the toast itself can miss its 2.2 s)
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;frame=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, String(format: "%.0fx%.0f", frame.width, frame.height), cuts) + ";out=" + (project.output.map { "\($0.canvas)/\($0.preset)/\($0.fit)" } ?? "-") + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;frame=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, String(format: "%.0fx%.0f", frame.width, frame.height), cuts) + ";stills=\(stills);out=" + (project.output.map { "\($0.canvas)/\($0.preset)/\($0.fit)" } ?? "-") + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
     }
 }
 

@@ -7,6 +7,13 @@ import VideoToolbox
 /// The output keeps the source's presentation times (shifted to start at zero) and starts on an IDR frame.
 /// VideoToolbox carries Dolby Vision RPU and HDR metadata of the decoded frames into the new stream.
 public enum Reencoder {
+    /// Keep the sharing shortcut and the writer on the same bit-depth rule.
+    public static func needsTenBit(_ format: CMFormatDescription) -> Bool {
+        let bits = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int
+        let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+        return EncoderProfile.needsTenBit(bitsPerComponent: bits, transferFunction: transfer)
+    }
+
     /// Bitrate multiples tried in order; the last one is the "retry at higher quality" step.
     public static let bitrateLadder: [Double] = [2.0, 3.0]
 
@@ -30,36 +37,39 @@ public enum Reencoder {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = config.makeInput()
+        // A one-frame NTSC tail lasts 1001/30000 s. Keep both writer clocks
+        // exact so the final splice does not lose ticks to the default movie scale.
+        let clock = try await video.load(.naturalTimeScale)
+        if clock > 0, CMTimeConvertScale(range.duration, timescale: clock, method: .default) == range.duration {
+            writer.movieTimeScale = clock
+            input.mediaTimeScale = clock
+        }
         writer.add(input)
         guard reader.startReading() else { throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
         guard writer.startWriting() else { throw writer.error ?? CoreError(tr("Couldn't start re-encoding.", "재인코딩을 시작하지 못했습니다.")) }
         writer.startSession(atSourceTime: .zero)
 
         let frames = FrameCounter()
-        await Renderer.cancellable { cancel in
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.reencode")) {
-                while input.isReadyForMoreMediaData {
-                    if cancel.isSet { input.markAsFinished(); done.resume(); return }
-                    guard let sample = output.copyNextSampleBuffer() else { input.markAsFinished(); done.resume(); return }
-                    guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                    // A reader that starts inside a GOP also hands out the frames it decoded to get there (leading pictures
-                    // before the range). They are not part of the range and must not be re-encoded into it.
-                    if CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample), range.start) < 0 { continue }
-                    // shift so the range starts at 0; it is placed back at the right output time by the composition
-                    var timing = CMSampleTimingInfo()
-                    CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
-                    timing.presentationTimeStamp = CMTimeSubtract(timing.presentationTimeStamp, range.start)
-                    if timing.decodeTimeStamp.isValid { timing.decodeTimeStamp = CMTimeSubtract(timing.decodeTimeStamp, range.start) }
-                    var shifted: CMSampleBuffer?
-                    CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &shifted)
-                    guard let shifted else { continue }
-                    // a failed append means the writer failed and will not ask again: stop here (its error is read below)
-                    guard input.append(shifted) else { input.markAsFinished(); done.resume(); return }
-                    frames.increment()
-                }
+        await PumpLanes.run(count: 1) { lanes in
+            lanes.feed(0, input: input, queue: "bokki.reencode") {
+                guard let sample = output.copyNextSampleBuffer() else { return .finished }
+                guard CMSampleBufferGetNumSamples(sample) > 0 else { return .more }
+                // A reader that starts inside a GOP also hands out the frames it decoded to get there (leading pictures
+                // before the range). They are not part of the range and must not be re-encoded into it.
+                if CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample), range.start) < 0 { return .more }
+                // shift so the range starts at 0; it is placed back at the right output time by the composition
+                var timing = CMSampleTimingInfo()
+                CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing)
+                timing.presentationTimeStamp = CMTimeSubtract(timing.presentationTimeStamp, range.start)
+                if timing.decodeTimeStamp.isValid { timing.decodeTimeStamp = CMTimeSubtract(timing.decodeTimeStamp, range.start) }
+                var shifted: CMSampleBuffer?
+                CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &shifted)
+                guard let shifted else { return .more }
+                // a failed append means the writer failed and will not ask again: stop here (its error is read below)
+                guard input.append(shifted) else { return .failed }
+                frames.increment()
+                return .more
             }
-        }
         }
         try Renderer.stopIfCancelled(reader: reader, writer: writer, url: url)
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CoreError(tr("Couldn't read the video to re-encode.", "재인코딩할 영상을 읽지 못했습니다.")) }
@@ -108,35 +118,32 @@ public enum Reencoder {
         var k = 0
         var written = 0
         let onFrame = Reencoder.frameTick
-        await Renderer.cancellable { cancel in
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            input.requestMediaDataWhenReady(on: DispatchQueue(label: "bokki.grid")) {
-                while input.isReadyForMoreMediaData {
-                    guard k < count, !cancel.isSet else { input.markAsFinished(); done.resume(); return }
-                    let target = Double(k) * frameSeconds
-                    // the picture shown at this grid time: the latest source picture not after it
-                    while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
-                        shown = next
-                        pending = output.copyNextSampleBuffer()
-                    }
-                    guard let picture = shown ?? pending else { input.markAsFinished(); done.resume(); return }
-                    // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
-                    // the last picture runs to the end of the range, so the piece has exactly the range's length
-                    // each frame lasts from its own time to the next one's, so the rounding of the times does not add up over the frames
-                    let startTick = tick(target)
-                    let endTick = k == count - 1 ? tick(range.duration.seconds) : tick(Double(k + 1) * frameSeconds)
-                    let span = CMTime(value: max(endTick - startTick, 1), timescale: CMTimeScale(ticks))
-                    var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: CMTime(value: startTick, timescale: CMTimeScale(ticks)), decodeTimeStamp: .invalid)
-                    var copy: CMSampleBuffer?
-                    CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
-                    if let copy {
-                        guard input.append(copy) else { input.markAsFinished(); done.resume(); return }
-                        written += 1; onFrame?()
-                    }
-                    k += 1
+        await PumpLanes.run(count: 1) { lanes in
+            lanes.feed(0, input: input, queue: "bokki.grid") {
+                guard k < count else { return .finished }
+                let target = Double(k) * frameSeconds
+                // the picture shown at this grid time: the latest source picture not after it
+                while let next = pending, CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(next), range.start)) <= target + 1e-6 {
+                    shown = next
+                    pending = output.copyNextSampleBuffer()
                 }
+                guard let picture = shown ?? pending else { return .finished }
+                // a fine timescale: a 600 ticks/s grid would round 42.2 fps frames to 14 or 15 ticks and drop pictures on insert
+                // the last picture runs to the end of the range, so the piece has exactly the range's length
+                // each frame lasts from its own time to the next one's, so the rounding of the times does not add up over the frames
+                let startTick = tick(target)
+                let endTick = k == count - 1 ? tick(range.duration.seconds) : tick(Double(k + 1) * frameSeconds)
+                let span = CMTime(value: max(endTick - startTick, 1), timescale: CMTimeScale(ticks))
+                var timing = CMSampleTimingInfo(duration: span, presentationTimeStamp: CMTime(value: startTick, timescale: CMTimeScale(ticks)), decodeTimeStamp: .invalid)
+                var copy: CMSampleBuffer?
+                CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: picture, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy)
+                if let copy {
+                    guard input.append(copy) else { return .failed }
+                    written += 1; onFrame?()
+                }
+                k += 1
+                return .more
             }
-        }
         }
         try Renderer.stopIfCancelled(reader: reader, writer: writer, url: url)
         writer.endSession(atSourceTime: range.duration)
@@ -197,10 +204,16 @@ struct VideoEncoderConfig {
         let timescale = ConformTarget.clock(holding: output?.frameRate, from: try await video.load(.naturalTimeScale))
 
         let subtype = CMFormatDescriptionGetMediaSubType(format)
-        let codec = try encoderCodec(for: subtype)
+        let codec: AVVideoCodecType
+        switch output?.codec ?? .source {
+        case .source: codec = try encoderCodec(for: subtype)
+        case .h264: codec = .h264
+        case .hevc: codec = .hevc
+        }
         func ext(_ key: CFString) -> String? { CMFormatDescriptionGetExtension(format, extensionKey: key) as? String }
-        let bits = (CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? Int) ?? 8
-        let transfer = ext(kCMFormatDescriptionExtension_TransferFunction) ?? ""
+        if output?.codec == .h264 && Reencoder.needsTenBit(format) {
+            throw CoreError(tr("Choose HEVC or Original for 10-bit or HDR video.", "10비트 또는 HDR 영상은 HEVC 또는 원본을 선택해 주세요."))
+        }
         if let proRes = proResPixelFormat(codec) {
             // ProRes is re-encoded as ProRes of the same flavour: every frame is a key frame and the codec has no bitrate
             // setting (AVFoundation refuses the H.264/HEVC compression keys for it), and the pictures pass through as 10-bit
@@ -212,7 +225,7 @@ struct VideoEncoderConfig {
             try requireEncoder(settings, codec: codec)
             return VideoEncoderConfig(settings: settings, pixelFormat: proRes, transform: transform, timescale: timescale, tenBit: true)
         }
-        let tenBit = codec == .hevc && EncoderProfile.needsTenBit(bitsPerComponent: bits, transferFunction: transfer)
+        let tenBit = codec == .hevc && Reencoder.needsTenBit(format)
 
         // a chosen canvas or preset sets the bitrate by picture size: bits per pixel per frame, or the reference's rate scaled with the pixels
         var bitrate = max(Double(sourceRate), 8_000_000)
@@ -223,14 +236,18 @@ struct VideoEncoderConfig {
         }
         // BOKKI_BITRATE_SCALE multiplies the bitrate (calibration of the quality floor only; unset in normal use)
         let calibration = Double(ProcessInfo.processInfo.environment["BOKKI_BITRATE_SCALE"] ?? "") ?? 1
-        var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: Int(bitrate * bitrateScale * calibration),
-            AVVideoAllowFrameReorderingKey: false,
-            AVVideoMaxKeyFrameIntervalKey: 600,
-        ]
+        var compression = VideoEncoding.compression(
+            codec: codec == .hevc ? .hevc : .h264, tenBit: tenBit,
+            bitrate: Int(bitrate * bitrateScale * calibration), keyFrameInterval: 600, allowReordering: false
+        )
+        // VideoToolbox defaults to Auto, which may add a Dolby Vision profile to
+        // plain HLG when rendering a cut. Preserve the source's HDR family.
+        let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        if tenBit && atoms?["dvvC"] == nil && atoms?["dvcC"] == nil {
+            compression[kVTCompressionPropertyKey_HDRMetadataInsertionMode as String] = kVTHDRMetadataInsertionMode_None
+        }
         if fps > 0 { compression[AVVideoExpectedSourceFrameRateKey] = Int(fps.rounded()) }
         EncoderEngineHints.apply(to: &compression, sourceFrameCount: sourceFrameCount)
-        compression[AVVideoProfileLevelKey] = EncoderProfile.profileLevel(codec: codec == .hevc ? .hevc : .h264, tenBit: tenBit)
         var settings: [String: Any] = [
             AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
             AVVideoCompressionPropertiesKey: compression,
@@ -294,12 +311,7 @@ struct VideoEncoderConfig {
 
     /// - Parameter timescale: the media timescale to write with (the source's by default; a sped-up render needs a finer one).
     func makeInput(timescale: Int32? = nil) -> AVAssetWriterInput {
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.transform = transform
-        input.expectsMediaDataInRealTime = false
-        let scale = timescale ?? self.timescale
-        if scale > 0 { input.mediaTimeScale = scale }
-        return input
+        VideoEncoding.offlineInput(settings: settings, transform: transform, timescale: timescale ?? self.timescale)
     }
 
     /// A timescale fine enough for frames `speed` times closer together than the source's: an iPhone file counts in 600 ticks

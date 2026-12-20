@@ -7,6 +7,65 @@ import CoreMedia
 /// nothing is written over the export, and the picture is kept as it is. Until this, `AudioMix.apply` threw
 /// "None of the sounds can be mixed." and the whole export failed — a silent video is not a broken video.
 final class AudioMixTests: XCTestCase {
+    func testJoinProbeMatchesExhaustiveSearch() {
+        for channels in [1, 2, 6] {
+            let original = (0..<(256 * channels)).map { Float(($0 * 113) % 257) / 257 }
+            for shift in [-41, -9, -1, 0, 1, 9, 41] {
+                let padding = [Float](repeating: 0, count: abs(shift) * channels)
+                let a = shift < 0 ? padding + original : original
+                let b = shift > 0 ? padding + original : original
+                let result = CutVerifier.alignment(a, b, channels: channels, maxShift: 41,
+                                                   probe: 200 * channels, skipSamples: 7, tailFrom: 180 * channels)
+                XCTAssertEqual(result.0, shift)
+                XCTAssertEqual(result.1, 0)
+            }
+        }
+        let a: [Float] = [0, 1, 0, 1, 0, 1]
+        let tie = CutVerifier.alignment(a, Array(a.reversed()), channels: 1, maxShift: 2, probe: 4, skipSamples: 0, tailFrom: 4)
+        XCTAssertEqual(tie.0, -1)
+        let mismatch = CutVerifier.alignment(a, [Float](repeating: 2, count: 6), channels: 1,
+                                             maxShift: 2, probe: 4, skipSamples: 0, tailFrom: 4)
+        XCTAssertEqual(mismatch.1, 2)
+    }
+
+    func testPCMProbeKeepsEdgesPeakAndLaterSamples() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        func fixture(_ index: Int, _ value: Float) throws -> AVURLAsset {
+            let url = folder.appendingPathComponent(UUID().uuidString + ".caf")
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32000))
+            buffer.frameLength = buffer.frameCapacity
+            let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+            for n in 0..<32000 { samples[n] = n == index ? value : 0 }
+            try file.write(from: buffer)
+            return AVURLAsset(url: url)
+        }
+        let source = try fixture(-1, 0)
+        let originalTracks = try await source.loadTracks(withMediaType: .audio)
+        let original = try XCTUnwrap(originalTracks.first)
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 4, timescale: 1))
+        for index in [0, 7999, 15999, 16000, 31999] {
+            let value: Float = index == 7999 ? 1e-6 : 0.25
+            let output = try fixture(index, value)
+            let tracks = try await output.loadTracks(withMediaType: .audio)
+            let result = try await CutVerifier.comparePCM(src: source, srcTrack: original, srcRange: range,
+                                                          out: output, outTrack: XCTUnwrap(tracks.first), outRange: range,
+                                                          skipHead: 100, skipTail: 100)
+            switch result {
+            case .match(let count, let peak, let shift):
+                XCTAssertEqual(index, 7999)
+                XCTAssertEqual(count, 32000)
+                XCTAssertEqual(peak, value, accuracy: 1e-8)
+                XCTAssertEqual(shift, 0)
+            case .mismatch: XCTAssertNotEqual(index, 7999)
+            case .notDecodable: XCTFail("Expected decoded PCM")
+            }
+        }
+    }
+
     // MARK: fixtures
 
     private func fixture(_ name: String) throws -> URL {

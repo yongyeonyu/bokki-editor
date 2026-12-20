@@ -27,10 +27,18 @@ struct BuiltInSound: Identifiable, Decodable {
 /// Short sounds to put at the playhead: the app's own (tap to hear one, + to put it in) or a file of the user's.
 struct SoundEffectSheet: View {
     let add: (BuiltInSound) -> Void
-    let importFile: () -> Void
+    let importFile: (() -> Void)?
     private var dismiss = BKDismiss()
     @State private var player: AVAudioPlayer?
     @State private var playing: String?
+    @State private var search = ""
+    @State private var family = ""
+    private var matches: [BuiltInSound] {
+        BuiltInSound.all.filter { item in
+            (family.isEmpty || (family == "basic" ? !item.id.contains("-") : item.id.hasPrefix(family))) &&
+            (search.isEmpty || (item.en + " " + item.ko).localizedCaseInsensitiveContains(search))
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,21 +50,35 @@ struct SoundEffectSheet: View {
                 Button(tr("Close", "닫기")) {}.hidden()
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
-            Text(tr("Tap a sound to hear it. + puts it where the playhead is.", "소리를 누르면 들어 볼 수 있습니다. +를 누르면 재생 위치에 들어갑니다."))
+            Text(importFile == nil
+                 ? tr("Tap to listen. Use + to choose a sound, then pick a sticker.", "눌러서 들어 보세요. +로 소리를 고른 뒤 스티커를 누르면 함께 들어가요.")
+                 : tr("Tap a sound to hear it. + puts it where the playhead is.", "소리를 누르면 들어 볼 수 있습니다. +를 누르면 재생 위치에 들어갑니다."))
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
+            HStack {
+                TextField(tr("Find sounds", "효과음 검색"), text: $search).textFieldStyle(.roundedBorder)
+                Picker(tr("Category", "분류"), selection: $family) {
+                    Text(tr("All", "전체")).tag("")
+                    Text(tr("Basics", "기본")).tag("basic")
+                    ForEach(BuiltInSound.all.filter { $0.id.hasSuffix("-1") }) { effect in
+                        Text(String(effect.name.dropLast(2))).tag(String(effect.id.dropLast()))
+                    }
+                }
+            }.padding(.horizontal).padding(.bottom, 8)
             Divider().overlay(Color.white.opacity(0.08))
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(BuiltInSound.all) { sound in row(sound) }
+                    ForEach(matches) { sound in row(sound) }
                 }
                 .padding(16)
-                Button { importFile() } label: {
-                    Label(tr("Import from Files…", "파일에서 불러오기…"), systemImage: "folder")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                if let importFile {
+                    Button { importFile() } label: {
+                        Label(tr("Import from Files…", "파일에서 불러오기…"), systemImage: "folder")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal, 16).padding(.bottom, 16)
+                    .accessibilityIdentifier("sfxImport")
                 }
-                .buttonStyle(.bordered)
-                .padding(.horizontal, 16).padding(.bottom, 16)
-                .accessibilityIdentifier("sfxImport")
             }
         }
         .background(Color(white: 0.11))

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BOKKI Editor · 편집 체험</title>
+<link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="preview.css">
+<body>
+<aside>
+<div class="brand"><img src="../../App/Sources/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png?v=beginner-play" alt="">BOKKI Editor <small>2.0</small></div>
+<h1>처음부터,<br>나만의 영상으로.</h1>
+<p>B는 처음 시작하는 사람, Beginner를 뜻해요.<br>지운 장면을 보고 원하는 만큼 되살려 보세요.</p>
+<nav id="modes"></nav>
+<footer>체험용 샘플 · AI와 저장은 시뮬레이션입니다.</footer>
+</aside>
+<main>
+<section id="editor">
+<header><button data-do="home" aria-label="홈"><i class="icon-chevron-left"></i></button><button id="frameChip" data-do="frame" aria-label="화면 비율·크기">9:16</button><strong>바다에서 보낸 하루</strong><button class="blue" data-do="save">저장</button></header>
+<div id="viewer"><div id="movieFrame"><video id="film" playsinline muted preload="metadata" poster="1.jpg"></video><img id="still" hidden><b id="sub"></b><div id="decal"></div></div><button id="expand" data-do="expand" aria-label="크게 보기"><i class="icon-maximize"></i></button></div>
+<div class="row" id="transport"><span id="stamp"></span><button data-do="play" aria-label="재생" id="play"></button><div><button data-do="undo" aria-label="되돌리기"><i class="icon-undo-2"></i></button><button data-do="redo" aria-label="다시 실행"><i class="icon-redo-2"></i></button></div></div>
+<div class="row divider"><strong>장면</strong><button id="removed" data-do="removed"></button></div>
+<div id="strip"></div>
+<input type="range" aria-label="재생 위치" min="0" step=".01" id="scrub">
+<div id="hint" class="row"></div><div id="tools"></div>
+</section>
+<section id="home" hidden></section>
+<dialog id="panel"></dialog>
+<div role="status" id="message" hidden></div>
+</main>
+<script src="preview.js"></script>
+</body></html>

@@ -11,6 +11,13 @@ final class CompatibilityTests: XCTestCase {
                         audio: [.init(codec: "aac ", sampleRate: 48_000, channels: 2)], metadataTracks: 0)
     }
 
+    func testDuplicateSignaturesKeepAllWeightsAndRateToleranceIsNotTransitive() {
+        let a = signature(fps: 30), b = signature(fps: 30.05), c = signature(fps: 30.1)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [a, c, b, b], seconds: [4, 6, 1, 1]), 2)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [a, c, c], seconds: [5, 3, 3]), 1)
+        XCTAssertEqual(Compatibility.referenceIndex(signatures: [a, c, c], seconds: [6, 3, 3]), 0)
+    }
+
     func testTheHighestResolutionClipIsTheReferenceWhateverTheOrderAndLength() {
         // 5 min of 1080p30 and 20 s of 4K60: the join is matched to the 4K60 clip, however little of it there is
         let signatures = [signature(width: 1920, height: 1080, fps: 30), signature()]

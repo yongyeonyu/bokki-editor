@@ -3,7 +3,7 @@
 
     python3 tools/make_sfx.py            # writes App/Sources/Resources/SFX/sfx-*.m4a and sfx.json
 
-Each effect is synthesized as 44.1 kHz mono, peak-normalized to -3 dBFS, and encoded to AAC with `afconvert`.
+Each effect is synthesized as 44.1 kHz mono, peak-normalized to -3 dBFS, and encoded to AAC with `ffmpeg`.
 The random parts use a fixed seed: running it again gives the same sounds.
 """
 import json, math, os, random, struct, subprocess, sys, tempfile, wave
@@ -96,11 +96,49 @@ def effects():
     ]
 
 
+def extra_effects():
+    """Nine families of short, deterministic transition and notification sounds."""
+    rng = random.Random(117)
+    patterns = [(0,), (0, 7), (7, 0), (0, 4, 7), (12, 7, 0), (0, 12), (0, 0, 7),
+                (0, 7, 12, 16), (0, 3, 7, 10), (0, 12, 7, 19)]
+    groups = [("mallet", "Mallet", "실로폰"), ("arcade", "Arcade", "게임"),
+              ("wave", "Wave", "파도"), ("bass", "Bass", "베이스"),
+              ("swoop", "Swoop", "전환"), ("wood", "Wood", "나무"),
+              ("bubble", "Bubbles", "물방울"), ("alert", "Alert", "알림"),
+              ("drum", "Drum", "드럼")]
+    for group, en, ko in groups:
+        for i, steps in enumerate(patterns):
+            root = 293.66 * 2 ** (i / 12)
+            pace = .075 + i * .008
+            def note(k):
+                f = root * 2 ** (k / 12)
+                if group == "mallet":
+                    return bell(f, .66, .13)
+                if group == "arcade":
+                    return render(pace, lambda t: (1 if math.sin(TAU*f*t) > 0 else -1) * env(t, .004, pace))
+                if group == "wood":
+                    return mix(bell(f*.7, .14, .023), bell(f*1.55, .11, .014))
+                if group == "alert":
+                    return sweep(.19, f*2, f*2.08, lambda t: env(t, .01, .08))
+                if group == "bass":
+                    return sweep(.34, f*.32, f*.11, lambda t: env(t, .008, .1))
+                if group == "bubble":
+                    return sweep(.14, f, f*2.8, lambda t: env(t, .018, .042))
+                if group == "drum":
+                    return mix(sweep(.3, f*.54, 48, lambda t: env(t, .002, .048)),
+                               [v * env(j/RATE, .001, .018) for j,v in enumerate(noise(.12,rng))])
+                span = .45 + .08*i if group == "wave" else .22 + .035*i
+                sound = lowpass(noise(span, rng), lambda t: f * (1 + 9*t/span if group == "swoop" else 1))
+                return [v * math.sin(math.pi*j/len(sound))**2 for j,v in enumerate(sound)]
+            samples = mix(*(delay(note(k), j*pace) for j,k in enumerate(steps)))
+            yield f"{group}-{i+1}", f"{en} {i+1}", f"{ko} {i+1}", samples
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     listing = []
     with tempfile.TemporaryDirectory() as tmp:
-        for ident, en, ko, samples in effects():
+        for ident, en, ko, samples in effects() + list(extra_effects()):
             peak = max(abs(v) for v in samples) or 1.0
             gain = 10 ** (-3 / 20) / peak
             tail = int(0.01 * RATE)                       # 10 ms fade at the end: no click when the sound stops
@@ -113,7 +151,8 @@ def main():
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
                 w.writeframes(b"".join(struct.pack("<h", int(v * 32767)) for v in pcm))
             name = f"sfx-{ident}.m4a"
-            subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "128000", wav, os.path.join(OUT, name)], check=True)
+            if "-" in ident or not os.path.exists(os.path.join(OUT, name)):
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "128000", os.path.join(OUT, name)], check=True)
             listing.append({"id": ident, "file": name, "en": en, "ko": ko, "seconds": round(n / RATE, 2)})
     with open(os.path.join(OUT, "sfx.json"), "w", encoding="utf-8") as f:
         json.dump({"version": 1, "effects": listing}, f, ensure_ascii=False, indent=2)

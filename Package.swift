@@ -7,6 +7,7 @@ let package = Package(
     // package floor to the app's floor rather than the other way round.
     platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
+        .library(name: "EditorAgent", targets: ["EditorAgent"]),
         .library(name: "BOKKICore", targets: ["BOKKICore"]),
         .library(name: "BOKKIVerifyKit", targets: ["BOKKIVerifyKit"]),
         .executable(name: "bokki-cli", targets: ["bokki-cli"]),
@@ -17,10 +18,14 @@ let package = Package(
         // the kit has no releases to resolve. A second external package here would mean a second source of truth
         // for the format, which is exactly what the kit exists to prevent.
         .package(path: "../finalier-kit"),
+        .package(url: "https://github.com/yongyeonyu/bokki-byoa-swift.git", revision: "fe08c2fc8e790b39c65397a39771f3d3676061f7"),
         // The encoder core shared with BOKKI Encoder and FINALiER, wired the same way and for the same reason.
         .package(path: "../bokki-encoder-kit"),
     ],
     targets: [
+        .target(name: "EditorAgent", dependencies: [
+            "BOKKICore", .product(name: "BOKKIBYOA", package: "bokki-byoa-swift")
+        ], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(
             name: "BOKKICore",
             dependencies: [
@@ -47,7 +52,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BOKKICoreTests",
-            dependencies: ["BOKKICore"],
+            dependencies: ["BOKKICore", "EditorAgent", .product(name: "BOKKIBYOA", package: "bokki-byoa-swift")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

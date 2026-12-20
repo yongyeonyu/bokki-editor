@@ -5,12 +5,13 @@ import SwiftUI
 
 /// How the home grid is grouped. "None" is one plain grid, newest first.
 enum GroupMode: String, CaseIterable, Identifiable {
-    case none, date, place, format, orientation
+    case none, date, trip, place, format, orientation
     var id: String { rawValue }
     var title: String {
         switch self {
         case .none: tr("No grouping", "묶지 않음")
         case .date: tr("By date", "날짜별")
+        case .trip: tr("Trips", "여행별")
         case .place: tr("By place", "장소별")
         case .format: tr("By format", "포맷별")
         case .orientation: tr("Landscape / portrait", "가로·세로")
@@ -58,6 +59,20 @@ enum AlbumSections {
             return [AssetSection(id: "all", title: nil, assets: shown)]
         case .date:
             return bucket(shown, key: { dayKey($0.creationDate) }, title: { dayTitle($0) })
+        case .trip:
+            let formatter = DateIntervalFormatter()
+            formatter.locale = AppLanguage.current.locale
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            return Travel.groups(shown.map(\.creationDate)).compactMap { indices in
+                let shots = indices.map { shown[$0] }
+                guard let first = shots.first else { return nil }
+                let title: String
+                if let start = first.creationDate, let end = shots.last?.creationDate {
+                    title = formatter.string(from: start, to: end)
+                } else { title = tr("Unknown date", "날짜 없음") }
+                return AssetSection(id: "trip-" + first.localIdentifier, title: title, assets: shots)
+            }
         case .place:
             // Places are looked up once per area; until a name is known the video sits in "Finding place…".
             var order: [String] = [], groups: [String: [PHAsset]] = [:]

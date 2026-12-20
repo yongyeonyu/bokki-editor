@@ -49,7 +49,15 @@ public protocol SourceAssetProvider: Sendable {
 }
 
 public struct FileSourceProvider: SourceAssetProvider {
-    public init() {}
+    private let grids: [SourceRef: FrameGrid]
+
+    /// Optional editor snapshot. Check the file independently at planning, writing and verification.
+    public init(grids: [SourceRef: FrameGrid] = [:]) { self.grids = grids }
+
+    func currentGrid(for source: SourceRef) -> FrameGrid? {
+        guard let url = source.url, let grid = grids[source], grid.matchesFile(url) else { return nil }
+        return grid
+    }
 
     public func asset(for source: SourceRef) async throws -> AVAsset {
         guard let url = source.url else {
@@ -68,6 +76,13 @@ actor SourceAssets {
     private var cache: [SourceRef: AVAsset] = [:]
 
     init(provider: SourceAssetProvider) { self.provider = provider }
+
+    func frameGrid(for source: SourceRef) async throws -> FrameGrid {
+        try Task.checkCancellation()
+        let media = try await asset(for: source)
+        if let grid = (provider as? FileSourceProvider)?.currentGrid(for: source) { return grid }
+        return try await FrameGrid.load(media, name: source.displayName)
+    }
 
     func asset(for source: SourceRef) async throws -> AVAsset {
         if let hit = cache[source] { return hit }

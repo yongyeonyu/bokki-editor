@@ -177,7 +177,7 @@ struct ClipStrip: View {
         .accessibilityAction(named: tr("Move later", "뒤로 옮기기")) { if index + 1 < order.count { model.moveClip(id, before: index + 2 < order.count ? order[index + 2] : nil) } }
         .overlay(alignment: .topTrailing) {
             // the last video can't be removed (an edit needs at least one); undo brings a removed one back
-            if project.clips.count > 1 {
+            if project.clips.count > 1 && project.cuts.contains(where: { $0.clipID == id && !$0.isDeleted }) {
                 BKRemoveBadge(accessibilityLabel: tr("Remove video \(index + 1)", "영상 \(index + 1) 삭제"),
                               accessibilityID: "removeClip\(index + 1)") { model.removeClip(id) }
                     .padding(.trailing, -BKSpacing.xs)

@@ -17,6 +17,8 @@ struct RootView: View {
     let store: ProjectStore
     @Environment(AppSettings.self) private var settings
 
+    @Environment(\.scenePhase) private var phase
+    @State private var incoming = IncomingMovies()
     @State private var launch: EditorLaunch?
     /// The editor the app starts in (and returns to when an edit is closed): no videos yet, the + adds them.
     @State private var emptyLaunch = EditorLaunch(project: RootView.newProject(), isNew: true)
@@ -35,6 +37,7 @@ struct RootView: View {
     }
     @State private var showProjects = CommandLine.arguments.contains("-projects")
     @State private var showSettings = CommandLine.arguments.contains("-settings")
+    @State private var byoaSettingsRequest = 0
     @State private var isSelecting = false
     @State private var selection: [String] = []
     @State private var busy = false
@@ -47,43 +50,62 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if library.hasAccess {
-                Group {
-                    // The app starts in the editor: empty, with a + that opens the album. Picked videos load in place and more
-                    // videos join the same timeline.
-                    let item = launch ?? emptyLaunch
-                    EditorView(
-                        model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
-                                    exportOptions: { [settings] in settings.exportOptions() }),
-                        library: library,
-                        onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil,
-                        onProjects: { showProjects = true },
-                        onSettings: { showSettings = true },
-                        // autosaved edits come back here: the newest first, the one being opened left out
-                        recentProjects: Array(store.projects.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
-                        onOpenProject: { project in Task { await open(project: project) } },
-                        picker: { exclude, purpose, add, close in
-                            AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
-                                             onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
-                                             onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
-                                             onProjects: {}, onSettings: {}, shapes: shapes,
-                                             group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
-                                             addMode: true, purpose: purpose, excluded: exclude,
-                                             onClose: { isSelecting = false; selection = []; close() }))
-                        }
-                    ) { resetEditor() }
-                    .id(item.id)
-                }
-                    .sheet(isPresented: $showProjects) {
-                        ProjectsTab(library: library, store: store, onOpen: { project in
-                            Task { await open(project: project) }
-                        }, onClose: { showProjects = false },
-                           openProjectID: (launch ?? emptyLaunch).project.id, onDeletedOpen: { resetEditor() })
+            // The bundled lesson and locally stored media work before Photos authorization.
+            Group {
+                // The app starts in the editor: empty, with a + that opens the album. Picked videos load in place and more
+                // videos join the same timeline.
+                let item = launch ?? emptyLaunch
+                EditorView(
+                    model: EditorModel(project: item.project, isNew: item.isNew, library: library, store: store, prefetched: item.prefetched,
+                                exportOptions: { [settings] in settings.exportOptions() }),
+                    library: library, incoming: incoming, creator: store.creator,
+                    canReceive: !showSettings && !showProjects && !busy && !offerCrashLogs && alertMessage == nil,
+                    onAlbumStep: item.albumPaging ? { delta, assetID in albumStep(delta, from: assetID) } : nil,
+                    onProjects: { showProjects = true },
+                    onSettings: { showSettings = true },
+                    // autosaved edits come back here: the newest first, the one being opened left out
+                    recentProjects: Array(store.projects.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
+                    onOpenProject: { project in Task { await open(project: project) } },
+                    picker: { exclude, purpose, add, close in
+                        AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
+                                         onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
+                                         onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
+                                         onProjects: {}, onSettings: {}, shapes: shapes,
+                                         group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
+                                         addMode: true, purpose: purpose, excluded: exclude,
+                                         onClose: { isSelecting = false; selection = []; close() }))
                     }
-                    .sheet(isPresented: $showSettings) { SettingsView(library: library, onClose: { showSettings = false }) }
-            } else {
-                AccessView(library: library)
+                ) { resetEditor() }
+                .id(item.id)
             }
+                .sheet(isPresented: $showProjects) {
+                    ProjectsTab(library: library, store: store, onOpen: { project in
+                        Task { await open(project: project) }
+                    }, onClose: { showProjects = false },
+                       openProjectID: (launch ?? emptyLaunch).project.id, onDeletedOpen: { resetEditor() })
+                }
+                .sheet(isPresented: $showSettings, onDismiss: { byoaSettingsRequest = 0 }) {
+                    SettingsView(library: library, onClose: { showSettings = false }, openAgentRequest: byoaSettingsRequest)
+                }
+        }
+        .onOpenURL { url in
+            if url.scheme == "bokki-byoa-editor" {
+                guard url.absoluteString == "bokki-byoa-editor://connect" else { return }
+                byoaSettingsRequest += 1
+                showSettings = true
+                return
+            }
+            if CreatorProject.linkedID(url) != nil || (url.isFileURL && url.pathExtension.lowercased() == "bokkicreator") {
+                Task { await store.creator.receive(url, store: store, library: library) }
+            } else { incoming.receive(url) }
+        }
+        .onChange(of: launch?.project.id, initial: true) { _, id in store.creator.activeID = id }
+        .task(id: phase) {
+            guard phase == .active, store.creator.connected else { return }
+            // Let the initial restore register its active project first.
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await store.creator.refresh(store: store, library: library)
         }
         .alert(tr("Can't start", "시작할 수 없습니다"), isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button(tr("OK", "확인"), role: .cancel) {}
@@ -106,6 +128,18 @@ struct RootView: View {
         .task(id: library.revision) {
             let args = CommandLine.arguments
             #if DEBUG
+            #if targetEnvironment(simulator)
+            if args.contains("-ui-test"), args.contains("-creator-fixture"), !didRestore {
+                didRestore = true
+                await store.creator.openSample(store: store, library: library)
+                return
+            }
+            #endif
+            if args.contains("-ui-test"), args.contains("-incoming-sample"), !didRestore,
+               let url = SampleVideos.url(for: "bokki-sample:v1:1") {
+                incoming.receive(url)
+                incoming.receive(url)
+            }
             // `-add-video <name>`: puts Documents/<name> (copied there with devicectl) into Photos as a new video, so a
             // device check can open a known test clip with `-open 0` on the next launch. Adds, never replaces.
             if let i = args.firstIndex(of: "-add-video"), i + 1 < args.count, library.hasAccess, !didCorpus {
@@ -177,12 +211,15 @@ struct RootView: View {
                 if k < matches.count { didAutoOpen = true; await start(with: [matches[k]]) }
                 return
             }
-            // the edit that was in progress comes back (not for the debug and UI-test launches, which start empty or open a video)
-            if launch == nil, !didRestore, library.hasAccess, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-project"), !args.contains("-demo"),
+            // A permission grant, save or Photos change can refresh the library during a live edit.
+            // Only the initial pass may replace the editor with a previously saved project.
+            let firstLaunch = !didRestore
+            didRestore = true
+            if launch == nil, firstLaunch, !args.contains("-ui-test"), !args.contains("-open"), !args.contains("-project"), !args.contains("-demo"),
                !args.contains("-settings"), !args.contains("-projects"),   // those launches show a sheet, which opening an edit would close
                let text = UserDefaults.standard.string(forKey: EditorModel.restoreKey), let id = UUID(uuidString: text),
-               let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty {
-                didRestore = true
+               let project = store.projects.first(where: { $0.id == id }), !project.clips.isEmpty,
+               library.hasAccess || project.clips.allSatisfy({ $0.editorFile != nil }) {
                 if AppLog.shared.previousSessionCrashed {
                     // the last run ended unexpectedly: don't reopen the edit automatically (it is still in Projects)
                     AppLog.shared.log("restore skipped: previous session ended unexpectedly; project \(project.clips.count) clips stays in Projects")
@@ -299,6 +336,15 @@ struct RootView: View {
 
     /// Opens the editor; first closes the album or the projects sheet so the editor can come up.
     private func open(project: EditProject, isNew: Bool = false, prefetched: [UUID: AVURLAsset] = [:], albumPaging: Bool = false) async {
+        if !library.hasAccess && project.clips.contains(where: { $0.editorFile == nil }) {
+            await library.requestAccess()
+            guard library.hasAccess else {
+                await closePresented()
+                alertMessage = tr("This project uses videos in Photos. Allow access in Settings to reopen it.",
+                                  "이 프로젝트에는 사진 앱의 영상이 있어요. 다시 열려면 설정에서 사진 접근을 허용해 주세요.")
+                return
+            }
+        }
         await closePresented()
         isSelecting = false; selection = []          // the home grid starts clean when the editor is closed again
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)

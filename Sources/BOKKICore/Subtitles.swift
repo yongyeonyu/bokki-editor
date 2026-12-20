@@ -197,9 +197,21 @@ extension EditProject {
 
     /// The SRT cues on the full timeline: times in the file are output times, mapped past the deleted cuts.
     func srtCues(_ text: String) -> [(range: CMTimeRange, text: String, cue: SRTCue)] {
-        Self.parseSRTCues(text).compactMap { cue in
-            let start = timelineTime(forSRT: CMTime(seconds: cue.start, preferredTimescale: 600))
-            let end = timelineTime(forSRT: CMTime(seconds: cue.end, preferredTimescale: 600))
+        // A cue ending exactly on a join belongs to the left edge. A cue starting
+        // there belongs to the right edge. SRT rounds fractional frames to milliseconds.
+        let ranges = keptTimelineRanges()
+        var edges: [String: (left: CMTime, right: CMTime)] = [:]
+        for (i, range) in ranges.enumerated() where range.end < timelineDuration {
+            let right = i + 1 < ranges.count ? ranges[i + 1].start : timelineDuration
+            guard right > range.end, keptTime(forTimeline: right) == keptTime(forTimeline: range.end) else { continue }
+            edges[Self.srtTime(keptTime(forTimeline: range.end))] = (range.end, right)
+        }
+        return Self.parseSRTCues(text).compactMap { cue in
+            let a = CMTime(seconds: cue.start, preferredTimescale: 1000)
+            let b = CMTime(seconds: cue.end, preferredTimescale: 1000)
+            guard a.isNumeric, b.isNumeric, a >= .zero else { return nil }
+            let start = edges[Self.srtTime(a)]?.right ?? timelineTime(forSRT: a)
+            let end = edges[Self.srtTime(b)]?.left ?? timelineTime(forSRT: b)
             guard CMTimeCompare(end, start) > 0 else { return nil }
             return (CMTimeRange(start: start, end: end), cue.text, cue)
         }

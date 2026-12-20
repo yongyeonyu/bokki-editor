@@ -1,0 +1,14 @@
+{
+  "originHash" : "78cfc43875275011e8f90488209ff70d3e9e7d79188624081e40d4eeefc333b6",
+  "pins" : [
+    {
+      "identity" : "bokki-byoa-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/yongyeonyu/bokki-byoa-swift.git",
+      "state" : {
+        "revision" : "fe08c2fc8e790b39c65397a39771f3d3676061f7"
+      }
+    }
+  ],
+  "version" : 3
+}

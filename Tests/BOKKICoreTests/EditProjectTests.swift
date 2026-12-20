@@ -730,3 +730,140 @@ final class EditProjectTests: XCTestCase {
         XCTAssertEqual(p.keptDuration.seconds, 20)
     }
 }
+
+extension EditProjectTests {
+    func testTripGroupsAndMapPrivacy() throws {
+        func hour(_ n: Int) -> Date { Date(timeIntervalSince1970: Double(n * 3600)) }
+        XCTAssertEqual(Travel.groups([hour(42), hour(1), nil, hour(41), hour(1), hour(4)]), [[3,0],[1,4,5],[2]])
+        XCTAssertEqual(Travel.groups([hour(0), hour(36)]), [[0,1]])
+        XCTAssertTrue(Travel.groups([]).isEmpty)
+        let a = try XCTUnwrap(PlaceMap(latitude: 33.501, longitude: 126.51, zoom: 12, approximate: true))
+        let b = try XCTUnwrap(PlaceMap(latitude: 33.5, longitude: 126.5, zoom: 12, approximate: false))
+        XCTAssertEqual(a.tiles.map(\.left), b.tiles.map(\.left))
+        XCTAssertEqual(a.tiles.map(\.top), b.tiles.map(\.top))
+        XCTAssertNil(PlaceMap(latitude: .nan, longitude: 0, zoom: 9, approximate: false))
+        let edge = try XCTUnwrap(PlaceMap(latitude: 0, longitude: 180, zoom: 9, approximate: false))
+        XCTAssertTrue(edge.tiles.contains { $0.x == 0 })
+        XCTAssertTrue(edge.tiles.contains { $0.x == 511 })
+        XCTAssertLessThanOrEqual(edge.tiles.count, 9)
+    }
+
+    func testLookMatchingRequiresExplicitOriginal() async throws {
+        func recipe(_ flag: String, extra: String = "") async -> BokkiCapture {
+            let item = AVMutableMetadataItem()
+            item.identifier = AVMetadataIdentifier(rawValue: "mdta/" + BokkiCapture.capture)
+            item.value = #"{"lutRecipeVersion":"1","lutIdentifier":"shotguide-golden_years_film","lutScope":"full_frame","lutApplied":"\#(flag)","lutIntensity":"0.83"\#(extra)}"# as NSString
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            return await BokkiCapture.read([item])
+        }
+        let a = clip("first"), b = clip("second"), c = clip("third")
+        let original = await recipe("0"), graded = await recipe("1")
+        let duplicate = await recipe("0", extra: #","lutScope":"full_frame""#)
+        XCTAssertNil(duplicate.recipe)
+        XCTAssertEqual(original.recipe, CutLook(id: "golden_years_film", intensity: 0.83))
+        var p = project(a,b,c)
+        let captures = [a.id:original, b.id:graded, c.id:original]
+        let supported: Set<String> = ["golden_years_film"]
+        try p.setDeleted(true, cutID: p.cuts[2].id)
+        XCTAssertEqual(p.lookTargets(captures: captures, supported: supported).map(\.clipID), [a.id])
+        XCTAssertTrue(p.lookTargets(captures: captures, supported: []).isEmpty)
+        try p.setLook(CutLook(id: "tokyo_street"), cutID: p.cuts[0].id)
+        XCTAssertTrue(p.lookTargets(captures: captures, supported: supported).isEmpty)
+    }
+
+    func testCameraOrderIsOptInAndProtectsEdits() throws {
+        var a = clip("a"), b = clip("b"), c = clip("c")
+        a.creationDate = Date(timeIntervalSince1970: 20)
+        b.creationDate = Date(timeIntervalSince1970: 10)
+        c.creationDate = b.creationDate
+        var p = project(a, b, c)
+        let ids: Set<UUID> = [a.id, b.id, c.id]
+        XCTAssertNil(p.captureOrder(cameraIDs: [a.id, b.id]))
+        let first = p.cuts[0].id
+        try p.setDeleted(true, cutID: first)
+        XCTAssertNil(p.captureOrder(cameraIDs: ids))
+        try p.setDeleted(false, cutID: first)
+        p.orderCaptures(cameraIDs: ids)
+        XCTAssertEqual(p.cuts.map(\.clipID), [b.id, c.id, a.id])
+        XCTAssertEqual(p.cuts.last?.id, first)
+        XCTAssertNil(p.captureOrder(cameraIDs: ids))
+    }
+
+    func testSceneRecoveryAfterReopen() throws {
+        let a = clip("beach")
+        var p = project(a, clip("end"))
+        try p.excludeScenes(from: a.id)
+        var reopened = try JSONDecoder().decode(EditProject.self, from: JSONEncoder().encode(p))
+        let id = reopened.cuts[0].id
+        try reopened.restoreScene(id, in: CMTimeRange(start: t(1200), end: t(3000)))
+        XCTAssertEqual(reopened.cuts.map(\.isDeleted), [true, false, true, false])
+        XCTAssertEqual(reopened.cuts[1].id, id)
+        XCTAssertEqual(reopened.keptDuration.seconds, 13)
+        XCTAssertEqual(reopened.timelineDuration.seconds, 20)
+        XCTAssertEqual(Set(reopened.cuts.map(\.id)).count, 4)
+        let plan = try reopened.editPlan(source: { SourceRef(url: self.url($0)) })
+        XCTAssertEqual(plan.segments.first?.start.seconds, 2)
+        XCTAssertEqual(plan.segments.first?.end.seconds, 5)
+    }
+
+    func testInvalidRecoveryIsAtomic() throws {
+        var p = project(clip("test"))
+        let id = p.cuts[0].id
+        try p.setDeleted(true, cutID: id)
+        let snapshot = p
+        XCTAssertThrowsError(try p.restoreScene(id, in: CMTimeRange(start: t(0), end: t(6001))))
+        XCTAssertEqual(p, snapshot)
+        try p.restoreScene(id)
+        XCTAssertEqual(p.keptDuration.seconds, 10)
+        XCTAssertThrowsError(try p.restoreScene(id))
+    }
+}
+
+extension EditProjectTests {
+    func testReopenedHistoryUndoesPartialRestoreAndKeepsRedo() throws {
+        var photo = clip("Photo", seconds: 3)
+        photo.assetIdentifier = ClipRef.imagePrefix + "photo.mov"
+        let full = project(clip("A"), photo, clip("B"))
+        var excluded = full
+        let id = full.cuts[1].id
+        try excluded.setDeleted(true, cutID: id)
+        var partial = excluded
+        try partial.restoreScene(id, in: CMTimeRange(start: t(600), end: t(1200)))
+        let data = try partial.jsonData()
+        let stored = try XCTUnwrap(CutHistory.encode(for: partial, savedData: data, undo: [full, excluded], redo: []))
+        let loaded = try EditProject.decode(data)
+        let history = try XCTUnwrap(CutHistory.restore(stored, for: loaded, savedData: data))
+        XCTAssertEqual(history.undo.map(\.cuts), [full.cuts, excluded.cuts])
+        XCTAssertTrue(history.redo.isEmpty)
+        let undone = try XCTUnwrap(history.undo.last)
+        XCTAssertEqual(undone.keptDuration.seconds, 20)
+        let back = try undone.jsonData()
+        let redoData = try XCTUnwrap(CutHistory.encode(for: undone, savedData: back, undo: [full], redo: [loaded]))
+        let again = try XCTUnwrap(CutHistory.restore(redoData, for: try EditProject.decode(back), savedData: back))
+        XCTAssertEqual(again.redo.last?.cuts, loaded.cuts)
+        XCTAssertEqual(again.redo.last?.keptDuration.seconds, 21)
+        XCTAssertNil(CutHistory.restore(redoData, for: loaded, savedData: data))
+        XCTAssertNil(CutHistory.restore(stored, for: full, savedData: data))
+        XCTAssertNil(CutHistory.restore(Data(stored.dropLast()), for: loaded, savedData: data))
+    }
+
+    func testHistoryIsBoundedAndNeverCrossesMediaOrLayerChanges() throws {
+        var current = project(clip("A"), clip("B"))
+        var stack = [EditProject]()
+        for i in 0..<14 {
+            stack.append(current)
+            try current.setDeleted(i.isMultiple(of: 2), cutID: current.cuts[1].id)
+        }
+        let data = try current.jsonData()
+        let stored = try XCTUnwrap(CutHistory.encode(for: current, savedData: data, undo: stack, redo: []))
+        let history = try XCTUnwrap(CutHistory.restore(stored, for: current, savedData: data))
+        XCTAssertEqual(history.undo.count, 10)
+        XCTAssertEqual(history.undo.last?.cuts, stack.last?.cuts)
+        var layers = current
+        _ = try layers.addSubtitle(text: "Private line", atTimeline: t(100), length: t(600))
+        XCTAssertNil(try CutHistory.encode(for: layers, savedData: layers.jsonData(), undo: [current], redo: []))
+        var added = current
+        added.addClip(clip("C"))
+        XCTAssertNil(try CutHistory.encode(for: added, savedData: added.jsonData(), undo: [current], redo: []))
+    }
+}

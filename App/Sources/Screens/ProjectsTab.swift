@@ -13,6 +13,7 @@ struct ProjectsTab: View {
     @State private var cloud = CloudFolder()
     @State private var exportingProject: EditProject?
     @State private var showImporter = false
+    @State private var showCreator = false
     @State private var pendingImport: URL?
     @State private var relinkFolder: URL?
     @State private var showRelinkPicker = false
@@ -80,6 +81,9 @@ struct ProjectsTab: View {
                                     if project.id != openProjectID {
                                         Button { renameText = RootView.displayName(of: project); renaming = project; showRename = true } label: { Label(tr("Rename", "이름 바꾸기"), systemImage: "pencil") }
                                     }
+                                    if project.isCreatorProject && store.creator.canHandoff(project.id) {
+                                        CreatorAppActions(projectID: project.id)
+                                    }
                                     Button { duplicate(project) } label: { Label(tr("Duplicate", "복제"), systemImage: "plus.square.on.square") }
                                     Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
                                     Divider()
@@ -104,12 +108,26 @@ struct ProjectsTab: View {
                 case .failed(let text): Text(text).font(.footnote).foregroundStyle(.red).padding().frame(maxWidth: .infinity).background(.bar).onTapGesture { cloud.clearMessage() }
                 }
             }
-            .confirmationDialog(tr("Export this project for FINALiER?", "이 프로젝트를 FINALiER용으로 내보낼까요?"),
-                                isPresented: Binding(get: { exportingProject != nil }, set: { if !$0 { exportingProject = nil } }), titleVisibility: .visible) {
-                Button(tr("Export", "내보내기")) { if let project = exportingProject { Task { await cloud.exportFinalier(of: project, library: library) } } }
-                Button(tr("Cancel", "취소"), role: .cancel) {}
-            } message: {
-                Text(tr("Saves a .finalier package with the kept cuts and a copy of the videos to iCloud Drive › BOKKI Editor › Projects. Speed, volume and dissolves are not included.", "남긴 컷과 사용한 영상 사본을 담은 .finalier 패키지를 iCloud Drive › BOKKI Editor › Projects에 저장합니다. 속도·볼륨·디졸브는 포함되지 않습니다."))
+            .alert(tr("Export this project for FINALiER?", "이 프로젝트를 FINALiER용으로 내보낼까요?"),
+                   isPresented: Binding(get: { exportingProject != nil }, set: { if !$0 { exportingProject = nil } }),
+                   presenting: exportingProject) { project in
+                if project.cuts.contains(where: { !$0.isDeleted }) {
+                    Button(tr("Export", "내보내기")) { Task { await cloud.exportFinalier(of: project, library: library) } }
+                }
+                Button(tr("Cancel", "취소"), role: .cancel) {}.accessibilityIdentifier("cancelFinalierExport")
+            } message: { project in
+                if project.cuts.allSatisfy(\.isDeleted) {
+                    Text(tr("Restore a scene before exporting.", "장면을 하나 이상 복원한 뒤 내보내세요."))
+                } else {
+                    let notes = FinalierExport.editNotes(project)
+                    let originals = tr("Recipients can access full originals, including trimmed footage and original sound.",
+                                       "파일을 받는 사람은 잘라낸 부분과 원래 소리까지 모두 확인할 수 있어요.")
+                    let destination = tr("Cuts, photo and map scenes and caption text go to iCloud Drive › BOKKI Editor › Projects (.finalier).",
+                                         "컷과 사진·지도 장면, 자막 내용을 iCloud Drive › BOKKI Editor › Projects에 .finalier로 저장해요.")
+                    let advice = tr("To share only the finished video, use Save in the editor.",
+                                    "완성된 영상만 보내려면 편집 화면의 ‘저장’을 이용하세요.")
+                    Text(([originals] + notes + [advice, destination]).joined(separator: "\n\n"))
+                }
             }
             // the title is kept while the dialog closes (`deleteTitle`): built from `deleting` it read 'Delete ""?' as it went
             .confirmationDialog(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
@@ -124,7 +142,11 @@ struct ProjectsTab: View {
                 Button(tr("Cancel", "취소"), role: .cancel) { renaming = nil }
                 Button(tr("Save", "저장")) {
                     let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if var project = renaming, !name.isEmpty { project.name = name; store.save(project) }
+                    if var project = renaming, !name.isEmpty {
+                        let history = store.history(for: project)
+                        project.name = name
+                        store.save(project, undo: history?.undo ?? [], redo: history?.redo ?? [])
+                    }
                     renaming = nil
                 }
             }
@@ -151,6 +173,28 @@ struct ProjectsTab: View {
                         .onTapGesture { if !importing { self.importMessage = nil } }
                 }
             }
+            .safeAreaInset(edge: .top) {
+                Button {
+                    store.creator.beginFolderReview()
+                    showCreator = true
+                } label: {
+                    HStack {
+                        Label("BOKKI Creator", systemImage: "camera.on.rectangle")
+                        Spacer()
+                        if store.creator.busy { ProgressView() }
+                        else { Text(store.creator.connected ? tr("Connected", "연결됨") : tr("Connect CAM", "CAM 연결")).font(.caption) }
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.padding(.horizontal).padding(.vertical, 10).background(.bar)
+                }.disabled(importing).accessibilityIdentifier("openCreator")
+            }
+            .onChange(of: store.creator.wantsProjects && !importing && !showImporter && !showRelinkPicker, initial: true) { _, wants in
+                if wants { store.creator.wantsProjects = false; showCreator = true }
+            }
+            .sheet(isPresented: $showCreator) {
+                CreatorPanel(store: store, library: library) { edit in
+                    if edit.id == openProjectID { onClose?() } else { onOpen(edit) }
+                }
+            }
             .navigationTitle(tr("Projects", "프로젝트"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -169,6 +213,19 @@ struct ProjectRow: View {
     let project: EditProject
     @State private var image: UIImage?
 
+    private var mediaSummary: String {
+        let photos = project.clips.filter(\.isImage).count
+        let videos = project.clips.count - photos
+        var parts: [String] = []
+        if videos > 0 || photos == 0 {
+            parts.append(tr("\(videos) video\(videos == 1 ? "" : "s")", "영상 \(videos)개"))
+        }
+        if photos > 0 {
+            parts.append(tr("\(photos) photo\(photos == 1 ? "" : "s")", "사진 \(photos)장"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Color(.secondarySystemFill).frame(width: 56, height: 56)
@@ -178,9 +235,9 @@ struct ProjectRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(RootView.displayName(of: project)).fontWeight(.medium).lineLimit(1)
                 let deleted = project.cuts.filter(\.isDeleted).count
-                let n = project.clips.count, c = project.cuts.count
-                Text(tr("\(n) video\(n == 1 ? "" : "s") · \(c) cut\(c == 1 ? "" : "s")" + (deleted > 0 ? " (\(deleted) deleted)" : "") + " · \(formatDuration(project.keptDuration.seconds))",
-                        "영상 \(n)개 · 컷 \(c)개" + (deleted > 0 ? " (삭제 \(deleted))" : "") + " · \(formatDuration(project.keptDuration.seconds))"))
+                let c = project.cuts.count
+                Text(mediaSummary + tr(" · \(c) cut\(c == 1 ? "" : "s")" + (deleted > 0 ? " (\(deleted) deleted)" : ""),
+                                       " · 컷 \(c)개" + (deleted > 0 ? " (삭제 \(deleted))" : "")) + " · " + formatDuration(project.keptDuration.seconds))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     Text(project.modifiedAt, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.tertiary)
@@ -193,7 +250,7 @@ struct ProjectRow: View {
         }
         .padding(.vertical, 2)
         .task(id: project.id) {
-            if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: 160) }
+            if let clip = project.clips.first { image = await library.projectThumbnail(clip, side: 160) }
         }
     }
 }
@@ -274,7 +331,7 @@ private struct RecentProjectCard: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .task(id: project.id) {
-            if let id = project.clips.first?.assetIdentifier, let asset = library.asset(id: id) { image = await library.thumbnail(for: asset, side: width * 2) }
+            if let clip = project.clips.first { image = await library.projectThumbnail(clip, side: width * 2) }
         }
     }
 }

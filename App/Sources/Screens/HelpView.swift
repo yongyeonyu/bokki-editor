@@ -68,6 +68,21 @@ struct HelpContent: View {
                 }
             }
 
+            Section("B · Beginner") {
+                Text(tr("Tap Removed to watch a cut, then restore all or part of it. Save creates a separate movie.",
+                        "지운 장면을 누르면 원본을 먼저 보고 원하는 부분만 되살릴 수 있어요. 저장하면 새 영상이 생겨요."))
+                Text(tr("For advanced work, open Projects and choose Export as FINALiER project. This includes the original footage, even removed scenes.",
+                        "편집을 이어가려면 프로젝트에서 FINALiER 프로젝트로 내보내기를 선택하세요. 지운 장면이 담긴 원본도 함께 전달됩니다."))
+                Text(tr("For CAM footage, open More → BOKKI shooting details. Before editing you can arrange multiple takes by shooting time.",
+                        "CAM으로 찍은 영상은 더보기 → BOKKI 촬영 정보에서 확인하세요. 편집을 시작하기 전에 여러 영상을 촬영 시간순으로 정리할 수 있어요."))
+                Text(tr("When CAM saved a look separately, preview it in shooting details. Compare it with the original and apply it to one or more compatible cuts.",
+                        "CAM이 룩 설정을 따로 저장한 영상은 촬영 정보에서 원본과 색감을 비교한 뒤 원하는 컷이나 적용 가능한 모든 컷에 입힐 수 있어요."))
+                Text(tr("In Browse video albums, choose Trips to group videos by shooting time. In the editor, tap Add → Map to preview a location and insert it as a scene.",
+                        "영상 앨범에서 고르기 → 여행별을 선택하면 촬영 시간에 따라 영상이 묶여요. 편집 화면의 추가 → 지도에서 여행지를 미리 보고 장면으로 넣어 보세요."))
+                Text(tr("Pause on a frame you like and tap Add → Freeze 3s. This inserts a silent photo in your project. Undo removes it. By default captions, stickers and sounds resume when the video continues.",
+                        "마음에 드는 순간에 추가 → 3초 멈춤을 누르세요. 소리 없는 사진 한 장이 프로젝트에 들어가고, 원래 영상이 이어질 때 자막·스티커·소리도 다시 시작해요. 되돌리기로 취소할 수 있어요."))
+            }
+
             Section(tr("What you see on the screen", "화면에 보이는 것")) {
                 ForEach(HelpText.marks) { entry($0) }
             }
@@ -122,24 +137,25 @@ enum HelpText {
 
     static var recipes: [Recipe] {
         [
-            Recipe(id: "trim", symbol: "arrow.left.and.right.square", title: tr("Cut off the beginning or the end", "앞부분이나 뒷부분 잘라내기"),
-                   steps: [
-                    tr("Tap the video on the timeline. It gets a yellow frame.", "타임라인에서 영상을 누릅니다. 노란 테두리가 생깁니다."),
-                    tr("Drag the front or back end of the yellow frame inwards.", "노란 테두리의 앞쪽 끝이나 뒤쪽 끝을 안쪽으로 끕니다."),
-                    tr("What you cut off stays as a hatched piece and is left out of the saved video.", "줄인 만큼은 빗금 조각으로 남고, 저장한 영상에는 들어가지 않습니다."),
-                   ]),
             Recipe(id: "middle", symbol: "scissors", title: tr("Remove a part from the middle", "중간의 필요 없는 부분 빼기"),
                    steps: [
                     tr("Slide the timeline until the white line is where the part begins, and tap Split.", "타임라인을 밀어 흰 선을 빼고 싶은 부분의 시작에 놓고 '분할'을 누릅니다."),
                     tr("Put the white line where the part ends and tap Split again.", "흰 선을 그 부분의 끝에 놓고 다시 '분할'을 누릅니다."),
                     tr("Tap the piece in between, then Delete. It turns hatched.", "가운데 조각을 누르고 '삭제'를 누릅니다. 빗금으로 바뀝니다."),
                    ]),
+            Recipe(id: "trim", symbol: "arrow.left.and.right.square", title: tr("Cut off the beginning or the end", "앞부분이나 뒷부분 잘라내기"),
+                   steps: [
+                    tr("Tap the video on the timeline. It gets a yellow frame.", "타임라인에서 영상을 누릅니다. 노란 테두리가 생깁니다."),
+                    tr("Drag the front or back end of the yellow frame inwards.", "노란 테두리의 앞쪽 끝이나 뒤쪽 끝을 안쪽으로 끕니다."),
+                    tr("What you cut off stays as a hatched piece and is left out of the saved video.", "줄인 만큼은 빗금 조각으로 남고, 저장한 영상에는 들어가지 않습니다."),
+                   ]),
             Recipe(id: "restore", symbol: "arrow.uturn.backward.circle", title: tr("Bring back a deleted part", "지운 부분 되살리기"),
                    steps: [
-                    tr("Tap the hatched piece.", "빗금 조각을 누릅니다."),
-                    tr("Tap Restore.", "'복원'을 누릅니다."),
+                    tr("Open Removed and choose a scene to review.", "‘지운 장면’에서 다시 보고 싶은 장면을 고르세요."),
+                    tr("Restore it all or adjust the start and end and restore the selection.", "전체를 복원하거나 시작과 끝을 조절해 선택한 구간만 복원하세요."),
                    ],
-                   note: tr("Undo also takes back what you just did.", "방금 한 일이라면 '되돌리기'로도 돌아갑니다.")),
+                   note: tr("After reopening, you can undo up to 10 recent cut edits made with the same media and layers.",
+                            "같은 영상과 레이어로 작업한 최근 컷 편집은 다시 열어도 최대 10단계까지 되돌릴 수 있어요.")),
             Recipe(id: "videos", symbol: "rectangle.stack.badge.plus", title: tr("Add, reorder or remove videos", "영상 더 넣기, 순서 바꾸기, 빼기"),
                    steps: [
                     tr("Add: tap the + at the end of the timeline, or Media, then Videos.", "더 넣기: 타임라인 끝의 +, 또는 '미디어'에서 '영상'을 누릅니다."),
@@ -153,6 +169,27 @@ enum HelpText {
                     tr("Drag the subtitle on the preview to move it; drag its ends on the timeline to set when it shows.", "미리보기에서 자막을 끌어 위치를 옮기고, 타임라인에서 양 끝을 끌어 나오는 시간을 맞춥니다."),
                    ],
                    note: tr("When you export, \"Burn into the video\" puts the words into the picture.", "내보낼 때 '영상에 입히기'가 켜져 있으면 글자가 영상에 들어갑니다.")),
+            Recipe(id: "speech", symbol: "waveform.badge.mic", title: tr("Make captions or add narration", "말소리로 자막 만들기와 내레이션 넣기"),
+                   steps: [
+                    tr("Open Voice & AI and choose Captions. Prepare the audio and listen. Turn on Include added audio if you want recordings and music too.",
+                       "‘음성·AI’에서 ‘자동 자막’을 선택하고 ‘기기에서 소리 준비하기’를 눌러 들어보세요. 녹음과 음악도 필요하면 ‘추가한 소리도 포함’을 켜세요."),
+                    tr("Enter your ElevenLabs key, tap Create captions and confirm the upload. You can edit the words on the timeline.",
+                       "ElevenLabs 키를 입력하고 ‘자동 자막 만들기’를 누른 뒤 전송을 확인하세요. 만든 자막은 타임라인에서 고칠 수 있어요."),
+                    tr("To narrate, place the white line first. In Narrator, load voices, choose one and enter your text. Generate, listen and insert.",
+                       "내레이션을 시작할 곳에 흰 선을 놓으세요. ‘AI 내레이션’에서 목소리를 불러와 고르고 글을 입력하세요. 음성을 만든 뒤 들어보고 현재 위치에 넣으세요."),
+                   ],
+                   note: tr("ElevenLabs may charge your account. Record uses your microphone without an API key.",
+                            "ElevenLabs 사용료가 발생할 수 있어요. ‘직접 녹음’은 키 없이 마이크로 녹음해요.")),
+            Recipe(id: "stickers", symbol: "face.smiling", title: tr("Add a sticker with sound", "스티커에 효과음 넣기"),
+                   steps: [
+                    tr("Move the white line to the moment you want. Tap Stickers.", "스티커를 넣을 순간에 흰 선을 맞추고 ‘꾸미기’를 누르세요."),
+                    tr("Tap Add a sound. Tap a name to listen and + to choose it. Skip this step for a silent sticker.",
+                       "‘효과음 함께 넣기’를 누르세요. 이름을 눌러 듣고 +로 고르세요. 소리가 필요 없으면 이 단계를 건너뛰세요."),
+                    tr("Search for a heart or an arrow, choose a color and tap the sticker. It appears for up to three seconds within this scene.",
+                       "하트나 화살표를 검색하고 색상을 고른 뒤 스티커를 누르세요. 이 장면 안에서 최대 3초 동안 보여요."),
+                   ],
+                   note: tr("Undo removes both together. You can also move them separately on the timeline.",
+                            "한 번에 되돌릴 수 있어요. 타임라인에서 스티커와 효과음을 따로 옮길 수도 있어요.")),
             Recipe(id: "music", symbol: "music.note", title: tr("Add music", "음악 넣기"),
                    steps: [
                     tr("Tap Music and choose \"Add music from Files\". The music file has to be in the Files app.", "'음악'을 누르고 '파일 앱에서 음악 추가'를 고릅니다. 음악 파일이 파일 앱에 있어야 합니다."),
@@ -169,6 +206,12 @@ enum HelpText {
                    steps: [
                     tr("Tap the piece before the join, then Transition.", "이어지는 곳의 앞 조각을 누르고 '전환'을 누릅니다."),
                     tr("Choose an effect and a length, and tap Apply.", "효과와 길이를 고르고 '적용'을 누릅니다."),
+                   ]),
+            Recipe(id: "frame", symbol: "aspectratio", title: tr("Combine vertical and horizontal shots", "가로와 세로 영상 함께 넣기"),
+                   steps: [
+                    tr("Tap the size above the preview. Automatic framing fits the source footage.", "미리보기 위의 크기를 누르세요. 자동 맞춤은 기준 영상의 비율을 써요."),
+                    tr("Turn off automatic framing to choose a vertical, square or horizontal frame.", "자동 맞춤을 끄면 세로, 정사각, 가로를 선택할 수 있어요."),
+                    tr("Tap any thumbnail to keep its edges or fill the frame. Check the crop percentage, then tap Apply.", "각 미리보기를 눌러 여백을 두거나 화면을 채워 보세요. 잘리는 비율을 확인하고 ‘적용’을 누르세요."),
                    ]),
             Recipe(id: "crop", symbol: "crop.rotate", title: tr("Crop or turn the picture", "화면 자르기, 돌리기"),
                    steps: [

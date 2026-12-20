@@ -22,6 +22,7 @@ public struct ClipRef: Codable, Hashable, Identifiable, Sendable {
     /// video was edited in Photos after this project was made.
     public var modificationDate: Date?
     public var fileSize: Int64?
+    public var photoLook: BokkiCapture.PhotoLook?
 
     public init(id: UUID = UUID(), assetIdentifier: String, filename: String, creationDate: Date?, pixelWidth: Int, pixelHeight: Int,
                 duration: RationalTime, modificationDate: Date? = nil, fileSize: Int64? = nil) {
@@ -847,12 +848,20 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// Puts a whole clip at timeline position `t`: at an existing boundary, or by splitting the cut under `t`.
     /// `snap` snaps the split point to a frame of the clip that is being split.
     @discardableResult
-    public mutating func insertClip(_ clip: ClipRef, atTimeline t: CMTime, snap: (ClipRef, CMTime) -> CMTime) throws -> UUID {
-        let inserted = Cut(clipID: clip.id, start: RationalTime(value: 0, timescale: clip.duration.timescale), end: clip.duration)
+    public mutating func insertClip(_ clip: ClipRef, atTimeline t: CMTime, moveLayers: Bool = true,
+                                    snap: (ClipRef, CMTime) -> CMTime) throws -> UUID {
+        guard t.isNumeric, clip.duration.cmTime.isNumeric, clip.duration.cmTime > .zero else { throw EditError.onBoundary }
+        let oldDuration = timelineDuration
+        let inserting = t < oldDuration && !cuts.isEmpty
+        let follows = moveLayers && inserting && (overlays != nil || audioClips != nil || subtitles != nil)
+        let keepAnchorsFixed = !moveLayers && inserting && subtitleList.contains { $0.anchorClipID != nil }
+        let captions = follows || keepAnchorsFixed ? resolvedSubtitles() : []
+        var boundary = CMTimeMaximum(.zero, t)
+        var inserted = Cut(clipID: clip.id, start: RationalTime(value: 0, timescale: clip.duration.timescale), end: clip.duration)
         var index = cuts.count
         var replacement: [Cut]?
         var replaced: Int?
-        if cuts.isEmpty || CMTimeCompare(t, timelineDuration) >= 0 {
+        if cuts.isEmpty || t >= oldDuration {
             index = cuts.count
         } else if CMTimeCompare(t, .zero) <= 0 {
             index = 0
@@ -860,7 +869,12 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             let cut = cuts[loc.index]
             guard let owner = self.clip(cut.clipID) else { throw EditError.cutNotFound }
             let at = snap(owner, loc.sourceTime)
-            if CMTimeCompare(at, cut.start.cmTime) <= 0 { index = loc.index }
+            boundary = timelineTime(cutIndex: loc.index, sourceTime: min(max(at, cut.start.cmTime), cut.end.cmTime))
+            if CMTimeCompare(at, cut.start.cmTime) <= 0 {
+                index = loc.index
+                inserted.gapBefore = cut.gapBefore
+                cuts[index].gapBefore = nil
+            }
             else if CMTimeCompare(at, cut.end.cmTime) >= 0 { index = loc.index + 1 }
             else {
                 replaced = loc.index
@@ -869,25 +883,50 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 right.gapBefore = nil
                 left.end = RationalTime(at)
                 left.transitionOut = nil
+                left.transitionStyle = nil
+                left.fadeOut = 0
+                right.fadeIn = 0
                 right.start = RationalTime(at)
                 replacement = [left, inserted, right]
             }
+        } else if let gap = gap(atTimeline: t) {
+            index = gap.cutIndex
+            if t > gap.range.start { inserted.gapBefore = RationalTime(t - gap.range.start) }
+            cuts[index].gapBefore = RationalTime(gap.range.end - t)
+        } else {
+            throw EditError.outsideTimeline
         }
         if !clips.contains(where: { $0.id == clip.id }) { clips.append(clip) }
         if let replaced, let replacement { cuts.replaceSubrange(replaced...replaced, with: replacement) } else { cuts.insert(inserted, at: index) }
+        if follows && boundary < oldDuration {
+            makeRoomForScene(at: boundary, duration: timelineDuration - oldDuration, captions: captions)
+        } else if keepAnchorsFixed {
+            keepCaptionTimes(captions)
+        }
         touch()
         return inserted.id
     }
 
     // MARK: - Playback (skip deleted cuts)
 
+    /// A dissolve already played the head of the next kept cut. Deleted cuts between
+    /// the two retain their full length, so only that next kept cut consumes the overlap.
+    private func playbackLength(_ index: Int, overlap: inout CMTime) -> CMTime {
+        let cut = cuts[index]
+        guard !cut.isDeleted else { return cut.timelineDuration }
+        let length = overlap > .zero ? cut.timelineDuration - overlap : cut.timelineDuration
+        overlap = cut.transitionOut == nil ? .zero : dissolveLength(afterCutAt: index)
+        return length
+    }
+
     /// Timeline ranges that are played, in order, with touching neighbours merged.
     public func keptTimelineRanges() -> [CMTimeRange] {
         if hasExplicitPlacement { return genericKeptTimelineRanges() }
         var result: [CMTimeRange] = []
         var cursor = CMTime.zero
-        for cut in cuts {
-            let range = CMTimeRange(start: cursor, duration: cut.timelineDuration)
+        var overlap = CMTime.zero
+        for (index, cut) in cuts.enumerated() {
+            let range = CMTimeRange(start: cursor, duration: playbackLength(index, overlap: &overlap))
             cursor = range.end
             guard !cut.isDeleted else { continue }
             if let last = result.last, CMTimeCompare(last.end, range.start) == 0 {
@@ -913,12 +952,14 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func keptTime(forTimeline t: CMTime) -> CMTime {
         if hasExplicitPlacement { return genericKeptTime(forTimeline: t) }
         var cursor = CMTime.zero, kept = CMTime.zero
-        for cut in cuts {
-            let end = CMTimeAdd(cursor, cut.timelineDuration)
+        var overlap = CMTime.zero
+        for (index, cut) in cuts.enumerated() {
+            let length = playbackLength(index, overlap: &overlap)
+            let end = CMTimeAdd(cursor, length)
             if CMTimeCompare(t, end) < 0 {
                 return cut.isDeleted ? kept : CMTimeAdd(kept, CMTimeMaximum(CMTimeSubtract(t, cursor), .zero))
             }
-            if !cut.isDeleted { kept = CMTimeAdd(kept, cut.timelineDuration) }
+            if !cut.isDeleted { kept = CMTimeAdd(kept, length) }
             cursor = end
         }
         return kept
@@ -934,16 +975,17 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             guard !part.isEmpty, part.duration.seconds > 0.0005 else { continue }
             pieces.append((part, keptTime(forTimeline: part.start)))
         }
-        // past the end of the picture (an overlay or sound that runs on): the stretch after the last kept range runs on with
+        // past the end of the picture (an overlay or sound that runs on): the stretch after the full timeline runs on with
         // the last piece when it touches it (the layer simply continues past the end), otherwise it is a piece of its own
-        let keptEnd = keptTimelineRanges().last?.end ?? .zero
+        // A deleted final shot still occupies timeline time. Its audio must never become a tail.
+        let keptEnd = timelineDuration
         if CMTimeCompare(range.end, keptEnd) > 0 {
             let tail = CMTimeRange(start: CMTimeMaximum(range.start, keptEnd), end: range.end)
             if tail.duration.seconds > 0.0005 {
                 if let last = pieces.last, CMTimeCompare(last.timeline.end, tail.start) == 0 {
                     pieces[pieces.count - 1] = (CMTimeRange(start: last.timeline.start, end: tail.end), last.outputStart)
                 } else {
-                    pieces.append((tail, keptTime(forTimeline: tail.start)))
+                    pieces.append((tail, keptDuration + (tail.start - keptEnd)))
                 }
             }
         }
@@ -954,13 +996,15 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func timelineTime(forKept k: CMTime) -> CMTime {
         if hasExplicitPlacement { return genericTimelineTime(forKept: k) }
         var cursor = CMTime.zero, kept = CMTime.zero
-        for cut in cuts {
+        var overlap = CMTime.zero
+        for (index, cut) in cuts.enumerated() {
+            let length = playbackLength(index, overlap: &overlap)
             if !cut.isDeleted {
-                let keptEnd = CMTimeAdd(kept, cut.timelineDuration)
+                let keptEnd = CMTimeAdd(kept, length)
                 if CMTimeCompare(k, keptEnd) < 0 { return CMTimeAdd(cursor, CMTimeSubtract(k, kept)) }
                 kept = keptEnd
             }
-            cursor = CMTimeAdd(cursor, cut.timelineDuration)
+            cursor = CMTimeAdd(cursor, length)
         }
         return cursor
     }
@@ -1067,12 +1111,15 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
             }
         }
         audioSegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }
-        // subtitles at output times (what an SRT or a burn-in needs)
-        let cues = resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
+        return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments, subtitles: keptSubtitleCues, subtitleStyle: effectiveSubtitleStyle), segmentOfCut)
+    }
+
+    /// The exact cues that would be drawn on the exported picture, after cutting out deleted time.
+    public var keptSubtitleCues: [SubtitleCue] {
+        resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
             let start = keptTime(forTimeline: item.start), end = keptTime(forTimeline: item.end)
             return CMTimeCompare(end, start) > 0 ? SubtitleCue(start: RationalTime(start), end: RationalTime(end), text: item.segment.text, style: subtitleStyle(for: item.segment)) : nil
         }
-        return (EditPlan(segments: segments, overlays: overlaySegments, audio: audioSegments, subtitles: cues, subtitleStyle: effectiveSubtitleStyle), segmentOfCut)
     }
 
     /// Convenience for plain local files.

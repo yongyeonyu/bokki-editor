@@ -46,22 +46,23 @@ enum OverlayPlan {
         var grids: [SourceRef: FrameGrid] = [:]
         func grid(for source: SourceRef) async throws -> FrameGrid {
             if let hit = grids[source] { return hit }
-            let loaded = try await FrameGrid.load(try await assets.asset(for: source), name: source.displayName)
+            let loaded = try await assets.frameGrid(for: source)
             grids[source] = loaded
             return loaded
         }
-        func outputStarts() -> [CMTime] {
+        func boundaries() -> [CMTime] {
             var cursor = CMTime.zero, result: [CMTime] = []
             for s in segs { result.append(cursor); cursor = CMTimeAdd(cursor, s.duration) }
+            result.append(cursor)
             return result
         }
+        var starts = boundaries()
         /// The boundary between two segments at output time `t`, splitting a copy at the frame of its own source when `t` falls inside
         /// one. A segment that cannot be split (already rendered, or retimed) is taken whole: the region grows to its start for an
         /// overlay's start (`down`) and to its end for an overlay's end, so an overlay over such a segment is never lost or cut off;
         /// the extra stretch is only re-rendered under it. Returns the index of the first segment after the boundary and its time.
         func boundary(at t: CMTime, down: Bool = true) async throws -> (index: Int, time: CMTime) {
-            let starts = outputStarts()
-            let total = segs.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
+            let total = starts[segs.count]
             if CMTimeCompare(t, .zero) <= 0 { return (0, .zero) }
             if CMTimeCompare(t, total) >= 0 { return (segs.count, total) }
             guard let i = segs.indices.last(where: { CMTimeCompare(starts[$0], t) <= 0 }) else { return (0, .zero) }
@@ -86,12 +87,13 @@ enum OverlayPlan {
                 right = FadeEnvelope.piece(right, of: whole, from: split, to: seg.duration.seconds)
             }
             segs.replaceSubrange(i...i, with: [left, right])
+            starts = boundaries()
             return (i + 1, CMTimeAdd(starts[i], CMTimeSubtract(at, seg.start.cmTime)))
         }
 
         for overlay in overlays.sorted(by: { ($0.lane, $0.outputStart.seconds) < ($1.lane, $1.outputStart.seconds) }) {
             try Task.checkCancellation()
-            let total = segs.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration) }
+            let total = starts[segs.count]
             let a = overlay.outputStart.cmTime
             let b = CMTimeMinimum(overlay.outputEnd, total)
             guard CMTimeCompare(b, a) > 0 else { continue }
@@ -118,6 +120,7 @@ enum OverlayPlan {
             guard info.frames > 0 else { throw CoreError(tr("An overlay came out empty.", "오버레이가 비어 있습니다.")) }
             let clipGrid = try await FrameGrid.load(AVURLAsset(url: url), name: url.lastPathComponent)
             segs.replaceSubrange(first.index..<last.index, with: [CutSegment(source: SourceRef(url: url), start: RationalTime(.zero), end: RationalTime(clipGrid.end), prerendered: true)])
+            starts = boundaries()
         }
         // the seconds of output that are rendered now (an overlapping overlay re-renders a stretch, which is not counted twice)
         let ours = Set(files)
@@ -242,6 +245,7 @@ extension Renderer {
         let reader = try AVAssetReader(asset: composition)
         let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: [cvBase, cvTop], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
         videoOut.videoComposition = vc
+        videoOut.alwaysCopiesSampleData = false
         reader.add(videoOut)
 
         // the sound: the pieces' own and the overlay's (when on), in the reference's sound format

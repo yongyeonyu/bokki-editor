@@ -1,6 +1,7 @@
 import BOKKICore
 import Foundation
 import Photos
+import Observation
 import UniformTypeIdentifiers
 
 /// Opens a video picked in Files, whatever container it is in.
@@ -32,7 +33,7 @@ enum ExternalVideoImport {
         var didNormalize: Bool
     }
 
-    static func add(_ url: URL, library: PhotoLibrary, progress: @escaping @MainActor (String) -> Void = { _ in }) async throws -> Result {
+    static func add(_ url: URL, library: PhotoLibrary, nativeOnly: Bool = false, progress: @escaping @MainActor (String) -> Void = { _ in }) async throws -> Result {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -43,16 +44,40 @@ enum ExternalVideoImport {
 
         // Files can hand over a placeholder or a security-scoped URL that dies with the picker: take a copy first
         let local = work.appendingPathComponent(name)
-        do { try FileManager.default.copyItem(at: url, to: local) } catch { throw ImportError.unreadable(name) }
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let coordinator = NSFileCoordinator()
+                var accessError: NSError?
+                var copyError: Error?
+                coordinator.coordinate(readingItemAt: url, options: [], error: &accessError) { file in
+                    do {
+                        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+                            throw CocoaError(.fileReadUnsupportedScheme)
+                        }
+                        try FileManager.default.copyItem(at: file, to: local)
+                    } catch { copyError = error }
+                }
+                if let error = accessError ?? (copyError as NSError?) { throw error }
+            }.value
+        } catch { throw ImportError.unreadable(name) }
+        try Task.checkCancellation()
 
         // 1. Can AVFoundation open it? Then nothing has to be converted.
         if let format = await FormatProbe.probe(local) {
             let route = FormatCatalog.route(format, nativeReadable: true)
+            try Task.checkCancellation()
             progress(tr("Adding to your library…", "앨범에 추가하는 중…"))
             let asset = try await addToLibrary(local, name: name)
             library.reload()
             AppLog.shared.log("import: \(name) \(format.summary) → native")
             return Result(asset: asset, format: format, route: route, didNormalize: false)
+        }
+
+        // Incoming movies must not silently switch to a conversion that loses the original tags.
+        if nativeOnly {
+            throw ImportError.unsupported(tr("The file needs conversion. Open it in BOKKI Encoder first.",
+                                             "변환이 필요한 파일이에요. BOKKI Encoder에서 먼저 열어 주세요."))
         }
 
         // 2. Only the bridge can read it.
@@ -77,7 +102,7 @@ enum ExternalVideoImport {
             break
         }
         progress(tr("Converting \(format.container.displayName) · \(format.video.displayName)…", "\(format.container.displayName) · \(format.video.displayName) 변환 중…"))
-        let normalized = work.appendingPathComponent(name).deletingPathExtension().appendingPathExtension("mp4")
+        let normalized = work.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
         // The conversion runs on its own thread and reports a percentage per frame batch; the relay folds those into
         // the same message on the main actor, so a long film shows how far along it is instead of one frozen line.
         let converting = tr("Converting \(format.container.displayName) · \(format.video.displayName)", "\(format.container.displayName) · \(format.video.displayName) 변환 중")
@@ -98,6 +123,8 @@ enum ExternalVideoImport {
     private static func addToLibrary(_ file: URL, name: String) async throws -> PHAsset {
         final class Box: @unchecked Sendable { var id: String? }
         let box = Box()
+        // PhotoKit cannot roll back a submitted change. Check after any slow probe or conversion.
+        try Task.checkCancellation()
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
@@ -143,5 +170,46 @@ private final class ProgressRelay: @unchecked Sendable {
         guard changed else { return }
         let line = "\(text) \(percent)%"
         Task { @MainActor in report(line) }
+    }
+}
+
+
+/// Retain access across a cold launch, project restoration and an open sheet.
+/// The app writes nothing to Photos until the user accepts each file.
+@MainActor @Observable final class IncomingMovies {
+    final class Request: Identifiable {
+        let id = UUID()
+        let url: URL
+        private let scoped: Bool
+        init(_ url: URL) {
+            self.url = url
+            scoped = url.startAccessingSecurityScopedResource()
+        }
+        deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
+    }
+
+    private var pending: [Request] = []
+    private var importing = false
+    var first: Request? { importing ? nil : pending.first }
+
+    // The queue outlives EditorView. Never offer the same file to a replacement
+    // editor while PhotoKit is committing a copy for the previous editor.
+    func begin(_ file: Request) -> Bool {
+        guard first?.id == file.id else { return false }
+        importing = true
+        return true
+    }
+
+    func receive(_ url: URL) {
+        guard url.isFileURL, url.host?.isEmpty != false, !url.hasDirectoryPath,
+              ["mov", "mp4"].contains(url.pathExtension.lowercased()),
+              !pending.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else { return }
+        pending.append(Request(url))
+    }
+
+    func finish(_ file: Request) {
+        guard pending.first?.id == file.id else { return }
+        pending.removeFirst()
+        importing = false
     }
 }

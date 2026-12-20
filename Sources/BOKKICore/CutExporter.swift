@@ -48,10 +48,41 @@ public enum CutExporter {
         let grids = try await loadGrids(plan, assets: assets)
         try requireFrameAligned(plan, grids: grids)
         let resolved = ExportPlanner.resolve(plan: plan, grids: grids, options: options, conform: conform)
+        if options.copyOnly, let reason = copyObstacle(plan: plan, options: options, resolved: resolved, issues: issues) {
+            throw CoreError(reason)
+        }
+        if options.requireCleanCuts && resolved.contains(where: { $0.privacyUnavailable }) {
+            throw CoreError(tr("Cannot safely copy the cut. Render this section instead.", "지운 장면을 안전하게 제외하려면 해당 구간을 다시 만들어야 합니다."))
+        }
         let target: ConformTarget? = conform.isEmpty ? nil : try await ConformTarget.make(asset: try await assets.asset(for: reference), output: options.output)
         // before anything is rendered: room for the result and the intermediate files, and an encoder for every cut that is re-encoded
         try checkFreeSpace(need: try await spaceNeeded(resolved, assets: assets), destination: destination)
         try await requireReencodable(resolved, assets: assets, target: target)
+
+        // An AVMutableComposition can stretch the final decode sample of an
+        // untouched B-frame MOV. Keep its original timing tables and payloads.
+        if container == .mov, resolved.count == 1, let item = resolved.first,
+           let range = item.copy, let grid = grids[reference], range.start == .zero, range.end == grid.end,
+           plan.cameraSource == reference, plan.subtitles.isEmpty,
+           copyObstacle(plan: plan, options: options, resolved: resolved, issues: issues) == nil,
+           let original = try await assets.asset(for: reference) as? AVURLAsset,
+           try await original.load(.duration) == range.end,
+           isLocalQuickTime(original.url) {
+            try Task.checkCancellation()
+            try await Remuxer.remux(source: original.url, destination: destination, container: .mov, progress: progress)
+            do {
+                try Task.checkCancellation()
+                let sourceTags = try await original.load(.metadata)
+                let written = AVURLAsset(url: destination)
+                try await BokkiCapture.verifyMovieMetadata(sourceTags, in: written)
+                if options.copyOnly { try await verifyCopiedFormat(source: original, written: written) }
+                try Task.checkCancellation()
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw error
+            }
+            return []
+        }
 
         // Everything that cannot be a plain copy is rendered into intermediate files first:
         //  - head: the first GOP of a mid-GOP cut (privacy cut)
@@ -71,7 +102,7 @@ public enum CutExporter {
         // write, against the frames the plan re-encodes. The final write then takes the last tenth.
         let renderFrames = resolved.reduce(0) { sum, item in
             guard let grid = grids[item.segment.source] else { return sum }
-            func frames(in range: CMTimeRange) -> Int { grid.times.filter { range.containsTime($0) }.count }
+            func frames(in range: CMTimeRange) -> Int { grid.frameTimes(in: range).count }
             return sum + (item.head.map(frames) ?? 0) + (item.tail.map(frames) ?? 0) + (item.renderAll ? Renderer.keptCount(frames(in: item.segment.range), speed: item.segment.speed) : 0)
         }
         // the reference grids of every sped-up cut are kept until the verification: their sampling is set so all fit a fixed budget
@@ -121,12 +152,25 @@ public enum CutExporter {
             }
             if item.renderAll {
                 debugLog("render segment \(index): speed \(item.segment.speed)")
-                let rendered = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source],
+                var rendered = try await renderFull(source: source, segment: item.segment, conform: item.conform ? target : nil, grid: grids[item.segment.source],
                                                     references: referencePlan)
                 let (info, stats, references) = (rendered.info, rendered.stats, rendered.references)
                 if !references.isEmpty { onRenderedReference?(index, references) }
                 tempFiles.append(contentsOf: rendered.pieces.map(\.url))
                 if let audio = rendered.audio { tempFiles.append(audio.url) }
+                // Some players decode adjacent audio in a MOV empty edit. Put actual silent packets
+                // under an inserted photo or map, in the reference microphone's format.
+                if item.segment.source.id.hasPrefix(ClipRef.imagePrefix), !info.hasAudio,
+                   let referenceAudio = target?.audioTrack, let picture = rendered.pieces.first {
+                    let quiet = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-still-audio-\(UUID().uuidString).mov")
+                    tempFiles.append(quiet)
+                    guard let video = try await picture.asset.loadTracks(withMediaType: .video).first else {
+                        throw CoreError(tr("Photo scene missing.", "사진 장면을 찾지 못했어요."))
+                    }
+                    try await TimelapseBaker.addSilence(to: picture.url, like: referenceAudio, length: item.segment.duration,
+                                                       timescale: try await video.load(.naturalTimeScale), writing: quiet)
+                    rendered.audio = (quiet, AVURLAsset(url: quiet))
+                }
                 fullAssets[index] = rendered
                 renderedSeconds += item.segment.duration.seconds
                 if info.skippedAudioTracks > 0, item.segment.speed != 1 || item.segment.volume != 1 || item.conform {
@@ -160,7 +204,7 @@ public enum CutExporter {
 
         let copyMetadataTracks: Bool
         if container == .mov {
-            copyMetadataTracks = try await Compatibility.sameMetadataLayout(plan.originalSources, provider: provider)
+            copyMetadataTracks = join.sameMetadataLayout
             if !copyMetadataTracks { notes.append(tr("The videos have different auxiliary metadata tracks, so those tracks (mebx) were not copied.", "영상마다 보조 메타데이터 트랙 구성이 달라 보조 트랙(mebx)은 복사하지 않았습니다.")) }
         } else {
             copyMetadataTracks = false
@@ -203,11 +247,38 @@ public enum CutExporter {
             }
         }
 
+        // Append complete, contiguous output runs in one AVFoundation call per
+        // track. A failed batch inserts nothing, so the usual loop can retry it.
+        // Partial sound, delayed tracks and timed metadata keep their own offsets.
+        var batched = Set<CMPersistentTrackID>()
+        if sources.count == 1, resolved.count >= 3, resolved.allSatisfy({
+            !$0.renderAll && $0.head == nil && $0.tail == nil && $0.copy == $0.segment.range
+                && $0.segment.range.duration == $0.segment.duration
+        }) {
+            let ranges = resolved.map { NSValue(timeRange: $0.segment.range) }
+            for pair in pairs {
+                try Task.checkCancellation()
+                guard let source = template[pair.type]?[safe: pair.index] else { continue }
+                if pair.type == .audio {
+                    guard audioAssets.isEmpty, !resolved.contains(where: { $0.renderAudio }) else { continue }
+                    let edits = try await source.load(.segments).filter { !$0.isEmpty }
+                    guard edits.count == 1, let present = edits.first?.timeMapping.target,
+                          resolved.allSatisfy({ present.start <= $0.segment.range.start && $0.segment.range.end <= present.end }) else { continue }
+                } else if pair.type != .video || pair.index != 0 { continue }
+                do {
+                    try pair.track.insertTimeRanges(ranges, of: Array(repeating: source, count: ranges.count), at: .zero)
+                    batched.insert(pair.track.trackID)
+                } catch {
+                    try Task.checkCancellation()
+                }
+            }
+        }
+
         var cursor = CMTime.zero
         for (index, item) in resolved.enumerated() {
             let segment = item.segment
             let byType = tracksBySource[segment.source]!
-            for pair in pairs {
+            for pair in pairs where !batched.contains(pair.track.trackID) {
                 let firstVideo = pair.type == .video && pair.index == 0
                 let firstAudio = pair.type == .audio && pair.index == 0
 
@@ -337,13 +408,34 @@ public enum CutExporter {
         session.outputURL = destination
         session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
+        var movieTags: [AVMetadataItem] = []
         if container == .mov {
-            session.metadata = try await assets.asset(for: reference).load(.metadata)
+            var items = try await assets.asset(for: reference).load(.metadata)
+            if let camera = plan.cameraSource, camera != reference, plan.cameraPictureRendered {
+                let original = try await assets.asset(for: camera).load(.metadata)
+                items = await BokkiCapture.cameraItems(original)
+            }
+            let pictureRendered = resolved.contains { $0.renderAll || $0.head != nil || $0.tail != nil }
+            movieTags = await BokkiCapture.movieMetadata(items, plan: plan, pictureRendered: pictureRendered)
+            session.metadata = movieTags
         }
 
         do {
             // the final write takes the last tenth when cuts were re-encoded first (they reported 0 ... 0.9)
             try await runExport(session, to: destination, as: container.fileType, progress: { progress(1 - finalShare + finalShare * $0) })
+            // Only a rendered prefix followed by a complete, untouched clip. Keep real trim
+            // edits, copy-only exports and other track layouts exactly as AVFoundation wrote them.
+            if container == .mov, !options.copyOnly, resolved.count > 1,
+               resolved.dropLast().allSatisfy(\.renderAll), let last = resolved.last,
+               let copy = last.copy, let grid = grids[last.segment.source], grid.hasReordering,
+               copy.start == .zero, copy.end == grid.end, !grid.isVariableRate {
+                try MixedMovieTiming.normalize(destination, copiedFrames: grid.count)
+            }
+            let written = AVURLAsset(url: destination)
+            if container == .mov { try await BokkiCapture.verifyMovieMetadata(movieTags, in: written) }
+            if options.copyOnly {
+                try await verifyCopiedFormat(source: assets.asset(for: reference), written: written)
+            }
         } catch is CancellationError {
             try? FileManager.default.removeItem(at: destination)
             throw CancellationError()
@@ -369,20 +461,30 @@ public enum CutExporter {
 
     /// The display size (rotation applied) of the reference clip of a plan: the picture size the export has without a canvas choice.
     public static func referenceDisplaySize(plan: EditPlan, provider: SourceAssetProvider = FileSourceProvider()) async throws -> CGSize? {
+        try await referencePicture(plan: plan, provider: provider)?.size
+    }
+
+    /// The sheet must describe the same footage the writer selected, even when the timeline starts with a map or photo.
+    public static func referencePicture(plan: EditPlan, provider: SourceAssetProvider = FileSourceProvider()) async throws -> (source: SourceRef, size: CGSize)? {
         guard let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider) else { return nil }
         let asset = try await SourceAssets(provider: provider).asset(for: join.reference)
         guard let video = try await asset.loadTracks(withMediaType: .video).first else { return nil }
         let rect = CGRect(origin: .zero, size: try await video.load(.naturalSize)).applying(try await video.load(.preferredTransform))
-        return CGSize(width: abs(rect.width), height: abs(rect.height))
+        return (join.reference, CGSize(width: abs(rect.width), height: abs(rect.height)))
     }
 
     /// The sources that must be re-encoded to the reference clip's format for this plan (empty unless `conformJoins`).
     public static func conformedSources(plan: EditPlan, options: ExportOptions, provider: SourceAssetProvider = FileSourceProvider()) async throws -> Set<SourceRef> {
         if options.output != nil { return Set(plan.sources) }
-        let adjusted = Set(plan.sources.filter(\.isAdjusted))
-        guard options.conformJoins else { return adjusted }
+        guard options.conformJoins else { return Set(plan.sources.filter(\.isAdjusted)) }
         let issues = try await Compatibility.issues(for: plan.originalSources, weights: plan.sourceWeights, provider: provider)
-        guard issues.allSatisfy(\.isConformable) else { return adjusted }
+        return conformedSources(plan: plan, options: options, issues: issues)
+    }
+
+    static func conformedSources(plan: EditPlan, options: ExportOptions, issues: [SourceIssues]) -> Set<SourceRef> {
+        if options.output != nil { return Set(plan.sources) }
+        let adjusted = Set(plan.sources.filter(\.isAdjusted))
+        guard options.conformJoins, issues.allSatisfy(\.isConformable) else { return adjusted }
         return adjusted.union(issues.map(\.source))
     }
 
@@ -430,6 +532,23 @@ public enum CutExporter {
             total += Double(size) * s.duration.seconds / duration.seconds
         }
         return Int64(total)
+    }
+
+    private static func verifyCopiedFormat(source: AVAsset, written: AVAsset) async throws {
+        let original = try await FormatSignature.read(source)
+        let output = try await FormatSignature.read(written)
+        guard original.matchesCopiedPicture(output), original.audio == output.audio else {
+            throw CoreError(tr("The saved format, rotation, color or audio differs from the source. Nothing was saved.",
+                               "영상 형식, 회전, 색상 또는 소리 구성이 달라져 저장하지 않았어요."))
+        }
+    }
+
+    /// Do not send renamed MP4s or unknown brands through the kit's track writer here.
+    private static func isLocalQuickTime(_ url: URL) -> Bool {
+        guard url.isFileURL, let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 12), header.count == 12 else { return false }
+        return header.dropFirst(4).elementsEqual("ftypqt  ".utf8)
     }
 
     /// The bytes an export writes: the finished file, and the intermediate files that sit beside it until it is written.
@@ -494,8 +613,17 @@ public enum CutExporter {
     /// Refuses to start when the destination volume clearly cannot hold what the export writes (10 % and 20 MB to spare).
     static func checkFreeSpace(need: SpaceNeed, destination: URL) throws {
         let directory = destination.deletingLastPathComponent()
-        guard let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage else { return }
+        let important = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        guard let free = availableSpace(important: important, capacity: try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity) else { return }
         try checkFreeSpace(need: need, free: free)
+    }
+
+    // Some external volumes report zero for the purgeable-space estimate even
+    // when space is free. Only fall back to the same volume's ordinary capacity.
+    static func availableSpace(important: Int64?, capacity: @autoclosure () -> Int?) -> Int64? {
+        if let important, important > 0 { return important }
+        if let bytes = capacity(), bytes >= 0 { return Int64(bytes) }
+        return important
     }
 
     static func checkFreeSpace(need: SpaceNeed, free: Int64) throws {
@@ -527,9 +655,11 @@ public enum CutExporter {
         }
     }
 
-    static func loadGrids(_ plan: EditPlan, assets: SourceAssets) async throws -> [SourceRef: FrameGrid] {
-        var grids: [SourceRef: FrameGrid] = [:]
-        for source in plan.sources { grids[source] = try await FrameGrid.load(try await assets.asset(for: source), name: source.displayName) }
+    static func loadGrids(_ plan: EditPlan, assets: SourceAssets, known: [SourceRef: FrameGrid]? = nil) async throws -> [SourceRef: FrameGrid] {
+        var grids = known ?? [:]
+        for source in plan.sources where grids[source] == nil {
+            grids[source] = try await assets.frameGrid(for: source)
+        }
         return grids
     }
 
@@ -537,8 +667,8 @@ public enum CutExporter {
     static func requireFrameAligned(_ plan: EditPlan, grids: [SourceRef: FrameGrid]) throws {
         for s in plan.segments {
             let grid = grids[s.source]!
-            let startOK = CMTimeCompare(s.start.cmTime, .zero) == 0 || grid.times.contains { CMTimeCompare($0, s.start.cmTime) == 0 }
-            let endOK = CMTimeCompare(s.end.cmTime, grid.end) >= 0 || grid.times.contains { CMTimeCompare($0, s.end.cmTime) == 0 }
+            let startOK = CMTimeCompare(s.start.cmTime, .zero) == 0 || grid.containsFrame(at: s.start.cmTime)
+            let endOK = CMTimeCompare(s.end.cmTime, grid.end) >= 0 || grid.containsFrame(at: s.end.cmTime)
             if !startOK || !endOK {
                 throw CoreError(tr("A cut isn't on a frame boundary (\(s.source.displayName)). Snap it with FrameGrid and try again.", "컷 위치가 프레임 경계가 아닙니다 (\(s.source.displayName)). FrameGrid로 위치를 맞춘 뒤 다시 시도하세요."))
             }
@@ -570,7 +700,7 @@ public enum CutExporter {
         var last: QualityVerifier.Stats?
         // A long sped-up cut is compared on reference frames taken while the render decodes them (the frames it keeps are
         // known in advance: every speed-th one), so the source is never decoded a second time and no clock has to be matched.
-        let sourceFrames = grid?.times.filter { segment.range.containsTime($0) }.count ?? 0
+        let sourceFrames = grid?.frameTimes(in: segment.range).count ?? 0
         // every sped-up cut: a camera file's frames at the edges of a cut are not always the same set when read through the
         // composition the render uses and the plain reader the comparison used, which made the frame counts disagree
         let useReferences = conform == nil && segment.speed > 1 && sourceFrames > 0
@@ -661,6 +791,11 @@ public enum CutExporter {
                 return (notes + extra, used)
             } catch let error as PrivacyHeadError {
                 try? FileManager.default.removeItem(at: destination)
+                if used.copyOnly { throw error }
+                if used.requireCleanCuts {
+                    guard used.forceRender.insert(error.segment).inserted else { throw error }
+                    continue
+                }
                 used.skipPrivacy.insert(error.segment)
                 extra.append(tr("The start of cut \(error.segment + 1) couldn't be re-encoded at the original quality, so it was copied as is; footage just before it may stay hidden in the file.", "컷 \(error.segment + 1)의 시작 부분을 원본 화질로 재인코딩하지 못해 그대로 복사했습니다. 컷 바로 앞 장면이 파일에 숨은 채 남을 수 있습니다."))
             }
@@ -721,6 +856,7 @@ public enum CutExporter {
                                 "정확히 복사할 수 없는 컷 \(rendered.count)개는 재인코딩했고, 나머지는 그대로 복사했습니다."))
             }
             if report.ok { return (extra, report, usedOptions) }
+            if options.copyOnly { throw CoreError(tr("Copy verification failed. Nothing was saved.", "원본 복사 검증에 실패해 저장하지 않았습니다.")) }
             // what to render next: the cuts that failed and are not rendered yet; else every cut; else give up
             let failed = report.failedSegments.intersection(renderable).subtracting(usedOptions.forceRender)
             var next = usedOptions
@@ -815,7 +951,7 @@ extension EditPlan {
     public func snappedToFrames(provider: SourceAssetProvider = FileSourceProvider()) async throws -> EditPlan {
         let assets = SourceAssets(provider: provider)
         var grids: [SourceRef: FrameGrid] = [:]
-        for source in sources { grids[source] = try await FrameGrid.load(try await assets.asset(for: source), name: source.displayName) }
+        for source in sources { grids[source] = try await assets.frameGrid(for: source) }
         return EditPlan(segments: segments.map { s in
             guard !s.filler else { return s }                      // an empty stretch has no frames to snap to
             let g = grids[s.source]!

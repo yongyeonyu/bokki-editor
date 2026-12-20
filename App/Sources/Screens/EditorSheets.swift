@@ -313,6 +313,25 @@ struct SubtitleSheet: View {
                         Spacer()
                     }
                   } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(0..<20, id: \.self) { n in
+                                let color = ["FFFFFF", "FFDB52", "7BEEFC", "FF97B3", "AFF3AC"][n % 5]
+                                Button {
+                                    style.background = n < 10
+                                    style.bold = n % 10 >= 5
+                                    style.outline = n >= 10 ? 0.09 : 0
+                                    style.size = n % 10 >= 5 ? 0.06 : 0.045
+                                    style.color = SubtitleStyle.normalizedColor(color)
+                                    push()
+                                } label: {
+                                    Text(tr("Sample", "자막")).bold(n % 10 >= 5)
+                                        .foregroundStyle([Color.white,.yellow,.cyan,.pink,.green][n % 5])
+                                        .padding(10).background(n < 10 ? Color.black : Color.gray.opacity(0.3), in: Capsule())
+                                }
+                            }
+                        }
+                    }
                     BKSliderRow(value: $style.size, range: SubtitleStyle.sizeRange,
                                 leadingImage: "textformat.size.smaller",
                                 trailingImage: "textformat.size.larger",

@@ -3,6 +3,16 @@ import XCTest
 @testable import BOKKICore
 
 final class OutputSpecTests: XCTestCase {
+    func testExplicitCodecAndUHD() throws {
+        let size = CGSize(width: 2160, height: 3840)
+        let codecOnly = try XCTUnwrap(OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: size, codec: .hevc))
+        XCTAssertEqual(codecOnly.size, size)
+        XCTAssertEqual(codecOnly.codec, .hevc)
+        let uhd = try XCTUnwrap(OutputSpec.make(canvas: .landscape, preset: .uhd2160, fit: .fit, reference: size, codec: .h264))
+        XCTAssertEqual(uhd.size, CGSize(width: 3840, height: 2160))
+        XCTAssertEqual(uhd.codec, .h264)
+    }
+
     func testOriginalChoiceChangesNothing() {
         XCTAssertNil(OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: CGSize(width: 1920, height: 1080)))
     }

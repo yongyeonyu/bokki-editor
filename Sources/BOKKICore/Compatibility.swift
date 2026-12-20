@@ -58,8 +58,8 @@ public struct SourceIssues: Sendable {
 /// still play correctly in common players. AVFoundation can place different codecs in one track
 /// (multiple sample descriptions), but that is not reliably supported outside Apple's players, so
 /// anything that would need it is reported as incompatible.
-public struct FormatSignature: Equatable, Sendable {
-    public struct Audio: Equatable, Sendable {
+public struct FormatSignature: Hashable, Sendable {
+    public struct Audio: Hashable, Sendable {
         public var codec: String
         public var sampleRate: Double
         public var channels: Int
@@ -80,6 +80,7 @@ public struct FormatSignature: Equatable, Sendable {
     public var codecConfiguration: Data?
     public var audio: [Audio]
     public var metadataTracks: Int
+    public var fullRange: Bool? = nil
 
     public static func read(_ url: URL) async throws -> FormatSignature {
         try await read(AVURLAsset(url: url), name: url.lastPathComponent)
@@ -120,8 +121,31 @@ public struct FormatSignature: Equatable, Sendable {
             dolbyVisionProfile: dvProfile,
             transform: [Double(t.a), Double(t.b), Double(t.c), Double(t.d)].map { (($0 * 1000).rounded()) / 1000 },
             codecConfiguration: configuration,
-            audio: audio, metadataTracks: meta
+            audio: audio, metadataTracks: meta,
+            fullRange: CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_FullRangeVideo) as? Bool
         )
+    }
+
+    /// Read the three fields independently. CAM can write a 601 matrix with
+    /// 709 primaries and transfer. Neither the resolution nor the codec selects it.
+    public var colorDescription: String {
+        if dolbyVisionProfile != nil { return "Dolby Vision" }
+        if transfer.contains("HLG") { return "HDR · HLG" }
+        if transfer.contains("2084") || transfer.contains("PQ") { return "HDR · PQ" }
+        if primaries.contains("709"), transfer.contains("709") {
+            if matrix.contains("709") { return "Rec. 709" }
+            if matrix.contains("601") { return tr("Rec. 709 · 601 matrix", "Rec. 709 · 601 행렬") }
+        }
+        if primaries == "-", transfer == "-", matrix == "-" { return "—" }
+        return [primaries, transfer, matrix].joined(separator: " · ")
+    }
+
+    /// Nominal fps and container clocks can be rounded on remux. CutVerifier
+    /// compares the compressed samples and their actual presentation times.
+    func matchesCopiedPicture(_ other: Self) -> Bool {
+        codec == other.codec && width == other.width && height == other.height &&
+        transform == other.transform && primaries == other.primaries && transfer == other.transfer &&
+        matrix == other.matrix && fullRange == other.fullRange && dolbyVisionProfile == other.dolbyVisionProfile
     }
 
     /// Typed reasons `other` cannot be appended to `self` losslessly. Empty means compatible.
@@ -132,7 +156,16 @@ public struct FormatSignature: Equatable, Sendable {
         // 0.2 %: frame rates measured from variable-rate iPhone footage wobble slightly, but 24/25/30/60 stay apart.
         if abs(frameRate - other.frameRate) > max(frameRate, other.frameRate) * 0.002 { d.append(.frameRate(frameRate, other.frameRate)) }
         if timescale != other.timescale { d.append(.timescale(timescale, other.timescale)) }
-        if transfer != other.transfer || primaries != other.primaries || matrix != other.matrix { d.append(.colorSpace(transfer, other.transfer)) }
+        if transfer != other.transfer {
+            d.append(.colorSpace(transfer, other.transfer))
+        } else if primaries != other.primaries {
+            d.append(.colorSpace(primaries, other.primaries))
+        } else if matrix != other.matrix {
+            d.append(.colorSpace(matrix, other.matrix))
+        }
+        if let fullRange, let otherRange = other.fullRange, fullRange != otherRange {
+            d.append(.colorSpace(fullRange ? "Full" : "Video", otherRange ? "Full" : "Video"))
+        }
         if dolbyVisionProfile != other.dolbyVisionProfile { d.append(.dolbyVision(dolbyVisionProfile, other.dolbyVisionProfile)) }
         if transform != other.transform { d.append(.rotation) }
         if audio != other.audio { d.append(.audioLayout(audio.map(\.summary).joined(separator: "+"), other.audio.map(\.summary).joined(separator: "+"))) }
@@ -147,6 +180,7 @@ public struct JoinAnalysis: Sendable {
     public var reference: SourceRef
     /// Every source outside the reference's format group, with what differs. Empty means one format throughout.
     public var issues: [SourceIssues]
+    let sameMetadataLayout: Bool
 }
 
 public enum Compatibility {
@@ -165,11 +199,17 @@ public enum Compatibility {
             signatures.append(try await FormatSignature.read(asset, name: source.displayName))
             if let weight = weights[source] { seconds.append(weight) } else { seconds.append(try await asset.load(.duration).seconds) }
         }
-        let best = referenceIndex(signatures: signatures, seconds: seconds)
+        // A still generated for the timeline has no microphone or original video format.
+        // Keep real footage as the reference whenever there is any.
+        let video = sources.indices.filter { !sources[$0].id.hasPrefix(ClipRef.imagePrefix) }
+        let candidates = video.isEmpty ? Array(sources.indices) : video
+        let best = candidates[referenceIndex(signatures: candidates.map { signatures[$0] }, seconds: candidates.map { seconds[$0] })]
         let issues = sources.indices.map { (i: $0, found: signatures[best].issues(comparedWith: signatures[$0])) }
             .filter { !$0.found.isEmpty }
             .map { SourceIssues(source: sources[$0.i], issues: $0.found) }
-        return JoinAnalysis(reference: sources[best], issues: issues)
+        // The signatures already include every source's auxiliary track count.
+        return JoinAnalysis(reference: sources[best], issues: issues,
+                            sameMetadataLayout: signatures.allSatisfy { $0.metadataTracks == signatures[best].metadataTracks })
     }
 
     /// The index of the clip the whole join is matched to: the one with the most pixels, so the output keeps the best
@@ -180,9 +220,20 @@ public enum Compatibility {
     static func referenceIndex(signatures: [FormatSignature], seconds: [Double]) -> Int {
         var best = 0
         var bestKey = (pixels: -1, frameRate: -1.0, weight: -1.0)
+        // Equal signatures have the same score, and the first wins ties. Do not
+        // group merely compatible clips: fps tolerance and missing tags are not transitive.
+        var seen = Set<FormatSignature>()
         for i in signatures.indices {
-            let weight = signatures.indices.filter { signatures[i].issues(comparedWith: signatures[$0]).isEmpty }.reduce(0) { $0 + seconds[$1] }
-            let key = (pixels: signatures[i].width * signatures[i].height, frameRate: signatures[i].frameRate.rounded(), weight: weight)
+            let candidate = signatures[i]
+            let pixels = candidate.width * candidate.height
+            let rate = candidate.frameRate.rounded()
+            if pixels < bestKey.pixels || (pixels == bestKey.pixels && rate < bestKey.frameRate) { continue }
+            guard seen.insert(candidate).inserted else { continue }
+            var weight = 0.0
+            for j in signatures.indices where candidate.issues(comparedWith: signatures[j]).isEmpty {
+                weight += seconds[j]
+            }
+            let key = (pixels: pixels, frameRate: rate, weight: weight)
             if (key.pixels, key.frameRate, key.weight) > (bestKey.pixels, bestKey.frameRate, bestKey.weight) { best = i; bestKey = key }
         }
         return best
@@ -200,14 +251,5 @@ public enum Compatibility {
     /// Same as `issues`, as one readable message per incompatible source (empty = all compatible).
     public static func check(_ sources: [URL]) async throws -> [String] {
         try await issues(for: sources.map { SourceRef(url: $0) }).map(\.message)
-    }
-
-    /// Metadata (mebx) tracks are copied only when every source has the same number of them.
-    static func sameMetadataLayout(_ sources: [SourceRef], provider: SourceAssetProvider) async throws -> Bool {
-        var counts = Set<Int>()
-        for source in sources {
-            counts.insert(try await FormatSignature.read(try await provider.asset(for: source), name: source.displayName).metadataTracks)
-        }
-        return counts.count <= 1
     }
 }

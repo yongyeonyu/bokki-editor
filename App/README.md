@@ -1,6 +1,48 @@
 # BOKKI iOS 앱
 
-앨범의 영상을 원본 그대로 두고 컷 편집하고, 재인코딩 없이(무손실) 새 영상으로 앨범에 저장합니다.
+앨범의 원본을 그대로 두고 컷을 편집해 새 영상으로 저장합니다. 형식과 컷 경계가 맞으면 무인코딩 복사를 사용합니다.
+
+### 편집 도우미와 BYOA
+
+공용 BYOA Swift SDK는 `bokki-byoa-swift`의 `1.0.0-rc.6` 커밋으로 고정한다. 앱 프로젝트를 다시 만들 때 `generate_xcodeproj.py`가 EditorAgent 제품을 연결한다. 설정 → 편집 도우미에서 사용법과 연결 가능 여부를 확인한다.
+
+지운 장면 → 장면 선택 → 범위 입력에서 ‘앞 2초’, ‘마지막 3초만 복원’, ‘가운데 절반’ 또는 영어 표현을 입력한다. 정해진 문법만 기기에서 해석한다. 초 단위는 1~99의 정수이며 현재 장면보다 짧아야 한다. 원본 프레임 경계 안쪽으로 맞춘다. 미리보기는 원본을 재생하며 복원되는 레이어는 개수로 표시한다. 취소하면 기존 범위로 돌아간다. 승인 시 EditorModel.perform으로 한 번만 반영한다. 타임랩스·속도 그룹은 기존 전체 복원만 지원한다.
+
+`editorAgentSession`은 기본값이 nil이다. BOKKI Editor는 일반 고객이 별도 BOKKI BYOA 관리 앱에서 자신의 AI 서비스를 연결하는 공개 제품이다. 내부 Talk 계정은 사용하지 않는다. 고객이 관리 앱을 설치해 Editor 연결을 승인하고 Editor 기기 인증·제품 발급자가 준비되면 외부 후보 전송을 켤 수 있다. 복원 적용은 Editor에서 매번 직접 승인한다. 현재 App Attest 서명과 Editor 운영 발급자가 미완료라 외부 연결은 비활성이다. EditorAgentConnection은 SDK의 BYOAHub와 HubKeychain을 사용하며 후보에는 불투명한 식별자와 도구 이름만 담는다. 연결 전용 허브의 공개 상태 확인은 고객 인증이나 모델 사용을 의미하지 않는다.
+
+### BOKKI Creator 프로젝트
+
+Creator를 열 때는 프로젝트에 명시된 ID만 최대 500개씩 조회합니다. 사진 포함을 끄면 사진 ID도 조회하지 않습니다. 앱 시작, 사진 접근 권한 허용, 변경 알림만으로는 영상 목록을 요청하지 않습니다. 일반 앨범 화면이 목록을 요청할 때 읽고 다음 변경까지 재사용합니다.
+
+**프로젝트 → BOKKI Creator → 폴더 연결**에서 파일 앱의 ‘나의 iPhone 또는 iPad → BOKKI CAM → BOKKI Creator’를 한 번 선택합니다. 그 부모를 고른 경우에는 이름이 정확히 일치하는 하위 폴더 하나만 읽습니다. CAM이 파일을 관리합니다. Editor는 사용자가 연결을 해제해도 이미 만든 편집을 유지합니다. 앱을 다시 열 때 새 촬영 목록을 읽고, 사용자가 열어 둔 프로젝트나 수정한 편집은 덮어쓰지 않습니다. 삭제한 편집은 폴더를 다시 읽어도 되살리지 않습니다.
+
+폴더 연결 없이 **프로젝트 파일 하나 열기**로 CAM에서 받은 원래 이름의 `<UUID>.bokkicreator`를 열 수도 있습니다. 원본은 같은 기기의 사진 앱에서 찾아야 합니다. 사진 접근이 제한된 경우 해당 원본을 허용하고 다시 불러오세요. **사진 포함**을 끄면 영상만 가져옵니다. 이미 연 편집에서는 **더 보기 → Creator 사진 제외**로 촬영 사진 오버레이만 빼고 되돌릴 수 있습니다. 다른 스티커와 사진은 유지합니다.
+
+불러오는 중에는 **불러오기 중지**로 멈출 수 있습니다. 중지 전에 저장한 편집은 남습니다. 원본이 누락된 경우 **설정에서 사진 접근 확인**으로 필요한 촬영본만 허용한 뒤 **다시 불러오기**를 누릅니다. 편집 화면에서 로딩에 실패하면 **다시 시도**를 선택합니다. 불러오기가 끝나기 전에 닫거나 설정에 다녀와도 저장된 편집과 되돌리기·다시 실행 이력을 유지합니다.
+
+기본 동작은 촬영 시각순 영상과 1초 사진 오버레이입니다. 사진만 있으면 한 장이 3초인 장면으로 배치합니다. CAM에서 연 링크는 해당 프로젝트의 열기 버튼을 보여 줍니다. 연결한 프로젝트를 길게 누르면 설치된 Filter·Encoder에 원래 촬영 프로젝트의 ID만 보낼 수 있습니다. Editor의 컷 편집은 공유 폴더에 쓰지 않습니다.
+
+### 편집 시작과 파일 받기
+
+2.0 개발본의 첫 편집은 사진 권한 없이도 시작할 수 있습니다. SampleVideos는 번들에 있는 6개 파일을 `bokki-sample:v1:1`부터 `bokki-sample:v1:6`까지의 ID로 엽니다. 이전 프로젝트의 사진 앱 ID는 유지합니다. ClipRef.editorFile은 샘플과 앱에서 만든 사진·지도 장면의 파일을 찾습니다. 프로젝트를 다시 열거나 썸네일을 만들고 FINALiER 패키지에 미디어를 복사할 때도 이 경로를 사용합니다. 같은 ID의 샘플 파일을 교체하면 저장한 편집의 내용이 달라지므로 이전 버전 파일은 유지합니다.
+
+2.0의 외부 MOV·MP4는 `Info-extra.plist`에 대체 뷰어로 등록합니다. `RootView`에서 파일 접근을 유지하고, `EditorView`가 준비되면 파일마다 사진 저장 여부를 묻습니다. 사용자가 수락한 경우에만 `ExternalVideoImport`가 사본을 읽고 사진 보관함에 넣습니다. 직접 전달 시에는 자동 변환을 하지 않습니다. 저장 요청을 보내기 전에 취소하면 사진 앱에 사본을 만들지 않습니다. 저장이 끝난 뒤 타임라인 추가를 취소하거나 추가에 실패하면 사진 앱에 사본이 있다는 사실을 안내합니다. 기존 파일 선택기의 변환 경로는 유지합니다. 디버그 인자 `-ui-test -incoming-sample`은 번들 1번 파일을 두 번 전달해 중복 처리를 확인합니다.
+
+편집기 상단 크기 → 화면 비율·크기에서 원본별로 구도를 바꿉니다. `CanvasStartSheet`는 적용할 때까지 선택을 임시 보관합니다. 개별 맞춤·채우기는 원본의 모든 조각에 함께 반영되고 한 번에 되돌릴 수 있습니다. 비율·해상도는 프로젝트 설정이고 코덱과 파일 형식은 기존 저장 정책을 따릅니다. 저장 창에서 잘리는 원본이 있으면 같은 시트를 다시 열 수 있습니다.
+
+`EditorModel.refreshOutput`에서 엔진이 정한 기준 영상을 확인하고, 편집 후 컷 목록이 달라지면 이전 조회 결과를 버립니다. 기본 화면, 전체 화면, 스티커와 크롭 핸들이 같은 표시 크기를 참조합니다. `EditorPlayer`는 단순 컷에서 플레이어 레이어에 원본별 변환을 적용합니다. 전환·수동 화면 보정·동영상 오버레이·명시적 배치가 있으면 기존 AVVideoComposition을 사용합니다.
+
+보관함으로 저장한 혼합 MOV를 다른 재생기에서 건너뛸 때 문제가 있다면 ‘공유용 MP4로 통일하기’를 선택합니다. 표시 크기가 다른 바탕 장면이 있고 남긴 원본 모두에서 형식을 읽었으며 공용 엔진이 10비트 영상으로 판단한 장면이 없을 때 표시합니다. 무인코딩 전용 모드에서는 비활성화됩니다. 원본별 구도는 유지하며 H.264로 전체를 다시 인코딩합니다. 파일 형식 MP4는 다른 파일 형식 선택과 마찬가지로 다음 편집에도 유지됩니다.
+
+편집 화면은 자동 저장과 닫기 때 `ProjectStore`에 컷 이력을 함께 넘깁니다. 프로젝트 JSON 옆에 같은 이름의 `.undo` 파일을 저장합니다. 프로젝트를 지우면 이력도 지우고, 이름을 바꿀 때는 유지합니다. 사본과 FINALiER 패키지, 사용자가 요청한 로그 공유에는 이력을 포함하지 않습니다. 저장 규칙은 `docs/ENGINE.md`를 참고하세요.
+
+DEBUG에서 `-ui-test -camera-fixture`로 예시 영상 6개를 열면 `EditorModel+Debug`가 촬영 정보를 모의로 제공합니다. 1·5번은 편집 가능한 Rome 원본, 2번은 CAM 처리본, 3번은 Filter QR 처리본, 4번은 표시 충돌, 6번은 미지원 룩입니다. 번들 파일과 사진 보관함은 수정하지 않습니다. 실제 MOV 쓰기와 검증은 `CameraHandoffTests`에서 확인합니다.
+
+`GuideUITests/testSampleMapThroughReopenAndExport`는 `TEST_RUNNER_BOKKI_LIVE_MAP=1`을 명시한 실행에서만 OpenStreetMap에 제주시 예시 지도 타일을 요청합니다.
+
+‘음성·AI’에서 ‘자동 자막’을 열고 ‘기기에서 소리 준비하기’를 누르면 키 없이 전송할 파일을 재생할 수 있습니다. 기본은 주 영상 소리입니다. ‘추가한 소리도 포함’을 켜면 음악, 효과음, 녹음과 겹친 영상의 소리를 더해 다시 준비합니다. 자막은 Speech to Text 권한만으로 요청할 수 있습니다. 내레이션은 Voices 읽기와 Text to Speech 권한이 필요합니다. 키 저장은 별도 선택입니다.
+
+DEBUG의 '-ui-test'는 키체인 읽기와 쓰기를 생략하고 ElevenLabs 네트워크를 차단합니다. 여기에 '-speech-fixture'도 주면 샘플 단어 응답, 목소리 한 개와 번들 효과음으로 확인창 이후의 편집 동작을 시험합니다. 실제 음성 인식과 합성 품질은 이 방법으로 확인할 수 없습니다.
 
 ## 빌드·실행 (시뮬레이터)
 ```bash
@@ -10,7 +52,7 @@ SIM=0C68E331-E75D-4B85-9A25-0203AB96AB04             # BOKKI-Editor-rows, 이 �
 xcodebuild build -project App/BOKKI.xcodeproj -scheme BOKKI -destination id=$SIM -derivedDataPath $X/dd
 xcrun simctl install $SIM $X/dd/Build/Products/Debug-iphonesimulator/BOKKI.app
 xcrun simctl privacy $SIM grant photos com.bokki.editor
-xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플 영상으로 연습하기"
+xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # -open 테스트용. 번들 연습에는 필요 없음
 ```
 
 - `-derivedDataPath`는 꼭 줍니다. 기본 위치(`~/Library/Developer/Xcode/DerivedData`)는 샌드박스에 막혀 `Unable to write to info file`로 죽고, 맥 디스크도 거의 찼습니다.
@@ -79,6 +121,11 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 앱은 0.99달러 유료 앱이라 결제·체험 코드가 없습니다. 이 인자들은 Release 빌드에도 남아 있지만, iOS에서는 사용자가 실행 인자를 줄 수 없으므로 App Store 빌드에서는 닿지 않습니다. 설정의 디자인 시스템 링크는 Debug 빌드에만 있습니다.
 
 ## 동작 규칙
+- 추가 → 3초 멈춤은 `EditorModel.freezeFrame`이 영상 원본에서 정지 화면을 한 장 읽어 `StillMovie.makeScene`으로 프로젝트에 넣습니다. 원본의 회전, 클립 보정, 채우기와 컷의 룩을 이어받습니다. 기기 사진 보관함에 따로 저장하지 않습니다. 사진·지도·정지 화면은 30fps H.264 무음 장면으로 만듭니다.
+- `AppSettings.followInsertedScene`은 기본으로 켜져 있습니다. `insertPrepared`가 장면 삽입과 다른 줄의 시간 변경을 한 번에 기록합니다. 나뉜 오디오에는 같은 파일의 재생 트랙을 연결합니다. 구간별 동작은 `docs/ENGINE.md`에 있습니다.
+- 원본 캔버스에서 방향이 같고 별도 회전이 없는 같은 비율의 정지 장면은 해상도가 달라도 플레이어가 크기를 맞춥니다. 비율·회전이 다르거나 크롭·전환·별도 캔버스가 필요하면 `previewLayout`이 합성합니다.
+- `StickerShelf`는 `stickers.json`과 `BokkiSymbols.ttf`를 읽고 `SoundEffectSheet`에서 선택한 효과음을 그림과 함께 넣습니다. `EditorModel.addImageOverlay`가 저장할 때 한 단계로 기록하고 실패하면 준비한 파일을 정리합니다. 자동 자막용 소리에 효과음을 넣으려면 ‘추가한 소리도 포함’을 켭니다.
+- `EditorModel.stillPictures`에 그림을 보관합니다. 오버레이가 모두 기본 영상 길이 안의 무음 정지 이미지이고 캐시가 준비되면 `StillLayers`가 일반·전체 화면에서 그림을 직접 그립니다. 소리가 있거나 동영상이 섞이면 기존 재생 합성을 사용합니다. 파일 출력은 두 경우 모두 엔진의 합성 경로를 사용합니다.
 - 원본은 수정·삭제하지 않습니다. 편집 정보는 `Application Support/BOKKI/Projects/<id>.json`.
 - 모든 편집은 자동 저장되고(`ProjectStore`), 시작 화면의 "최근 프로젝트"에서 다시 엽니다.
 - 내보내기는 먼저 "어떻게 저장할까요?"를 묻습니다: 원본 그대로(MOV), TV·다른 기기용(MP4), 작은 용량. 화면 비율·크기 같은 예전 선택은 "자세한 설정" 아래에 있습니다.
@@ -93,7 +140,22 @@ xcrun simctl addmedia $SIM Tests/Fixtures/clips/A1.mov   # 또는 앱의 "샘플
 - 서로 다른 설정의 영상도 묻지 않고 합칩니다: 검증된 구간은 복사하고, 안 되는 구간만 자동 재인코딩합니다.
 - 로그(`Documents/Logs/app.log`)는 기기에만 있습니다. 밖으로 나가는 길은 사용자가 고르는 두 가지뿐입니다: 설정의 "로그를 iCloud Drive에 올리기"와 "로그 보내기…"(공유 시트, `SendLogButton`). 타임랩스 실패 창과 내보내기 실패 화면에도 "로그 보내기"가 있습니다. 앱이 스스로 보내는 데이터는 없습니다("Data Not Collected").
 
-## TestFlight 업로드
+## TestFlight 로컬 준비와 업로드
+
+업로드 전 준비만 할 때는 아래 명령을 사용합니다. App Store Connect에서 최신 번호를 읽고
+프로젝트에 다음 번호를 반영합니다. 기존 서명 프로필로 현재 작업 트리를 빌드하고
+`local-<빌드 번호>.<임의 값>`에 아카이브와 IPA를 남깁니다. 이 모드는 IPA 번호 확인 후 종료되며
+업로드·커밋·푸시를 하지 않습니다. 미커밋 변경이 들어가므로 제출본 소스는 별도로 확정해야 합니다.
+
+```bash
+BOKKI_BUILD_ROOT=/Volumes/외장형HDD/dev-scratch/BOKKI-Editor/tf-build lockf /tmp/bokki-build.lock tools/testflight.sh --prepare-only
+```
+
+실제 업로드는 대표 승인 후에만 진행합니다. 준비한 IPA를 그대로 보낼 때는 같은
+`BOKKI_BUILD_ROOT`에서 `tools/testflight.sh --upload-prepared "$IPA" --build "$BUILD"`를 사용합니다.
+IPA 절대 경로와 빌드 번호를 지정합니다. 스크립트는 기존 아카이브, SHA-256, 앱 ID, 빌드 번호,
+App Store Connect의 최신 번호를 대조합니다. 재빌드·커밋을 하지 않으므로 이 단계에는 빌드 잠금이 필요 없습니다.
+미커밋 변경이 있으면 일반 업로드와 동일하게 기본값으로 중단합니다.
 ```bash
 tools/testflight.sh                 # 저장소 루트에서. 빌드 번호 계산 → 아카이브 → IPA → 업로드 → VALID 확인
 tools/testflight.sh --check         # 인증·툴만 확인하고 아무것도 빌드하지 않음
