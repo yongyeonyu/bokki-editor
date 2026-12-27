@@ -806,6 +806,115 @@ extension EditProjectTests {
         XCTAssertEqual(plan.segments.first?.end.seconds, 5)
     }
 
+    func testRestoreSelectionAllOrNothingAcrossReopen() throws {
+        var p = project(clip("a"), clip("b"))
+        let id = p.cuts[0].id
+        try p.setMuted(true, cutID: id)
+        try p.setDeleted(true, cutID: id)
+        try p.restoreScene(id, in: CMTimeRange(start: t(1200), end: t(3000)))
+        let before = p
+        let ids = Set(p.cuts.filter(\.isDeleted).map(\.id))
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertThrowsError(try p.restoreScenes([]))
+        XCTAssertThrowsError(try p.restoreScenes(ids.union([id])))
+        XCTAssertThrowsError(try p.restoreScenes(ids.union([UUID()])))
+        XCTAssertEqual(p, before)
+        XCTAssertEqual(try p.restoreScenes(ids), 0)
+        XCTAssertEqual(p.keptDuration, t(12000))
+        XCTAssertTrue(p.cuts.prefix(3).allSatisfy { !$0.isDeleted && $0.isMuted })
+        XCTAssertEqual(p.cuts.map(\.id), before.cuts.map(\.id))
+        let data = try p.jsonData()
+        let history = try XCTUnwrap(CutHistory.encode(for: p, savedData: data, undo: [before], redo: []))
+        let steps = try XCTUnwrap(CutHistory.restore(history, for: p, savedData: data))
+        XCTAssertEqual(steps.undo.map(\.cuts), [before.cuts])
+    }
+
+    func testRestorationStepsPreserveEdgesAndRemoveDuplicatePTS() {
+        let grid = FrameGrid(times: [t(0), t(10), t(20), CMTime(value: 1, timescale: 30), t(30), t(40)],
+                             syncTimes: [t(0)], hasReordering: false, end: t(50))
+        XCTAssertEqual(grid.restorationBoundaries(in: CMTimeRange(start: t(10), end: t(30))), [t(10), t(20), t(30)])
+        XCTAssertEqual(grid.restorationBoundaries(in: CMTimeRange(start: t(11), end: t(19))), [t(11), t(19)])
+        XCTAssertEqual(grid.restorationBoundaries(in: .invalid), [])
+    }
+
+    func testLocationAgainstIndividualStartsWithDeletedRunAndDissolve() throws {
+        var p = project(clip("a"), clip("b"), clip("c"), clip("d"), clip("e"))
+        p.cuts[1].isDeleted = true
+        p.cuts[2].isDeleted = true
+        try p.setTransition(0.5, afterCutID: p.cuts[0].id)
+        try p.setSpeed(2, cutID: p.cuts[4].id)
+        let starts = p.cuts.indices.map { p.timelineStart(ofCutAt: $0) }
+        XCTAssertEqual(starts, p.timelineStarts())
+        for instant in starts + starts.map({ $0 - t(1) }) + [p.timelineDuration, p.timelineDuration + t(1)] {
+            let expected = instant > p.timelineDuration ? nil : starts.lastIndex(where: { $0 <= instant })
+            let hit = p.location(atTimeline: instant)
+            XCTAssertEqual(hit?.index, expected)
+            if let i = expected {
+                XCTAssertEqual(hit?.sourceTime, p.cuts[i].start.cmTime + p.cuts[i].sourceOffset(forTimelineOffset: instant - starts[i]))
+            }
+        }
+    }
+
+    func testPlaybackIndexMatchesSequentialMappingAfterRestoration() throws {
+        var p = project(clip("a"), clip("b"), clip("c"), clip("d"), clip("e"))
+        for i in [0, 2, 4] { p.cuts[i].isDeleted = true }
+        try p.setTransition(0.5, afterCutID: p.cuts[1].id)
+        func check(_ project: EditProject) {
+            let index = EditProject.PlaybackIndex(project)
+            let instants = stride(from: -1, through: 30001, by: 113).map { t(Int64($0)) }
+            for time in instants + [.zero, t(6000), project.keptDuration, project.timelineDuration] {
+                XCTAssertEqual(index.timelineTime(forKept: time), project.timelineTime(forKept: time))
+            }
+        }
+        check(p)
+        try p.restoreScenes([p.cuts[0].id, p.cuts[2].id])
+        check(p)
+        p.cuts[2].gapBefore = RationalTime(t(900))
+        check(p)
+        for i in p.cuts.indices { p.cuts[i].isDeleted = true }
+        p.cuts[2].gapBefore = nil
+        check(p)
+    }
+
+    func testPracticeMovieIndexMatchesAllSixScans() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for n in 1...6 {
+            let url = root.appendingPathComponent("App/Sources/Resources/Samples/sample-\(n).mp4")
+            let known = try await FrameGrid.loadPracticeMovie(url)
+            let scan = try await FrameGrid.load(url)
+            XCTAssertEqual(known.times, scan.times)
+            XCTAssertEqual(known.syncTimes, scan.syncTimes)
+            XCTAssertEqual(known.cleanSyncTimes, scan.cleanSyncTimes)
+            XCTAssertEqual(known.cleanEndTimes, scan.cleanEndTimes)
+            XCTAssertEqual(known.hasReordering, scan.hasReordering)
+            XCTAssertEqual(known.end, scan.end)
+            XCTAssertEqual(known.audioRange, scan.audioRange)
+        }
+    }
+
+    func testLongTimelineLocation() {
+        var p = project(clip("many", seconds: 1))
+        let base = p.cuts[0]
+        p.cuts = (0..<1000).map { i in
+            var cut = base
+            cut.id = UUID()
+            cut.isDeleted = i > 0 && i < 995
+            return cut
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        for i in stride(from: 0, to: 1000, by: 10) {
+            XCTAssertEqual(p.location(atTimeline: t(Int64(i * 600 + 10)))?.index, i)
+        }
+        let cold = ProcessInfo.processInfo.systemUptime - start
+        let index = EditProject.TimelineIndex(p)
+        let warm = ProcessInfo.processInfo.systemUptime
+        for i in stride(from: 0, to: 1000, by: 10) {
+            XCTAssertEqual(index.location(atTimeline: t(Int64(i * 600 + 10)))?.index, i)
+        }
+        print("1000 cuts / 100 lookups, rebuild vs reuse (ms):", cold * 1000, (ProcessInfo.processInfo.systemUptime - warm) * 1000)
+    }
+
     func testInvalidRecoveryIsAtomic() throws {
         var p = project(clip("test"))
         let id = p.cuts[0].id

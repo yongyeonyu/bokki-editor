@@ -38,8 +38,6 @@ struct RootView: View {
     @State private var showProjects = CommandLine.arguments.contains("-projects")
     @State private var showSettings = CommandLine.arguments.contains("-settings")
     @State private var byoaSettingsRequest = 0
-    @State private var isSelecting = false
-    @State private var selection: [String] = []
     @State private var busy = false
     @State private var startGeneration = 0
     @State private var alertMessage: String?
@@ -64,16 +62,13 @@ struct RootView: View {
                     onProjects: { showProjects = true },
                     onSettings: { showSettings = true },
                     // autosaved edits come back here: the newest first, the one being opened left out
-                    recentProjects: Array(store.projects.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
+                    recentProjects: Array(store.projects.lazy.filter { !$0.clips.isEmpty && $0.id != item.project.id }.prefix(8)),
                     onOpenProject: { project in Task { await open(project: project) } },
                     picker: { exclude, purpose, add, close in
-                        AnyView(HomeView(library: library, store: store, isSelecting: $isSelecting, selection: $selection,
-                                         onOpen: { asset in add([asset]); isSelecting = false; selection = []; close() },
-                                         onMerge: { assets in add(assets); isSelecting = false; selection = []; close() },
-                                         onProjects: {}, onSettings: {}, shapes: shapes,
+                        AnyView(HomeView(library: library, store: store,
+                                         onMerge: { assets in add(assets); close() }, shapes: shapes,
                                          group: $group, filter: $filter, places: places, tab: $tab, visibleOrder: $visibleOrder,
-                                         addMode: true, purpose: purpose, excluded: exclude,
-                                         onClose: { isSelecting = false; selection = []; close() }))
+                                         purpose: purpose, excluded: exclude, onClose: close))
                     }
                 ) { resetEditor() }
                 .id(item.id)
@@ -306,17 +301,6 @@ struct RootView: View {
         UserDefaults.standard.removeObject(forKey: EditorModel.restoreKey)
         launch = nil
         emptyLaunch = EditorLaunch(project: RootView.newProject(), isNew: true)
-        isSelecting = false; selection = []
-    }
-
-    /// Opens one video for editing. A video edited before opens where it was left; there is nothing to ask
-    /// (Undo can take it back to the original).
-    private func openVideo(_ asset: PHAsset) {
-        if let latest = store.projects(containingAsset: asset.localIdentifier).first(where: { $0.clips.count == 1 }) {
-            Task { await open(project: latest, albumPaging: true) }
-        } else {
-            Task { await start(with: [asset]) }
-        }
     }
 
     private var busyCard: some View {
@@ -330,7 +314,6 @@ struct RootView: View {
     private func closePresented() async {
         guard showProjects || showSettings else { return }
         showProjects = false; showSettings = false
-        isSelecting = false; selection = []
         try? await Task.sleep(nanoseconds: 450_000_000)
     }
 
@@ -346,7 +329,6 @@ struct RootView: View {
             }
         }
         await closePresented()
-        isSelecting = false; selection = []          // the home grid starts clean when the editor is closed again
         launch = EditorLaunch(project: project, isNew: isNew, prefetched: prefetched, albumPaging: albumPaging)
         EditorAnalytics.feature("project", isNew ? "new" : "open", ["value_bucket": UsageEvents.countBucket(project.clips.count)])
     }

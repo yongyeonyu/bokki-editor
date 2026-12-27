@@ -11,17 +11,17 @@ public enum Flattener {
     }
 
     public static func flatten(_ asset: AVAsset, to url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Result {
-        let staged = url.deletingPathExtension().appendingPathExtension("staged.mov")
+        try CutExporter.requireNewOutput(url)
+        let staged = url.deletingLastPathComponent().appendingPathComponent("bokki-flat-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: staged) }
         let first = try await flattenOnce(asset, to: staged, progress: progress)
         // Slow-motion keeps its (slowed) sound as pieces played at other rates. Those cannot be cut and joined like normal
         // sound, so the sound is written once as ordinary AAC and put back with the untouched pictures.
         guard try await hasRateScaledAudio(AVURLAsset(url: first.url)) else {
-            try? FileManager.default.removeItem(at: url)
             try FileManager.default.moveItem(at: first.url, to: url)
             return Result(url: url, reencoded: first.reencoded)
         }
-        let staged2 = url.deletingPathExtension().appendingPathExtension("audio.mov")
+        let staged2 = staged.deletingPathExtension().appendingPathExtension("audio.mov")
         defer { try? FileManager.default.removeItem(at: staged2) }
         let flat = AVURLAsset(url: first.url)
         let duration = try await flat.load(.duration)
@@ -54,7 +54,6 @@ public enum Flattener {
             try ca.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(duration, available)), of: audioTrack, at: .zero)
         }
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { throw CoreError(tr("Couldn't create the export session.", "내보내기 세션을 만들 수 없습니다.")) }
-        try? FileManager.default.removeItem(at: url)
         try await CutExporter.runExport(session, to: url, as: .mov, progress: { _ in })
     }
 

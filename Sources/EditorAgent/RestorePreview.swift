@@ -20,6 +20,23 @@ import os
     private let snapshot: EditProject
     private let cutID: UUID
 
+    /// Pick only complete frames within the requested time. Both the quick buttons
+    /// and typed requests use these same sorted source boundaries (end exclusive).
+    public nonisolated static func edgeSelection(in times: [CMTime], length: CMTime, fromEnd: Bool) -> Range<Int>? {
+        guard let first = times.first, let last = times.last, length.isNumeric,
+              length > .zero, length < last - first else { return nil }
+        let target = fromEnd ? last - length : first + length
+        var lo = 0, hi = times.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if fromEnd ? times[mid] < target : times[mid] <= target { lo = mid + 1 }
+            else { hi = mid }
+        }
+        let start = fromEnd ? lo : 0
+        let end = fromEnd ? times.count - 1 : lo - 1
+        return start < end ? start..<end : nil
+    }
+
     public init(request: String, project: EditProject, cut: Cut, boundaries: [CMTime]) throws {
         guard cut.isDeleted, project.cuts.contains(cut), cut.timelapse == nil, cut.speedGroup == nil,
               boundaries.count > 2, boundaries.first == cut.start.cmTime, boundaries.last == cut.end.cmTime,
@@ -37,14 +54,10 @@ import os
                   let side = match[1].substring, let digits = match[2].substring, let seconds = Int64(digits)
             else { throw Failure.unsupported }
             let length = CMTime(value: seconds, timescale: 1)
-            guard length < cut.end.cmTime - cut.start.cmTime else { throw Failure.unsupported }
-            if ["앞", "처음", "first"].contains(String(side)) {
-                lower = 0
-                upper = boundaries.lastIndex(where: { $0 <= cut.start.cmTime + length }) ?? 0
-            } else {
-                lower = boundaries.firstIndex(where: { $0 >= cut.end.cmTime - length }) ?? last
-                upper = last
-            }
+            guard let selection = Self.edgeSelection(in: boundaries, length: length,
+                fromEnd: !["앞", "처음", "first"].contains(String(side))) else { throw Failure.unsupported }
+            lower = selection.lowerBound
+            upper = selection.upperBound
         }
         guard lower < upper else { throw Failure.unsupported }
         range = CMTimeRange(start: boundaries[lower], end: boundaries[upper])

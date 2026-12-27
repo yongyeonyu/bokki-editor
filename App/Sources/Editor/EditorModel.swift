@@ -23,12 +23,41 @@ final class EditorModel {
         case failed(String)
     }
 
-    var project: EditProject
+    var project: EditProject {
+        didSet {
+            cachedIndex = nil
+            cachedPlayback = nil
+            cachedDuration = nil
+        }
+    }
+    @ObservationIgnored private var cachedIndex: EditProject.TimelineIndex?
+    @ObservationIgnored private var cachedPlayback: EditProject.PlaybackIndex?
+    private var playbackIndex: EditProject.PlaybackIndex {
+        if let cachedPlayback { return cachedPlayback }
+        let result = EditProject.PlaybackIndex(project)
+        cachedPlayback = result
+        return result
+    }
+    @ObservationIgnored private var cachedDuration: CMTime?
+    private var playheadIndex: EditProject.TimelineIndex {
+        let snapshot = project // Track the project even when an observation reads a warm cache.
+        if let cachedIndex { return cachedIndex }
+        let result = EditProject.TimelineIndex(snapshot)
+        cachedIndex = result
+        return result
+    }
     var loadState: LoadState = .loading { didSet { if case .failed(let m) = loadState { AppLog.shared.log("load failed: \(m)") } } }
     /// Videos being added: how many are ready, of how many, and how far an iCloud download of the current one is.
-    struct AddProgress: Equatable { var done: Int; var total: Int; var download: Double? }
+    struct AddProgress: Equatable {
+        enum Phase { case reading, checking, frames, preview }
+        var done: Int
+        var total: Int
+        var download: Double?
+        var phase: Phase = .reading
+    }
     var addProgress: AddProgress?
     @ObservationIgnored var addTask: Task<Void, Never>?
+    @ObservationIgnored var downloadID: UUID?
     /// Opening the edit: which video is being read and how far its iCloud download is (nil when it is already here).
     var loadProgress: AddProgress?
     /// Playhead on the full timeline (deleted cuts included). Always sits on a frame boundary.
@@ -71,6 +100,7 @@ final class EditorModel {
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?
     var thumbnails: [UUID: ThumbnailSet] = [:]
+    @ObservationIgnored var mediaTasks: [UUID: Task<Void, Never>] = [:]
     // One decoded picture replaces repeated decoding of the same image by the player.
     var stillPictures: [UUID: UIImage] = [:]
     var drawsStillLayers: Bool {
@@ -115,6 +145,7 @@ final class EditorModel {
     /// Made timelapse clips (`TimelapseBaker`) by cache file, opened once; the preview plays them in place of the footage.
     @ObservationIgnored var timelapseTracks: [URL: AVAssetTrack] = [:]
     @ObservationIgnored var timelapseTask: Task<Void, Never>?
+    @ObservationIgnored var timelapseRun = 0
     /// Made clips that failed or were stopped this session: not tried again on every rebuild. Applying the timelapse again
     /// (or "Try again") clears it.
     @ObservationIgnored var timelapseFailed: Set<URL> = []
@@ -251,6 +282,8 @@ final class EditorModel {
     }
 
     deinit {
+        for task in mediaTasks.values { task.cancel() }
+        timelapseTask?.cancel()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     }
@@ -263,10 +296,16 @@ final class EditorModel {
     }
     var canRedo: Bool { !redoStack.isEmpty }
     /// How far the editor can be explored: the end of the base and of every overlay, sound and subtitle (they may run past the picture).
-    var duration: CMTime { project.extendedDuration }
+    var duration: CMTime {
+        let snapshot = project
+        if let cachedDuration { return cachedDuration }
+        let result = snapshot.extendedDuration
+        cachedDuration = result
+        return result
+    }
 
     var cutAtPlayhead: Cut? {
-        guard let loc = project.location(atTimeline: time) else { return nil }
+        guard let loc = playheadIndex.location(atTimeline: time) else { return nil }
         return project.cuts[loc.index]
     }
 
@@ -293,7 +332,12 @@ final class EditorModel {
             return pa != pb ? pa < pb : a.offset > b.offset          // equal pixels: the earlier clip
         })?.element, let video = videos[reference.id],
               let frame = try? await BOKKICore.dissolveFrameDuration(for: AVURLAsset(url: video.url)) else { return }
-        DissolveFrame.duration = frame
+        if DissolveFrame.duration != frame {
+            DissolveFrame.duration = frame
+            cachedIndex = nil
+            cachedPlayback = nil
+            cachedDuration = nil
+        }
     }
 
     /// Reads the figures the info line shows (from the file's tracks, so they are the video's own, not the album's).
@@ -378,7 +422,7 @@ final class EditorModel {
                 }
                 let video = videos[clip.id]!
                 AppLog.shared.crumb("load: clip \(n + 1) file ready (\(clip.pixelWidth)×\(clip.pixelHeight), \(Int(clip.duration.seconds)) s)")
-                grids[clip.id] = try await FrameGrid.load(video.url)
+                grids[clip.id] = try await SampleVideos.grid(for: clip, video: video)
                 AppLog.shared.crumb("load: clip \(n + 1) frame grid")
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
                 audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
@@ -427,7 +471,7 @@ final class EditorModel {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] playerTime in
             MainActor.assumeIsolated {
                 guard let self, self.isPlaying, !self.isStartingPlayback else { return }
-                self.time = self.project.timelineTime(forKept: playerTime).clamped(.zero, self.duration)
+                self.time = self.playbackIndex.timelineTime(forKept: playerTime).clamped(.zero, self.duration)
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
@@ -448,7 +492,7 @@ final class EditorModel {
     func writeCaptionAudio(_ url: URL, includeLayers: Bool) async throws {
         let silent = PhotoError.unsupported(tr("No sound found. Check the volume or include added audio.",
                                                "소리가 없어요. 영상의 음량을 확인하거나 추가한 소리도 포함해 주세요."))
-        guard project.hasKeptCuts, let item = makeItem(kept: true, includeLayers: includeLayers) else { throw silent }
+        guard project.hasKeptCuts, let item = makeComposition(kept: true, includeLayers: includeLayers, forPlayback: false) else { throw silent }
         do {
             try await CaptionAudio.write(asset: item.asset, mix: item.audioMix, duration: project.keptDuration, to: url)
         } catch CaptionAudio.Failure.noAudio { throw silent }
@@ -475,7 +519,22 @@ final class EditorModel {
         return needsLayout
     }
 
-    private func makeItem(kept: Bool, includeLayers: Bool = true) -> AVPlayerItem? {
+    private func makeItem(kept: Bool) -> AVPlayerItem? {
+        guard let media = makeComposition(kept: kept, includeLayers: true, forPlayback: true) else { return nil }
+        let item = AVPlayerItem(asset: media.asset)
+        if let layout = media.layout { item.videoComposition = layout }
+        item.audioTimePitchAlgorithm = .spectral
+        if let mix = media.audioMix { item.audioMix = mix }
+        return item
+    }
+
+    private struct PreviewMedia {
+        let asset: AVMutableComposition
+        var audioMix: AVAudioMix?
+        var layout: AVVideoComposition?
+    }
+
+    private func makeComposition(kept: Bool, includeLayers: Bool, forPlayback: Bool) -> PreviewMedia? {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -635,24 +694,25 @@ final class EditorModel {
             }
         }
         guard (explicit || !overlayWindows.isEmpty || !project.audioList.isEmpty ? composition.duration : cursor) > .zero else { return nil }
+        var media = PreviewMedia(asset: composition)
+        let parameters = [gain, overlayAudioGain].compactMap { $0 } + overlayGains
+        if !parameters.isEmpty {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = parameters
+            media.audioMix = mix
+        }
+        // Captions need the same timeline (including silent gaps), but no player or visual instructions.
+        guard forPlayback else { return media }
         // the rotation of the videos shown, read at every build: kept from `load`, it was missing for a video added to an empty
         // edit, and a portrait phone video lay on its side (with a layout below, each cut is placed by its own rotation)
         let reference = referenceClipID ?? project.cuts.first?.clipID
         let transform = layerFraming ? .identity : (reference.flatMap { clipTransforms[$0] } ?? .identity)
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
-        let item = AVPlayerItem(asset: composition)
         if !layerFraming, let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows) {
-            item.videoComposition = layout
+            media.layout = layout
         }
-        item.audioTimePitchAlgorithm = .spectral
-        let parameters = [gain, overlayAudioGain].compactMap { $0 } + overlayGains
-        if !parameters.isEmpty {
-            let mix = AVMutableAudioMix()
-            mix.inputParameters = parameters
-            item.audioMix = mix
-        }
-        return item
+        return media
     }
 
     #if DEBUG
@@ -882,13 +942,13 @@ final class EditorModel {
     /// Moves a timeline position onto the nearest frame boundary of the cut it falls in.
     func snapped(_ t: CMTime) -> CMTime {
         let t = t.clamped(.zero, duration)
-        guard t < duration, let loc = project.location(atTimeline: t) else { return t }
+        guard t < duration, let loc = playheadIndex.location(atTimeline: t) else { return t }
         let cut = project.cuts[loc.index]
         guard let grid = grids[cut.clipID] else { return t }
         var source = grid.nearest(loc.sourceTime)
         if source >= cut.end.cmTime { source = grid.floor(cut.end.cmTime - CMTime(value: 1, timescale: cut.end.timescale)) }
         if source < cut.start.cmTime { source = cut.start.cmTime }
-        return project.timelineTime(cutIndex: loc.index, sourceTime: source)
+        return playheadIndex.timelineTime(cutIndex: loc.index, sourceTime: source)
     }
 
     func scrub(to t: CMTime) {
@@ -912,7 +972,7 @@ final class EditorModel {
 
     func stepFrame(_ delta: Int) {
         if isPlaying { pause() }
-        guard let loc = project.location(atTimeline: time) else { return }
+        guard let loc = playheadIndex.location(atTimeline: time) else { return }
         let cut = project.cuts[loc.index]
         guard let grid = grids[cut.clipID], !grid.times.isEmpty else { return }
         var lo = 0, hi = grid.times.count
@@ -972,7 +1032,7 @@ final class EditorModel {
         player.pause()
         isPlaying = false
         isStartingPlayback = false
-        time = snapped(project.timelineTime(forKept: keptTime))
+        time = snapped(playbackIndex.timelineTime(forKept: keptTime))
         player.replaceCurrentItem(with: fullItem)
         seekFull(time)
     }
@@ -1058,7 +1118,7 @@ final class EditorModel {
             if !did { throw EditError.onBoundary }
         }
         if didSplit { EditorAnalytics.feature("cut", "split") }
-        if let loc = project.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
+        if let loc = playheadIndex.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
     }
 
     /// Moves the playhead to the start of the previous / next cut (the « and » buttons).
@@ -1113,7 +1173,7 @@ final class EditorModel {
 
     /// A vertical drag on the speed lane starts over the cut at timeline position `t`.
     func speedDragBegan(atTimeline t: CMTime) {
-        guard let loc = project.location(atTimeline: t.clamped(.zero, duration)) else { return }
+        guard let loc = playheadIndex.location(atTimeline: t.clamped(.zero, duration)) else { return }
         let cut = project.cuts[loc.index]
         guard !cut.isDeleted, cut.timelapse == nil else { return }
         if isPlaying { pause() }
@@ -1143,11 +1203,6 @@ final class EditorModel {
     }
 
     static func speedLabel(_ speed: Double) -> String { String(format: speed == speed.rounded() ? "%.0f×" : "%.2g×", speed) }
-
-    /// Sets or removes (nil) the dissolve after a cut.
-    func setDissolve(_ seconds: Double?, afterCutID id: UUID) {
-        perform { try $0.setTransition(seconds, afterCutID: id) }
-    }
 
     /// Sets the transition after a cut (nil seconds: none), or at every boundary that can take one (`everywhere`).
     /// One undo step either way.
@@ -1180,13 +1235,35 @@ final class EditorModel {
         return spots
     }
 
+    /// Keep each removed side independent, even when another deleted piece touches it.
+    var canRemoveSide: Bool {
+        guard let cut = targetCut, !cut.isDeleted, cut.speedGroup == nil, cut.timelapse == nil,
+              let hit = playheadIndex.location(atTimeline: time), project.cuts[hit.index].id == cut.id,
+              let frame = grids[cut.clipID]?.nearest(hit.sourceTime) else { return false }
+        return frame > cut.start.cmTime && frame < cut.end.cmTime
+    }
+
+    func removeSide(before: Bool) {
+        guard canRemoveSide, let cut = targetCut, let grid = grids[cut.clipID] else { return }
+        let at = time
+        var removed: UUID?
+        guard perform({ edit in
+            let parts = try edit.split(atTimeline: at) { _, source in grid.nearest(source) }
+            let id = before ? parts.left : parts.right
+            try edit.setDeleted(true, cutID: id)
+            removed = id
+        }) else { return }
+        selectedCutID = removed
+        flash(tr("Tap Review to check the removed part.", "‘보고 복원’에서 지운 부분을 확인하세요."))
+    }
+
     func toggleDeleteOfTarget() {
         guard let cut = targetCut else { return }
         selectedCutID = cut.id
         let deleting = !cut.isDeleted
         guard perform({ try $0.setDeleted(deleting, cutID: cut.id) }) else { return }
         if deleting { EditorAnalytics.feature("cut", "delete") }
-        flash(deleting ? tr("Cut deleted. Tap again to restore", "컷을 삭제했습니다. 다시 누르면 복원돼요") : tr("Cut restored", "컷을 복원했습니다"))
+        flash(deleting ? tr("Cut deleted. Tap Review to choose what to keep.", "지웠어요. ‘보고 복원’에서 필요한 부분만 살릴 수 있어요") : tr("Cut restored", "컷을 복원했습니다"))
     }
 
     /// Whether the cut the tools act on can be copied (`EditProject.canDuplicate`).
@@ -1240,13 +1317,13 @@ final class EditorModel {
         selectedSubtitleID = nil
         let at = t.clamped(.zero, duration)
         // a tap on an empty stretch selects it (to be deleted)
-        if project.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
+        if playheadIndex.location(atTimeline: at) == nil, let gap = project.gap(atTimeline: at) {
             let id = project.cuts[gap.cutIndex].id
             selectedGapCutID = (selectedGapCutID == id) ? nil : id
             selectedCutID = nil
             return
         }
-        guard let loc = project.location(atTimeline: at) else { return }
+        guard let loc = playheadIndex.location(atTimeline: at) else { return }
         let id = project.cuts[loc.index].id
         selectedGapCutID = nil
         selectedCutID = (selectedCutID == id) ? nil : id
@@ -1410,22 +1487,6 @@ final class EditorModel {
     /// after each edit from the same planner the export uses, so the timeline shows what will happen before it does.
     private(set) var cutKinds: [UUID: CutExporter.SegmentKind] = [:]
     @ObservationIgnored private var kindsTask: Task<Void, Never>?
-
-    /// Seconds of the kept footage that stay an exact copy, and seconds that are re-encoded (picture or sound).
-    var losslessSummary: (copied: Double, reencoded: Double)? {
-        guard !cutKinds.isEmpty else { return nil }
-        var copied = 0.0, reencoded = 0.0
-        for cut in project.cuts where !cut.isDeleted {
-            guard let kind = cutKinds[cut.id] else { continue }
-            let seconds = cut.timelineDuration.seconds
-            switch kind {
-            case .exact: copied += seconds
-            case .partial(let head): copied += max(seconds - head, 0); reencoded += min(head, seconds)
-            case .sound, .render: reencoded += seconds
-            }
-        }
-        return (copied, reencoded)
-    }
 
     private func scheduleKinds() {
         kindsTask?.cancel()

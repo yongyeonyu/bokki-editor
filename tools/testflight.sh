@@ -57,8 +57,8 @@ fi
 STAMP=$(date +%Y%m%d-%H%M%S)
 # Archive, derived data, IPA and logs go here. BOKKI_BUILD_ROOT points it off the Mac's disk (the external drive).
 OUT=${BOKKI_BUILD_ROOT:-$ROOT/build}
-LOGS="$OUT/testflight/$STAMP"
-mkdir -p "$LOGS"
+mkdir -p "$OUT/testflight" || exit 1
+LOGS=$(mktemp -d "$OUT/testflight/$STAMP.XXXXXX") || exit 1
 SUMMARY="$LOGS/summary.txt"
 : > "$SUMMARY"
 
@@ -114,7 +114,7 @@ if [ "$CHECK_ONLY" = 1 ]; then
 fi
 
 step "2/7  working tree"
-DIRTY=$(git status --porcelain | grep -v '^?? build/' || true)
+DIRTY=$(git status --porcelain | sed '/^?? build\//d') || fail "cannot read working tree status"
 if [ -n "$DIRTY" ]; then
   say "$DIRTY" | head -30
   if [ "$ALLOW_DIRTY" = 0 ] && [ "$PREPARE_ONLY" = 0 ]; then
@@ -147,16 +147,31 @@ else
 fi
 build_and_export() {
 if [ "$BUILD" != "$CURRENT" ]; then
+  if [ "$DO_COMMIT" = 1 ] && [ "$PREPARE_ONLY" = 0 ]; then
+    git diff --cached --quiet -- "$GEN" && git diff --quiet -- "$GEN" \
+      || fail "generator contains local edits; use --no-commit to avoid committing them"
+  fi
   python3 - "$GEN" "$BUILD" <<'PY' || fail "could not write the build number into generate_xcodeproj.py"
-import re, sys
+import os, re, shutil, sys, tempfile
 path, build = sys.argv[1], sys.argv[2]
 s = open(path).read()
 s2, n = re.subn(r'("CURRENT_PROJECT_VERSION":\s*")\d+(")', r'\g<1>' + build + r'\g<2>', s)
 if n != 1:
     sys.exit(f"expected exactly one CURRENT_PROJECT_VERSION, found {n}")
-open(path, "w").write(s2)
+with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False) as temp:
+    try:
+        temp.write(s2)
+        temp.close()
+        shutil.copymode(path, temp.name)
+        if os.path.islink(path) or open(path).read() != s:
+            sys.exit("generator changed while preparing build number")
+        os.replace(temp.name, path)
+    finally:
+        if os.path.exists(temp.name):
+            os.unlink(temp.name)
 PY
   ok "generate_xcodeproj.py: $CURRENT -> $BUILD"
+  BUMP_HASH=$(git hash-object "$GEN") || fail "cannot record build number change"
 else
   ok "keeping $BUILD (already above $LATEST)"
 fi
@@ -178,9 +193,12 @@ if [ "$PREPARE_ONLY" = 1 ]; then
   PRODUCTS=$(mktemp -d "$OUT/local-$BUILD.XXXXXX") || fail "could not reserve local output directory"
   PROVISION=""
   say "Local export only, using existing signing profiles: $PRODUCTS"
+elif [[ -e "$OUT/BOKKI-$BUILD.xcarchive" || -L "$OUT/BOKKI-$BUILD.xcarchive" ||
+        -e "$OUT/export-$BUILD" || -L "$OUT/export-$BUILD" ]]; then
+  PRODUCTS=$(mktemp -d "$OUT/retry-$BUILD.XXXXXX") || fail "could not reserve retry directory"
+  say "Preserving previous signed products. New archive and export: $PRODUCTS"
 fi
 ARCHIVE="$PRODUCTS/BOKKI-$BUILD.xcarchive"
-if [ "$PREPARE_ONLY" = 0 ]; then rm -rf "$ARCHIVE"; fi
 # Remote packages (PostHog) are checked out under the derived data. On the exFAT drive macOS adds `._` metadata files
 # beside every file, and the compiler reads `._*.h` as source and fails: resolve first, delete them, then archive.
 xcodebuild -resolvePackageDependencies -jobs 1 -project "$APP_DIR/BOKKI.xcodeproj" -scheme BOKKI \
@@ -196,7 +214,6 @@ run_marked "** ARCHIVE SUCCEEDED **" "$LOGS/archive.log" \
 step "5/7  export IPA"
 EXPORT_DIR="$PRODUCTS/export-$BUILD"
 OPTS="$LOGS/ExportOptions.plist"
-if [ "$PREPARE_ONLY" = 0 ]; then rm -rf "$EXPORT_DIR"; fi
 cat > "$OPTS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -231,7 +248,7 @@ if [ -n "$PREPARED_IPA" ]; then
 else
   build_and_export
 fi
-[ -f "$IPA" ] || fail "no BOKKI.ipa in $EXPORT_DIR"
+[ -f "$IPA" ] || fail "missing IPA: $IPA"
 # What App Store Connect reads is this plist, not the filename and not our intentions.
 unzip -p "$IPA" Payload/BOKKI.app/Info.plist > "$LOGS/ipa-info.plist" 2>/dev/null || fail "could not read the IPA's Info.plist"
 IPA_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$LOGS/ipa-info.plist" 2>/dev/null)
@@ -266,7 +283,7 @@ if [ "$SKIP_WAIT" = 1 ]; then
   say "skipped (--skip-wait); check later with: tools/asc.py wait --version $BUILD"
 else
   say "waiting for App Store Connect to finish processing (up to ${WAIT_TIMEOUT}s)…"
-  if "$ASC" wait --version "$BUILD" --timeout "$WAIT_TIMEOUT" 2>&1 | tee -a "$SUMMARY" | grep -q "^build $BUILD: VALID"; then
+  if "$ASC" wait --version "$BUILD" --timeout "$WAIT_TIMEOUT" 2>&1 | tee -a "$SUMMARY" | grep -E "^build $BUILD: VALID([[:space:]]|$)" >/dev/null; then
     ok "build $BUILD is VALID"
   else
     fail "build $BUILD did not reach VALID — see the states above; it may still be processing"
@@ -277,7 +294,9 @@ if [ "$DO_COMMIT" = 1 ] && [ "$BUILD" != "$CURRENT" ]; then
   if git diff --quiet -- "$GEN"; then
     ok "no version change to commit"
   else
-    git add "$GEN" && git commit -q -m "Build $BUILD" \
+    [ "$(git hash-object "$GEN")" = "$BUMP_HASH" ] || fail "generator changed during build; not committing"
+    git diff --cached --quiet -- "$GEN" || fail "generator was staged during build; not committing"
+    git commit --only -q -m "Build $BUILD" -- "$GEN" \
       && ok "committed the build number bump" || fail "could not commit the bump"
     if [ "$DO_PUSH" = 1 ]; then
       git push origin HEAD >/dev/null 2>&1 && ok "pushed" || fail "push failed"

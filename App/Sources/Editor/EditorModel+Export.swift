@@ -99,6 +99,8 @@ extension EditorModel {
         guard exportStage != .saving else { return }
         exportTask?.cancel()
         exportTask = nil
+        exportRun += 1
+        endExportCare()
         unverifiedExport = nil
         exportStage = .idle
     }
@@ -113,10 +115,10 @@ extension EditorModel {
     /// mix check, the library record says it was not verified, and the result lists what the verification found.
     func saveUnverifiedExport() {
         // a second tap while the first save runs would save the video twice
-        guard let kept = unverifiedExport, exportStage != .saving else { return }
+        guard let kept = unverifiedExport, !isExporting else { return }
         exportTask?.cancel()
+        exportStage = .saving
         exportTask = Task {
-            exportStage = .saving
             var mixedFiles: [URL] = []
             defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
             do {
@@ -150,6 +152,7 @@ extension EditorModel {
     }
 
     func export(fallback: Bool = false) async {
+        guard !Task.isCancelled, !isExporting else { return }
         guard project.hasKeptCuts else { flash(tr("No cuts left to export", "남아 있는 컷이 없습니다")); return }
         if isPlaying { pause() }
         exportStage = .exporting(0)
@@ -185,9 +188,10 @@ extension EditorModel {
                 guard let perfPath, let h = try? FileHandle(forWritingTo: perfPath) else { return }
                 h.seekToEndOfFile(); h.write(Data((stamped + "\n").utf8)); try? h.close()
             }
-            defer { CutExporter.perfTrace = nil }
+            defer { if run == exportRun || exportTask == nil { CutExporter.perfTrace = nil } }
             let provider = FileSourceProvider(grids: previewGrids)
             var options = await options(for: wanted)
+            try Task.checkCancellation()
             if !isOutputOriginal && options.output == nil {
                 throw PhotoError.unsupported(tr("Could not read the source dimensions for this export.", "원본 영상의 크기를 확인할 수 없어 출력 설정을 적용할 수 없어요."))
             }
@@ -229,17 +233,36 @@ extension EditorModel {
             defer { prepared.cleanup() }
             let plan = prepared.plan
             if fallback { options.forceRender = Set(plan.segments.indices.filter { !plan.segments[$0].prerendered }) }
-            exportPreview = try await CutExporter.preview(plan: plan, options: options, provider: provider)
+            let preview = try await CutExporter.preview(plan: plan, options: options, provider: provider)
+            try Task.checkCancellation()
+            exportPreview = preview
             // Copy what can be copied exactly, verify, and re-encode only the cuts that fail (instead of failing the export):
             // the cuts that verified stay exact copies.
             let (exportNotes, report, usedOptions) = try await CutExporter.exportVerified(
                 plan: plan, destination: temp, container: container, options: options, provider: provider,
-                onRound: { [weak self] _ in Task { @MainActor in if self?.exportStage != .idle { self?.exportStage = .exporting(0) } } },
+                onRound: { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.exportRun == run else { return }
+                        switch self.exportStage {
+                        case .exporting, .verifying: self.exportStage = .exporting(0)
+                        default: break
+                        }
+                    }
+                },
                 progress: { [weak self] p in
-                    Task { @MainActor in if case .exporting = self?.exportStage { self?.exportStage = .exporting(p) } }
+                    Task { @MainActor in
+                        guard let self, self.exportRun == run, case .exporting = self.exportStage else { return }
+                        self.exportStage = .exporting(p)
+                    }
                 },
                 verifyProgress: { [weak self] p in
-                    Task { @MainActor in if let self, self.exportStage != .idle, self.exportStage != .saving { self.exportStage = .verifying(p) } }
+                    Task { @MainActor in
+                        guard let self, self.exportRun == run else { return }
+                        switch self.exportStage {
+                        case .exporting, .verifying: self.exportStage = .verifying(p)
+                        default: break
+                        }
+                    }
                 })
             if usedOptions != options, run == exportRun {
                 let actual = try? await CutExporter.preview(plan: plan, options: usedOptions, provider: provider)
@@ -251,12 +274,14 @@ extension EditorModel {
             defer { for url in mixedFiles { try? FileManager.default.removeItem(at: url) } }
             try Task.checkCancellation()
             guard report.ok else {
+                let segments = await AudioMix.mixable(plan.audio).segments
+                try Task.checkCancellation()
                 canFallBack = !fallback
                 // the file stays (the export's own temp file is removed on the way out) so the user can save it unverified
                 let keep = FileManager.default.temporaryDirectory.appendingPathComponent("export-unverified-\(UUID().uuidString).\(container.fileExtension)")
                 try? FileManager.default.removeItem(at: keep)
                 if (try? FileManager.default.copyItem(at: temp, to: keep)) != nil {
-                    unverifiedExport = UnverifiedExport(url: keep, notes: notes + report.notes, failures: report.failures, audio: await AudioMix.mixable(plan.audio).segments)
+                    unverifiedExport = UnverifiedExport(url: keep, notes: notes + report.notes, failures: report.failures, audio: segments)
                 }
                 throw PhotoError.unsupported(tr("Verification failed, so nothing was saved to your library.\n", "검증에 실패해 앨범에 저장하지 않았습니다.\n") + report.failures.joined(separator: "\n"))
             }
@@ -265,6 +290,7 @@ extension EditorModel {
             var saved = temp
             var mixNotes: [String] = []
             let mixable = await AudioMix.mixable(plan.audio)
+            try Task.checkCancellation()
             mixNotes = mixable.notes
             if !mixable.segments.isEmpty {
                 exportStage = .verifying(0)

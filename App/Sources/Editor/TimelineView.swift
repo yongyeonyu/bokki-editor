@@ -582,8 +582,9 @@ struct TimelineView: View {
                 let mid = size.height / 2
                 context.stroke(Path { $0.move(to: CGPoint(x: 0, y: mid)); $0.addLine(to: CGPoint(x: size.width, y: mid)) },
                                with: .color(.secondary.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                let starts = project.timelineStarts()
                 for (index, cut) in project.cuts.enumerated() {
-                    let start = project.timelineStart(ofCutAt: index).seconds
+                    let start = starts[index].seconds
                     let x0 = p.x(start)
                     let w = p.span(start, to: start + cut.timelineDuration.seconds)
                     guard x0 + w >= 0, x0 <= size.width, w > 0.5, !cut.isDeleted else { continue }
@@ -686,8 +687,7 @@ struct TimelineView: View {
 
     /// A thin blue line under the strip that joins all the pieces of one video file, from the first piece to the last.
     /// Drawn only for a video that was cut into more than one piece.
-    static func drawSourceGroups(_ context: inout GraphicsContext, p: TimelineProjection, project: EditProject, originY: CGFloat, height: CGFloat) {
-        let starts = project.timelineStarts()
+    static func drawSourceGroups(_ context: inout GraphicsContext, p: TimelineProjection, project: EditProject, starts: [CMTime], originY: CGFloat, height: CGFloat) {
         var groups: [UUID: (lo: Double, hi: Double, count: Int)] = [:]
         for (index, cut) in project.cuts.enumerated() {
             let lo = starts[index].seconds
@@ -711,10 +711,11 @@ struct TimelineView: View {
         let h = size.height      // the canvas is exactly the strip's height (`stripHeight`)
         let originY = (size.height - h) / 2
         drawGaps(&context, p: p, project: project, selectedGap: selectedGap, originY: originY, height: h)
-        drawSourceGroups(&context, p: p, project: project, originY: originY, height: h)
+        let starts = project.timelineStarts()
+        drawSourceGroups(&context, p: p, project: project, starts: starts, originY: originY, height: h)
         var selectedOutlines: [CGRect] = []
         for (index, cut) in project.cuts.enumerated() {
-            let start = project.timelineStart(ofCutAt: index).seconds
+            let start = starts[index].seconds
             let startX = p.x(start)
             let width = p.span(start, to: start + cut.timelineDuration.seconds)
             // a deleted cut is zero wide once the timeline closes up over it, so it drops out here on its own
@@ -726,8 +727,8 @@ struct TimelineView: View {
             let run = cut.speedGroup != nil ? project.speedGroupRange(ofCut: cut.id) : nil
             let outline: CGRect = {
                 guard let run, run.count > 1 else { return rect.insetBy(dx: 0.75, dy: 0) }
-                let lo = project.timelineStart(ofCutAt: run.lowerBound).seconds
-                let hi = project.timelineStart(ofCutAt: run.upperBound).seconds + project.cuts[run.upperBound].timelineDuration.seconds
+                let lo = starts[run.lowerBound].seconds
+                let hi = starts[run.upperBound].seconds + project.cuts[run.upperBound].timelineDuration.seconds
                 return CGRect(x: p.x(lo), y: originY, width: p.span(lo, to: hi), height: h).insetBy(dx: 0.75, dy: 0)
             }()
             let inner = run.map { $0.count > 1 } == true ? rect : rect.insetBy(dx: 0.75, dy: 0)
@@ -741,8 +742,10 @@ struct TimelineView: View {
                 if cut.isDeleted {
                     layer.fill(Path(inner), with: .color(Color(.systemBackground).opacity(0.74)))
                     let stripe = Path { p in
-                        var x = inner.minX - h
-                        while x < inner.maxX { p.move(to: CGPoint(x: x, y: inner.maxY)); p.addLine(to: CGPoint(x: x + h, y: inner.minY)); x += 10 }
+                        // Keep the hatch phase stable while skipping stripes outside the viewport.
+                        let first = inner.minX - h
+                        var x = first + max(0, floor((-h - first) / 10)) * 10
+                        while x < min(inner.maxX, size.width) { p.move(to: CGPoint(x: x, y: inner.maxY)); p.addLine(to: CGPoint(x: x + h, y: inner.minY)); x += 10 }
                     }
                     layer.stroke(stripe, with: .color(Color.secondary.opacity(0.4)), lineWidth: 1)
                     if inner.width > 26 {

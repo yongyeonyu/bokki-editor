@@ -49,7 +49,7 @@ enum EditorGuide {
                         text: tr("An empty stretch plays as black. Delete removes it.", "빈 구간은 검은 화면으로 나옵니다. 삭제로 없앱니다."))
         }
         let deleted = Hint(id: "deleted", symbol: "arrow.uturn.backward.circle",
-                           text: tr("Hatched means deleted. Restore brings it back.", "빗금은 지운 부분입니다. 복원을 누르면 다시 나옵니다."))
+                           text: tr("Hatched means deleted. Tap Review to restore just a part.", "빗금은 지운 부분이에요. 보고 복원에서 필요한 만큼 살리세요."))
         if model.selectedCutID != nil {
             if model.targetCut?.isDeleted == true { return deleted }
             return Hint(id: "cut", symbol: "hand.draw",

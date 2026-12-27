@@ -12,6 +12,13 @@ enum SampleVideos {
         return Bundle.main.url(forResource: "sample-\(n)", withExtension: "mp4")
     }
 
+    static func grid(for clip: ClipRef, video: AVURLAsset) async throws -> FrameGrid {
+        if url(for: clip.assetIdentifier) == video.url {
+            return try await FrameGrid.loadPracticeMovie(video.url)
+        }
+        return try await FrameGrid.load(video.url)
+    }
+
     static func clip(_ number: Int) async throws -> (ClipRef, AVURLAsset) {
         let id = identifier(number)
         guard let url = url(for: id) else { throw PhotoError.notFound }

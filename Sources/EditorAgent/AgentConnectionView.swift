@@ -25,13 +25,12 @@ public struct EditorAgentConnection: Sendable {
 
     public static func open(connection: AgentConnection, account: UUID,
                             ticket: @Sendable () async throws -> String) async throws -> Self {
-        if let saved = try await Task.detached(operation: {
-            try HubKeychain.load(connection, account: account)
-        }).value {
+        if let saved = try await HubKeychain.loadValidated(connection, account: account) {
             let session = Self(hub: saved, account: account)
             try await session.recoverApplied()
             return session
         }
+        try Task.checkCancellation()
         let hub = try await BYOAHub.connect(to: connection, ticket: ticket())
         do {
             try await Task.detached { try HubKeychain.save(hub, account: account) }.value

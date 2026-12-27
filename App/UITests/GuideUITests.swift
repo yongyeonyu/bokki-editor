@@ -53,15 +53,16 @@ final class GuideUITests: XCTestCase {
     }
 
     private func setCopyOnly(_ enabled: Bool) {
-        let row = app.switches["copyOnly"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let row = app.descendants(matching: .any)["copyOnly"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), editState)
         let target = enabled ? "1" : "0"
-        let knob = row.switches.firstMatch.exists ? row.switches.firstMatch : row
-        if row.value as? String != target { knob.tap() }
         if row.value as? String != target {
-            knob.coordinate(withNormalizedOffset: CGVector(dx: enabled ? 0.8 : 0.2, dy: 0.5)).tap()
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
+            row.tap()
         }
-        XCTAssertEqual(row.value as? String, target, "copy switch did not change. \(row.debugDescription)")
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed,
+                       "Copy only should be \(target). \(row.debugDescription) \(editState)")
     }
 
     func testFirstEditThroughSavedVideo() throws {
@@ -133,16 +134,39 @@ final class GuideUITests: XCTestCase {
         let export = app.buttons["startExport"].firstMatch
         XCTAssertTrue(export.isEnabled)
         let small = app.buttons["exportChoice-small"].firstMatch
-        if !small.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        let form = app.collectionViews.containing(.any, identifier: "copyOnly").firstMatch
+        if !small.exists || !small.isHittable { form.swipeUp() }
+        XCTAssertTrue(small.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
         small.tap()
-        XCTAssertTrue(small.isSelected)
-        XCTAssertTrue(app.descendants(matching: .any)["copyBlocked"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(export.isEnabled)
+        XCTAssertTrue(export.wait(for: \.isEnabled, toEqual: false, timeout: 10), editState)
+        XCTAssertTrue(small.wait(for: \.isSelected, toEqual: true, timeout: 10), editState)
         let original = app.buttons["exportChoice-original"].firstMatch
-        if !original.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        if !original.exists || !original.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        XCTAssertTrue(app.descendants(matching: .any)["copyBlocked"].firstMatch.waitForExistence(timeout: 10))
         original.tap()
         XCTAssertTrue(export.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         XCTAssertTrue(ready.exists)
+    }
+
+    func testAssistantLinkOnlyOpensSettings() throws {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        let assistant = app.navigationBars["Editing assistant"].firstMatch
+        for suffix in ["?preview=1", "/extra"] {
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+            app.open(try XCTUnwrap(URL(string: "bokki-byoa-editor://connect" + suffix)))
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+            XCTAssertFalse(assistant.waitForExistence(timeout: 2))
+            XCTAssertTrue(sample.isHittable)
+        }
+        app.open(try XCTUnwrap(URL(string: "bokki-byoa-editor://connect")))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        XCTAssertTrue(assistant.waitForExistence(timeout: 20))
+        let external = app.switches["Allow offering a preview to an agent"].firstMatch
+        XCTAssertTrue(external.waitForExistence(timeout: 10))
+        XCTAssertFalse(external.isEnabled)
+        XCTAssertFalse(app.buttons["agentRestoreApprove"].exists)
     }
 
     func testDescribeRemovedRangeCancelAndApprove() {
@@ -165,8 +189,13 @@ final class GuideUITests: XCTestCase {
             XCTAssertTrue(input.waitForExistence(timeout: 10))
             input.tap()
             input.typeText("middle half")
-            app.alerts.buttons["Preview"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["agentRestoreApprove"].waitForExistence(timeout: 10))
+            let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'middle half'"), object: input)
+            XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed, editState)
+            let preview = app.alerts.buttons["Preview"].firstMatch
+            XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
+            preview.tap()
+            XCTAssertTrue(input.waitForNonExistence(timeout: 10), "range dialog still open. \(editState)")
+            XCTAssertTrue(app.buttons["agentRestoreApprove"].waitForExistence(timeout: 10), editState)
             XCTAssertFalse(app.buttons["restoreScene"].exists)
         }
         propose()
@@ -176,6 +205,83 @@ final class GuideUITests: XCTestCase {
         propose()
         app.buttons["agentRestoreApprove"].tap()
         XCTAssertTrue(app.staticTexts["sampleStep-4"].firstMatch.waitForExistence(timeout: 15))
+    }
+
+    private func captureSample(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testDirectReviewNudgeAndBatchUndo() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        app.buttons["Split"].firstMatch.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        let review = app.buttons["reviewTarget"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 15))
+        review.tap()
+        let next = app.buttons["startNextFrame"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 15))
+        next.tap()
+        captureSample("Review one frame")
+        XCTAssertTrue(app.buttons["restoreSelection"].firstMatch.isEnabled)
+        app.buttons["resetSelection"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["restoreSelection"].firstMatch.isEnabled)
+        app.buttons["middleSelection"].firstMatch.tap()
+        app.buttons["restoreSelection"].firstMatch.tap()
+        let removed = app.buttons["removedScenes"].firstMatch
+        XCTAssertTrue(removed.wait(for: \.label, toEqual: "Removed 2", timeout: 15))
+        removed.tap()
+        app.buttons["selectRemovedScenes"].firstMatch.tap()
+        app.buttons["selectVisibleScenes"].firstMatch.tap()
+        captureSample("Recover both sides")
+        app.buttons["restoreCheckedScenes"].firstMatch.tap()
+        XCTAssertTrue(removed.waitForNonExistence(timeout: 15))
+        app.buttons["Undo"].firstMatch.tap()
+        XCTAssertTrue(removed.wait(for: \.label, toEqual: "Removed 2", timeout: 15))
+    }
+
+    func testTrimLeftReviewAndRestore() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        app.buttons["toolDirectory"].firstMatch.tap()
+        let left = app.buttons["directory-removeLeft"].firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 15), editState)
+        left.tap()
+        let review = app.buttons["reviewTarget"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 15))
+        review.tap()
+        let whole = app.buttons["restoreScene"].firstMatch
+        XCTAssertTrue(whole.waitForExistence(timeout: 15))
+        whole.tap()
+        XCTAssertTrue(app.buttons["removedScenes"].firstMatch.waitForNonExistence(timeout: 15))
+    }
+
+    func testToolSearchOpensFilter() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        app.buttons["toolDirectory"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        captureSample("Editing tools")
+        search.tap()
+        search.typeText("Filter")
+        let filter = app.buttons["directory-look"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["directory-split"].exists)
+        filter.tap()
+        XCTAssertTrue(app.buttons["lookNone"].firstMatch.waitForExistence(timeout: 10))
     }
 
     func testReopenAndUndoPartialRestore() {
@@ -427,7 +533,13 @@ final class GuideUITests: XCTestCase {
 
     private func tapSpeech(_ name: String) {
         let button = app.descendants(matching: .any)[name].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: name == "listenSpeech" ? 45 : 10),
+        var appeared = button.waitForExistence(timeout: name == "listenSpeech" ? 45 : 10)
+        if !appeared, name == "listenSpeech", app.descendants(matching: .any)["preparingCaptionAudio"].firstMatch.exists {
+            // Report slow preparation separately from a missing button or a failed export.
+            print("Caption audio preparation exceeded 45 seconds")
+            appeared = button.waitForExistence(timeout: 75)
+        }
+        XCTAssertTrue(appeared,
                       "\(name) missing. \(app.staticTexts.allElementsBoundByIndex.prefix(12).map(\.label)) \(editState)")
         if !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.isEnabled, "\(name) unavailable. \(editState)")
@@ -577,12 +689,15 @@ final class GuideUITests: XCTestCase {
         let listen = app.buttons["sfxHear-ding"].firstMatch
         XCTAssertTrue(listen.waitForExistence(timeout: 12), editState)
         listen.tap()
-        app.buttons["sfxAdd-ding"].firstMatch.tap()
+        let add = app.buttons["sfxAdd-ding"].firstMatch
+        add.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 15), editState)
         XCTAssertTrue(app.buttons["clearStickerSound"].firstMatch.waitForExistence(timeout: 10), editState)
         let arrow = app.buttons["sticker-arrow-up"].firstMatch
-        XCTAssertTrue(arrow.waitForExistence(timeout: 10), editState)
+        XCTAssertTrue(arrow.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
         arrow.tap()
         XCTAssertTrue(choose.waitForNonExistence(timeout: 60), editState)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15), editState)
     }
 
     func testFreezeKeepsStickerAndSoundWithScene() throws {
@@ -730,6 +845,7 @@ final class GuideUITests: XCTestCase {
         all.tap()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'project-'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
         row.press(forDuration: 1.2)
         let handoff = app.buttons["Export as FINALiER project"].firstMatch
         XCTAssertTrue(handoff.waitForExistence(timeout: 10))

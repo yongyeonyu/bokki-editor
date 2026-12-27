@@ -1,4 +1,4 @@
-# BOKKI Editor — status (2026-12-19)
+# BOKKI Editor — status (2026-12-27)
 
 The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
 check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
@@ -6,9 +6,17 @@ check is in `test.md`**; **the prompt to start the next session with is `docs/NE
 Working rules: `CLAUDE.md`. Finished rounds and plans: `docs/archive/` (rounds of builds 82–87 and 94–95 are in
 `STATUS-history-builds-82-87.md` and `STATUS-history-builds-94-95.md`).
 
+## Code review · local development after 102
+
+The album uses one selection model. Opening or filtering it no longer briefly exposes an unfiltered grid. Quick recovery and typed requests choose the same complete frames. Undo checks saved layers and source bounds. Exporters protect existing files and isolate temporary outputs. The whole Copy only row is tappable. Sticker insertion can be cancelled while the image and optional audio are being prepared. Caption preparation reuses the audio mix without creating a player. The upload body is written to a temporary file in bounded chunks. See [engine details](ENGINE.md), [test evidence](TESTING.md) and [remaining checks](../test.md).
+
+## Recovery-first editing · local development after 102
+
+The primary workflow is to review excluded footage, choose the exact part to return, and undo the change if needed. The [VLLO feature overview](https://apps.apple.com/kr/iphone/story/id1767976013) highlights accessible controls for text, decoration, transitions and audio. Editor already has tools in those categories. The current pass makes them searchable, adds left/right removal and clip mute, and brings recovery directly to the selected cut. See [UX decisions](UX-MODEL.md), [app behavior](../App/README.md) and [open release checks](../test.md). No change to store builds or pricing.
+
 ## BYOA integration · post-102 development
 
-The app registers `bokki-byoa-editor://connect` and opens Settings → Editing assistant only for that exact URL. The link carries no credentials or edit command. The editor's Swift package dependency is pinned to the `bokki-byoa-swift` rc.6 commit `fe08c2fc8e790b39c65397a39771f3d3676061f7`. Authentication, registration, and applying a proposed restore remain separate user actions. See `docs/TESTING.md` for verification and remaining gates.
+The app registers `bokki-byoa-editor://connect` and opens Settings → Editing assistant only for that exact URL. The link carries no credentials or edit command. The editor's Swift package dependency is pinned to the `bokki-byoa-swift` 1.0.0 commit `7e39d4d2a1ab7150f10613b46e47fa7ef4755a0b` in the current working tree. Authentication, registration, and applying a proposed restore remain separate user actions. See `docs/TESTING.md` for verification and remaining gates.
 
 ## Editor assistant · post-102 development
 

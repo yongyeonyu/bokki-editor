@@ -6,6 +6,7 @@ import SwiftUI
 /// row in `EditorToolbox`; `EditorView` draws whatever is asked for and holds no flag per feature.
 enum EditorSheet: Identifiable {
     case speechStudio, stickers, removedScenes, cameraInfo, placeCard, addClips, addClipsAtEnd, addOverlay, addVideoSound
+    case reviewDeleted(Cut)
     case dissolve(EditorModel.DissolveSpot)
     case subtitle(SubtitleSheet.Part)
     case subtitleList
@@ -19,6 +20,7 @@ enum EditorSheet: Identifiable {
         case .speechStudio: "speechStudio"
         case .stickers: "stickers"
         case .removedScenes: "removedScenes"
+        case .reviewDeleted(let cut): "review-\(cut.id)"
         case .cameraInfo: "cameraInfo"
         case .placeCard: "placeCard"
         case .addClips: "addClips"
@@ -161,6 +163,12 @@ struct EditorToolbox {
         let deleteOrRestore = EditorTool(id: "delete", symbol: targetDeleted ? "arrow.uturn.backward.circle" : "trash",
                                          title: targetDeleted ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: target == nil,
                                          why: EditorGuide.Why.noCutHere) { model.toggleDeleteOfTarget() }
+        let review = EditorTool(id: "review", symbol: "play.rectangle", title: tr("Review", "보고 복원"),
+                                accessibilityID: "reviewTarget") {
+            guard let cut = model.targetCut, cut.isDeleted else { return }
+            model.pause()
+            ui.sheet = .reviewDeleted(cut)
+        }
         switch context {
         case .subtitle:
             // a selected subtitle, sound or overlay gets a row of its own kind: edit it, split it at the playhead,
@@ -194,6 +202,10 @@ struct EditorToolbox {
         case .cut:
             // the most used first; the rare ones (join, to overlay, detach sound) are further along the row and only
             // show when they can do something
+            if targetDeleted {
+                return [review, deleteOrRestore,
+                        EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할")) { model.split() }]
+            }
             let spot = targetDissolveSpot
             var row = [
                 EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할")) { model.split() },
@@ -221,6 +233,24 @@ struct EditorToolbox {
                            accessibilityID: "duplicateTool") { model.duplicateTargetCut() },
                 EditorTool(id: "join", symbol: "arrow.triangle.merge", title: tr("Join", "합치기"), disabled: !model.canJoinAtPlayhead, why: EditorGuide.Why.notOnASplit) { model.joinAtPlayhead() },
             ]
+            if let target, target.timelapse == nil, target.speedGroup == nil {
+                let canTrim = model.canRemoveSide
+                let why = tr("Move the white line inside this scene.", "흰 선을 이 장면 안쪽으로 옮겨 주세요.")
+                row.append(EditorTool(id: "removeLeft", symbol: "rectangle.lefthalf.inset.filled",
+                                      title: tr("Trim left", "왼쪽 지우기"), disabled: !canTrim, why: why,
+                                      label: tr("Remove this scene before the playhead", "이 장면에서 흰 선 앞부분 지우기"),
+                                      accessibilityID: "removeLeft") { model.removeSide(before: true) })
+                row.append(EditorTool(id: "removeRight", symbol: "rectangle.righthalf.inset.filled",
+                                      title: tr("Trim right", "오른쪽 지우기"), disabled: !canTrim, why: why,
+                                      label: tr("Remove this scene after the playhead", "이 장면에서 흰 선 뒷부분 지우기"),
+                                      accessibilityID: "removeRight") { model.removeSide(before: false) })
+                row.append(EditorTool(id: "mute", symbol: target.isMuted ? "speaker.wave.2" : "speaker.slash",
+                                      title: target.isMuted ? tr("Unmute", "음소거 해제") : tr("Mute", "음소거"),
+                                      accessibilityID: "toggleClipMute") {
+                    guard model.targetCut == target else { return }
+                    model.perform { _ = try $0.setMuted(!target.isMuted, cutID: target.id) }
+                })
+            }
             if model.selectedCutID != nil && model.project.cuts.filter({ !$0.isDeleted }).count >= 2 {
                 row.append(EditorTool(id: "toOverlay", symbol: "arrow.up.square", title: tr("To overlay", "오버레이로")) { model.moveTargetCutToOverlay() })
             }
@@ -263,6 +293,7 @@ struct EditorToolbox {
                 EditorTool(id: "text", symbol: "textformat", title: tr("Text", "자막"), disabled: empty, label: tr("Text", "자막 추가")) { addFlow { _ = model.addSubtitle() } },
                 EditorTool(id: "subtitleFile", symbol: "captions.bubble", title: tr("Subtitle file", "자막 파일"), disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { ui.filePick = .srt } },
             ]
+            if targetDeleted { row.insert(review, at: 0) }
             if !model.project.subtitleList.isEmpty {
                 row.append(EditorTool(id: "subtitleListMain", symbol: "list.bullet.rectangle", title: tr("Subtitles", "자막 목록"), label: tr("Subtitle list", "자막 목록"), accessibilityID: "subtitleListMainTool") { ui.sheet = .subtitleList })
             }
@@ -271,5 +302,119 @@ struct EditorToolbox {
             })
             return row
         }
+    }
+}
+
+
+/// Show the same actions as the contextual rows, grouped by what the editor wants to do.
+struct EditorToolDirectory: View {
+    let toolbox: EditorToolbox
+    let choose: (EditorTool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var category: String?
+
+    private struct Grouping: Identifiable {
+        let id: String
+        let items: [EditorTool]
+        init(_ title: String, _ tools: [EditorTool]) { id = title; items = tools }
+    }
+
+    private var groups: [Grouping] {
+        let main = toolbox.tools(for: .main)
+        let sound = ["speech", "music", "soundEffects"]
+        let captions = ["text", "subtitleFile", "subtitleListMain", "stickers", "overlayAdd"]
+        var result: [Grouping] = []
+        switch toolbox.context {
+        case .audio, .subtitle, .overlay, .gap:
+            result.append(Grouping(tr("Edit selection", "선택한 항목 편집"), toolbox.tools))
+        default:
+            if toolbox.model.targetCut != nil {
+                let scene = toolbox.tools(for: .cut)
+                let primary = ["review", "split", "removeLeft", "removeRight", "delete", "mute"]
+                result.append(Grouping(tr("Edit this scene", "현재 장면 편집"), primary.compactMap { id in
+                    scene.first { $0.id == id }
+                }))
+                result.append(Grouping(tr("More clip tools", "효과·속도·기타"), scene.filter { !primary.contains($0.id) }))
+            }
+        }
+        if toolbox.model.project.cuts.contains(where: \.isDeleted) {
+            result.append(Grouping(tr("Recovery", "복원"), [
+                EditorTool(id: "removed", symbol: "clock.arrow.circlepath", title: tr("Removed scenes", "지운 장면")) {
+                    toolbox.ui.sheet = .removedScenes
+                }
+            ]))
+        }
+        result.append(Grouping(tr("Add video or photo", "영상·사진 추가"), toolbox.tools(for: .media)))
+        result.append(Grouping(tr("Text and decoration", "자막·꾸미기"), main.filter { captions.contains($0.id) }))
+        result.append(Grouping(tr("Voice, music and effects", "음성·음악·효과음"), main.filter { sound.contains($0.id) }))
+        return result.compactMap { group in
+            let tools = group.items.filter {
+                query.isEmpty || [group.id, $0.title, $0.label ?? "", $0.id].contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+            return tools.isEmpty ? nil : Grouping(group.id, tools)
+        }
+    }
+
+    var body: some View {
+        let sections = groups
+        let results = sections.filter { category == nil || !query.isEmpty || category == $0.id }
+        NavigationStack {
+            List {
+                ForEach(results) { group in
+                    Section(group.id) {
+                        ForEach(group.items) { item in
+                            Button {
+                                choose(item)
+                                dismiss()
+                            } label: {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.title).foregroundStyle(item.disabled ? Color.secondary : .primary)
+                                        if item.disabled, let why = item.why {
+                                            Text(why).font(.footnote).foregroundStyle(.secondary)
+                                        } else if item.id == "removeLeft" || item.id == "removeRight", let detail = item.label {
+                                            Text(detail).font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                } icon: {
+                                    Image(systemName: item.symbol)
+                                        .foregroundStyle(item.disabled ? Color.secondary : Color.accentColor)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(item.disabled)
+                                .accessibilityIdentifier("directory-" + item.id)
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if query.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            categoryButton(tr("All", "전체"), id: nil)
+                            ForEach(sections) { group in categoryButton(group.id, id: group.id) }
+                        }.padding(.horizontal)
+                    }.scrollIndicators(.hidden).background(.bar)
+                }
+            }
+            .onChange(of: query) { category = nil }
+            .overlay { if results.isEmpty { ContentUnavailableView.search(text: query) } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: tr("Try Text, Music or Crop", "자막, 음악, 자르기 등 검색"))
+            .navigationTitle(tr("Editing tools", "편집 도구"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("Close", "닫기")) { dismiss() } }
+        }.preferredColorScheme(.dark)
+    }
+
+    private func categoryButton(_ title: String, id: String?) -> some View {
+        Button { category = id } label: {
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(category == id ? Color.accentColor : .secondary.opacity(0.15), in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(category == id ? .isSelected : [])
     }
 }

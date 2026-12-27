@@ -89,6 +89,9 @@ public struct CutSegment: Codable, Hashable, Sendable {
         start = try c.decode(RationalTime.self, forKey: .start)
         end = try c.decode(RationalTime.self, forKey: .end)
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        guard speed > 0, (speed * 1000).rounded() <= Double(Int32.max) else {
+            throw DecodingError.dataCorruptedError(forKey: .speed, in: c, debugDescription: "Invalid playback speed")
+        }
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
         transitionStyle = try? c.decodeIfPresent(TransitionStyle.self, forKey: .transitionStyle)
@@ -97,6 +100,9 @@ public struct CutSegment: Codable, Hashable, Sendable {
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         filler = try c.decodeIfPresent(Bool.self, forKey: .filler) ?? false
         timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
+        if let lapse = timelapse, !lapse.hasValidTiming {
+            throw DecodingError.dataCorruptedError(forKey: .timelapse, in: c, debugDescription: "Invalid timelapse interval or rate")
+        }
         look = try? c.decodeIfPresent(CutLook.self, forKey: .look)
     }
 

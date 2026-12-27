@@ -57,6 +57,7 @@ extension EditProject {
     public func placements() -> [Placement] {
         var ends: [UUID: CMTime] = [:]            // end of the last cut laid on each track
         var result: [Placement] = []
+        var previousKept: Int?
         for (index, cut) in cuts.enumerated() {
             let trackID = track(of: cut)
             var start = ends[trackID] ?? .zero
@@ -64,12 +65,12 @@ extension EditProject {
             let explicit = CMTimeCompare(gap, .zero) > 0
             if explicit {
                 start = CMTimeAdd(start, gap)
-            } else {
-                // a dissolve out of an earlier kept cut of the same track pulls this cut earlier by its length
-                for earlier in cuts[..<index].indices where track(of: cuts[earlier]) == trackID && nextKeptIndex(after: earlier) == index {
-                    start = CMTimeSubtract(start, dissolveLength(afterCutAt: earlier))
-                }
+            } else if !cut.isDeleted, let earlier = previousKept, cuts[earlier].transitionOut != nil,
+                      track(of: cuts[earlier]) == trackID {
+                // Only the immediately preceding kept cut can dissolve into this cut.
+                start = CMTimeSubtract(start, dissolveLength(afterCutAt: earlier))
             }
+            if !cut.isDeleted { previousKept = index }
             let end = CMTimeAdd(start, cut.timelineDuration)
             ends[trackID] = end
             result.append(Placement(cutIndex: index, cutID: cut.id, trackID: trackID, start: start, end: end, isExplicit: explicit))
@@ -103,19 +104,83 @@ extension EditProject {
     /// original sequential code, unchanged.
     public var hasExplicitPlacement: Bool { cuts.contains { ($0.gapBefore.map { CMTimeCompare($0.cmTime, .zero) > 0 }) ?? false } }
 
-    /// Deleted cuts as ranges of the full timeline, sorted, merged where they touch or overlap: the space the export closes up.
-    func deletedRanges() -> [CMTimeRange] {
-        var ranges = placements().filter { cuts[$0.cutIndex].isDeleted && CMTimeCompare($0.end, $0.start) > 0 }
-            .map { CMTimeRange(start: $0.start, end: $0.end) }
-            .sorted { CMTimeCompare($0.start, $1.start) < 0 }
-        var merged: [CMTimeRange] = []
-        for range in ranges {
-            if let last = merged.last, CMTimeCompare(range.start, last.end) <= 0 {
-                merged[merged.count - 1] = CMTimeRange(start: last.start, end: CMTimeMaximum(last.end, range.end))
-            } else { merged.append(range) }
+    /// A deleted interval collapses to one output instant. An exact hit on that
+    /// instant seeks to its right edge, including at the very end of playback.
+    struct DeletedTimeIndex: Sendable {
+        private struct Entry: Sendable {
+            let range: CMTimeRange
+            let output: CMTime
+            let removedThroughEnd: CMTime
         }
-        ranges = merged
-        return ranges
+        private let entries: [Entry]
+        let duration: CMTime
+
+        init(_ project: EditProject, placements: [Placement]) {
+            duration = placements.reduce(CMTime.zero) { max($0, $1.end) }
+            let deleted = placements.filter { project.cuts[$0.cutIndex].isDeleted && $0.end > $0.start }
+                .sorted { $0.start < $1.start }
+            var merged = [CMTimeRange]()
+            for item in deleted {
+                if let last = merged.last, item.start <= last.end {
+                    merged[merged.count - 1] = CMTimeRange(start: last.start, end: max(last.end, item.end))
+                } else {
+                    merged.append(CMTimeRange(start: item.start, end: item.end))
+                }
+            }
+            var removed = CMTime.zero
+            entries = merged.map { range in
+                let output = range.start - removed
+                removed = removed + range.duration
+                return Entry(range: range, output: output, removedThroughEnd: removed)
+            }
+        }
+
+        private func lastEntry(at time: CMTime, output: Bool) -> Entry? {
+            var low = 0, high = entries.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                let start = output ? entries[mid].output : entries[mid].range.start
+                if start <= time { low = mid + 1 } else { high = mid }
+            }
+            return low == 0 ? nil : entries[low - 1]
+        }
+
+        func keptTime(_ time: CMTime) -> CMTime {
+            guard let entry = lastEntry(at: time, output: false) else { return max(.zero, time) }
+            return time <= entry.range.end ? entry.output : time - entry.removedThroughEnd
+        }
+
+        func timelineTime(_ time: CMTime) -> CMTime {
+            let removed = lastEntry(at: time, output: true)?.removedThroughEnd ?? .zero
+            return min(time + removed, duration)
+        }
+
+        /// A dissolve into a kept cut may start over a deleted cut. Never
+        /// duplicate the overlap or put the deleted part back into a layer.
+        func keptRanges(_ ordered: [Placement]) -> [CMTimeRange] {
+            var ranges = [CMTimeRange]()
+            var i = 0
+            for place in ordered {
+                var start = max(place.start, ranges.last?.end ?? .zero)
+                while i < entries.count && entries[i].range.end <= start { i += 1 }
+                while i < entries.count && entries[i].range.start < place.end {
+                    let deleted = entries[i].range
+                    if start < deleted.start { append(start, deleted.start) }
+                    start = deleted.end
+                    if start >= place.end { break }
+                    i += 1
+                }
+                if start < place.end { append(start, place.end) }
+            }
+            func append(_ start: CMTime, _ end: CMTime) {
+                if let last = ranges.last, start == last.end {
+                    ranges[ranges.count - 1] = CMTimeRange(start: last.start, end: end)
+                } else {
+                    ranges.append(CMTimeRange(start: start, end: end))
+                }
+            }
+            return ranges
+        }
     }
 
     func genericLocation(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
@@ -132,30 +197,17 @@ extension EditProject {
     }
 
     func genericKeptTimelineRanges() -> [CMTimeRange] {
-        var result: [CMTimeRange] = []
-        for place in placements().filter({ !cuts[$0.cutIndex].isDeleted }).sorted(by: { CMTimeCompare($0.start, $1.start) < 0 }) {
-            let range = CMTimeRange(start: place.start, end: place.end)
-            if let last = result.last, CMTimeCompare(last.end, range.start) == 0 {
-                result[result.count - 1] = CMTimeRange(start: last.start, end: range.end)
-            } else { result.append(range) }
-        }
-        return result
+        let all = placements()
+        let kept = all.filter { !cuts[$0.cutIndex].isDeleted }.sorted { $0.start < $1.start }
+        return DeletedTimeIndex(self, placements: all).keptRanges(kept)
     }
 
-    /// Position on the output timeline (deleted cuts closed up, gaps kept) for a full-timeline position.
     func genericKeptTime(forTimeline t: CMTime) -> CMTime {
-        var removed = CMTime.zero
-        for range in deletedRanges() {
-            if CMTimeCompare(t, range.start) <= 0 { break }
-            removed = CMTimeAdd(removed, CMTimeSubtract(CMTimeMinimum(t, range.end), range.start))
-        }
-        return CMTimeMaximum(CMTimeSubtract(t, removed), .zero)
+        DeletedTimeIndex(self, placements: placements()).keptTime(t)
     }
 
     func genericTimelineTime(forKept k: CMTime) -> CMTime {
-        var t = k
-        for range in deletedRanges() where CMTimeCompare(t, range.start) >= 0 { t = CMTimeAdd(t, range.duration) }
-        return CMTimeMinimum(t, placedDuration)         // past the end of what is kept: the end of the timeline
+        DeletedTimeIndex(self, placements: placements()).timelineTime(k)
     }
 
     // MARK: - Gaps (empty stretches)
@@ -190,6 +242,9 @@ extension EditProject {
                 left.id = UUID(); right.id = UUID()
                 left.end = RationalTime(at)
                 left.transitionOut = nil
+                left.transitionStyle = nil
+                left.fadeOut = 0
+                right.fadeIn = 0
                 right.start = RationalTime(at)
                 right.gapBefore = nil
                 cuts.replaceSubrange(loc.index...loc.index, with: [left, right])

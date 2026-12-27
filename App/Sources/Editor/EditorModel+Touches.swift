@@ -21,19 +21,6 @@ extension EditorModel {
         TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds, mapping: timelineMapping)
     }
 
-    /// Switches the timeline between "only what plays" and "deleted cuts shown in place". The playhead stays on
-    /// the same footage; when the deleted cuts come back into view it is only pushed out of one if it was sitting
-    /// in one (which the compressed timeline never allows).
-    func setShowDeletedCuts(_ value: Bool) {
-        let changed = showDeletedCuts != value
-        showDeletedCuts = value
-        if changed { refitIfNotZoomed() }
-        guard !value else { return }
-        let before = time
-        keepPlayheadInKept()
-        if time != before { seekFull(time) }
-    }
-
     /// A playhead moved by dragging `delta` points from `origin` (timeline seconds), on the drawn timeline.
     func scrubbedTime(origin: Double, delta: Double) -> Double {
         let mapping = timelineMapping
@@ -147,18 +134,24 @@ extension EditorModel {
         let firstAt = atEnd ? project.timelineDuration : time
         let mainIDs = Set(currentCuts.map(\.clipID))
         let existing = project.clips.filter { mainIDs.contains($0.id) }.compactMap { videos[$0.id]?.url }
+        try Task.checkCancellation()
+        addProgress?.phase = .checking
         let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
         guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
         if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
-        for (clip, video) in added {
+        for (index, pair) in added.enumerated() {
+            try Task.checkCancellation()
+            let (clip, video) = pair
+            if addProgress != nil { addProgress = .init(done: index, total: added.count, download: nil, phase: .frames) }
             videos[clip.id] = video
-            grids[clip.id] = try await FrameGrid.load(video.url)
+            grids[clip.id] = try await SampleVideos.grid(for: clip, video: video)
             videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
             audioTracks[clip.id] = try await video.loadTracks(withMediaType: .audio).first
             try await recordGeometry(of: clip)
             await recordInfo(of: clip)
         }
         try Task.checkCancellation()
+        addProgress?.phase = .preview
         guard project.id == currentID, project.cuts == currentCuts else {
             throw PhotoError.unsupported(tr("Choose the scene again. The timeline changed.", "편집 내용이 바뀌었어요. 장면을 다시 선택해 주세요."))
         }

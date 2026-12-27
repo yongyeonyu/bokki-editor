@@ -84,7 +84,12 @@ struct SpeechStudio: View {
                     if !message.isEmpty { Text(message).font(.footnote) }
                     if running != nil {
                         HStack {
-                            ProgressView()
+                            if mode == 0 && preparedProject == nil {
+                                ProgressView(tr("Preparing audio on device…", "기기에서 소리 준비 중…"))
+                                    .accessibilityIdentifier("preparingCaptionAudio")
+                            } else {
+                                ProgressView()
+                            }
                             Button(tr("Cancel request", "요청 취소")) { running?.cancel() }
                         }
                     } else if mode != 0, let file {

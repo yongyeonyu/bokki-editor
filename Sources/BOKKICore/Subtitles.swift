@@ -57,12 +57,13 @@ extension EditProject {
         var end = timelineDuration
         for overlay in overlayList where overlay.id != id { end = CMTimeMaximum(end, overlay.timelineEnd) }
         for clip in audioList where clip.id != id { end = CMTimeMaximum(end, clip.timelineEnd) }
-        for subtitle in resolvedSubtitles() where subtitle.id != id { end = CMTimeMaximum(end, subtitle.end) }
+        let captions = resolvedSubtitles()
+        for subtitle in captions where subtitle.id != id { end = CMTimeMaximum(end, subtitle.end) }
         var points: [(seconds: Double, rank: Int)] = [(0, 0), (end.seconds, 0)]
         for place in placements() { points.append((place.start.seconds, 3)); points.append((place.end.seconds, 3)) }
         for overlay in overlayList where overlay.id != id { points.append((overlay.timelineStart.seconds, 1)); points.append((overlay.timelineEnd.seconds, 1)) }
         for clip in audioList where clip.id != id { points.append((clip.timelineStart.seconds, 1)); points.append((clip.timelineEnd.seconds, 1)) }
-        for subtitle in resolvedSubtitles() where subtitle.id != id { points.append((subtitle.start.seconds, 1)); points.append((subtitle.end.seconds, 1)) }
+        for subtitle in captions where subtitle.id != id { points.append((subtitle.start.seconds, 1)); points.append((subtitle.end.seconds, 1)) }
         return points
     }
 

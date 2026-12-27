@@ -16,10 +16,26 @@ private struct Sticker: Decodable, Identifiable {
               let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider) else { return nil }
         return CTFontCreateWithGraphicsFont(font, 400, nil, nil) as UIFont
     }()
-    func image(_ color: UIColor) -> UIImage? {
+    @MainActor private static let thumbnails: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    /// The grid is 54 points wide. Reuse the alpha mask even when the user changes ink.
+    @MainActor func thumbnail() -> UIImage? {
+        let key = id as NSString
+        if let cached = Self.thumbnails.object(forKey: key) { return cached }
+        guard let preview = image(.white, pixels: 162), let cg = preview.cgImage else { return nil }
+        Self.thumbnails.setObject(preview, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return preview
+    }
+
+    func image(_ color: UIColor, pixels: CGFloat = 512) -> UIImage? {
         guard let font = Self.font else { return nil }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = pixels / 512
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let size = (glyph as NSString).size(withAttributes: attrs)
         return UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512), format: format).image { _ in
@@ -35,8 +51,10 @@ struct StickerShelf: View {
     @State private var query = ""
     @State private var ink = Color.white
     @State private var sound: BuiltInSound?
+    @State private var pendingSound: BuiltInSound?
     @State private var choosingSound = false
-    @State private var inserting = false
+    @State private var insertion: Task<Void, Never>?
+    @State private var cancelling = false
     @AppStorage("BOKKI.stickerFavorites") private var favorites = ""
     @AppStorage("BOKKI.stickerHistory") private var history = ""
 
@@ -50,17 +68,17 @@ struct StickerShelf: View {
     }
 
     private func insert(_ item: Sticker) {
-        guard !inserting, let bytes = item.image(UIColor(ink))?.pngData() else { return }
-        inserting = true
+        guard insertion == nil, let image = item.image(UIColor(ink))?.cgImage else { return }
         let chosen = sound
-        Task {
-            let success = await model.addImageOverlay(data: bytes, name: item.id, sticker: true, sound: chosen)
+        insertion = Task {
+            let success = await model.addImageOverlay(image: image, name: item.id, sticker: true, sound: chosen)
             if success {
                 let recent = history.split(separator: ",").map(String.init).filter { $0 != item.id }
                 history = ([item.id] + recent.prefix(19)).joined(separator: ",")
             }
-            inserting = false
-            dismiss()
+            insertion = nil
+            cancelling = false
+            if success || !Task.isCancelled { dismiss() }
         }
     }
 
@@ -112,11 +130,14 @@ struct StickerShelf: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 72))]) {
                         ForEach(filtered) { item in
                             Button { insert(item) } label: {
-                                if let image = item.image(UIColor(ink)) {
-                                    Image(uiImage: image).resizable().scaledToFit().frame(width: 54,height: 54)
+                                if let image = item.thumbnail() {
+                                    Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+                                        .foregroundStyle(ink).frame(width: 54, height: 54)
                                         .padding(8).background(.gray.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+                                        .contentShape(Rectangle())
                                 }
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel(item.name)
                             .accessibilityIdentifier("sticker-" + item.id)
                             .contextMenu {
@@ -134,11 +155,32 @@ struct StickerShelf: View {
             .searchable(text: $query, prompt: tr("Name or category", "이름 또는 분류 검색"))
             .toolbar { Button(tr("Close", "닫기")) { dismiss() } }
         }
-        .disabled(inserting)
-        .interactiveDismissDisabled(inserting)
-        .overlay { if inserting { ProgressView(tr("Adding…", "추가하는 중…")).padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
-        .sheet(isPresented: $choosingSound) {
-            SoundEffectSheet(add: { sound = $0 }, importFile: nil)
+        .disabled(insertion != nil)
+        .interactiveDismissDisabled(insertion != nil)
+        .overlay {
+            if let insertion {
+                VStack(spacing: 12) {
+                    ProgressView(cancelling ? tr("Cancelling…", "취소하는 중…") : tr("Adding…", "추가하는 중…"))
+                    Button(tr("Cancel", "취소")) {
+                        cancelling = true
+                        insertion.cancel()
+                    }
+                    .disabled(cancelling)
+                    .accessibilityIdentifier("cancelStickerInsertion")
+                }
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .onDisappear { insertion?.cancel() }
+        .sheet(isPresented: $choosingSound, onDismiss: {
+            // Keep the grid in place until the sound picker has finished dismissing.
+            if let pendingSound {
+                sound = pendingSound
+                self.pendingSound = nil
+            }
+        }) {
+            SoundEffectSheet(add: { pendingSound = $0 }, importFile: nil)
         }
         .preferredColorScheme(.dark)
     }

@@ -120,7 +120,12 @@ function tick(t){
  }update()
  }stamp=t;requestAnimationFrame(tick)
 }
-$('scrub').oninput=e=>{pause();offset=+e.target.value;if(!current().photo)film.currentTime=current().a+offset;update()};
+$('scrub').oninput=e=>{
+ const requested=+e.target.value; // pause() redraws the slider at its previous position.
+ pause();offset=requested;
+ if(!current().photo)film.currentTime=current().a+offset;
+ update()
+};
 function removed(){
  show('지운 장면', '<p>여기에서만 볼 수 있어요. 저장할 영상에는 들어가지 않아요.</p>'+(clips.some(c=>c.gone)?clips.map((c,i)=>c.gone?btn('review:'+i,'<img src="'+thumbnail(c)+'">장면 '+(i+1)+' · '+length(c).toFixed(1)+'초<small>재생 및 복원</small>','circle-play','item'):'').join(''):'<p>아직 지운 장면이 없어요.</p>'),'removed')
 }

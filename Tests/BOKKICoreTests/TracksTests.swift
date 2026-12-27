@@ -722,3 +722,86 @@ final class SubtitleClampTests: XCTestCase {
         XCTAssertEqual(p.resolvedSubtitles().first { $0.id == b }!.start.seconds, 3, accuracy: 0.01)
     }
 }
+
+extension TracksTests {
+    func testGapAndDissolveDoNotRepeatTheLayerOrRestoreDeletedSound() throws {
+        var p = try legacyProject()
+        p.cuts[0].gapBefore = rt(1)
+        let whole = CMTimeRange(start: .zero, end: p.timelineDuration)
+        let pieces = p.keptPieces(ofTimeline: whole)
+        XCTAssertEqual(pieces.map { [$0.timeline.start.seconds, $0.timeline.end.seconds, $0.outputStart.seconds] },
+                       [[1, 4, 1], [7, 16.5, 4]])
+        XCTAssertTrue(p.keptPieces(ofTimeline: CMTimeRange(start: t(6.5), end: t(7))).isEmpty)
+        XCTAssertEqual(EditProject.PlaybackIndex(p).timelineTime(forKept: t(4)), t(7))
+
+        try p.restoreScenes([p.cuts[1].id])
+        let restored = p.keptPieces(ofTimeline: whole)
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored.first?.timeline.duration, t(15.5))
+    }
+
+    func testCutJoinKeepsOuterFadesAndRefusesAGapOrInnerFade() throws {
+        var p = try gapProject()
+        try p.setFades(fadeIn: 1, fadeOut: 2, cutID: p.cuts[0].id)
+        let id = try p.insertGap(atTimeline: t(4), length: t(1), snap: snap)
+        XCTAssertEqual(p.cuts.map(\.fadeIn), [1, 0])
+        XCTAssertEqual(p.cuts.map(\.fadeOut), [0, 2])
+        XCTAssertFalse(p.canJoin(boundary: 0))
+        XCTAssertThrowsError(try p.joinWithNext(cutID: p.cuts[0].id))
+        try p.removeGap(beforeCutID: id)
+        p.cuts[1].fadeIn = 1
+        XCTAssertFalse(p.canJoin(boundary: 0))
+        p.cuts[1].fadeIn = 0
+        try p.joinWithNext(cutID: p.cuts[0].id)
+        XCTAssertEqual(p.cuts.count, 1)
+        XCTAssertEqual(p.cuts[0].fadeIn, 1)
+        XCTAssertEqual(p.cuts[0].fadeOut, 2)
+    }
+
+    func testIndexedGapsKeepEveryEmptyStretchAndSkipRunsAtExactBoundaries() throws {
+        var p = EditProject(name: "many")
+        for i in 0..<300 {
+            p.addClip(clip(String(i), 1))
+            p.cuts[i].isDeleted = i % 3 != 0
+            if i % 3 == 0 { p.cuts[i].gapBefore = rt(1) }
+        }
+        let index = EditProject.PlaybackIndex(p)
+        for i in 0..<100 {
+            let output = Double(i * 2)
+            let timeline = Double(i * 4)
+            XCTAssertEqual(index.timelineTime(forKept: t(output)), t(timeline))
+            XCTAssertEqual(index.timelineTime(forKept: t(output + 0.5)), t(timeline + 0.5))
+            XCTAssertEqual(index.timelineTime(forKept: t(output + 2)), t(timeline + 4))
+        }
+        XCTAssertEqual(p.keptDuration, t(200))
+        let plan = try p.editPlan(sourceURL: { _ in URL(fileURLWithPath: "/synthetic.mov") })
+        XCTAssertEqual(plan.segments.count, 200)
+        XCTAssertEqual(plan.segments.filter(\.filler).count, 100)
+    }
+
+    func testUndoRejectsChangedLayersAndInvalidSourceBounds() throws {
+        let prior = try gapProject()
+        var current = prior
+        try current.setDeleted(true, cutID: current.cuts[0].id)
+        let data = try current.jsonData()
+        let history = try XCTUnwrap(CutHistory.encode(for: current, savedData: data, undo: [prior], redo: []))
+        var changed = current
+        try changed.addSubtitle(text: "caption", atTimeline: t(2), length: t(1))
+        XCTAssertNil(CutHistory.restore(history, for: changed, savedData: data))
+
+        var invalid = prior
+        invalid.cuts[0].end = rt(11)
+        let damaged = try XCTUnwrap(CutHistory.encode(for: current, savedData: data, undo: [invalid], redo: []))
+        XCTAssertNil(CutHistory.restore(damaged, for: current, savedData: data))
+    }
+
+    func testDecodeRejectsUnrepresentableSpeedAndInvalidTimelapse() throws {
+        var p = try gapProject()
+        p.cuts[0].speed = 1e16
+        XCTAssertThrowsError(try EditProject.decode(p.jsonData()))
+        p.cuts[0].speed = 1
+        p.cuts[0].timelapse = Timelapse(seconds: 1, fps: 30)
+        p.cuts[0].timelapse?.interval.value = 0
+        XCTAssertThrowsError(try EditProject.decode(p.jsonData()))
+    }
+}

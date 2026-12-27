@@ -53,12 +53,18 @@ struct AssetSection: Identifiable {
 enum AlbumSections {
     /// Filters first, then groups; sections keep the newest-first order of the library.
     @MainActor static func make(_ assets: [PHAsset], group: GroupMode, filter: VideoFilter, places: PlaceNames, shapes: ShapeCache) -> [AssetSection] {
-        let shown = assets.filter { filter.matches($0, shapes: shapes) }
+        let shown = filter == .all ? assets : assets.filter { filter.matches($0, shapes: shapes) }
         switch group {
         case .none:
             return [AssetSection(id: "all", title: nil, assets: shown)]
         case .date:
-            return bucket(shown, key: { dayKey($0.creationDate) }, title: { dayTitle($0) })
+            let formatter = DateFormatter()
+            formatter.locale = AppLanguage.current.locale
+            formatter.dateStyle = .long
+            formatter.timeStyle = .none
+            return bucket(shown, key: { dayKey($0.creationDate) }, title: {
+                $0.creationDate.map { formatter.string(from: $0) } ?? tr("Unknown date", "날짜 없음")
+            })
         case .trip:
             let formatter = DateIntervalFormatter()
             formatter.locale = AppLanguage.current.locale
@@ -109,15 +115,6 @@ enum AlbumSections {
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
     }
 
-    private static func dayTitle(_ asset: PHAsset) -> String {
-        guard let date = asset.creationDate else { return tr("Unknown date", "날짜 없음") }
-        let f = DateFormatter()
-        f.locale = AppLanguage.current.locale
-        f.dateStyle = .long
-        f.timeStyle = .none
-        return f.string(from: date)
-    }
-
     /// 4K / 1080p / 720p (by the longer side) and slow-motion.
     private static func formatKey(_ asset: PHAsset) -> String {
         let r = max(asset.pixelWidth, asset.pixelHeight)
@@ -139,10 +136,21 @@ final class ShapeCache {
     private let library: PhotoLibrary
     private var landscape: [String: Bool] = [:]
     @ObservationIgnored private var pending: Set<String> = []
-    /// Bumped whenever an answer arrives, so the grid recomputes its sections (outside of `body`).
+    @ObservationIgnored private var queue: ArraySlice<PHAsset> = []
+    @ObservationIgnored private var workers = 0
+    @ObservationIgnored private var revision = -1
+    /// Only a change from the initial pixel-based estimate needs regrouping.
     private(set) var version = 0
 
     init(library: PhotoLibrary) { self.library = library }
+
+    func refreshIfNeeded() {
+        guard revision != library.revision else { return }
+        revision = library.revision
+        queue = []
+        landscape.removeAll()
+        pending.removeAll()
+    }
 
     func isLandscape(_ asset: PHAsset) -> Bool {
         if let known = landscape[asset.localIdentifier] { return known }
@@ -152,13 +160,29 @@ final class ShapeCache {
 
     private func request(_ asset: PHAsset) {
         let id = asset.localIdentifier
-        guard !pending.contains(id) else { return }
-        pending.insert(id)
+        guard pending.insert(id).inserted else { return }
+        queue.append(asset)
+        guard workers < 4 else { return }
+        workers += 1
         Task {
-            let size = await library.displaySize(for: asset)
-            // no answer (for example iCloud-only): keep the id pending so it is not asked again every render
-            if let size { landscape[id] = size.width >= size.height; version += 1; pending.remove(id) }
+            defer { workers -= 1 }
+            while let next = queue.popFirst() {
+                if queue.isEmpty { queue = [] }
+                let requestedRevision = revision
+                let size = await library.displaySize(for: next)
+                guard requestedRevision == revision else { continue }
+                guard let size else { continue } // Avoid retrying cloud-only assets on each redraw.
+                let actual = size.width >= size.height
+                landscape[next.localIdentifier] = actual
+                pending.remove(next.localIdentifier)
+                if actual != (next.pixelWidth >= next.pixelHeight) { version += 1 }
+            }
         }
+    }
+
+    func stopQueuedRequests() {
+        for asset in queue { pending.remove(asset.localIdentifier) }
+        queue = []
     }
 }
 
@@ -169,19 +193,31 @@ final class PlaceNames {
     /// Observed on purpose: when a name arrives, the grid that read it is redrawn.
     private var names: [String: String] = [:]
     @ObservationIgnored private var pending: Set<String> = []
-    @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private var queue: ArraySlice<(String, CLLocation)> = []
+    @ObservationIgnored private var resolving = false
     private(set) var version = 0
 
     func cachedName(for location: CLLocation) -> String? {
         let key = Self.key(location)
         if let name = names[key] { return name }
-        if !pending.contains(key) {
-            pending.insert(key)
-            // One lookup at a time with a short gap: the geocoder allows only about 50 requests a minute.
-            let previous = tail
-            tail = Task { await previous?.value; await lookUp(location, key: key); try? await Task.sleep(nanoseconds: 1_200_000_000) }
+        guard pending.insert(key).inserted else { return nil }
+        queue.append((key, location))
+        guard !resolving else { return nil }
+        resolving = true
+        Task {
+            defer { resolving = false }
+            while let (key, location) = queue.popFirst() {
+                if queue.isEmpty { queue = [] }
+                await lookUp(location, key: key)
+                try? await Task.sleep(for: .milliseconds(1200))
+            }
         }
         return nil
+    }
+
+    func stopQueuedRequests() {
+        for (key, _) in queue { pending.remove(key) }
+        queue = []
     }
 
     private func lookUp(_ location: CLLocation, key: String) async {

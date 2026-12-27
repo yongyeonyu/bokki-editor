@@ -17,9 +17,13 @@ enum VideoNormalizer {
     }
 
     static func normalize(_ source: URL, to destination: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
-        try await Task.detached(priority: .userInitiated) {
-            try normalizeSynchronously(source, to: destination, progress: progress)
-        }.value
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try normalizeSynchronously(source, to: destination, progress: progress)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
     }
 
     private static func normalizeSynchronously(_ source: URL, to destination: URL, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
@@ -82,6 +86,11 @@ enum VideoNormalizer {
         writer.startSession(atSourceTime: .zero)
 
         var audioPass: AudioPass?
+        // A thrown decoder error must also release the audio thread before the caller removes its workspace.
+        defer {
+            if writer.status == .writing { writer.cancelWriting() }
+            audioPass?.wait()
+        }
 
         // MARK: audio
         // The writer interleaves the two tracks, so it stops accepting picture once it has a couple of seconds of
@@ -102,7 +111,7 @@ enum VideoNormalizer {
         try FFmpegDecodeBridge.decodeVideo(source) { frame in
             if Task.isCancelled { return false }
             while !videoInput.isReadyForMoreMediaData {
-                if writer.status != .writing { return false }
+                if Task.isCancelled || writer.status != .writing { return false }
                 Thread.sleep(forTimeInterval: 0.002)
             }
             guard let buffer = pixelBuffer(from: pool, width: width, height: height) else { failure = FFmpegDecodeBridge.BridgeError.open(tr("a frame buffer could not be made", "프레임 버퍼를 만들지 못했습니다")); return false }
@@ -126,19 +135,20 @@ enum VideoNormalizer {
             if written % 5 == 0 { progress(min(Double(written) / Double(total), 0.95)) }
             return true
         }
-        // Cancelling first makes the sound thread leave its wait (the writer is no longer writing), so waiting for
-        // it afterwards cannot hang.
-        if let failure { writer.cancelWriting(); audioPass?.wait(); throw failure }
-        guard written > 0 else { writer.cancelWriting(); audioPass?.wait(); throw FFmpegDecodeBridge.BridgeError.noFrames }
+        try Task.checkCancellation()
+        if let failure { throw failure }
+        guard written > 0 else { throw FFmpegDecodeBridge.BridgeError.noFrames }
         videoInput.markAsFinished()
         progress(0.95)
 
         // MARK: audio — wait for the pass started above
-        if let audioPass {
-            audioPass.wait()
-            if let failure = audioPass.failure { writer.cancelWriting(); throw failure }
+        if let pass = audioPass {
+            try pass.waitUntilFinished()
+            audioPass = nil
+            if let failure = pass.failure { throw failure }
         }
 
+        try Task.checkCancellation()
         progress(0.98)
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
@@ -235,7 +245,8 @@ enum VideoNormalizer {
             Thread.detachNewThread { [self] in
                 defer { finished.signal() }
                 do {
-                    try FFmpegDecodeBridge.decodeAudio(source) { samples in
+                    try FFmpegDecodeBridge.decodeAudio(source) { [self] samples in
+                        guard writer.status == .writing else { return false }
                         while !input.isReadyForMoreMediaData {
                             if writer.status != .writing { return false }
                             Thread.sleep(forTimeInterval: 0.002)
@@ -251,12 +262,18 @@ enum VideoNormalizer {
                     // a file whose sound cannot be decoded still makes a usable silent clip
                     failure = nil
                 }
-                input.markAsFinished()
+                if writer.status == .writing { input.markAsFinished() }
             }
         }
 
         /// Blocks until the sound track is written.
         func wait() { finished.wait() }
+
+        func waitUntilFinished() throws {
+            while finished.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
+                try Task.checkCancellation()
+            }
+        }
     }
 }
 #endif

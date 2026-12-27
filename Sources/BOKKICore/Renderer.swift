@@ -733,7 +733,7 @@ public enum Renderer {
 
 /// Which inputs of one pump have ended. Each leaves the pump's group exactly once, whichever queue ends it, and never
 /// while its own block is running: an input ended from another queue leaves when its block returns.
-final class PumpLanes: @unchecked Sendable {
+package final class PumpLanes: @unchecked Sendable {
     private let lock = NSLock()
     private let count: Int
     private var ended: [Bool]
@@ -742,7 +742,7 @@ final class PumpLanes: @unchecked Sendable {
     private let group: DispatchGroup
     /// Reserve every lane before registering the first writer callback. A failure
     /// can arrive immediately, and cancellation may precede all callbacks.
-    static func run(count: Int, register: (PumpLanes) -> Void) async {
+    package static func run(count: Int, register: (PumpLanes) -> Void) async {
         let group = DispatchGroup()
         let lanes = PumpLanes(count: count, group: group)
         await withTaskCancellationHandler {
@@ -757,9 +757,9 @@ final class PumpLanes: @unchecked Sendable {
         }
     }
 
-    enum Step { case more, finished, failed }
+    package enum Step { case more, finished, failed }
 
-    func feed(_ lane: Int, input: AVAssetWriterInput, queue: String, step: @escaping () -> Step) {
+    package func feed(_ lane: Int, input: AVAssetWriterInput, queue: String, step: @escaping () -> Step) {
         guard !isEnded(lane) else { return }
         input.requestMediaDataWhenReady(on: DispatchQueue(label: queue)) { [self] in
             guard enter(lane) else { return }

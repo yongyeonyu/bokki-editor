@@ -127,11 +127,6 @@ extension EditorModel {
         selectedAudioID = nil
         flash(tr("Sound removed", "소리를 삭제했습니다"))
     }
-
-    private func audioSourceDuration(_ clip: AudioClip) -> CMTime {
-        if let id = clip.clipID, let video = project.clip(id) { return video.duration.cmTime }
-        return musicAssets[clip.id]?.duration ?? clip.end.cmTime
-    }
 }
 
 // MARK: - Overlays (the second video track)
@@ -527,10 +522,19 @@ extension EditorModel {
 extension EditorModel {
     /// Puts a picture on the overlay lanes at the playhead (3 s long; the ends can be dragged longer or shorter).
     @discardableResult
-    func addImageOverlay(data: Data, name: String, sticker: Bool = false, sound: BuiltInSound? = nil) async -> Bool {
+    func addImageOverlay(data: Data, name: String) async -> Bool {
+        guard let image = StillMovie.image(from: data) else {
+            errorMessage = tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")
+            return false
+        }
+        return await addImageOverlay(image: image, name: name, sticker: false, sound: nil)
+    }
+
+    /// Generated stickers already have a 512-pixel alpha image. Keep it through preview and export.
+    func addImageOverlay(image: CGImage, name: String, sticker: Bool, sound: BuiltInSound?) async -> Bool {
         let at = time, projectID = project.id, cuts = project.cuts
         do {
-            guard let image = StillMovie.image(from: data) else { throw PhotoError.unsupported(tr("That picture couldn't be read.", "그 사진을 읽을 수 없습니다.")) }
+            try Task.checkCancellation()
             let file = try await StillMovie.make(from: image)
             let video = AVURLAsset(url: StillMovie.folder.appendingPathComponent(file))
             let ref = ClipRef(assetIdentifier: ClipRef.imagePrefix + file, filename: name, creationDate: nil, pixelWidth: image.width, pixelHeight: image.height,
@@ -549,6 +553,7 @@ extension EditorModel {
                     try? FileManager.default.removeItem(at: video.url)
                 }
             }
+            try Task.checkCancellation()
             if sticker, let sound {
                 guard let url = sound.url else { throw PhotoError.unsupported(tr("Sound unavailable.", "효과음을 불러오지 못했어요.")) }
                 effect = try await prepareSound(from: url, kind: .effect, named: sound.name, at: at)
@@ -625,13 +630,6 @@ extension EditorModel {
         return CMTimeRange(start: .zero, duration: CMTime(seconds: min(seconds, clip.duration.seconds), preferredTimescale: 600))
     }
 
-    /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
-    /// video, which fills the stretch. Returns the new subtitle, if one was added.
-    ///
-    /// The selection is let go *here*, in the same turn as the tap, not in the view that reacts to `showAlbumForEmpty`:
-    /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
-    /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
-    @discardableResult
     /// A tap on an empty stretch's + pill. The first tap only selects the stretch — whatever was selected is let go, and
     /// nothing opens, so a tap that was meant to move on from a cut does not land in the album. A tap on the stretch
     /// that is already selected is the one that adds to it.
@@ -653,6 +651,13 @@ extension EditorModel {
         return t >= gap.start && t <= gap.end - 0.5 ? t : gap.start
     }
 
+    /// The + of an empty stretch: a subtitle goes in at once (its text sheet opens next); an overlay or sound asks for a
+    /// video, which fills the stretch. Returns the new subtitle, if one was added.
+    ///
+    /// The selection is let go *here*, in the same turn as the tap, not in the view that reacts to `showAlbumForEmpty`:
+    /// the piece that was being edited has to be released before the picker is asked for, or the editor behind the
+    /// picker still shows its tool row. (The stretch itself travels in `pendingEmpty*`, not in the selection.)
+    @discardableResult
     func insertEmptySegment(_ kind: LaneKind, gap: EmptyGap) -> UUID? {
         let start = emptyStart(in: gap)
         clearSelection()

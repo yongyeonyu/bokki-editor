@@ -22,23 +22,25 @@ enum PhotoError: LocalizedError {
     }
 }
 
-/// Resumes a continuation at most once, even if the system calls a handler repeatedly.
 /// A Photos request that can be cancelled from a task's cancellation handler (which may run before the request starts).
 final class PhotosRequest: @unchecked Sendable {
+    private let manager: PHImageManager
+    init(manager: PHImageManager = .default()) { self.manager = manager }
     private let lock = NSLock()
     private var id: PHImageRequestID?
     private var cancelled = false
     /// Remembers the request, or cancels it at once when the task was cancelled first.
     func started(_ requestID: PHImageRequestID) {
         lock.lock(); id = requestID; let cancel = cancelled; lock.unlock()
-        if cancel { PHImageManager.default().cancelImageRequest(requestID) }
+        if cancel { manager.cancelImageRequest(requestID) }
     }
     func cancel() {
         lock.lock(); cancelled = true; let requestID = id; lock.unlock()
-        if let requestID { PHImageManager.default().cancelImageRequest(requestID) }
+        if let requestID { manager.cancelImageRequest(requestID) }
     }
 }
 
+/// Resumes a continuation at most once, even if the system calls a handler repeatedly.
 final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var fired = false
@@ -129,16 +131,20 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func thumbnail(for asset: PHAsset, side: CGFloat) async -> UIImage? {
-        await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = true
-            let once = Once()
-            imageManager.requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, _ in
-                once.run { c.resume(returning: image) }
+        guard !Task.isCancelled else { return nil }
+        let request = PhotosRequest(manager: imageManager)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
+                let options = PHImageRequestOptions()
+                options.deliveryMode = .highQualityFormat
+                options.resizeMode = .fast
+                options.isNetworkAccessAllowed = true
+                let once = Once()
+                request.started(imageManager.requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, _ in
+                    once.run { c.resume(returning: image) }
+                })
             }
-        }
+        } onCancel: { request.cancel() }
     }
 
     /// The video only if it already sits on this device as a plain file: nothing is downloaded, converted or copied.
@@ -196,13 +202,40 @@ final class PhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return folder
     }
 
+    // A Photos edit may be requested by several clips, including from different library instances.
+    private static var flattening: [URL: Task<URL, Error>] = [:]
+
     private func flattened(_ composed: AVAsset, of asset: PHAsset) async throws -> AVURLAsset {
         let safe = asset.localIdentifier.replacingOccurrences(of: "/", with: "_")
         let stamp = Int(asset.modificationDate?.timeIntervalSince1970 ?? 0)
         let url = Self.flattenedFolder.appendingPathComponent("\(safe)-\(stamp).mov")
-        if FileManager.default.fileExists(atPath: url.path), (try? await AVURLAsset(url: url).load(.isPlayable)) == true { return AVURLAsset(url: url) }
-        let result = try await Flattener.flatten(composed, to: url)
-        return AVURLAsset(url: result.url)
+        try Task.checkCancellation()
+        if let pending = Self.flattening[url] {
+            let cached = try await pending.value
+            try Task.checkCancellation()
+            return AVURLAsset(url: cached)
+        }
+        let task = Task<URL, Error> {
+            let files = FileManager.default
+            if files.fileExists(atPath: url.path), (try? await AVURLAsset(url: url).load(.isPlayable)) == true {
+                return url
+            }
+            let temporary = url.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).mov")
+            defer { try? files.removeItem(at: temporary) }
+            _ = try await Flattener.flatten(composed, to: temporary)
+            guard try await AVURLAsset(url: temporary).load(.isPlayable) else { throw PhotoError.notFound }
+            if files.fileExists(atPath: url.path) {
+                _ = try files.replaceItemAt(url, withItemAt: temporary)
+            } else {
+                try files.moveItem(at: temporary, to: url)
+            }
+            return url
+        }
+        Self.flattening[url] = task
+        defer { Self.flattening[url] = nil }
+        let cached = try await task.value
+        try Task.checkCancellation()
+        return AVURLAsset(url: cached)
     }
 
     func makeClip(for asset: PHAsset, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (clip: ClipRef, video: AVURLAsset) {

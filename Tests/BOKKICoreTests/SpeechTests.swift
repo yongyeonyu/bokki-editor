@@ -3,6 +3,42 @@ import XCTest
 @testable import BOKKICore
 
 final class SpeechTests: XCTestCase {
+    func testUploadBodyPreservesAudioAndCleansUpOnSuccessOrInterruption() async throws {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bytes = Data(repeating: 0xAC, count: 524_291)
+        try bytes.write(to: audio)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let header = Data("header".utf8), footer = Data("footer".utf8)
+        var body: URL?
+        let result = try await CaptionAudio.withUploadBody(audio: audio, byteCount: bytes.count,
+                                                            header: header, footer: footer) { url in
+            body = url
+            return try Data(contentsOf: url)
+        }
+        XCTAssertEqual(result, header + bytes + footer)
+        let initial = try XCTUnwrap(body)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: initial.path))
+        for count in [bytes.count - 1, bytes.count + 1, bytes.count] {
+            body = nil
+            do {
+                _ = try await CaptionAudio.withUploadBody(audio: audio, byteCount: count,
+                                                         header: header, footer: footer) { url in
+                    body = url
+                    throw CancellationError()
+                }
+                XCTFail("A changed preview or cancelled upload must fail")
+            } catch is CancellationError {
+                XCTAssertEqual(count, bytes.count)
+                let interrupted = try XCTUnwrap(body)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: interrupted.path))
+            } catch CaptionAudio.Failure.noAudio {
+                XCTAssertNotEqual(count, bytes.count)
+                XCTAssertNil(body)
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: audio), bytes)
+    }
+
     private func t(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 48000) }
     private func clip(_ name: String, _ seconds: Double) -> ClipRef {
         ClipRef(assetIdentifier: name, filename: name, creationDate: nil, pixelWidth: 100, pixelHeight: 100, duration: RationalTime(t(seconds)))

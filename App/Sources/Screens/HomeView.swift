@@ -2,17 +2,12 @@ import BOKKICore
 import Photos
 import SwiftUI
 
-/// The first screen: the videos of the library as a grid, newest first. Tap one to edit it; hold one to skim it.
-/// Select picks several videos to merge. Projects and settings open from the top bar and can be closed again.
+/// Album picker. Selection belongs to this presentation and survives filter changes.
 struct HomeView: View {
     let library: PhotoLibrary
     let store: ProjectStore
-    @Binding var isSelecting: Bool
-    @Binding var selection: [String]
-    let onOpen: (PHAsset) -> Void
+    @State private var selection: [String] = []
     let onMerge: ([PHAsset]) -> Void
-    let onProjects: () -> Void
-    let onSettings: () -> Void
     let shapes: ShapeCache
     @Binding var group: GroupMode
     @Binding var filter: VideoFilter
@@ -21,85 +16,66 @@ struct HomeView: View {
     @Binding var tab: String?
     /// The ids of the videos the grid currently lists, in order: the editor pages through these on swipe.
     @Binding var visibleOrder: [String]
-    /// Picker mode (opened from the editor's +): Select is always on, the button adds the picked videos, and the top bar has a close button.
-    var addMode = false
     /// What the editor is picking for: the button names the result ("Add the sound of 1 video", not "Add 1 video").
     var purpose: PickPurpose = .clips
     /// Videos already in the project: they cannot be picked again.
     var excluded: Set<String> = []
-    var onClose: (() -> Void)?
+    let onClose: () -> Void
 
     /// What the grid shows depends on these; the (whole-library) grouping is redone only when one of them changes.
     private struct SectionKey: Hashable {
         var revision: Int, group: GroupMode, filter: VideoFilter, shapes: Int, places: Int
     }
     @State private var sections: [AssetSection] = []
-    @State private var showFiles = false
-    @State private var importing: String?
-    @State private var importError: String?
+    @State private var displayedGroup: GroupMode?
+    @State private var displayedFilter: VideoFilter?
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
             controls
-            if group != .none, !sections.isEmpty { tabBar }
-            if group == .trip, let trip = shownSections?.first, trip.id.hasPrefix("trip-"),
+            if group != .none, !shownSections.isEmpty { tabBar }
+            if group == .trip, let trip = shownSections.first, trip.id.hasPrefix("trip-"),
                trip.assets.first?.creationDate != nil {
                 tripActions(trip)
             }
-            AlbumGrid(library: library, store: store, isSelecting: isSelecting, selection: $selection, excluded: excluded,
-                      sections: shownSections, onOpen: onOpen,
-                      onEnterSelect: { asset in isSelecting = true; selection = [asset.localIdentifier] })
-                .accessibilityIdentifier("homeGrid")
-            if isSelecting { mergeBar }
+            if displayedGroup == group && displayedFilter == filter {
+                AlbumGrid(library: library, store: store, selection: $selection, excluded: excluded, sections: shownSections)
+                    .accessibilityIdentifier("homeGrid")
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            mergeBar
         }
         .background(Color(.systemBackground))
-        .onAppear { if addMode { isSelecting = true; selection = [] } }
         .task(id: SectionKey(revision: library.revision, group: group, filter: filter, shapes: shapes.version, places: places.version)) {
-            try? await Task.sleep(nanoseconds: 120_000_000)         // answers arriving in a burst are folded into one pass
+            if displayedGroup == group && displayedFilter == filter {
+                try? await Task.sleep(for: .milliseconds(120)) // coalesce metadata responses only
+            }
             guard !Task.isCancelled else { return }
+            shapes.refreshIfNeeded()
+            displayedGroup = group
+            displayedFilter = filter
             sections = AlbumSections.make(videos, group: group, filter: filter, places: places, shapes: shapes)
-            visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) }
+            visibleOrder = shownSections.flatMap { $0.assets.map(\.localIdentifier) }
         }
-        .onChange(of: tab) { visibleOrder = (shownSections ?? []).flatMap { $0.assets.map(\.localIdentifier) } }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: ExternalVideoImport.allowedContentTypes, allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            Task { await importFiles(urls) }
+        .onDisappear {
+            shapes.stopQueuedRequests()
+            places.stopQueuedRequests()
         }
-        .overlay {
-            if let importing {
-                BKProgressCard(title: importing, accessibilityID: "importProgress")
-            }
+        .onChange(of: group) {
+            if group != .place { places.stopQueuedRequests() }
+            if group != .orientation && filter != .landscape && filter != .portrait { shapes.stopQueuedRequests() }
         }
-        .alert(tr("Couldn't add the video", "영상을 추가하지 못했습니다"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button(tr("OK", "확인"), role: .cancel) {}
-        } message: {
-            Text(importError ?? "")
+        .onChange(of: filter) {
+            if group != .orientation && filter != .landscape && filter != .portrait { shapes.stopQueuedRequests() }
         }
-    }
-
-    /// Reads the picked files one by one, adds each to the library, and opens it when it is the only one.
-    /// Files AVFoundation cannot read are decoded by the FFmpeg bridge and re-encoded first, so the import
-    /// can take a while on a long video; the overlay says what it is doing.
-    private func importFiles(_ urls: [URL]) async {
-        var added: [PHAsset] = []
-        for url in urls {
-            importing = tr("Reading \(url.lastPathComponent)…", "\(url.lastPathComponent) 읽는 중…")
-            do {
-                added.append(try await ExternalVideoImport.add(url, library: library) { importing = $0 }.asset)
-            } catch {
-                importError = error.localizedDescription
-            }
-        }
-        importing = nil
-        guard !added.isEmpty else { return }
-        library.reload()
-        if added.count == 1, !isSelecting { onOpen(added[0]) }
+        .onChange(of: tab) { visibleOrder = shownSections.flatMap { $0.assets.map(\.localIdentifier) } }
     }
 
     /// Without grouping the whole library; with grouping only the selected tab's videos (the tab bar names them).
-    private var shownSections: [AssetSection]? {
-        guard !sections.isEmpty else { return nil }
+    private var shownSections: [AssetSection] {
+        guard !sections.isEmpty, displayedGroup == group, displayedFilter == filter else { return [] }
         guard group != .none else { return sections }
         let current = sections.first { $0.id == tab } ?? sections[0]
         return [AssetSection(id: current.id, title: nil, assets: current.assets)]
@@ -140,7 +116,6 @@ struct HomeView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button(tr("Select \(available.count)", "\(available.count)개 선택")) {
-                isSelecting = true
                 selection.append(contentsOf: available)
             }
             .disabled(available.isEmpty).buttonStyle(.bordered)
@@ -177,25 +152,10 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack(spacing: BKSpacing.sm) {
-            if addMode {
-                BKIconButton(systemImage: "xmark", accessibilityLabel: tr("Close", "닫기"), accessibilityID: "closePicker") { onClose?() }
-            } else {
-                BKIconButton(systemImage: "folder", accessibilityLabel: tr("Projects", "프로젝트"), accessibilityID: "openProjects") { onProjects() }
-                BKIconButton(systemImage: "square.and.arrow.down", isEnabled: importing == nil,
-                             accessibilityLabel: tr("Import from Files", "파일에서 가져오기"), accessibilityID: "importFiles") { showFiles = true }
-            }
+            BKIconButton(systemImage: "xmark", accessibilityLabel: tr("Close", "닫기"), accessibilityID: "closePicker", action: onClose)
             Spacer()
-            if isSelecting {
-                Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
-            }
+            Text(tr("\(selection.count) selected", "\(selection.count)개 선택")).font(BKFont.caption).foregroundStyle(BKColor.labelSecondary)
             Spacer()
-            if !addMode {
-                BKChip(title: isSelecting ? tr("Cancel", "취소") : tr("Select", "선택"),
-                       isSelected: isSelecting, accessibilityID: "selectVideos") {
-                    isSelecting.toggle(); selection = []
-                }
-                BKIconButton(systemImage: "gearshape", accessibilityLabel: tr("Settings", "설정"), accessibilityID: "openSettings") { onSettings() }
-            }
         }
         .padding(.horizontal, BKSpacing.lg)
         .padding(.vertical, BKSpacing.sm)
@@ -221,13 +181,10 @@ struct HomeView: View {
                 }
             }
             BKPrimaryButton(title: selection.isEmpty ? tr("Pick videos", "영상을 고르세요")
-                              : addMode ? purpose.addTitle(selection.count)
-                              : selection.count == 1 ? tr("Edit this video", "이 영상 편집")
-                              : tr("Merge \(selection.count) videos", "영상 \(selection.count)개 합치기"),
-                            systemImage: addMode ? "plus" : selection.count < 2 ? "scissors" : "rectangle.stack.badge.plus",
+                              : purpose.addTitle(selection.count), systemImage: "plus",
                             isEnabled: !selection.isEmpty, accessibilityID: "mergeVideos") {
                 let assets = selection.compactMap { library.asset(id: $0) }
-                if assets.count == 1, !addMode { onOpen(assets[0]) } else { onMerge(assets) }
+                if !assets.isEmpty { onMerge(assets) }
             }
             .padding(.horizontal, BKSpacing.lg)
         }

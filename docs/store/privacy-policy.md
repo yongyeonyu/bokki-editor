@@ -1,6 +1,6 @@
 # BOKKI Editor — Privacy Policy
 
-Draft for the next release · December 15, 2026
+Draft for the next release · December 21, 2026
 
 Editing and recording narration take place on your device. BOKKI does not sell your personal data.
 
@@ -21,6 +21,8 @@ Editing and recording narration take place on your device. BOKKI does not sell y
 **Your iCloud Drive.** Copies go to the "BOKKI Editor" folder in **your own iCloud Drive**, not to us: we have no server and no way to read them. When you ask, Settings › iCloud Drive uploads the logs or the original videos of a project you pick, and Projects exports a FINALiER package with copies of its videos. After a crash, the app asks first on the next launch and copies logs and edit projects there only if you agree. Videos are never included. Logs contain app events and errors. Edit projects can contain subtitle text and references to your clips. Whether anyone else can see your iCloud Drive is decided by your Apple account, not by this app.
 
 **No accounts, no analytics, no advertising.** The app has no sign-in, includes no analytics or advertising software and does not track you.
+
+**Optional BYOA connection.** Only applies if you opt in on a supported version. When you enable sharing and send a suggestion, it includes conversation, command, target and option IDs and a tool name, without source footage or prompt text. Local restore records may remain. The shared hub manages device verification, permissions, requests and status. Your chosen AI can receive permitted task details and approved results. When the server processes an AI disconnection, it deletes that grant, reconnection details, associated requests, results, status records and remaining result files. Removing an app registration also deletes its management data, push token and delivery status. Signing out or letting a grant expire does not disconnect it. [BOKKI BYOA Privacy Policy](https://bokkiyaw.com/privacy/byoa/) · File expiry, deletion exceptions and recovery history
 
 **Purchases.** The app is bought once on the App Store, and Apple handles that purchase. We do not receive your payment details or Apple ID. The app itself has no in-app purchases and does not contact the App Store.
 

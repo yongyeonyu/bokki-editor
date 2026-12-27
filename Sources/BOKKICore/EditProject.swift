@@ -139,6 +139,9 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         end = try c.decode(RationalTime.self, forKey: .end)
         isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        guard speed > 0, (speed * 1000).rounded() <= Double(Int32.max) else {
+            throw DecodingError.dataCorruptedError(forKey: .speed, in: c, debugDescription: "Invalid playback speed")
+        }
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         transitionOut = try c.decodeIfPresent(Double.self, forKey: .transitionOut)
@@ -150,6 +153,9 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         speedGroup = try c.decodeIfPresent(UUID.self, forKey: .speedGroup)
         speedCurve = try c.decodeIfPresent([SpeedPoint].self, forKey: .speedCurve)
         timelapse = try? c.decodeIfPresent(Timelapse.self, forKey: .timelapse)
+        if let lapse = timelapse, !lapse.hasValidTiming {
+            throw DecodingError.dataCorruptedError(forKey: .timelapse, in: c, debugDescription: "Invalid timelapse interval or rate")
+        }
         effects = try c.decodeIfPresent([CutEffect].self, forKey: .effects)
         var kept = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue)) ?? [:]
         // a value of a known key that this build cannot read (a transition a newer build added) is kept too: the cut plays
@@ -219,8 +225,9 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
 
     /// Pieces that may be merged back into one: same state, same settings.
     func hasSameSettings(as other: Cut) -> Bool {
-        isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeIn == other.fadeIn && fadeOut == other.fadeOut
-            && speedGroup == other.speedGroup && timelapse == other.timelapse && effects == other.effects
+        isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeOut == 0 && other.fadeIn == 0
+            && speedGroup == other.speedGroup && speedCurve == other.speedCurve && timelapse == other.timelapse
+            && effects == other.effects && extra == other.extra
     }
 }
 
@@ -460,7 +467,10 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Length that will be played/exported (deleted cuts excluded), with the dissolves taken out.
     public var keptDuration: CMTime {
-        if hasExplicitPlacement { return genericKeptTime(forTimeline: placedDuration) }
+        if hasExplicitPlacement {
+            let index = DeletedTimeIndex(self, placements: placements())
+            return index.keptTime(index.duration)
+        }
         let kept = cuts.indices.filter { !cuts[$0].isDeleted }.reduce(CMTime.zero) { CMTimeAdd($0, cuts[$1].timelineDuration) }
         return cuts.indices.reduce(kept) { CMTimeSubtract($0, dissolveLength(afterCutAt: $1)) }
     }
@@ -483,7 +493,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func timelineStart(ofCutAt index: Int) -> CMTime {
         if hasExplicitPlacement { return index >= cuts.count ? placedDuration : placements()[index].start }
         var start = cuts.prefix(index).reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
-        for i in cuts.indices where i < index {
+        for i in cuts.indices.prefix(index) where cuts[i].transitionOut != nil && !cuts[i].isDeleted {
             if let next = nextKeptIndex(after: i), next <= index {
                 start = CMTimeSubtract(start, dissolveLength(afterCutAt: i))
             }
@@ -503,7 +513,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         }
         // a dissolve takes its length out of the cut that follows it (from that cut on)
         var overlapAt = [CMTime](repeating: .zero, count: cuts.count + 1)
-        for j in cuts.indices where canDissolve(afterCutAt: j) {
+        for j in cuts.indices where cuts[j].transitionOut != nil && !cuts[j].isDeleted {
             if let next = nextKeptIndex(after: j) { overlapAt[next] = CMTimeAdd(overlapAt[next], dissolveLength(afterCutAt: j)) }
         }
         var starts: [CMTime] = []
@@ -519,12 +529,51 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// The cut under a timeline position and the source-clip time there. A position in a dissolve's overlap belongs to
     /// the cut that starts there (the last instant maps to the final cut).
     public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
-        if hasExplicitPlacement { return genericLocation(atTimeline: t) }
-        guard CMTimeCompare(t, .zero) >= 0, CMTimeCompare(t, timelineDuration) <= 0, !cuts.isEmpty else { return nil }
-        var index = 0
-        for i in cuts.indices where CMTimeCompare(timelineStart(ofCutAt: i), t) <= 0 { index = i }
-        let cut = cuts[index]
-        return (index, CMTimeAdd(cut.start.cmTime, cut.sourceOffset(forTimelineOffset: CMTimeSubtract(t, timelineStart(ofCutAt: index)))))
+        TimelineIndex(self).location(atTimeline: t)
+    }
+
+    /// Immutable snapshot for repeated playhead queries. Rebuild after edits, including undo.
+    public struct TimelineIndex: Sendable {
+        private let project: EditProject
+        private let starts: [CMTime]
+        private let ordered: Bool
+        private let explicit: Bool
+        private let duration: CMTime
+
+        public init(_ project: EditProject) {
+            self.project = project
+            explicit = project.hasExplicitPlacement
+            let times = project.timelineStarts()
+            starts = times
+            ordered = zip(times, times.dropFirst()).allSatisfy { $0 <= $1 }
+            duration = project.timelineDuration
+        }
+
+        public func location(atTimeline t: CMTime) -> (index: Int, sourceTime: CMTime)? {
+            if explicit { return project.genericLocation(atTimeline: t) }
+            guard t >= .zero, t <= duration, !starts.isEmpty else { return nil }
+            let index: Int
+            if ordered {
+                var lo = 0, hi = starts.count
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2
+                    if starts[mid] <= t { lo = mid + 1 } else { hi = mid }
+                }
+                guard lo > 0 else { return nil }
+                index = lo - 1
+            } else {
+                // A dissolve may pull a kept cut before the start of a very short deleted piece.
+                guard let found = starts.lastIndex(where: { $0 <= t }) else { return nil }
+                index = found
+            }
+            let cut = project.cuts[index]
+            return (index, cut.start.cmTime + cut.sourceOffset(forTimelineOffset: t - starts[index]))
+        }
+
+        public func timelineTime(cutIndex: Int, sourceTime: CMTime) -> CMTime {
+            let cut = project.cuts[cutIndex]
+            return starts[cutIndex] + cut.timelineOffset(forSourceOffset: sourceTime - cut.start.cmTime)
+        }
     }
 
     /// Timeline position of a source time inside a given cut.
@@ -553,6 +602,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         left.id = UUID(); right.id = UUID()
         right.gapBefore = nil                           // a gap before the cut stays before its first piece
         left.end = RationalTime(at)
+        left.transitionStyle = nil
         left.transitionOut = nil               // the dissolve leaves the cut at its end: the right half keeps it
         left.fadeOut = 0; right.fadeIn = 0     // a fade belongs to the end it was set at
         right.start = RationalTime(at)
@@ -600,16 +650,18 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public func canJoin(boundary index: Int) -> Bool {
         guard cuts.indices.contains(index), cuts.indices.contains(index + 1) else { return false }
         let a = cuts[index], b = cuts[index + 1]
-        return a.clipID == b.clipID && a.end == b.start && a.hasSameSettings(as: b)
+        return a.clipID == b.clipID && a.end == b.start && track(of: a) == track(of: b)
+            && (b.gapBefore?.cmTime ?? .zero) == .zero && a.hasSameSettings(as: b)
     }
 
     /// Re-joins a cut with the next one when they are contiguous pieces of the same clip with the same state.
     public mutating func joinWithNext(cutID: UUID) throws {
         guard let i = cuts.firstIndex(where: { $0.id == cutID }), i + 1 < cuts.count else { throw EditError.cutNotFound }
         let a = cuts[i], b = cuts[i + 1]
-        guard a.clipID == b.clipID, a.end == b.start, a.hasSameSettings(as: b) else { throw EditError.onBoundary }
+        guard canJoin(boundary: i) else { throw EditError.onBoundary }
         var joined = a
         joined.end = b.end
+        joined.fadeOut = b.fadeOut
         joined.transitionOut = b.transitionOut
         joined.transitionStyle = b.transitionStyle
         cuts.replaceSubrange(i...(i + 1), with: [joined])
@@ -664,7 +716,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// The kept cut that follows `cutIndex` (deleted cuts in between are skipped), or nil for the last kept cut.
     public func nextKeptIndex(after cutIndex: Int) -> Int? {
         guard cuts.indices.contains(cutIndex) else { return nil }
-        return cuts.indices.first { $0 > cutIndex && !cuts[$0].isDeleted }
+        return ((cutIndex + 1)..<cuts.count).first { !cuts[$0].isDeleted }
     }
 
     /// Whether a dissolve can sit after this cut: it is kept, another kept cut follows, and neither is retimed (a
@@ -919,6 +971,55 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return length
     }
 
+    /// The player reports output time on each tick. Preserve per-cut rounding and skip deleted
+    /// runs at exact boundaries, including a final deleted run at the end of playback.
+    public struct PlaybackIndex: Sendable {
+        private struct Span: Sendable {
+            let timelineStart: CMTime
+            let outputStart: CMTime
+            let outputEnd: CMTime
+        }
+        private let spans: [Span]
+        private let end: CMTime
+        private let deleted: DeletedTimeIndex?
+        private let fallback: EditProject?
+
+        public init(_ project: EditProject) {
+            var cursor = CMTime.zero, output = CMTime.zero, overlap = CMTime.zero
+            var parts = [Span]()
+            var needsFallback = false
+            deleted = project.hasExplicitPlacement ? DeletedTimeIndex(project, placements: project.placements()) : nil
+            if deleted == nil {
+                for (i, cut) in project.cuts.enumerated() {
+                    let length = project.playbackLength(i, overlap: &overlap)
+                    if !length.isNumeric || length < .zero { needsFallback = true; break }
+                    if !cut.isDeleted {
+                        let next = output + length
+                        parts.append(Span(timelineStart: cursor, outputStart: output, outputEnd: next))
+                        output = next
+                    }
+                    cursor = cursor + length
+                }
+            }
+            spans = parts
+            end = cursor
+            fallback = needsFallback ? project : nil
+        }
+
+        public func timelineTime(forKept time: CMTime) -> CMTime {
+            if let deleted { return deleted.timelineTime(time) }
+            if let fallback { return fallback.timelineTime(forKept: time) }
+            var lo = 0, hi = spans.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if time < spans[mid].outputEnd { hi = mid } else { lo = mid + 1 }
+            }
+            guard lo < spans.count else { return end }
+            let span = spans[lo]
+            return span.timelineStart + (time - span.outputStart)
+        }
+    }
+
     /// Timeline ranges that are played, in order, with touching neighbours merged.
     public func keptTimelineRanges() -> [CMTimeRange] {
         if hasExplicitPlacement { return genericKeptTimelineRanges() }
@@ -970,22 +1071,35 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     /// footage takes its slice of the layer with it and the remaining parts join up.
     public func keptPieces(ofTimeline range: CMTimeRange) -> [(timeline: CMTimeRange, outputStart: CMTime)] {
         var pieces: [(timeline: CMTimeRange, outputStart: CMTime)] = []
-        for kept in keptTimelineRanges() {
+        let places = hasExplicitPlacement ? placements() : nil
+        let deleted = places.map { DeletedTimeIndex(self, placements: $0) }
+        let ranges: [CMTimeRange]
+        if let deleted, let places {
+            ranges = deleted.keptRanges(places.filter { !cuts[$0.cutIndex].isDeleted }.sorted { $0.start < $1.start })
+        } else {
+            ranges = keptTimelineRanges()
+        }
+        var output = CMTime.zero
+        for kept in ranges {
+            if kept.start >= range.end { break }
             let part = range.intersection(kept)
-            guard !part.isEmpty, part.duration.seconds > 0.0005 else { continue }
-            pieces.append((part, keptTime(forTimeline: part.start)))
+            if !part.isEmpty, part.duration.seconds > 0.0005 {
+                let start = deleted?.keptTime(part.start) ?? (output + (part.start - kept.start))
+                pieces.append((part, start))
+            }
+            output = output + kept.duration
         }
         // past the end of the picture (an overlay or sound that runs on): the stretch after the full timeline runs on with
         // the last piece when it touches it (the layer simply continues past the end), otherwise it is a piece of its own
         // A deleted final shot still occupies timeline time. Its audio must never become a tail.
-        let keptEnd = timelineDuration
+        let keptEnd = deleted?.duration ?? timelineDuration
         if CMTimeCompare(range.end, keptEnd) > 0 {
             let tail = CMTimeRange(start: CMTimeMaximum(range.start, keptEnd), end: range.end)
             if tail.duration.seconds > 0.0005 {
                 if let last = pieces.last, CMTimeCompare(last.timeline.end, tail.start) == 0 {
                     pieces[pieces.count - 1] = (CMTimeRange(start: last.timeline.start, end: tail.end), last.outputStart)
                 } else {
-                    pieces.append((tail, keptDuration + (tail.start - keptEnd)))
+                    pieces.append((tail, (deleted?.keptTime(keptEnd) ?? keptDuration) + (tail.start - keptEnd)))
                 }
             }
         }
@@ -1026,6 +1140,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         // (black and silent). Without it this is exactly the sequential loop it always was.
         let explicit = hasExplicitPlacement
         let places = explicit ? placements() : []
+        let removed = explicit ? DeletedTimeIndex(self, placements: places) : nil
         let order: [Int] = explicit
             ? cuts.indices.filter { !cuts[$0].isDeleted }.sorted { (CMTimeCompare(places[$0].start, places[$1].start), $0) < (0, $1) }
             : cuts.indices.filter { !cuts[$0].isDeleted }
@@ -1033,9 +1148,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         for index in order {
             let cut = cuts[index]
             guard let clip = clip(cut.clipID) else { throw EditError.cutNotFound }
-            var outputStart = CMTime.zero
-            if explicit {
-                outputStart = genericKeptTime(forTimeline: places[index].start)
+            if let removed {
+                let outputStart = removed.keptTime(places[index].start)
                 let gap = CMTimeSubtract(outputStart, previousOutputEnd)
                 if gap.seconds > 0.0005 {
                     if !segments.isEmpty { segments[segments.count - 1].transitionOut = nil }     // nothing to dissolve into
@@ -1116,8 +1230,11 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// The exact cues that would be drawn on the exported picture, after cutting out deleted time.
     public var keptSubtitleCues: [SubtitleCue] {
-        resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
-            let start = keptTime(forTimeline: item.start), end = keptTime(forTimeline: item.end)
+        guard let subtitles, !subtitles.isEmpty else { return [] }
+        let deleted = hasExplicitPlacement ? DeletedTimeIndex(self, placements: placements()) : nil
+        return resolvedSubtitles().filter { !$0.segment.isGap }.compactMap { item -> SubtitleCue? in
+            let start = deleted?.keptTime(item.start) ?? keptTime(forTimeline: item.start)
+            let end = deleted?.keptTime(item.end) ?? keptTime(forTimeline: item.end)
             return CMTimeCompare(end, start) > 0 ? SubtitleCue(start: RationalTime(start), end: RationalTime(end), text: item.segment.text, style: subtitleStyle(for: item.segment)) : nil
         }
     }

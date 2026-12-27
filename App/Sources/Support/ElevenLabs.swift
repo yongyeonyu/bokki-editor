@@ -74,20 +74,33 @@ struct ElevenLabs {
         var id: String { voice_id }
     }
     private struct Catalog: Decodable { let voices: [Voice] }
-    private func send(_ path: String, content: String = "application/json", body: Data? = nil) async throws -> Data {
+    private func send(_ path: String, content: String = "application/json", body: Data? = nil,
+                      upload: URL? = nil) async throws -> Data {
         guard let url = URL(string: "https://api.elevenlabs.io/" + path), !key.isEmpty else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 150)
-        request.httpMethod = body == nil ? "GET" : "POST"
+        request.httpMethod = body == nil && upload == nil ? "GET" : "POST"
         request.setValue(key, forHTTPHeaderField: "xi-api-key")
         request.setValue(content, forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         try Task.checkCancellation()
         #if DEBUG
-        if SpeechFixture.active { return try SpeechFixture.response(path, body: body) }
+        if SpeechFixture.active {
+            if let upload {
+                let file = try FileHandle(forReadingFrom: upload)
+                defer { try? file.close() }
+                return try SpeechFixture.response(path, body: file.read(upToCount: 4096))
+            }
+            return try SpeechFixture.response(path, body: body)
+        }
         #endif
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request)
+        let (data, response): (Data, URLResponse)
+        if let upload {
+            (data, response) = try await session.upload(for: request, fromFile: upload)
+        } else {
+            (data, response) = try await session.data(for: request)
+        }
         try Task.checkCancellation()
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return data
@@ -123,10 +136,9 @@ struct ElevenLabs {
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n")
         let size = try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0 && size <= 64 * 1024 * 1024 else { throw PhotoError.unsupported(tr("Use a shorter edit.", "자동 자막을 만들 영상의 길이를 줄여 주세요.")) }
-        data.append(try Data(contentsOf: audio))
-        append("\r\n--\(boundary)--\r\n")
-        try Task.checkCancellation()
-        let result = try await send("v1/speech-to-text", content: "multipart/form-data; boundary=\(boundary)", body: data)
-        return result
+        let footer = Data("\r\n--\(boundary)--\r\n".utf8)
+        return try await CaptionAudio.withUploadBody(audio: audio, byteCount: size, header: data, footer: footer) { file in
+            try await send("v1/speech-to-text", content: "multipart/form-data; boundary=\(boundary)", upload: file)
+        }
     }
 }

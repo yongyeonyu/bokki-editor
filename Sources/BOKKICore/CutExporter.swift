@@ -1,4 +1,5 @@
 import AVFoundation
+import BokkiEncoderCore
 
 /// Writes an `EditPlan` as a new movie without re-encoding.
 ///
@@ -25,9 +26,7 @@ public enum CutExporter {
                 throw CoreError(tr("Invalid segment start/end in \(s.source.displayName)", "구간의 시작/끝이 올바르지 않습니다: \(s.source.displayName)"))
             }
         }
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
-            throw CoreError(tr("The output file already exists: \(destination.path)", "출력 파일이 이미 존재합니다: \(destination.path)"))
-        }
+        try requireNewOutput(destination)
         let sources = plan.sources
         let assets = SourceAssets(provider: provider)
         // The reference clip (the format with the most kept footage) sets the output format and is copied as is.
@@ -305,7 +304,7 @@ public enum CutExporter {
                     // a clip without that extra track (another recording) just leaves a silent gap on it
                     if !passThrough || byType[pair.type]?[safe: pair.index] == nil {
                         // an empty stretch keeps the track in the file (silent), so the output has the same tracks as the source
-                        if pair.type == .audio, !firstAudio { try pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
+                        if pair.type == .audio, !firstAudio { pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
                         continue
                     }
                 }
@@ -315,7 +314,7 @@ public enum CutExporter {
                         try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(segment.duration, available)), of: track, at: cursor)
                     }
                     // the extra tracks of a volume-changed cut stay in the file, silent
-                    if !firstAudio { try pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
+                    if !firstAudio { pair.track.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: segment.duration)) }
                     continue
                 }
 
@@ -337,7 +336,7 @@ public enum CutExporter {
                             let take = CMTimeMinimum(length, available)
                             if CMTimeCompare(planned, at) > 0 {
                                 // a piece that came out short leaves a few ticks of gap before the next one
-                                try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
+                                pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
                                 at = planned
                             }
                             debugLog("insert head piece: take \(take.seconds) at \(planned.seconds)")
@@ -352,7 +351,7 @@ public enum CutExporter {
                         if let head = item.head {
                             let planned = CMTimeAdd(cursor, head.duration)
                             if CMTimeCompare(planned, at) > 0 {
-                                try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
+                                pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned))
                                 at = planned
                             }
                         }
@@ -366,7 +365,7 @@ public enum CutExporter {
                         for (piece, length) in pieces {
                             let rendered = try await piece.loadTracks(withMediaType: .video)[0]
                             let take = CMTimeMinimum(length, try await rendered.load(.timeRange).duration)
-                            if CMTimeCompare(planned, at) > 0 { try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned)) }
+                            if CMTimeCompare(planned, at) > 0 { pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: planned)) }
                             try pair.track.insertTimeRange(CMTimeRange(start: .zero, duration: take), of: rendered, at: planned)
                             at = CMTimeAdd(planned, take)
                             planned = CMTimeAdd(planned, length)
@@ -375,7 +374,7 @@ public enum CutExporter {
                     // a re-encoded head that came out short at the end of the segment keeps its tick as a gap, so the length is the plan's
                     let segmentEnd = CMTimeAdd(cursor, segment.duration)
                     if item.head != nil || item.tail != nil, CMTimeCompare(segmentEnd, at) > 0 {
-                        try pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: segmentEnd))
+                        pair.track.insertEmptyTimeRange(CMTimeRange(start: at, end: segmentEnd))
                     }
                 } else {
                     // A track may start a little after the segment (iPhone audio often begins ~1 ms after time 0).
@@ -405,8 +404,6 @@ public enum CutExporter {
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw CoreError(tr("Couldn't create the export session.", "내보내기 세션을 만들 수 없습니다."))
         }
-        session.outputURL = destination
-        session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
         var movieTags: [AVMetadataItem] = []
         if container == .mov {
@@ -420,9 +417,9 @@ public enum CutExporter {
             session.metadata = movieTags
         }
 
+        // the final write takes the last tenth when cuts were re-encoded first (they reported 0 ... 0.9)
+        try await runExport(session, to: destination, as: container.fileType, progress: { progress(1 - finalShare + finalShare * $0) })
         do {
-            // the final write takes the last tenth when cuts were re-encoded first (they reported 0 ... 0.9)
-            try await runExport(session, to: destination, as: container.fileType, progress: { progress(1 - finalShare + finalShare * $0) })
             // Only a rendered prefix followed by a complete, untouched clip. Keep real trim
             // edits, copy-only exports and other track layouts exactly as AVFoundation wrote them.
             if container == .mov, !options.copyOnly, resolved.count > 1,
@@ -436,16 +433,10 @@ public enum CutExporter {
             if options.copyOnly {
                 try await verifyCopiedFormat(source: assets.asset(for: reference), written: written)
             }
-        } catch is CancellationError {
-            try? FileManager.default.removeItem(at: destination)
-            throw CancellationError()
+            try Task.checkCancellation()
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error
-        }
-        if Task.isCancelled {
-            try? FileManager.default.removeItem(at: destination)
-            throw CancellationError()
         }
 
         // Keep Finder's dates from the reference clip when it is a file.
@@ -488,37 +479,29 @@ public enum CutExporter {
         return adjusted.union(issues.map(\.source))
     }
 
-    /// Runs the export once. iOS 18 and later use the throwing `export(to:as:)`; the older completion-handler API is
-    /// called exactly once through a continuation (the deprecated async wrapper can trap with "more than once").
+    /// Keep a failed or cancelled export away from the caller's path. A concurrent
+    /// export may have finished there while this one was rendering.
     static func runExport(_ session: AVAssetExportSession, to url: URL, as type: AVFileType, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try? FileManager.default.removeItem(at: url)
-        if #available(iOS 18.0, macOS 15.0, *) {
-            // Progress is polled, not read from the session's state sequence: building that sequence's first "exporting"
-            // state reads the status twice and traps (SIGTRAP) when a short export finishes between the two reads
-            // (BOKKI Encoder `546b1a4`, forced there on iOS 27.0/27.1 and macOS 26.6). `ExportProgressTests` keeps it out.
-            let watcher = Task.detached {
-                while !Task.isCancelled { progress(Double(session.progress)); try? await Task.sleep(nanoseconds: 100_000_000) }
-            }
-            defer { watcher.cancel() }
-            try await withTaskCancellationHandler {
-                try await session.export(to: url, as: type)
-            } onCancel: {
-                session.cancelExport()
-            }
-        } else {
-            session.outputURL = url
-            session.outputFileType = type
-            let poller = Task.detached {
-                while !Task.isCancelled { progress(Double(session.progress)); try? await Task.sleep(nanoseconds: 100_000_000) }
-            }
-            defer { poller.cancel() }
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in session.exportAsynchronously { done.resume() } }
-            } onCancel: {
-                session.cancelExport()
-            }
-            if session.status == .cancelled { throw CancellationError() }
-            guard session.status == .completed else { throw session.error ?? CoreError(tr("Export failed.", "내보내기에 실패했습니다.")) }
+        try requireNewOutput(url)
+        let staged = url.deletingLastPathComponent().appendingPathComponent(".bokki-export-\(UUID().uuidString).\(url.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: staged) }
+        // Reading the state sequence can trap if a short export finishes between its two status reads.
+        let watcher = Task.detached {
+            while !Task.isCancelled { progress(Double(session.progress)); try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        defer { watcher.cancel() }
+        try await withTaskCancellationHandler {
+            try await session.export(to: staged, as: type)
+        } onCancel: {
+            session.cancelExport()
+        }
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: staged, to: url)
+    }
+
+    static func requireNewOutput(_ url: URL) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            throw CoreError(tr("The output file already exists: \(url.path)", "출력 파일이 이미 존재합니다: \(url.path)"))
         }
     }
 
@@ -790,7 +773,6 @@ public enum CutExporter {
                                              onRenderedReference: { references?.set($0, $1) })
                 return (notes + extra, used)
             } catch let error as PrivacyHeadError {
-                try? FileManager.default.removeItem(at: destination)
                 if used.copyOnly { throw error }
                 if used.requireCleanCuts {
                     guard used.forceRender.insert(error.segment).inserted else { throw error }
@@ -832,17 +814,19 @@ public enum CutExporter {
             perf("round \(round) start (forceRender \(used.forceRender.sorted()))")
             let references = ReferenceStore()
             let notes: [String], usedOptions: ExportOptions, report: VerifyReport
+            var wroteRound = false
             do {
                 (notes, usedOptions) = try await exportAdaptive(plan: plan, destination: destination, container: container, options: used, provider: provider, progress: progress, references: references)
+                wroteRound = true
                 perf(String(format: "round %d export done: %.1f s", round, Date().timeIntervalSince(tRound)))
                 let tVerify = Date()
                 report = try await CutVerifier.verify(plan: plan, output: destination, options: usedOptions, provider: provider, references: references.values, progress: verifyProgress)
                 perf(String(format: "round %d verify %@: %.1f s, failed segments %@", round, report.ok ? "ok" : "FAILED", Date().timeIntervalSince(tVerify), report.failedSegments.sorted().description))
             } catch {
+                if wroteRound { try? FileManager.default.removeItem(at: destination) }
                 // a cancelled export keeps nothing; any other failure of a later round gives back the round before it
                 guard !(error is CancellationError), !Task.isCancelled, let kept = previous else { throw error }
                 perf("round \(round) failed (\(error.localizedDescription)); keeping round \(round - 1)")
-                try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: kept.file, to: destination)
                 previous = nil
                 var extra = kept.notes
@@ -856,7 +840,10 @@ public enum CutExporter {
                                 "정확히 복사할 수 없는 컷 \(rendered.count)개는 재인코딩했고, 나머지는 그대로 복사했습니다."))
             }
             if report.ok { return (extra, report, usedOptions) }
-            if options.copyOnly { throw CoreError(tr("Copy verification failed. Nothing was saved.", "원본 복사 검증에 실패해 저장하지 않았습니다.")) }
+            if options.copyOnly {
+                try FileManager.default.removeItem(at: destination)
+                throw CoreError(tr("Copy verification failed. Nothing was saved.", "원본 복사 검증에 실패해 저장하지 않았습니다."))
+            }
             // what to render next: the cuts that failed and are not rendered yet; else every cut; else give up
             let failed = report.failedSegments.intersection(renderable).subtracting(usedOptions.forceRender)
             var next = usedOptions

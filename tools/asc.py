@@ -210,7 +210,7 @@ class Client:
             if state == "FAILED":
                 die(f"asset processing failed: {self.get(path)['data']['attributes'].get('assetDeliveryState')}")
             time.sleep(3)
-        return f"{state} (still processing after {timeout}s)"
+        die(f"asset is still {state} after {timeout}s. Check processing before retrying.")
 
     def builds(self, limit=20):
         app_id = self.app["id"]
@@ -279,6 +279,8 @@ def shots(c, rest):
         if not versions:
             die(f"no iOS version {want_version} on App Store Connect")
     editable = [v for v in versions if v["attributes"].get("appStoreState") in EDITABLE]
+    if not versions:
+        die("no iOS version on App Store Connect")
     version = (editable or versions)[0]
     state = version["attributes"].get("appStoreState")
     if state not in EDITABLE:
@@ -302,14 +304,21 @@ def shots(c, rest):
         if dry:
             continue
         old = next((s for s in existing if s["attributes"]["screenshotDisplayType"] == kind), None)
+        # Preserve existing assets if a new reservation or upload fails. When
+        # the slot has insufficient space, stop rather than clearing it first.
+        previous = []
         if old:
-            c.delete(f"/v1/appScreenshotSets/{old['id']}")
-            print("    replaced the set that was there")
-        set_id = c.request("POST", "/v1/appScreenshotSets", {
-            "data": {"type": "appScreenshotSets",
-                     "attributes": {"screenshotDisplayType": kind},
-                     "relationships": {"appStoreVersionLocalization": {
-                         "data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}})["data"]["id"]
+            set_id = old["id"]
+            before = c.get(f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
+            if before.get("links", {}).get("next"):
+                die("incomplete screenshot list, leaving this set untouched")
+            previous = [shot["id"] for shot in before["data"]]
+        else:
+            set_id = c.request("POST", "/v1/appScreenshotSets", {
+                "data": {"type": "appScreenshotSets",
+                         "attributes": {"screenshotDisplayType": kind},
+                         "relationships": {"appStoreVersionLocalization": {
+                             "data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}})["data"]["id"]
         for f in files:
             shot = c.request("POST", "/v1/appScreenshots", {
                 "data": {"type": "appScreenshots",
@@ -322,6 +331,8 @@ def shots(c, rest):
                       {"data": {"type": "appScreenshots", "id": shot["id"], "attributes": {"uploaded": True}}})
             state_ = c.wait_asset(f"/v1/appScreenshots/{shot['id']}?fields%5BappScreenshots%5D=assetDeliveryState")
             print(f"    {os.path.basename(f):<22} {state_}")
+        for previous_id in previous:
+            c.delete(f"/v1/appScreenshots/{previous_id}")
     if dry:
         print("\ndry run — nothing was uploaded")
     return 0

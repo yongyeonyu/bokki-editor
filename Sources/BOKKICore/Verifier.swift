@@ -14,6 +14,7 @@ public enum Verifier {
         destination: URL,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> VerifyReport {
+        try Task.checkCancellation()
         let src = AVURLAsset(url: source)
         let dst = AVURLAsset(url: destination)
         let srcTracks = try await mediaTracks(of: src)
@@ -23,6 +24,9 @@ public enum Verifier {
             return VerifyReport(ok: false, details: [tr("Track count mismatch: source \(srcTracks.count) / output \(dstTracks.count)", "트랙 수 불일치: 원본 \(srcTracks.count) / 결과 \(dstTracks.count)")])
         }
 
+        guard !srcTracks.isEmpty else {
+            return VerifyReport(ok: false, details: [tr("No video or audio tracks to verify.", "검증할 영상이나 오디오 트랙이 없습니다.")])
+        }
         var details: [String] = []
         var ok = true
         let steps = Double(max(srcTracks.count * 2, 1))
@@ -72,6 +76,7 @@ public enum Verifier {
                 before.seconds * 1000, after.seconds * 1000, same ? tr("same", "동일") : tr("shifted", "어긋남")
             ))
         }
+        try Task.checkCancellation()
         progress(1)
         return VerifyReport(ok: ok, details: details)
     }
@@ -82,19 +87,19 @@ public enum Verifier {
 
     // MARK: - Timing
 
-    struct PacketTiming: Equatable {
+    struct PacketTiming: Equatable, Sendable {
         var pts: CMTime
         var dts: CMTime
         var duration: CMTime
     }
 
-    struct Segment {
+    struct Segment: Sendable {
         var source: CMTimeRange
         var target: CMTimeRange
         var isEmpty: Bool
     }
 
-    private struct Digest {
+    private struct Digest: Sendable {
         var count: Int
         var hash: String
         var codec: String
@@ -106,7 +111,7 @@ public enum Verifier {
     /// mapped through the edit list. Using this (rather than the raw PTS) means a shift written as
     /// an edit-list offset is treated the same as one written into the timestamps.
     private static func presentedStart(_ timing: [PacketTiming], _ segments: [Segment]) -> CMTime? {
-        guard let first = timing.map(\.pts).min() else { return nil }
+        guard let first = timing.lazy.map(\.pts).min() else { return nil }
         guard let segment = segments.first(where: { !$0.isEmpty }) else { return first }
         let into = CMTimeMaximum(CMTimeSubtract(first, segment.source.start), .zero)
         return CMTimeAdd(segment.target.start, into)
@@ -116,7 +121,7 @@ public enum Verifier {
     /// or the last packet's end when there is no edit list.
     private static func presentedEnd(_ timing: [PacketTiming], _ segments: [Segment]) -> CMTime? {
         if let last = segments.last(where: { !$0.isEmpty }) { return last.target.end }
-        return timing.compactMap { $0.duration.isValid ? CMTimeAdd($0.pts, $0.duration) : nil }.max { CMTimeCompare($0, $1) < 0 }
+        return timing.lazy.compactMap { $0.duration.isValid ? CMTimeAdd($0.pts, $0.duration) : nil }.max { CMTimeCompare($0, $1) < 0 }
     }
 
     /// Any PTS/DTS difference, or a duration difference inside the presented range, is a failure.
@@ -184,7 +189,7 @@ public enum Verifier {
             Segment(source: $0.timeMapping.source, target: $0.timeMapping.target, isEmpty: $0.isEmpty)
         }
 
-        return try await Task.detached(priority: .utility) {
+        return try await CutVerifier.readChecked {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
@@ -216,13 +221,7 @@ public enum Verifier {
                     var size64 = UInt64(size)
                     withUnsafeBytes(of: &size64) { sizeHasher.update(bufferPointer: $0) }
                 }
-                guard length > 0 else { continue }
-                var data = Data(count: length)
-                let status = data.withUnsafeMutableBytes {
-                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
-                }
-                guard status == kCMBlockBufferNoErr else { throw CoreError(tr("Couldn't read sample data.", "샘플 데이터를 읽지 못했습니다.")) }
-                hasher.update(data: data)
+                try CutVerifier.updatePayload(&hasher, block: block, offset: 0, length: length)
             }
             if Task.isCancelled { reader.cancelReading(); throw CancellationError() }
             if reader.status == .failed { throw reader.error ?? CoreError(tr("Couldn't read for verification.", "검증용 읽기에 실패했습니다.")) }
@@ -230,7 +229,7 @@ public enum Verifier {
             let hex = (Array(hasher.finalize()) + Array(sizeHasher.finalize()))
                 .map { String(format: "%02x", $0) }.joined()
             return Digest(count: count, hash: hex, codec: codec, timing: timing, segments: segments)
-        }.value
+        }
     }
 
     /// Expands one sample buffer into per-packet timings, independent of how the packets are grouped.

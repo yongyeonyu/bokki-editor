@@ -2,6 +2,16 @@ import AVFoundation
 import CryptoKit
 
 extension EditProject {
+    /// Reject a stale selection before mutating any cut. Return the first restored timeline index.
+    @discardableResult
+    public mutating func restoreScenes(_ ids: Set<UUID>) throws -> Int {
+        let matches = cuts.indices.filter { ids.contains(cuts[$0].id) && cuts[$0].isDeleted }
+        guard let first = matches.first, matches.count == ids.count else { throw EditError.cutNotFound }
+        for i in matches { cuts[i].isDeleted = false }
+        touchModified()
+        return first
+    }
+
     /// Inspect a proposed restoration on a copy. Source anchors that are still in
     /// a deleted part must not appear in the count, even if the cue was long.
     public func layersForRestoration(_ id: UUID, in range: CMTimeRange) -> (pictures: Int, sounds: Int, captions: Int) {
@@ -70,12 +80,13 @@ public struct CutHistory: Codable, Sendable {
     private let past: [[Cut]]
     private let future: [[Cut]]
     private static let depth = 10
+    private static let maxCuts = 3000
     private static let maxBytes = 2 * 1024 * 1024
 
     public static func encode(for project: EditProject, savedData: Data, undo: [EditProject], redo: [EditProject]) throws -> Data? {
         func steps(_ stack: [EditProject]) -> [[Cut]] {
             var result: [[Cut]] = []
-            var remaining = 3000
+            var remaining = maxCuts
             for var previous in stack.suffix(depth).reversed() {
                 let cuts = previous.cuts
                 guard !cuts.isEmpty, cuts.count <= remaining else { break }
@@ -105,14 +116,25 @@ public struct CutHistory: Codable, Sendable {
               record.revision == Data(SHA256.hash(data: savedData)),
               record.past.count <= depth, record.future.count <= depth,
               let saved = try? EditProject.decode(savedData), saved.id == project.id,
-              saved.clips == project.clips, saved.cuts == project.cuts else { return nil }
-        let ids = Set(project.clips.map(\.id))
+              saved.clips == project.clips, saved.cuts == project.cuts,
+              saved.tracks == project.tracks, saved.overlays == project.overlays,
+              saved.audioClips == project.audioClips, saved.subtitles == project.subtitles,
+              saved.clipFills == project.clipFills, saved.clipAdjusts == project.clipAdjusts,
+              saved.subtitleStyle == project.subtitleStyle else { return nil }
+        let durations = Dictionary(project.clips.map { ($0.id, $0.duration) }, uniquingKeysWith: { first, _ in first })
+        guard durations.count == project.clips.count else { return nil }
         func rebuild(_ stack: [[Cut]]) -> [EditProject]? {
             var result: [EditProject] = []
+            var remaining = maxCuts
             for cuts in stack {
-                guard !cuts.isEmpty, Set(cuts.map(\.id)).count == cuts.count,
-                      cuts.allSatisfy({ ids.contains($0.clipID) && $0.start.timescale > 0 && $0.end.timescale > 0 &&
-                          $0.start.value >= 0 && $0.end > $0.start && $0.speed > 0 }) else { return nil }
+                guard !cuts.isEmpty, cuts.count <= remaining, Set(cuts.map(\.id)).count == cuts.count else { return nil }
+                remaining -= cuts.count
+                for cut in cuts {
+                    guard let duration = durations[cut.clipID], duration.timescale > 0,
+                          cut.start.timescale > 0, cut.end.timescale > 0, cut.start.value >= 0,
+                          cut.end > cut.start, cut.end <= duration else { return nil }
+                    if let gap = cut.gapBefore, gap.timescale <= 0 || gap.value < 0 { return nil }
+                }
                 var snapshot = project
                 snapshot.cuts = cuts
                 result.append(snapshot)

@@ -15,9 +15,11 @@ public enum ContentAnalyzer {
             let mapping = try await track.load(.segments)
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            output.alwaysCopiesSampleData = false
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? NSError(domain: "analyze", code: 1) }
             while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
                 guard CMSampleBufferGetNumSamples(sample) > 0, let image = CMSampleBufferGetImageBuffer(sample) else { continue }
                 var t = CMSampleBufferGetPresentationTimeStamp(sample)
                 if !mapping.isEmpty {
@@ -26,6 +28,7 @@ public enum ContentAnalyzer {
                 }
                 if let (clip, index) = barcode(image) { frames.append(Frame(time: t.seconds, clip: clip, index: index)) } else { undecodable += 1 }
             }
+            if reader.status == .failed { throw reader.error ?? NSError(domain: "analyze", code: 1) }
         }
         frames.sort { $0.time < $1.time }
 
@@ -37,17 +40,27 @@ public enum ContentAnalyzer {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32,
                                                                                    AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
+            output.alwaysCopiesSampleData = false
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? NSError(domain: "analyze", code: 2) }
-            var samples: [Float] = [], firstTime: Double?
-            while let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
+            var mono: [Float] = [], firstTime: Double?
+            var chunk: [Float] = []
+            while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
+                guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                guard let block = CMSampleBufferGetDataBuffer(sample) else { throw NSError(domain: "analyze", code: 3) }
                 if firstTime == nil { firstTime = CMSampleBufferGetPresentationTimeStamp(sample).seconds }
                 let length = CMBlockBufferGetDataLength(block)
-                var chunk = [Float](repeating: 0, count: length / 4)
-                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk)
-                samples.append(contentsOf: chunk)
+                guard length > 0, length.isMultiple(of: 2 * MemoryLayout<Float>.stride) else { throw NSError(domain: "analyze", code: 3) }
+                let count = length / MemoryLayout<Float>.stride
+                if chunk.count < count { chunk = [Float](repeating: 0, count: count) }
+                guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk) == noErr else {
+                    throw NSError(domain: "analyze", code: 3)
+                }
+                for i in stride(from: 0, to: count, by: 2) { mono.append(0.5 * (chunk[i] + chunk[i + 1])) }
             }
-            bursts = findBursts(samples: samples, rate: rate, origin: firstTime ?? 0)
+            if reader.status == .failed { throw reader.error ?? NSError(domain: "analyze", code: 2) }
+            bursts = findBursts(mono: mono, rate: rate, origin: firstTime ?? 0)
         }
         return Result(frames: frames, bursts: bursts, duration: duration, undecodableFrames: undecodable)
     }
@@ -63,6 +76,7 @@ public enum ContentAnalyzer {
         for b in 0..<VerifyVideoMaker.bits {
             let cx = Int((left + Double(b * VerifyVideoMaker.cellWidth + VerifyVideoMaker.cellWidth / 2)) * scale)
             let cy = Int(Double(VerifyVideoMaker.cellHeight / 2) * scale)
+            guard cx >= 4, cy >= 4, cx + 4 < w, cy + 4 < CVPixelBufferGetHeight(buffer) else { return nil }
             var sum = 0
             for dy in -4...4 { for dx in -4...4 {
                 let p = base.advanced(by: (cy + dy) * stride + (cx + dx) * 4).assumingMemoryBound(to: UInt8.self)
@@ -78,10 +92,8 @@ public enum ContentAnalyzer {
     /// Onset time, loudest sample and frequency (zero crossings) of each tone burst in mono-averaged samples.
     /// The onset is where the sound first reaches 30% of the burst's own peak, so the faint pre-echo a lossy
     /// encoder smears ahead of a burst does not move it; the frequency is read from the middle of the burst.
-    private static func findBursts(samples: [Float], rate: Double, origin: Double) -> [Burst] {
-        let channels = 2
-        let frames = samples.count / channels
-        let mono = (0..<frames).map { 0.5 * (samples[2 * $0] + samples[2 * $0 + 1]) }
+    private static func findBursts(mono: [Float], rate: Double, origin: Double) -> [Burst] {
+        let frames = mono.count
         let threshold: Float = 0.01
         let gap = Int(rate * 0.1)
         var result: [Burst] = []

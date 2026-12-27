@@ -1,4 +1,5 @@
 import AVFoundation
+import BokkiEncoderCore
 
 /// Mixes sound layers (music, a video's sound) over the sound of an exported file. The picture and every other track are passed
 /// through exactly as they are (the same passthrough assembly the export itself uses); only the audio track is replaced by one
@@ -47,10 +48,10 @@ public enum AudioMix {
         provider: SourceAssetProvider = FileSourceProvider(), progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> MixResult {
         guard !audio.isEmpty else { return MixResult(mixed: false) }
-        // the destination is replaced; it must never be the export it is made from
         guard exported.standardizedFileURL != destination.standardizedFileURL else {
             throw CoreError(tr("The mixed file can't replace the export it is made from.", "섞은 파일로 원본 내보내기를 덮어쓸 수 없습니다."))
         }
+        try CutExporter.requireNewOutput(destination)
         let src = AVURLAsset(url: exported)
         let assets = SourceAssets(provider: provider)
         let duration = try await src.load(.duration)
@@ -180,13 +181,11 @@ public enum AudioMix {
         guard let session = AVAssetExportSession(asset: final, presetName: AVAssetExportPresetPassthrough) else {
             throw CoreError(tr("Couldn't create the export session.", "내보내기 세션을 만들 수 없습니다."))
         }
-        session.outputURL = destination
-        session.outputFileType = container.fileType
         session.shouldOptimizeForNetworkUse = false
         let movieTags = container == .mov ? try await src.load(.metadata) : []
         if container == .mov { session.metadata = movieTags }
+        try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
         do {
-            try await CutExporter.runExport(session, to: destination, as: container.fileType, progress: { progress(0.5 + 0.5 * $0) })
             if container == .mov { try await BokkiCapture.verifyMovieMetadata(movieTags, in: AVURLAsset(url: destination)) }
         }
         catch { try? FileManager.default.removeItem(at: destination); throw error }   // no half-written file left as the result

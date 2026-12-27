@@ -35,6 +35,21 @@ final class EditorAgentTests: XCTestCase {
         XCTAssertThrowsError(try offer.apply(to: &project, approvedCommand: offer.proposal.command, selection: offer.range))
     }
 
+    @MainActor func testOneSecondButtonsAndRequestsStayInsideVariableFrames() throws {
+        let (project, cut, _) = fixture()
+        let times = [0, 9, 11, 29, 31, 40].map { CMTime(value: $0, timescale: 10) }
+        let second = CMTime(value: 1, timescale: 1)
+        for (request, fromEnd, expected) in [("앞 1초", false, 0..<1), ("last 1 second", true, 4..<5)] {
+            let offer = try RestorePreview(request: request, project: project, cut: cut, boundaries: times)
+            XCTAssertEqual(offer.lower..<offer.upper, expected)
+            XCTAssertEqual(RestorePreview.edgeSelection(in: times, length: second, fromEnd: fromEnd), expected)
+            XCTAssertNil(RestorePreview.edgeSelection(in: [times[0], times[5]], length: second, fromEnd: fromEnd))
+        }
+        let offset = [900, 930, 961, 992].map { CMTime(value: $0, timescale: 30) }
+        XCTAssertEqual(RestorePreview.edgeSelection(in: offset, length: second, fromEnd: false), 0..<1)
+        XCTAssertNil(RestorePreview.edgeSelection(in: offset, length: second, fromEnd: true))
+    }
+
     @MainActor func testInvalidStaleAndCancelled() async throws {
         var (p, cut, grid) = fixture()
         for text in ["앞 0초", "앞 4초", "앞 1초 복원하지마", "중간 2초", "앞 1초 뒤 2초", ""] {

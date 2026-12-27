@@ -76,8 +76,6 @@ enum BKColor {
     // Lines
     /// The hairline between two chrome bands on the stage.
     static let separator = Color.white.opacity(0.10)
-    /// The hairline between rows of the library.
-    static let separatorLibrary = Color(.separator)
     /// An outline around a block that has to be seen on any picture.
     static let stroke = Color.white.opacity(0.28)
 
@@ -154,7 +152,6 @@ enum BKFont {
 
 /// The 4 pt grid. Everything on a screen is a multiple of it.
 enum BKSpacing {
-    static let hair: CGFloat = 1
     static let xxs: CGFloat = 2
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
@@ -209,7 +206,6 @@ enum BKLayout {
     static let clipTileAdd: CGFloat = 86
     /// The band above the timeline that holds the clip tiles. Taller than `strip` (the picture track).
     static let clipStrip: CGFloat = 96
-    static let sheetPadding: CGFloat = 24
     static let screenPadding: CGFloat = 16
     /// The width of the property panel beside the preview in a wide landscape window (iPad).
     static let sidePanel: CGFloat = 360
@@ -284,14 +280,7 @@ struct BKPressStyle: ButtonStyle {
 // MARK: - Reusable shapes and modifiers
 
 extension View {
-    /// The app's signature shape: a pill filled with a colour.
-    func bkPill(_ fill: Color = BKColor.fill) -> some View {
-        padding(.horizontal, BKSpacing.md)
-            .padding(.vertical, 7)
-            .background(fill, in: Capsule())
-    }
-
-    /// The same pill, filled with material (for a control floating over content).
+    /// A pill filled with material (for a control floating over content).
     func bkMaterialPill() -> some View {
         padding(.horizontal, BKSpacing.md)
             .padding(.vertical, 7)
@@ -309,10 +298,5 @@ extension View {
         overlay(alignment: edge == .top ? .top : .bottom) {
             Rectangle().fill(BKColor.separator).frame(height: 0.5)
         }
-    }
-
-    /// Text that sits over video: white, with a shadow so any picture keeps it readable.
-    func bkOverMedia() -> some View {
-        foregroundStyle(BKColor.onMedia).shadow(color: .black.opacity(0.5), radius: 2)
     }
 }

@@ -19,7 +19,8 @@ enum VerifyRunner {
             let line = text + "\n"
             if let handle = try? FileHandle(forWritingTo: logURL) { handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close() } else { try? line.write(to: logURL, atomically: true, encoding: .utf8) }
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("slomo-240.mov")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("slomo-240-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: url) }
         do {
             try await VerifyVideoMaker.make(.init(clip: 5, hevc: true, sampleRate: 48000, seconds: 4, name: "S", width: 1280, height: 720, fps: 240), to: url)
             log("made 240 fps movie")

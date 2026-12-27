@@ -5,6 +5,27 @@ import XCTest
 @testable import BOKKICore
 
 final class FinalierExportTests: XCTestCase {
+    func testImportSkipsOverflowingFrameNumbersAndAnchorsValidCaptions() {
+        let media = UUID()
+        let ref = ClipRef(assetIdentifier: "local", filename: "a.mov", creationDate: nil,
+                          pixelWidth: 100, pixelHeight: 100, duration: RationalTime(value: 6, timescale: 1))
+        let clips = [Int.max, 90].map {
+            FinalierImport.TimelineClip(id: String($0), mediaID: media, sourceStartFrame: 30,
+                                        sourceEndFrame: $0, fpsNumerator: 60, fpsDenominator: 2, isDeleted: false)
+        }
+        let cues = [Int.max, 60].map {
+            FinalierImport.Subtitle(id: UUID(), startFrame: 30, endFrame: $0, text: "one", speaker: nil, isGap: false)
+        }
+        let package = FinalierImport.Package(fpsNumerator: 60, fpsDenominator: 2, subtitles: cues,
+                                             transitions: [], name: "example", projectID: UUID(), media: [],
+                                             clips: clips, notes: [], unavailable: [])
+        let project = FinalierImport.project(from: package, refs: [media: ref])
+        XCTAssertEqual(project.cuts.count, 1)
+        XCTAssertEqual(project.subtitleList.count, 1)
+        XCTAssertEqual(project.subtitleList.first?.anchorClipID, ref.id)
+        XCTAssertEqual(project.subtitleList.first?.anchorSource?.seconds, 2)
+    }
+
     func testRationalFrameRates() {
         XCTAssertEqual(FinalierExport.rational(fromFPS: 29.97).numerator, 30000)
         XCTAssertEqual(FinalierExport.rational(fromFPS: 29.903847).denominator, 1001, "29.90 fps (variable-rate phone footage) is nearest to 29.97")

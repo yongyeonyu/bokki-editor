@@ -241,7 +241,7 @@ extension Renderer {
            let m = CMFormatDescriptionGetExtension(target.format, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String {
             vc.colorPrimaries = p; vc.colorTransferFunction = t; vc.colorYCbCrMatrix = m
         }
-        CutExporter.perf("composite: render \(Int(target.storedSize.width))x\(Int(target.storedSize.height)) frame \(target.frameDuration.value)/\(target.frameDuration.timescale), base \(slots.count) piece(s) \(slots.map { String(format: "%.3f+%.3f", $0.range.start.seconds, $0.range.duration.seconds) }), overlay \(overlayVideo.naturalSize.debugDescription) at \(overlayInsertAt.seconds) for \(overlayRange.duration.seconds) s, instructions \(instructions.map { String(format: "%.3f+%.3f", $0.timeRange.start.seconds, $0.timeRange.duration.seconds) }), composition \(composition.duration.seconds) s")
+        CutExporter.perf("composite: render \(Int(target.storedSize.width))x\(Int(target.storedSize.height)) frame \(target.frameDuration.value)/\(target.frameDuration.timescale), base \(slots.count) piece(s) \(slots.map { String(format: "%.3f+%.3f", $0.range.start.seconds, $0.range.duration.seconds) }), overlay \(overlayNatural.debugDescription) at \(overlayInsertAt.seconds) for \(overlayRange.duration.seconds) s, instructions \(instructions.map { String(format: "%.3f+%.3f", $0.timeRange.start.seconds, $0.timeRange.duration.seconds) }), composition \(composition.duration.seconds) s")
         let reader = try AVAssetReader(asset: composition)
         let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: [cvBase, cvTop], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: config.pixelFormat])
         videoOut.videoComposition = vc

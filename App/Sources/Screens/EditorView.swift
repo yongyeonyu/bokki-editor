@@ -30,6 +30,8 @@ struct EditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppSettings.self) private var settings
     /// Which sheet, file picker and submenu is open (`EditorSheet`); `-home` opens the album straight away (screenshots).
+    @State private var directoryOpen = false
+    @State private var pendingTool: EditorTool?
     @State private var ui = EditorUI(sheet: CommandLine.arguments.contains("-home") ? .addClips : nil)
     /// Loading the bundled sample videos.
     @State private var addingSamples = false
@@ -192,6 +194,16 @@ struct EditorView: View {
             Text((model.timelapseFailure ?? "") + tr("\n\nUntil it is made, the preview plays the original footage.", "\n\n만들어질 때까지 미리보기는 원본 영상으로 재생됩니다."))
         }
         .logShareSheet($logShareURL)
+        .sheet(isPresented: $directoryOpen, onDismiss: {
+            let tool = pendingTool
+            pendingTool = nil
+            if let tool {
+                ui.mediaMenu = false
+                tool.action()
+            }
+        }) {
+            EditorToolDirectory(toolbox: toolbox) { pendingTool = $0 }
+        }
         .sheet(item: systemSheet, onDismiss: sheetsClosed) { sheet in sheetContent(sheet) }
     }
 
@@ -383,6 +395,7 @@ struct EditorView: View {
         case .speechStudio: SpeechStudio(model: model)
         case .stickers: StickerShelf(model: model)
         case .removedScenes: RemovedScenes(model: model)
+        case .reviewDeleted(let cut): RemovedScenes(model: model, review: cut)
         case .cameraInfo: CaptureDetails(model: model)
         case .placeCard: PlaceCardSheet(model: model)
         case .addClips:
@@ -618,7 +631,7 @@ struct EditorView: View {
     /// Laid over the picture, or over the start screen while the first videos come in: the adding card and the toast.
     @ViewBuilder private var statusOverlays: some View {
         if let p = model.addProgress {
-            BKProgressCard(title: tr("Adding videos \(min(p.done + 1, p.total))/\(p.total)", "영상 넣는 중 \(min(p.done + 1, p.total))/\(p.total)"),
+            BKProgressCard(title: Self.progressTitle(p),
                            detail: Self.progressDetail(p), cancelTitle: tr("Cancel", "취소"),
                            onCancel: { model.cancelAdding() }, accessibilityID: "addProgress")
         }
@@ -674,6 +687,9 @@ struct EditorView: View {
                 } label: {
                     Label(tr("Removed \(removed)", "지운 장면 \(removed)"), systemImage: "clock.arrow.circlepath")
                         .font(BKFont.caption).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 7).padding(.vertical, 5)
+                        .background(.tint.opacity(0.14), in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("removedScenes")
             }
             if !empty && removed == 0 {
@@ -691,6 +707,10 @@ struct EditorView: View {
                 }
             }
             Menu {
+                Button {
+                    model.pause()
+                    directoryOpen = true
+                } label: { Label(tr("Editing tools", "편집 도구"), systemImage: "square.grid.2x2") }
                 if model.project.isCreatorProject,
                    model.project.overlayList.contains(where: { model.project.clip($0.clipID)?.creatorPhotoID != nil }) {
                     Button {
@@ -974,9 +994,14 @@ struct EditorView: View {
     private var toolbar: some View {
         let clipTools = clipTools
         // the tools scroll sideways (no More menus); the way back and undo / redo stay put at the ends
-        return BKScrollingToolRow(row: String(describing: toolbox.context)) {
+        return BKScrollingToolRow(row: String(describing: toolbox.context) + (model.targetCut?.isDeleted == true ? "-removed" : "")) {
             if clipTools || ui.mediaMenu {
                 BKBackTool { if clipTools { leaveClipTools() } else { ui.mediaMenu = false } }.frame(width: 40)
+                BKToolRowDivider()
+            } else {
+                BKToolItem(systemImage: "square.grid.2x2", title: tr("Tools", "도구"),
+                           accessibilityID: "toolDirectory", action: { model.pause(); directoryOpen = true })
+                    .frame(width: 48)
                 BKToolRowDivider()
             }
         } tools: {
@@ -996,6 +1021,15 @@ struct EditorView: View {
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
         // picking a piece on the timeline leaves the media submenu behind: back from the piece is the main row
         .onChange(of: clipTools) { _, on in if on { ui.mediaMenu = false } }
+    }
+
+    private static func progressTitle(_ p: EditorModel.AddProgress) -> String {
+        switch p.phase {
+        case .reading: tr("Reading videos", "영상 읽는 중")
+        case .checking: tr("Checking video formats", "영상 형식 확인 중")
+        case .frames: tr("Finding frames", "프레임 찾는 중")
+        case .preview: tr("Preparing preview", "미리보기 준비 중")
+        }
     }
 
     /// "Downloading from iCloud 40%" while a video comes down; nil when it is already on the device.
@@ -1060,7 +1094,7 @@ extension EditorView {
     func showsInPanel(_ sheet: EditorSheet) -> Bool {
         guard arrangement != .phone else { return false }
         switch sheet {
-        case .speechStudio, .stickers, .removedScenes, .cameraInfo, .placeCard, .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
+        case .speechStudio, .stickers, .removedScenes, .reviewDeleted, .cameraInfo, .placeCard, .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
         default: return true
         }
     }
@@ -1160,7 +1194,7 @@ extension EditorView {
     /// Something modal covers the editor (an album, the guide, the frame, output and export sheets): no shortcut acts behind it.
     var isCovered: Bool {
         if let sheet = ui.sheet, !showsInPanel(sheet) { return true }
-        return model.showStartCanvas || model.showOutputOptions || model.exportStage != .idle || ui.filePick != nil
+        return directoryOpen || model.showStartCanvas || model.showOutputOptions || model.exportStage != .idle || ui.filePick != nil
             || ui.showImagePicker || confirmRevert || confirmDiscard
     }
 

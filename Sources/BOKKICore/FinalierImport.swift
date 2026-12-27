@@ -245,24 +245,31 @@ public enum FinalierImport {
     /// One cut per FINALiER clip, in timeline order; a clip is added to the project once, however many cuts use it.
     public static func project(from package: Package, refs: [UUID: ClipRef], now: Date = Date()) -> EditProject {
         var project = EditProject(name: package.name, now: now)
+        func ticks(_ frame: Int, denominator: Int) -> Int64? {
+            guard denominator > 0, frame >= 0 else { return nil }
+            let product = Int64(frame).multipliedReportingOverflow(by: Int64(denominator))
+            return product.overflow ? nil : product.partialValue
+        }
         var cutIDByRecord: [String: UUID] = [:]
+        var seen = Set<UUID>()
         for clip in package.clips {
-            guard let ref = refs[clip.mediaID] else { continue }
-            if project.clip(ref.id) == nil { project.clips.append(ref) }
-            let timescale = Int32(clamping: clip.fpsNumerator)
-            let limit = ref.duration.seconds
-            let start = RationalTime(value: Int64(clip.sourceStartFrame * clip.fpsDenominator), timescale: timescale)
-            var end = RationalTime(value: Int64(clip.sourceEndFrame * clip.fpsDenominator), timescale: timescale)
-            if end.seconds > limit { end = ref.duration }
+            guard let ref = refs[clip.mediaID], let timescale = Int32(exactly: clip.fpsNumerator), timescale > 0,
+                  let a = ticks(clip.sourceStartFrame, denominator: clip.fpsDenominator),
+                  let b = ticks(clip.sourceEndFrame, denominator: clip.fpsDenominator) else { continue }
+            let start = RationalTime(value: a, timescale: timescale)
+            let end = min(RationalTime(value: b, timescale: timescale), ref.duration)
             guard end > start else { continue }
+            if seen.insert(ref.id).inserted { project.clips.append(ref) }
             // The flag travels into the cut rather than being acted on: this
             // editor draws a deleted cut dimmed, skips it on playback and export,
             // and can bring it back, which is the same thing the flag means in the
             // file. Acting on it here is what made the delete one-way.
-            var cut = Cut(clipID: ref.id, start: start, end: end, isDeleted: clip.isDeleted)
+            let cut = Cut(clipID: ref.id, start: start, end: end, isDeleted: clip.isDeleted)
             cutIDByRecord[clip.id] = cut.id
             project.cuts.append(cut)
         }
+        guard let timescale = Int32(exactly: package.fpsNumerator), timescale > 0,
+              package.fpsDenominator > 0 else { return project }
         // dissolves between neighbouring cuts (the same pair, left then right)
         for transition in package.transitions {
             guard let left = cutIDByRecord[transition.leftClipID],
@@ -275,17 +282,26 @@ public enum FinalierImport {
             // editor's own export writes now that a delete keeps its frames.
             guard let j = project.cuts[(i + 1)...].firstIndex(where: { !$0.isDeleted }),
                   project.cuts[j].id == right else { continue }
-            _ = try? project.setTransition(Double(transition.frames * package.fpsDenominator) / Double(package.fpsNumerator), afterCutID: left)
+            _ = try? project.setTransition(Double(transition.frames) * Double(package.fpsDenominator) / Double(timescale), afterCutID: left)
         }
         // subtitles: frames of the package's rate become times; each attaches to the footage under its start
-        let timescale = Int32(clamping: package.fpsNumerator)
+        guard !package.subtitles.isEmpty else { return project }
+        let index = EditProject.TimelineIndex(project)
+        var subtitles = [SubtitleSegment]()
+        subtitles.reserveCapacity(package.subtitles.count)
         for item in package.subtitles {
-            let start = CMTime(value: Int64(item.startFrame * package.fpsDenominator), timescale: timescale)
-            let end = CMTime(value: Int64(item.endFrame * package.fpsDenominator), timescale: timescale)
+            guard let a = ticks(item.startFrame, denominator: package.fpsDenominator),
+                  let b = ticks(item.endFrame, denominator: package.fpsDenominator), b > a else { continue }
+            let start = CMTime(value: a, timescale: timescale)
+            let end = CMTime(value: b, timescale: timescale)
             var segment = SubtitleSegment(id: item.id, start: RationalTime(start), end: RationalTime(end), text: item.text, speaker: item.speaker, isGap: item.isGap)
-            if let found = project.footage(atTimeline: start) { segment.anchorClipID = found.clipID; segment.anchorSource = RationalTime(found.source) }
-            project.subtitles = project.subtitleList + [segment]
+            if let location = index.location(atTimeline: start), !project.cuts[location.index].isDeleted {
+                segment.anchorClipID = project.cuts[location.index].clipID
+                segment.anchorSource = RationalTime(location.sourceTime)
+            }
+            subtitles.append(segment)
         }
+        if !subtitles.isEmpty { project.subtitles = subtitles }
         return project
     }
 }

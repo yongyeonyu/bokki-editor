@@ -54,7 +54,18 @@ public enum VerifyScenarios {
     ]
 
     public static func run(workDir: URL, only: String? = nil, keepOutputs: Bool = false, log: @escaping (String) -> Void) async -> (pass: Int, fail: Int) {
-        try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        // Original fixtures are shared. Outputs belong to this run alone, even for
+        // overlapping runs in a user-selected directory or an earlier --keep run.
+        let run = workDir.appendingPathComponent("results-" + UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: run, withIntermediateDirectories: false)
+        } catch {
+            log(error.localizedDescription)
+            return (0, 1)
+        }
+        if keepOutputs { log("Outputs: \(run.path)") }
+        defer { if !keepOutputs { try? FileManager.default.removeItem(at: run) } }
         var urls: [String: URL] = [:]
         var baseline: [String: Double] = [:]   // per clip: burst onset minus the time its frame is shown, in the source itself
         for spec in specs {
@@ -74,45 +85,40 @@ public enum VerifyScenarios {
         }
 
         var pass = 0, fail = 0
-        for scenario in scenarios where only != "controls" && (only == nil || only == "controls" || scenario.name.localizedCaseInsensitiveContains(only!)) {
-            let output = workDir.appendingPathComponent("out-\(scenario.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "_", options: .regularExpression)).mov")
-            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
-            try? FileManager.default.removeItem(at: output)
+        for scenario in scenarios where only.map({ $0 != "controls" && scenario.name.localizedCaseInsensitiveContains($0) }) ?? true {
+            let output = run.appendingPathComponent("out-\(scenario.name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "_", options: .regularExpression)).mov")
             let problems = await check(scenario, urls: urls, baseline: baseline, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS \(scenario.name)") } else { fail += 1; log("FAIL \(scenario.name)\n    " + problems.joined(separator: "\n    ")) }
         }
         // An empty stretch (gap) in the middle: black and silent, the cuts around it exact.
         if only == nil || "A1 gap".localizedCaseInsensitiveContains(only!) || only!.localizedCaseInsensitiveContains("gap") {
-            let output = workDir.appendingPathComponent("out-A1_gap.mov")
-            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
+            let output = run.appendingPathComponent("out-A1_gap.mov")
             let problems = await checkGap(urls: urls, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with a 1 s gap between two cuts") } else { fail += 1; log("FAIL A1 with a 1 s gap between two cuts\n    " + problems.joined(separator: "\n    ")) }
         }
         // An overlay (the second video track): the base stays exactly where it is, the overlay shows only in its window and place.
         // Burned-in subtitle: only the seconds the subtitle shows change, and only at the bottom of the picture.
         if only == nil || only!.localizedCaseInsensitiveContains("subtitle") {
-            let output = workDir.appendingPathComponent("out-A1_subtitle.mov")
+            let output = run.appendingPathComponent("out-A1_subtitle.mov")
             let problems = await checkSubtitleBurn(urls: urls, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with a burned-in subtitle (3 s to 5 s, bottom)") } else { fail += 1; log("FAIL A1 with a burned-in subtitle (3 s to 5 s, bottom)\n    " + problems.joined(separator: "\n    ")) }
         }
         if only == nil || only!.localizedCaseInsensitiveContains("overlay") {
-            let output = workDir.appendingPathComponent("out-A1_overlay.mov")
-            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output) } }
+            let output = run.appendingPathComponent("out-A1_overlay.mov")
             let problems = await checkOverlay(urls: urls, output: output, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with an A2 overlay (3 s long, bottom right, from 3 s)") } else { fail += 1; log("FAIL A1 with an A2 overlay (3 s long, bottom right, from 3 s)\n    " + problems.joined(separator: "\n    ")) }
         }
         // Sound laid over the export (the audio track): picture untouched, sound = the file's own + the layer at its place and volume.
         if only == nil || only!.localizedCaseInsensitiveContains("mix") || only!.localizedCaseInsensitiveContains("audio") {
-            let output = workDir.appendingPathComponent("out-A1_mix.mov")
-            let mixed = workDir.appendingPathComponent("out-A1_mix_final.mov")
-            defer { if !keepOutputs { try? FileManager.default.removeItem(at: output); try? FileManager.default.removeItem(at: mixed) } }
+            let output = run.appendingPathComponent("out-A1_mix.mov")
+            let mixed = run.appendingPathComponent("out-A1_mix_final.mov")
             let problems = await checkAudioMix(urls: urls, output: output, mixed: mixed, log: log)
             if problems.isEmpty { pass += 1; log("PASS A1 with A2's sound mixed in (4 s, half volume, from 3 s)") } else { fail += 1; log("FAIL A1 with A2's sound mixed in (4 s, half volume, from 3 s)\n    " + problems.joined(separator: "\n    ")) }
         }
         // Negative controls: files that are wrong on purpose. The checks above must reject every one of them.
         if only == nil || only == "controls" {
             log("--- negative controls (each must be caught)")
-            let controls = await negativeControls(urls: urls, baseline: baseline, workDir: workDir, log: log)
+            let controls = await negativeControls(urls: urls, baseline: baseline, workDir: run, log: log)
             for (name, caught) in controls {
                 if caught { pass += 1; log("PASS control: \(name) was caught") } else { fail += 1; log("FAIL control: \(name) was NOT caught — the check cannot be trusted") }
             }

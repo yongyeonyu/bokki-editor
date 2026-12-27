@@ -1,5 +1,6 @@
 import AVFoundation
 import Darwin
+import CryptoKit
 
 /// Only trust a grid built from an unchanged regular local file. An external volume
 /// with coarse timestamps can miss a same-size rewrite, so keep rescanning there.
@@ -214,6 +215,18 @@ public struct FrameGrid: Sendable {
         return lo
     }
 
+    /// Include both cut edges. Equal presentation times are one step, even across timescales.
+    public func restorationBoundaries(in range: CMTimeRange) -> [CMTime] {
+        guard range.start.isNumeric, range.end.isNumeric, range.start < range.end else { return [] }
+        let lo = Self.bound(times, range.start, upper: true)
+        let hi = Self.bound(times, range.end)
+        var edges = [range.start]
+        edges.reserveCapacity(hi - lo + 2)
+        for time in times[lo..<hi] where edges.last != time { edges.append(time) }
+        edges.append(range.end)
+        return edges
+    }
+
     func containsFrame(at t: CMTime) -> Bool {
         let i = Self.bound(times, t)
         return i < times.count && CMTimeCompare(times[i], t) == 0
@@ -262,5 +275,45 @@ public struct FrameGrid: Sendable {
     public func nearest(_ t: CMTime) -> CMTime {
         let a = floor(t), b = ceil(t)
         return CMTimeCompare(CMTimeSubtract(t, a), CMTimeSubtract(b, t)) <= 0 ? a : b
+    }
+}
+
+
+extension FrameGrid {
+    /// The six movies in the walkthrough are immutable. Entries contain sync and clean-end
+    /// frame numbers measured with load(_:). The digest is over the complete movie.
+    private static let practiceFrames: [String: (sync: [Int], ends: [Int])] = [
+        "d6a47762d7e64c384d7483aa088c7cc1c8f81812e899a7232a3c2c94bf7e096d":
+            ([0, 80], [0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 80, 81, 85, 89, 93, 97, 101, 105, 109, 113, 117]),
+        "45eb43051ac8ed70fbae8113986a626e4a06207681c21396f913550ad07575d7":
+            ([0], [0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 43, 47, 51, 55, 59, 63, 65, 69, 73, 77, 81, 83, 87, 91, 95, 99, 103, 107, 111, 115, 119]),
+        "653d16d3987f9654dffc8b7fd89551fe9985a4b8097909b108333783ac8344a2":
+            ([0], [0, 1, 2, 4, 8, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62, 66, 70, 74, 78, 82, 86, 90, 94, 98, 101, 105, 109, 113, 117]),
+        "fab4fbd0e3804c3376f12618e9e02c93ac735cf196bd81319e0adc2655ec8572":
+            ([0], [0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 63, 65, 67, 71, 75, 77, 79, 83, 87, 90, 94, 98, 102, 106, 110, 114, 118]),
+        "5c61142fec89dd44b453bf93158f662b1ea33223172d4e6b0d81e9e7e5e3bfa5":
+            ([0], [0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 44, 46, 50, 54, 58, 60, 63, 66, 70, 74, 78, 80, 82, 86, 90, 94, 98, 102, 106, 110, 112, 114, 116, 118]),
+        "f9449c9e21b371e7aa97fb0725e9967c912067690456a12799e8fdb68295d9c1":
+            ([0], [0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 47, 49, 51, 55, 59, 63, 67, 71, 75, 79, 83, 87, 91, 95, 99, 103, 107, 111, 115, 119])
+    ]
+
+    /// Caller restricts this path to bundled practice videos. A replaced file falls back to
+    /// a normal scan. Export still checks the file version and uses its normal verifier.
+    public static func loadPracticeMovie(_ url: URL) async throws -> FrameGrid {
+        let before = GridFileVersion(url)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        try Task.checkCancellation()
+        guard let marks = practiceFrames[digest], before == GridFileVersion(url) else {
+            return try await load(url)
+        }
+        func frame(_ index: Int) -> CMTime { CMTime(value: Int64(index * 512), timescale: 12288) }
+        let sync = marks.sync.map(frame)
+        var grid = FrameGrid(times: (0..<121).map(frame), syncTimes: sync, cleanSyncTimes: sync,
+                             cleanEndTimes: marks.ends.map(frame), hasReordering: true,
+                             end: CMTime(value: 484000, timescale: 96000),
+                             audioRange: CMTimeRange(start: .zero, end: CMTime(value: 485376, timescale: 96000)))
+        grid.version = before
+        return grid
     }
 }

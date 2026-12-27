@@ -3,25 +3,14 @@ import BOKKICore
 import Photos
 import SwiftUI
 
-/// Video thumbnails of the Photos library, optionally in titled sections. Used to browse, to pick videos to
-/// add, and as the home grid.
+/// Picker grid shared by the grouped album and the simple video sheet.
 struct AlbumGrid: View {
     let library: PhotoLibrary
     let store: ProjectStore
-    var isSelecting: Bool
     @Binding var selection: [String]
     var excluded: Set<String> = []
     /// Nil means one plain grid of every video in the library.
     var sections: [AssetSection]? = nil
-    /// Second tap on a video that is already being skimmed (outside selection).
-    let onOpen: (PHAsset) -> Void
-
-    /// Double-tapping a video (outside selection) starts Select mode with it selected.
-    var onEnterSelect: ((PHAsset) -> Void)?
-
-    /// The videos whose thumbnails are playing a quick preview, oldest first (one tap starts one; several can run at once).
-    @State private var skimming: [String] = []
-
     /// As many columns as fit at about 110 pt: three on every iPhone (as before), more in a wide iPad window, where three
     /// fixed columns made each thumbnail a third of the screen.
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 2)]
@@ -63,28 +52,13 @@ struct AlbumGrid: View {
 
     @ViewBuilder private func cell(_ asset: PHAsset) -> some View {
         let id = asset.localIdentifier
-        AssetCell(
-            library: library, asset: asset,
-            edited: store.isEdited(asset: asset.localIdentifier),
-            order: selection.firstIndex(of: id).map { $0 + 1 },
-            dimmed: excluded.contains(id),
-            // every tapped video previews, and in Select mode every selected one too; Select mode does not stop them
-            skimming: skimming.contains(id) || (isSelecting && selection.contains(id))
-        )
-        .onTapGesture(count: 2) {
-            guard !excluded.contains(id), !isSelecting, let onEnterSelect else { return }
-            onEnterSelect(asset)                    // double tap: Select mode, with this video selected
-        }
-        .onTapGesture {
-            guard !excluded.contains(id) else { return }
-            if isSelecting {
+        let index = selection.firstIndex(of: id)
+        AssetCell(library: library, asset: asset, edited: store.isEdited(asset: id),
+                  order: index.map { $0 + 1 }, dimmed: excluded.contains(id), skimming: index != nil)
+            .onTapGesture {
+                guard !excluded.contains(id) else { return }
                 if let i = selection.firstIndex(of: id) { selection.remove(at: i) } else { selection.append(id) }
-            } else if skimming.contains(id) {
-                skimming.removeAll { $0 == id }     // a tap on a previewing video stops its preview
-            } else {
-                skimming.append(id)                 // first tap: preview it (the others keep playing)
             }
-        }
     }
 }
 
@@ -143,7 +117,10 @@ struct AssetCell: View {
             .accessibilityValue(skimming ? tr("skimming", "훑어보는 중") : "")
             .accessibilityLabel(tr("Video, \(formatDuration(asset.duration))", "비디오, \(formatDuration(asset.duration))") + (edited ? tr(", edited", ", 편집됨") : ""))
             .accessibilityAddTraits(.isButton)
-            .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 300) }
+            .task(id: asset.localIdentifier) {
+                let thumbnail = await library.thumbnail(for: asset, side: 300)
+                if !Task.isCancelled { image = thumbnail }
+            }
             .task(id: skimming) { await skim() }
             .onChange(of: frameReady) { _, ready in SkimLog.shared.log("[\(String(asset.localIdentifier.prefix(6)))] picture on screen: \(ready)") }
     }
@@ -159,6 +136,7 @@ struct AssetCell: View {
             return
         }
         SkimLog.shared.log("[\(tag)] file ready after \(ms()) (duration \(String(format: "%.1f", asset.duration)) s, \(asset.pixelWidth)x\(asset.pixelHeight))")
+        guard !Task.isCancelled else { return }
         let item = AVPlayerItem(asset: video)
         let p = AVPlayer(playerItem: item)
         p.isMuted = true
@@ -205,6 +183,7 @@ struct AssetCell: View {
             for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: item) {
                 if Task.isCancelled { return }
                 await p.seek(to: .zero)
+                guard !Task.isCancelled else { return }
                 p.play()
             }
             return
@@ -214,6 +193,7 @@ struct AssetCell: View {
         // and the player keeps playing across the jump instead of pausing around it.
         var t = 0.0
         await p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+        guard !Task.isCancelled else { return }
         p.play()
         while !Task.isCancelled {
             time = t
@@ -224,7 +204,7 @@ struct AssetCell: View {
             let hop = Date()
             await p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
             SkimLog.shared.log(String(format: "[%@] jump to %.0f s took %.0f ms (rate %.1f)", tag, t, Date().timeIntervalSince(hop) * 1000, p.rate))
-            if p.rate == 0 { p.play() }
+            if !Task.isCancelled, p.rate == 0 { p.play() }
         }
     }
 }
@@ -239,7 +219,10 @@ struct ThumbnailTile: View {
         Color(.secondarySystemFill)
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
             .clipped()
-            .task(id: asset.localIdentifier) { image = await library.thumbnail(for: asset, side: 120) }
+            .task(id: asset.localIdentifier) {
+                let thumbnail = await library.thumbnail(for: asset, side: 120)
+                if !Task.isCancelled { image = thumbnail }
+            }
     }
 }
 
@@ -257,7 +240,7 @@ struct AddClipsSheet: View {
 
     var body: some View {
         NavigationStack {
-            AlbumGrid(library: library, store: store, isSelecting: true, selection: $selection, excluded: exclude) { _ in }
+            AlbumGrid(library: library, store: store, selection: $selection, excluded: exclude)
                 .navigationTitle(tr("Add videos", "영상 추가"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

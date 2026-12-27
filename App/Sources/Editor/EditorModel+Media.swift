@@ -10,6 +10,18 @@ import UIKit
 extension EditorModel {
     // MARK: - Thumbnails and waveform
 
+    private func startMediaTask(_ work: @escaping @Sendable () async -> Void) {
+        let token = UUID()
+        mediaTasks[token] = Task.detached(priority: .utility) { [weak self] in
+            await work()
+            await self?.finishMediaTask(token)
+        }
+    }
+
+    private func finishMediaTask(_ token: UUID) {
+        mediaTasks[token] = nil
+    }
+
     func startThumbnails(for clip: ClipRef) {
         guard let video = videos[clip.id] else { return }
         if let picture = stillPictures[clip.id] {
@@ -22,7 +34,8 @@ extension EditorModel {
         let times = (0..<count).map { CMTime(seconds: seconds * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
         thumbnails[clip.id] = ThumbnailSet(times: times, images: Array(repeating: nil, count: count))
         let id = clip.id
-        Task.detached(priority: .utility) { [weak self] in
+        startMediaTask { [weak self] in
+            guard !Task.isCancelled else { return }
             AppLog.shared.crumb("thumbnails: start (\(count))")
             let generator = AVAssetImageGenerator(asset: video)
             generator.appliesPreferredTrackTransform = true
@@ -32,6 +45,10 @@ extension EditorModel {
             generator.requestedTimeToleranceAfter = slack
             var batch: [(Int, UIImage)] = []
             for await result in generator.images(for: times) {
+                if Task.isCancelled {
+                    generator.cancelAllCGImageGeneration()
+                    return
+                }
                 guard case .success(let requested, let image, _) = result,
                       let index = times.firstIndex(where: { CMTimeCompare($0, requested) == 0 }) else { continue }
                 batch.append((index, UIImage(cgImage: image)))
@@ -41,6 +58,7 @@ extension EditorModel {
                 }
             }
             let rest = batch
+            guard !rest.isEmpty, !Task.isCancelled else { return }
             AppLog.shared.crumb("thumbnails: done")
             await MainActor.run { self?.applyThumbnails(rest, clipID: id) }
         }
@@ -53,11 +71,12 @@ extension EditorModel {
     }
 
     func startWaveform(for clip: ClipRef) {
-        guard let video = videos[clip.id] else { return }
+        guard !clip.isImage, let video = videos[clip.id] else { return }
         let id = clip.id
-        Task.detached(priority: .utility) { [weak self] in
+        startMediaTask { [weak self] in
             AppLog.shared.crumb("waveform: start")
             let result = await Waveform.peaks(of: video)
+            guard !Task.isCancelled else { return }
             AppLog.shared.crumb("waveform: done")
             await MainActor.run { self?.peaks[id] = result }
         }
@@ -78,8 +97,6 @@ extension EditorModel {
         scheduleAutosave()
     }
 
-    /// Appends videos to the timeline. Everything is checked first: clips that cannot be joined without
-    /// re-encoding are refused with the reasons, and nothing changes.
     /// Takes a video (with all its cuts) out of the edit. Undoable; the last video stays.
     func removeClip(_ id: UUID) {
         guard project.clips.count > 1 else { return }
@@ -89,7 +106,8 @@ extension EditorModel {
 
     /// Adds videos (at the playhead or after the last cut) as a task the progress card can cancel.
     func startAdding(_ assets: [PHAsset], atPlayhead: Bool, atEnd: Bool = false) {
-        addTask?.cancel()
+        guard !assets.isEmpty, addProgress == nil else { return }
+        addProgress = AddProgress(done: 0, total: assets.count, download: nil)
         addTask = Task { await insertClips(assets, atPlayhead: atPlayhead, atEnd: atEnd) }
     }
 
@@ -105,11 +123,15 @@ extension EditorModel {
                 let options = PHImageRequestOptions()
                 options.deliveryMode = .highQualityFormat
                 options.isNetworkAccessAllowed = true
-                let bytes: Data? = await withCheckedContinuation { continuation in
-                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
-                        continuation.resume(returning: data)
+                let request = PhotosRequest()
+                let bytes: Data? = await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        let once = Once()
+                        request.started(PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                            once.run { continuation.resume(returning: data) }
+                        })
                     }
-                }
+                } onCancel: { request.cancel() }
                 try Task.checkCancellation()
                 guard let bytes, let image = StillMovie.image(from: bytes, maxSide: 4096) else { throw PhotoError.notFound }
                 let file = try await StillMovie.makeScene(from: image, seconds: 3)
@@ -125,8 +147,14 @@ extension EditorModel {
                 added.append((ref, movie))
                 continue
             }
+            let requestID = UUID()
+            downloadID = requestID
+            defer { downloadID = nil }
             added.append(try await library.makeClip(for: asset, progress: { [weak self] f in
-                Task { @MainActor in self?.addProgress?.download = f }
+                Task { @MainActor in
+                    guard let self, self.downloadID == requestID else { return }
+                    self.addProgress?.download = f
+                }
             }))
         }
         addProgress = AddProgress(done: assets.count, total: assets.count, download: nil)
@@ -134,15 +162,18 @@ extension EditorModel {
         return added
     }
 
+    /// Check the join before changing the project.
     func addClips(_ assets: [PHAsset]) async {
         defer { addProgress = nil }
         do {
             let added = try await makeClips(assets)
             let existing = project.clips.compactMap { videos[$0.id]?.url }
             let join = try await JoinCheck.evaluate(existing + added.map { $0.1.url })
+            try Task.checkCancellation()
             guard join.refused.isEmpty else { throw PhotoError.unsupported(JoinCheck.refusedMessage + join.refused.joined(separator: "\n")) }
             if !join.reencoded.isEmpty { flash(JoinCheck.reencodeNotice) }
             for (clip, video) in added {
+                try Task.checkCancellation()
                 videos[clip.id] = video
                 grids[clip.id] = try await FrameGrid.load(video.url)
                 videoTracks[clip.id] = try await video.loadTracks(withMediaType: .video).first
@@ -154,13 +185,18 @@ extension EditorModel {
             let wasEmpty = project.clips.isEmpty
             // the join's reference video may be one of these: measured before `perform` builds the preview with it
             await updateDissolveFrame(clips: project.clips + clips)
+            try Task.checkCancellation()
             perform { p in clips.forEach { p.addClip($0) } }
             if wasEmpty { hint("insert", tr("Insert adds overlays, pictures, music and subtitles.", "삽입 메뉴에서 오버레이·사진·음악·자막을 넣을 수 있어요.")) }
             else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
             refitIfNotZoomed()
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
             lastAddedClipID = clips.last?.id
-            Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == clips.last?.id { lastAddedClipID = nil } }
+            let addedID = clips.last?.id
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                if self?.lastAddedClipID == addedID { self?.lastAddedClipID = nil }
+            }
             flash(tr("Added \(clips.count) video\(clips.count == 1 ? "" : "s")", "영상 \(clips.count)개를 추가했습니다"))
             EditorAnalytics.feature("import", "from_photos", ["value_bucket": UsageEvents.countBucket(clips.count)])
         } catch is CancellationError {

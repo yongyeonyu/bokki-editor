@@ -50,6 +50,8 @@ extension EditorModel {
             missing.append((cut, url, source))
         }
         guard !missing.isEmpty else { return }
+        timelapseRun += 1
+        let run = timelapseRun
         timelapseTask = Task { [weak self] in
             for item in missing {
                 guard let self, !Task.isCancelled, let timelapse = item.cut.timelapse, let asset = self.videos[item.cut.clipID] else { break }
@@ -63,8 +65,14 @@ extension EditorModel {
                     }
                     let range = CMTimeRange(start: item.cut.start.cmTime, end: item.cut.end.cmTime)
                     let result = try await TimelapseBaker.bake(asset: asset, source: item.source, range: range, timelapse: timelapse, grid: self.grids[item.cut.clipID],
-                                                               progress: { p in Task { @MainActor [weak self] in if self?.timelapseProgress != nil { self?.timelapseProgress = p } } })
+                                                               progress: { p in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.timelapseRun == run, self.timelapseProgress != nil else { return }
+                            self.timelapseProgress = p
+                        }
+                    })
                     if let track = try await AVURLAsset(url: result.url).loadTracks(withMediaType: .video).first {
+                        try Task.checkCancellation()
                         self.timelapseTracks[result.url] = track
                         self.timelapseReady += 1
                     }
@@ -74,6 +82,7 @@ extension EditorModel {
                 } catch is CancellationError {
                     break
                 } catch {
+                    guard !Task.isCancelled else { return }
                     self.timelapseFailed.insert(item.url)
                     let at = self.timelapseProgress.map { String(format: " at %.0f%%", $0 * 100) } ?? ""
                     AppLog.shared.log("TIMELAPSE FAILED \(timelapse.label), cut \(String(format: "%.2f", item.cut.start.seconds))–\(String(format: "%.2f", item.cut.end.seconds)) s\(at) after \(String(format: "%.1f", Date().timeIntervalSince(started))) s: \(AppLog.describe(error))")
@@ -81,7 +90,7 @@ extension EditorModel {
                 }
                 self.timelapseProgress = nil
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.timelapseRun == run else { return }
             self.timelapseProgress = nil
             self.timelapseTask = nil
             self.rebuildItems()
@@ -112,11 +121,4 @@ extension EditorModel {
         return Double(grid.count - 1) / max(CMTimeSubtract(grid.times[grid.count - 1], grid.times[0]).seconds, 0.001)
     }
 
-    /// Stops making a timelapse (the editor is closing).
-    func cancelTimelapses() {
-        cancelLooks()
-        timelapseTask?.cancel()
-        timelapseTask = nil
-        timelapseProgress = nil
-    }
 }

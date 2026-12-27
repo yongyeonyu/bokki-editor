@@ -235,7 +235,7 @@ extension CanvasSheetUITests {
         XCTAssertTrue(warning.waitForExistence(timeout: 20))
         XCTAssertTrue(warning.label.contains("68%"), warning.label)
         if ProcessInfo.processInfo.environment["BOKKI_MIXED_COMPAT"] == "1" {
-            let toggle = app.switches["copyOnly"].firstMatch
+            let toggle = app.descendants(matching: .any)["copyOnly"].firstMatch
             let share = app.buttons["shareH264"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 10))
             if !share.isHittable {
@@ -244,11 +244,10 @@ extension CanvasSheetUITests {
                     .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)))
             }
             XCTAssertTrue(share.waitForExistence(timeout: 10))
-            let knob = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
-            knob.tap()
-            XCTAssertFalse(share.isEnabled)
-            knob.tap()
-            XCTAssertTrue(share.isEnabled)
+            toggle.tap()
+            XCTAssertTrue(share.wait(for: \.isEnabled, toEqual: false, timeout: 10))
+            toggle.tap()
+            XCTAssertTrue(share.wait(for: \.isEnabled, toEqual: true, timeout: 10))
             share.tap()
             XCTAssertTrue(share.isSelected)
             capture("Sharing MP4")

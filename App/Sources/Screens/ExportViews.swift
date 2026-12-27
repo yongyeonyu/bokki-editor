@@ -11,6 +11,7 @@ struct OutputSheet: View {
     let start: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var reviewFrame = false
+    @State private var sheetHeight: PresentationDetent = .large
     @State private var showAdvanced: Bool
     @State private var checkedProject: EditProject?
     @State private var scanReason: String?
@@ -111,8 +112,23 @@ struct OutputSheet: View {
                     }
                 }
                 Section {
-                    Toggle(tr("Copy only (no encoding)", "무인코딩만 허용"), isOn: $model.copyOnly)
-                        .accessibilityIdentifier("copyOnly")
+                    // One tap target for the entire row, including the label and the checkmark.
+                    Button { model.copyOnly.toggle() } label: {
+                        HStack {
+                            Text(tr("Copy only (no encoding)", "무인코딩만 허용"))
+                            Spacer()
+                            Image(systemName: model.copyOnly ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 22))
+                                .foregroundStyle(model.copyOnly ? Color.accentColor : .secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isToggle)
+                    .accessibilityValue(model.copyOnly ? "1" : "0")
+                    .accessibilityIdentifier("copyOnly")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) { copyStatus }
                 }
@@ -225,7 +241,7 @@ struct OutputSheet: View {
             }
             checkedProject = snapshot
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $sheetHeight)
     }
 
     /// One way to save: a title, what it means in a sentence, and the mark of the one that is chosen.

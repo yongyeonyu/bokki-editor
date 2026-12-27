@@ -498,27 +498,35 @@ public enum CutVerifier {
 
     /// SHA-256 of one sample buffer's payload, streamed so a large frame is never copied whole.
     static func hash(of block: CMBlockBuffer) throws -> Data {
-        let length = CMBlockBufferGetDataLength(block)
-        if length > 0, CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: length) {
+        var hasher = SHA256()
+        try updatePayload(&hasher, block: block, offset: 0, length: CMBlockBufferGetDataLength(block))
+        return Data(hasher.finalize())
+    }
+
+    /// Hash a whole sample or a packet within it, without allocating a frame-sized copy.
+    static func updatePayload(_ hasher: inout SHA256, block: CMBlockBuffer, offset: Int, length: Int) throws {
+        let total = CMBlockBufferGetDataLength(block)
+        guard offset >= 0, offset <= total, length >= 0, length <= total - offset else { throw CoreError(readFailure) }
+        guard length > 0 else { return }
+        if CMBlockBufferIsRangeContiguous(block, atOffset: offset, length: length) {
             var base: UnsafeMutablePointer<Int8>?
-            if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil,
+            if CMBlockBufferGetDataPointer(block, atOffset: offset, lengthAtOffsetOut: nil,
                                            totalLengthOut: nil, dataPointerOut: &base) == kCMBlockBufferNoErr, let base {
-                return withExtendedLifetime(block) {
-                    Data(SHA256.hash(data: UnsafeRawBufferPointer(start: base, count: length)))
+                withExtendedLifetime(block) {
+                    hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: length))
                 }
+                return
             }
         }
-        var hasher = SHA256()
-        var offset = 0
-        var chunk = Data(count: min(max(length, 1), 1 << 20))
-        while offset < length {
-            let n = min(chunk.count, length - offset)
-            let status = chunk.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: n, destination: $0.baseAddress!) }
+        var copied = 0
+        var chunk = Data(count: min(length, 1 << 20))
+        while copied < length {
+            let n = min(chunk.count, length - copied)
+            let status = chunk.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: offset + copied, dataLength: n, destination: $0.baseAddress!) }
             guard status == kCMBlockBufferNoErr else { throw CoreError(tr("Couldn't read sample data.", "샘플 데이터를 읽지 못했습니다.")) }
             hasher.update(data: chunk.prefix(n))
-            offset += n
+            copied += n
         }
-        return Data(hasher.finalize())
     }
 
     /// `tolerance`: how far a display time may differ (one movie tick: the file stores times in whole ticks).
@@ -725,6 +733,7 @@ public enum CutVerifier {
             var native = settings
             native.removeValue(forKey: AVSampleRateKey)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: native)
+            output.alwaysCopiesSampleData = false
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
             guard reader.startReading() else { return nil }
@@ -756,8 +765,10 @@ public enum CutVerifier {
             if let first = nativeFirst { sample = first; nativeFirst = nil } else { sample = output.copyNextSampleBuffer() }
             guard let sample, let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
             let length = CMBlockBufferGetDataLength(block)
-            var chunk = [Float](repeating: 0, count: length / 4)
-            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk)
+            let stride = MemoryLayout<Float>.stride
+            guard length > 0, length.isMultiple(of: stride), channels > 0, (length / stride).isMultiple(of: channels) else { return nil }
+            var chunk = [Float](repeating: 0, count: length / stride)
+            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &chunk) == kCMBlockBufferNoErr else { return nil }
             return chunk
         }
 
@@ -809,18 +820,20 @@ public enum CutVerifier {
                 let n = CMSampleBufferGetNumSamples(sample)
                 guard n > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
                 let length = CMBlockBufferGetDataLength(block)
-                var data = Data(count: length)
-                _ = data.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
                 var sizes = [Int](repeating: 0, count: n)
                 var needed = 0
                 if CMSampleBufferGetSampleSizeArray(sample, entryCount: n, arrayToFill: &sizes, entriesNeededOut: &needed) != noErr || needed != n {
+                    guard length.isMultiple(of: n) else { throw CoreError(readFailure) }
                     sizes = [Int](repeating: length / n, count: n)
                 }
                 var offset = 0
                 for size in sizes {
-                    result.append(Data(SHA256.hash(data: data.subdata(in: offset..<min(offset + size, length)))))
+                    var hasher = SHA256()
+                    try updatePayload(&hasher, block: block, offset: offset, length: size)
+                    result.append(Data(hasher.finalize()))
                     offset += size
                 }
+                guard offset == length else { throw CoreError(readFailure) }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return result

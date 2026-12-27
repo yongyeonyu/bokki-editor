@@ -1,11 +1,12 @@
 import AVFoundation
+import BOKKICore
 import CoreGraphics
 import CoreText
 import Foundation
 
 /// Builds test movies whose content can be checked without looking at any source file:
 ///  - every frame carries a 24-bit barcode (4 bits clip id, 20 bits frame index) and a readable number;
-///  - the sound is silent except for an 80 ms tone burst that starts exactly at every 15th frame (every 0.5 s);
+///  - the sound is silent except for an 80 ms tone burst that starts exactly at every 0.5 s (every 15th frame at 30 fps);
 ///    burst k of clip c has the frequency 500 + 60 * ((k % 8) + 8 * (c - 1)) Hz.
 /// So after any cut, join or speed change, the frames that are present and the beeps that line up with them
 /// prove which footage was kept and whether picture and sound still agree.
@@ -26,8 +27,15 @@ public enum VerifyVideoMaker {
     }
 
     public static func make(_ spec: Spec, to url: URL) async throws {
-        try? FileManager.default.removeItem(at: url)
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        try Task.checkCancellation()
+        guard let fps = Int32(exactly: spec.fps), fps > 0, spec.seconds > 0,
+              spec.sampleRate >= 2, Int32(exactly: spec.sampleRate) != nil,
+              spec.width > 0, spec.height > 0, (1...15).contains(spec.clip),
+              spec.seconds <= (1 << 20) / spec.fps,
+              spec.seconds <= Int.max / spec.sampleRate else { throw NSError(domain: "verify", code: 3) }
+        let staged = url.deletingLastPathComponent().appendingPathComponent("bokki-fixture-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: staged) }
+        let writer = try AVAssetWriter(outputURL: staged, fileType: .mov)
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: spec.hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: spec.width, AVVideoHeightKey: spec.height,
@@ -36,19 +44,24 @@ public enum VerifyVideoMaker {
                 AVVideoAllowFrameReorderingKey: false,
             ],
         ])
-        videoIn.mediaTimeScale = 600
+        // Preserve the old timebase for 24/30 fps. At 240 fps a 600 Hz clock
+        // would alternate between two and three ticks per frame.
+        videoIn.mediaTimeScale = 600 % fps == 0 ? 600 : fps
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: spec.width, kCVPixelBufferHeightKey as String: spec.height,
         ])
         let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: spec.sampleRate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000,
         ])
-        writer.add(videoIn); writer.add(audioIn)
+        guard writer.canAdd(videoIn) else { throw NSError(domain: "verify", code: 4) }
+        writer.add(videoIn)
+        guard writer.canAdd(audioIn) else { throw NSError(domain: "verify", code: 5) }
+        writer.add(audioIn)
         guard writer.startWriting() else { throw writer.error ?? NSError(domain: "verify", code: 1) }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        let fps = spec.fps
-        let frames = spec.seconds * fps
+        let frames = spec.seconds * spec.fps
         let total = spec.seconds * spec.sampleRate
         var asbd = AudioStreamBasicDescription(mSampleRate: Double(spec.sampleRate), mFormatID: kAudioFormatLinearPCM,
                                                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8, mFramesPerPacket: 1,
@@ -56,39 +69,41 @@ public enum VerifyVideoMaker {
         var format: CMAudioFormatDescription?
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
 
-        // Each input is fed from its own queue as the writer asks for data; feeding both from one loop can stall.
-        let chunk = 1024
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let group = DispatchGroup()
-            group.enter()
-            var frame = 0
-            videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "verify.video")) {
-                while videoIn.isReadyForMoreMediaData {
-                    guard frame < frames else { videoIn.markAsFinished(); group.leave(); return }
-                    guard let pool = adaptor.pixelBufferPool else { return }
+        guard let format else { throw NSError(domain: "verify", code: 6) }
+        var frame = 0, sample = 0
+        // Reserve both lanes first. Failure or cancellation must wake even an
+        // input that the writer will never call again.
+        await PumpLanes.run(count: 2) { lanes in
+            lanes.feed(0, input: videoIn, queue: "verify.video") {
+                guard frame < frames else { return .finished }
+                return autoreleasepool {
+                    guard let pool = adaptor.pixelBufferPool else { return .failed }
                     var buffer: CVPixelBuffer?
-                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
-                    guard let buffer else { return }
-                    draw(buffer, clip: spec.clip, index: frame, width: spec.width, height: spec.height, fps: spec.fps)
-                    adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame) * 600 / Int64(fps), timescale: 600))
+                    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer,
+                          draw(buffer, clip: spec.clip, index: frame, width: spec.width, height: spec.height, fps: spec.fps),
+                          adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: fps)) else { return .failed }
                     frame += 1
+                    return frame == frames ? .finished : .more
                 }
             }
-            group.enter()
-            var sample = 0
-            audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "verify.audio")) {
-                while audioIn.isReadyForMoreMediaData {
-                    guard sample < total, let format else { audioIn.markAsFinished(); group.leave(); return }
-                    let n = min(chunk, total - sample)
-                    guard let buffer = audioBuffer(clip: spec.clip, rate: spec.sampleRate, start: sample, count: n, format: format) else { audioIn.markAsFinished(); group.leave(); return }
-                    audioIn.append(buffer)
-                    sample += n
-                }
+            lanes.feed(1, input: audioIn, queue: "verify.audio") {
+                guard sample < total else { return .finished }
+                let n = min(1024, total - sample)
+                guard let buffer = audioBuffer(clip: spec.clip, rate: spec.sampleRate, start: sample, count: n, format: format),
+                      audioIn.append(buffer) else { return .failed }
+                sample += n
+                return sample == total ? .finished : .more
             }
-            group.notify(queue: .global()) { done.resume() }
         }
+        try Task.checkCancellation()
+        guard frame == frames, sample == total, writer.status == .writing else {
+            throw writer.error ?? NSError(domain: "verify", code: 7)
+        }
+        writer.endSession(atSourceTime: CMTime(value: Int64(frames), timescale: fps))
         await writer.finishWriting()
+        try Task.checkCancellation()
         guard writer.status == .completed else { throw writer.error ?? NSError(domain: "verify", code: 2) }
+        try FileManager.default.moveItem(at: staged, to: url)
     }
 
     private static func rgb(_ h: CGFloat, _ s: CGFloat, _ v: CGFloat) -> CGColor {
@@ -98,12 +113,12 @@ public enum VerifyVideoMaker {
         return CGColor(red: r, green: g, blue: b, alpha: 1)
     }
 
-    private static func draw(_ buffer: CVPixelBuffer, clip: Int, index: Int, width: Int, height: Int, fps: Int) {
-        CVPixelBufferLockBaseAddress(buffer, [])
+    private static func draw(_ buffer: CVPixelBuffer, clip: Int, index: Int, width: Int, height: Int, fps: Int) -> Bool {
+        guard CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(buffer),
               let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return false }
         // moving background so compression has real work to do
         ctx.setFillColor(rgb(CGFloat(index % 120) / 120, 0.35, 0.55))
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -126,6 +141,7 @@ public enum VerifyVideoMaker {
         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
         ctx.textPosition = CGPoint(x: 40 * width / VerifyVideoMaker.width, y: 300 * height / 720)
         CTLineDraw(line, ctx)
+        return true
     }
 
     private static func audioBuffer(clip: Int, rate: Int, start: Int, count: Int, format: CMAudioFormatDescription) -> CMSampleBuffer? {
@@ -145,7 +161,8 @@ public enum VerifyVideoMaker {
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil,
                                                  offsetToData: 0, dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr, let block else { return nil }
-        _ = samples.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes) }
+        let copied = samples.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes) }
+        guard copied == noErr else { return nil }
         var buffer: CMSampleBuffer?
         CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
                                                              presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(rate)), packetDescriptions: nil, sampleBufferOut: &buffer)

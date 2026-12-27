@@ -18,7 +18,7 @@ let package = Package(
         // the kit has no releases to resolve. A second external package here would mean a second source of truth
         // for the format, which is exactly what the kit exists to prevent.
         .package(path: "../finalier-kit"),
-        .package(url: "https://github.com/yongyeonyu/bokki-byoa-swift.git", revision: "fe08c2fc8e790b39c65397a39771f3d3676061f7"),
+        .package(url: "https://github.com/yongyeonyu/bokki-byoa-swift.git", revision: "7e39d4d2a1ab7150f10613b46e47fa7ef4755a0b"),
         // The encoder core shared with BOKKI Encoder and FINALiER, wired the same way and for the same reason.
         .package(path: "../bokki-encoder-kit"),
     ],
@@ -52,7 +52,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BOKKICoreTests",
-            dependencies: ["BOKKICore", "EditorAgent", .product(name: "BOKKIBYOA", package: "bokki-byoa-swift")],
+            dependencies: ["BOKKICore", "BOKKIVerifyKit", "EditorAgent", .product(name: "BOKKIBYOA", package: "bokki-byoa-swift")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

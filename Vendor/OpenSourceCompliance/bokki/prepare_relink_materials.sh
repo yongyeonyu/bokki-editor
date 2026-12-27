@@ -27,7 +27,7 @@ usage() {
   cat >&2 <<EOF
 Usage: $0 --marketing-version VERSION --build-version BUILD [--output FILE] [--derived-data DIR] [--skip-build]
 
-  --derived-data  reuse a Release build made with this exact configuration (default: build/relink-dd)
+  --derived-data  clean build destination (default: build/relink-dd), or existing build with --skip-build
   --skip-build    do not rebuild; use --derived-data as it is (its log must still hold the link command)
 EOF
   exit 64
@@ -44,21 +44,37 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n "$MARKETING_VERSION" && -n "$BUILD_VERSION" ]] || usage
+[[ "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ && "$BUILD_VERSION" =~ ^[0-9]+$ ]] || usage
 
 STAGE_NAME="BOKKIEditor-${MARKETING_VERSION}-${BUILD_VERSION}-RelinkMaterials"
 [[ -n "$OUTPUT_PATH" ]] || OUTPUT_PATH="$ROOT_DIR/build/opensource/${STAGE_NAME}.tar.xz"
-[[ -n "$DERIVED" ]] || DERIVED="$ROOT_DIR/build/relink-dd"
-DERIVED="$(cd "$(dirname "$DERIVED")" 2>/dev/null && pwd -P || echo "$ROOT_DIR/build")/$(basename "$DERIVED")"
+[[ ! -e "$OUTPUT_PATH" && ! -L "$OUTPUT_PATH" ]] || {
+  echo "preserving existing release materials: $OUTPUT_PATH (choose a new --output)" >&2
+  exit 1
+}
+if [[ -z "$DERIVED" ]]; then
+  DERIVED="$ROOT_DIR/build/relink-dd"
+  if [[ "$SKIP_BUILD" -eq 0 ]]; then mkdir -p "$ROOT_DIR/build"; fi
+fi
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  # Never delete caller-supplied data. Reserve the requested path on a first
+  # build, and use a fresh sibling if an earlier build is still there.
+  if [[ -d "$DERIVED" ]]; then
+    DERIVED="$(mktemp -d "${DERIVED%/}.XXXXXX")"
+  else
+    mkdir "$DERIVED"
+  fi
+fi
+DERIVED="$(cd "$DERIVED" && pwd -P)"
 
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bokki-relink.XXXXXX")"
-trap 'rm -rf "$TEMP_DIR"' EXIT
+PACKAGE_TEMP=""
+trap 'rm -rf "$TEMP_DIR"; if [[ -n "$PACKAGE_TEMP" ]]; then rm -f "$PACKAGE_TEMP"; fi' EXIT
 
 # ---------------------------------------------------------------- 1. one clean Release build
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "building Release into $DERIVED" >&2
-  rm -rf "$DERIVED"
   if ! xcodebuild build \
       -project "$ROOT_DIR/App/BOKKI.xcodeproj" \
       -scheme BOKKI \
@@ -403,11 +419,16 @@ EOF
 )
 
 find "$STAGE_DIR" -exec touch -h -t 202610240000 {} +
-rm -f "$OUTPUT_PATH"
+PACKAGE_TEMP="$(mktemp "$(dirname "$OUTPUT_PATH")/.bokki-relink.XXXXXX")"
 (
   cd "$TEMP_DIR"
-  COPYFILE_DISABLE=1 tar -cJf "$OUTPUT_PATH" "$STAGE_NAME"
+  COPYFILE_DISABLE=1 tar -cJf "$PACKAGE_TEMP" "$STAGE_NAME"
 )
+tar -tJf "$PACKAGE_TEMP" >/dev/null
+[[ ! -d "$OUTPUT_PATH" ]] || exit 1
+mv -n "$PACKAGE_TEMP" "$OUTPUT_PATH"
+[[ ! -e "$PACKAGE_TEMP" && -f "$OUTPUT_PATH" ]] || { echo "release path already taken" >&2; exit 1; }
+PACKAGE_TEMP=""
 
 echo "objectCount=$object_count"
 echo "relinkedBinaryMatchesBuild=true (uuid-normalised $normalised_sha)"

@@ -5,6 +5,43 @@ import Foundation
 public enum CaptionAudio {
     public enum Failure: Error { case noAudio, invalidDuration }
 
+    /// Envelope the approved preview without keeping a second copy of the whole recording in RAM.
+    /// The body is valid only while the caller is reading/uploading it.
+    public static func withUploadBody(audio: URL, byteCount: Int, header: Data, footer: Data,
+                                      use: (URL) async throws -> Data) async throws -> Data {
+        try Task.checkCancellation()
+        guard byteCount > 0 else { throw Failure.noAudio }
+        let source = try FileHandle(forReadingFrom: audio)
+        defer { try? source.close() }
+        let body = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try header.write(to: body, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: body) }
+        let output = try FileHandle(forWritingTo: body)
+        do {
+            try output.seekToEnd()
+            var remaining = byteCount
+            while remaining > 0 {
+                try Task.checkCancellation()
+                // FileHandle can retain autoreleased buffers across this synchronous loop.
+                try autoreleasepool {
+                    guard let chunk = try source.read(upToCount: min(remaining, 256 * 1024)), !chunk.isEmpty else {
+                        throw Failure.noAudio
+                    }
+                    try output.write(contentsOf: chunk)
+                    remaining -= chunk.count
+                }
+            }
+            guard try source.read(upToCount: 1)?.isEmpty != false else { throw Failure.noAudio }
+            try output.write(contentsOf: footer)
+            try output.close()
+        } catch {
+            try? output.close()
+            throw error
+        }
+        try Task.checkCancellation()
+        return try await use(body)
+    }
+
     public static func write(asset: AVAsset, mix: AVAudioMix?, duration: CMTime, to url: URL) async throws {
         try Task.checkCancellation()
         guard duration.isNumeric, duration > .zero,

@@ -19,6 +19,11 @@ public struct Timelapse: Codable, Hashable, Sendable {
         self.init(interval: RationalTime(CMTime(seconds: seconds, preferredTimescale: 600)), fps: fps)
     }
 
+    var hasValidTiming: Bool {
+        (1...240).contains(fps) && interval.timescale == 600 &&
+            interval.value > 0 && interval.value <= Int64.max / Int64(fps)
+    }
+
     /// The intervals the panel offers, in seconds.
     public static let intervals: [Double] = [0.5, 1, 2, 5, 10, 30, 60]
     /// The frame rates the panel offers.
