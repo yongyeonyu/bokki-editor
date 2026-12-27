@@ -1,5 +1,11 @@
 # BOKKI Editor — 테스트 명령과 결과 기록 (2026-12-27 갱신)
 
+## 2026-12-27 · 1.0.1 (104) iPhone·iPad 재제출
+
+- 23adadd. 서명 IPA UIDeviceFamily [1, 2], PostHog 키 없음. SHA-256 2cdebd020cb39236952486d4bac92427cedc70d0799e1841901f3af63448f575. 실기기 미검증.
+- TestFlight d644d42f-963b-4831-96d9-441be09942e8 VALID. 103 철회 후 104 연결. iPad 한영 스크린샷 각 3장과 미리보기 각 1편 추가. 양 기종 영상 4편 재생 URL 확인. 제출 건과 버전 모두 WAITING_FOR_REVIEW.
+- 홈페이지 a38a36e. 운영 다운로드 SHA-256 소스 e1605a7b8b5607b532c1e9a5b7c4b59cba40cae26bd7d2b892f496bf1e584601, 재링크 bd9cc024e8eca6d318309a101cfebe9b2d90dcf778cf3630c97f387b117daf4c. 88개 오브젝트, 최초 비교 차이 후 같은 검증으로 세 번째 재시도 성공. 결정성 원인 미확인.
+
 ## 2026-12-27 · 1.0.1 (103) TestFlight 및 심사
 
 - main dff2577. 아카이브와 내보내기 성공. IPA SHA-256 a5f55187795c7cd18195b33dd18a17c9c217229ecd3585b15ee7afcd9ae80e65. UIDeviceFamily [1], PostHog 키 없음. 실기기 미검증.

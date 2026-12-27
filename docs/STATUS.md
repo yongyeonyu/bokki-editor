@@ -8,7 +8,7 @@ Working rules: `CLAUDE.md`. Finished rounds and plans: `docs/archive/` (rounds o
 
 ## App Review · 2026-12-27
 
-1.0.1 (103), iPhone only, replaced 99. TestFlight VALID. Apple accepted submission 02be46c9-f961-4d3a-8460-6206ccb1dee8, WAITING_FOR_REVIEW with automatic release after approval. No physical-device run of 103 yet. See TESTING.md for the receipts.
+1.0.1 (104) supports iPhone and iPad. TestFlight VALID. Submission 3d0c0891-6921-4f59-a013-c0bfdcd95da7 is WAITING_FOR_REVIEW with automatic release after approval. The previous submission for 103 was withdrawn. No physical-device run of 104 yet.
 
 ## Code review · local development after 102
 
@@ -206,7 +206,8 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 100 | `e46cd02` (bump `3df1311`) | VALID (2026-12-14, delivery `bae4858a`). Version 1.0.1 (iPhone + iPad, `TARGETED_DEVICE_FAMILY "1,2"`). Over 99: iPad mode step 1 (`H`), PostHog anonymous usage events (off without key, `P`), lane tap fallback (`RawLaneTouch`, `b1f8ca9`), `RecentProjectCard` hit-testing fix and `CanvasStartSheet` `[.medium, .large]` detents (`aa9077d`). `tools/testflight.sh` `._*` cleanup verified (`V4`). LGPL pair made (TESTING.md), not on the site. **Not attached to a version (not for 1.0.1 — iPad included), not seen on a device.** |
 | 101 | Working tree based on `ceb38fb`, no release commit | VALID (2026-12-15, delivery `3c788693`). Version 1.0.1 for iPhone and iPad. Includes Creator v1 import, camera look handling, timeline recovery, captions, narration and Beginner icon. PostHog disabled. No new tester groups, App Store attachment or review submission. No LGPL pair yet. Build 101 has not been run on a device. See TESTING.md for the signed IPA and source hashes. |
 | 102 | Working tree based on `ceb38fb`, no release commit | TestFlight 1.0.1 for iPhone and iPad. VALID (2026-12-18, delivery `56f06381`). Release IPA from `local-102.ZESwSZ`. No App Store submission. |
-| 103 | `dff2577` | 1.0.1 iPhone Release. Recovery, media safety, optional connections. VALID. Submitted 2026-12-27. |
+| 103 | `dff2577` | 1.0.1 iPhone Release. Recovery, media safety, optional connections. VALID. Submitted 2026-12-27. Withdrawn for 104. |
+| 104 | `23adadd` | Universal iPhone and iPad 1.0.1. VALID, submitted 2026-12-27. |
 
 **Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
 (`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
@@ -217,7 +218,7 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 - 2026-12-06 (owner): iPad mode, step 1 = the proposal's P0 plus keyboard shortcuts; Split View and Stage Manager supported
   (narrow window = phone layout). Merged into main (`db274a8`), in **build 100** on TestFlight (not for 1.0.1); checks in
   `test.md` H1–H4, how it works in `App/README.md` "아이패드".
-- 2026-12-27: Release 103 keeps 1.0.1 iPhone-only. Debug and subsequent build numbers retain iPad support.
+- 2026-12-27: The owner requested iPhone and iPad together starting with 1.0.1 (104).
   The iPad simulator BOKKI-Editor-ipad-rows may be used by this project's sessions (owner, 2026-12-09).
 
 - 2026-12-09 (owner, bridge PHG1208A01): anonymous usage events to PostHog (app open, screens, features, export time,
@@ -248,7 +249,7 @@ A package checkout on that drive gets `._*` files that break the PostHog build: 
 
 ## Open
 
-All in **`test.md`** (updated 2026-12-14): the owner's steps (§1: monitor 1.0.1 (103) and check M1/M2 on a device, the
+All in **`test.md`** (updated 2026-12-14): the owner's steps (§1: monitor 1.0.1 (104) and check M1/M2 on a device, the
 PostHog key and privacy label, LGPL legal call), development (§2: device-free items done — H6/V5 iPad fixes in
 `ProjectsTab.swift`·`ExportViews.swift`·UI tests and bridge 2-14 moved to `done/`, uploaded in build 100;
 2-2, 2-3, 2-5 wait for a device), verification the agent runs (§3: V3; V4 verified in build 100) and device checks (§4).
