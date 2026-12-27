@@ -42,7 +42,7 @@ target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID, "PRODUCT_NAME": '"$(TARGET_NAM
           "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor", "INFOPLIST_KEY_LSApplicationCategoryType": '"public.app-category.photography"',
           "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
           "INFOPLIST_KEY_UISupportedInterfaceOrientations": '"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad": '"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"', "INFOPLIST_KEY_UIUserInterfaceStyle": "Automatic",
-          "MARKETING_VERSION": "1.0.1", "CURRENT_PROJECT_VERSION": "103", "TARGETED_DEVICE_FAMILY": '"1,2"', "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
+          "MARKETING_VERSION": "1.0.1", "CURRENT_PROJECT_VERSION": "104", "TARGETED_DEVICE_FAMILY": '"1,2"', "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7",
           "CODE_SIGN_ENTITLEMENTS": "BOKKI.entitlements", "INFOPLIST_FILE": "Info-extra.plist",
           "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks"', "SWIFT_EMIT_LOC_STRINGS": "YES", "ENABLE_PREVIEWS": "YES"}
 
@@ -51,11 +51,6 @@ debug_only = {"INFOPLIST_KEY_NSCameraUsageDescription": '"Debug builds only: rec
 ui_target = {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests", "PRODUCT_NAME": '"$(TARGET_NAME)"', "GENERATE_INFOPLIST_FILE": "YES",
              "TEST_TARGET_NAME": NAME, "TARGETED_DEVICE_FAMILY": '"1,2"', "CODE_SIGN_STYLE": "Automatic", "DEVELOPMENT_TEAM": "4FWG8XXYM7", "SWIFT_EMIT_LOC_STRINGS": "NO",
              "LD_RUNPATH_SEARCH_PATHS": '"$(inherited) @executable_path/Frameworks @loader_path/Frameworks"'}
-
-# Keep the 1.0.1 store submission iPhone-only. Debug and later builds retain iPad.
-release_target = target.copy()
-if target["CURRENT_PROJECT_VERSION"] == "103":
-    release_target["TARGETED_DEVICE_FAMILY"] = "1"
 
 def settings(d, indent):
     return "".join(f"{indent}{k} = {v};\n" for k, v in sorted(d.items()))
@@ -308,7 +303,7 @@ out = f'''// !$*UTF8*$!
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = {I["ref_posthog_cfg"]} /* PostHog.xcconfig */;
 			buildSettings = {{
-{settings(release_target, "				")}			}};
+{settings(target, "				")}			}};
 			name = Release;
 		}};
 		{I["cfg_ui_debug"]} /* Debug */ = {{
