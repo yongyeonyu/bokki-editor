@@ -35,9 +35,17 @@ enum SampleVideos {
 
 extension ClipRef {
     /// Never resolve a project-supplied path outside the app's known media.
+    static var renderFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("BOKKI/Renders", isDirectory: true)
+    }
     var editorFile: URL? {
         if creatorPhotoID == nil, let image = imageFileName, image == (image as NSString).lastPathComponent, image.hasSuffix(".mov") {
             return StillMovie.folder.appendingPathComponent(image)
+        }
+        if assetIdentifier.hasPrefix("bokki-render:"),
+           let id = UUID(uuidString: String(assetIdentifier.dropFirst("bokki-render:".count))) {
+            return Self.renderFolder.appendingPathComponent(id.uuidString + ".mov")
         }
         return SampleVideos.url(for: assetIdentifier)
     }

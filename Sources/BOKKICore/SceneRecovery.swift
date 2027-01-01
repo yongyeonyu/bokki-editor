@@ -2,11 +2,40 @@ import AVFoundation
 import CryptoKit
 
 extension EditProject {
+    /// Source-only A/B playback. Never substitute a deleted neighbour for missing context.
+    public func restorationPreview(_ cut: Cut, selection: CMTimeRange, restored: Bool)
+        -> [(clipID: UUID, range: CMTimeRange)] {
+        guard cut.isDeleted, let i = cuts.firstIndex(of: cut), !hasExplicitPlacement,
+              selection.start.isNumeric, selection.end.isNumeric, selection.duration > .zero,
+              selection.start >= cut.start.cmTime, selection.end <= cut.end.cmTime else { return [] }
+        let lane = track(of: cut)
+        let visible: (Cut) -> Bool = { !$0.isDeleted && track(of: $0) == lane }
+        let left = cuts[..<i].last(where: visible)
+        let right = cuts[(i+1)...].first(where: visible)
+        guard left != nil || right != nil else { return [] }
+        let second = CMTime(value: 1, timescale: 1)
+        var result: [(UUID, CMTimeRange)] = []
+        if let left {
+            let end = left.end.cmTime
+            result.append((left.clipID, CMTimeRange(start: CMTimeMaximum(left.start.cmTime, end - second), end: end)))
+        }
+        if restored { result.append((cut.clipID, selection)) }
+        if let right {
+            let start = right.start.cmTime
+            result.append((right.clipID, CMTimeRange(start: start, end: CMTimeMinimum(right.end.cmTime, start + second))))
+        }
+        return result
+    }
+
     /// Reject a stale selection before mutating any cut. Return the first restored timeline index.
     @discardableResult
     public mutating func restoreScenes(_ ids: Set<UUID>) throws -> Int {
-        let matches = cuts.indices.filter { ids.contains(cuts[$0].id) && cuts[$0].isDeleted }
-        guard let first = matches.first, matches.count == ids.count else { throw EditError.cutNotFound }
+        let matches = cuts.indices.filter { ids.contains(cuts[$0].id) }
+        let sources = Set(clips.map(\.id))
+        guard let first = matches.first, matches.count == ids.count,
+              Set(matches.map { cuts[$0].id }) == ids,
+              matches.allSatisfy({ cuts[$0].isDeleted && sources.contains(cuts[$0].clipID) })
+        else { throw EditError.cutNotFound }
         for i in matches { cuts[i].isDeleted = false }
         touchModified()
         return first
@@ -43,6 +72,8 @@ extension EditProject {
     public mutating func restoreScene(_ id: UUID, in range: CMTimeRange? = nil) throws -> UUID {
         guard let i = cuts.firstIndex(where: { $0.id == id && $0.isDeleted }) else { throw EditError.cutNotFound }
         let old = cuts[i]
+        guard clip(old.clipID) != nil, !cuts[(i+1)...].contains(where: { $0.id == id }),
+              !cuts[..<i].contains(where: { $0.id == id }) else { throw EditError.cutNotFound }
         let start = range?.start ?? old.start.cmTime
         let end = range?.end ?? old.end.cmTime
         guard start.isNumeric, end.isNumeric, start >= old.start.cmTime, end <= old.end.cmTime, start < end else {
@@ -52,7 +83,7 @@ extension EditProject {
             try setDeleted(false, cutID: id)
             return id
         }
-        guard old.timelapse == nil, old.speedGroup == nil else { throw EditError.onBoundary }
+        guard old.timelapse == nil, old.speedGroup == nil, old.speedCurve == nil else { throw EditError.onBoundary }
         var parts = [Cut]()
         func part(_ a: CMTime, _ b: CMTime, deleted: Bool) -> Cut {
             var cut = old
@@ -143,5 +174,63 @@ public struct CutHistory: Codable, Sendable {
         }
         guard let undo = rebuild(record.past), let redo = rebuild(record.future) else { return nil }
         return (undo, redo)
+    }
+}
+
+extension EditProject {
+    /// Apply reviewed speech ranges as one transaction. Coordinates include deleted footage.
+    public mutating func hideReviewedSpeech(_ ranges: [CMTimeRange], snap: (ClipRef, CMTime) -> CMTime) throws {
+        guard !ranges.isEmpty, !hasExplicitPlacement, !cuts.contains(where: { $0.transitionOut != nil || $0.timelapse != nil }) else {
+            throw EditError.outsideTimeline
+        }
+        var draft = self
+        let duration = timelineDuration
+        var intervals = [CMTimeRange]()
+        for span in ranges.sorted(by: { $0.start < $1.start }) {
+            guard span.start.isNumeric, span.end.isNumeric, span.start >= .zero,
+                  span.duration > .zero, span.end <= duration else { throw EditError.outsideTimeline }
+            if let last = intervals.last, span.start <= last.end {
+                intervals[intervals.count - 1] = CMTimeRange(start: last.start, end: max(last.end, span.end))
+            } else { intervals.append(span) }
+        }
+        let oldStarts = timelineStarts()
+        var result = [Cut]()
+        var next = 0
+        for (i, base) in cuts.enumerated() {
+            let start = oldStarts[i], end = start + base.timelineDuration
+            while next < intervals.count && intervals[next].end <= start { next += 1 }
+            guard !base.isDeleted, next < intervals.count, intervals[next].start < end,
+                  let ref = clip(base.clipID) else { result.append(base); continue }
+            func boundary(_ t: CMTime) -> CMTime {
+                if t <= start { return base.start.cmTime }
+                if t >= end { return base.end.cmTime }
+                return max(base.start.cmTime, min(base.end.cmTime, snap(ref, base.start.cmTime + base.sourceOffset(forTimelineOffset: t - start))))
+            }
+            var cursor = base.start.cmTime
+            func appendPiece(to limit: CMTime, hidden: Bool) {
+                guard limit > cursor else { return }
+                var piece = base
+                if cursor != base.start.cmTime || limit != base.end.cmTime { piece.id = UUID() }
+                if cursor != base.start.cmTime { piece.fadeIn = 0; piece.gapBefore = nil }
+                if limit != base.end.cmTime { piece.fadeOut = 0 }
+                piece.start = RationalTime(cursor)
+                piece.end = RationalTime(limit)
+                piece.isDeleted = hidden
+                result.append(piece)
+                cursor = limit
+            }
+            for span in intervals[next...] {
+                if span.start >= end { break }
+                let lo = boundary(span.start), hi = boundary(span.end)
+                guard hi > lo else { continue }
+                appendPiece(to: lo, hidden: false)
+                appendPiece(to: hi, hidden: true)
+            }
+            appendPiece(to: base.end.cmTime, hidden: false)
+        }
+        guard result != cuts, result.contains(where: { !$0.isDeleted }) else { throw EditError.onBoundary }
+        draft.cuts = result
+        draft.touchNow()
+        self = draft
     }
 }

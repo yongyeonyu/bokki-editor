@@ -124,13 +124,8 @@ public enum AudioMix {
             }
             let p = AVMutableAudioMixInputParameters(track: track)
             let gain = Float(layer.segment.volume)
-            p.setVolume(gain, at: .zero)
-            let fadeIn = min(layer.segment.fadeIn, length.seconds / 2), fadeOut = min(layer.segment.fadeOut, length.seconds / 2)
-            if fadeIn > 0 { p.setVolumeRamp(fromStartVolume: 0, toEndVolume: gain, timeRange: CMTimeRange(start: placed, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) }
-            if fadeOut > 0 {
-                let from = CMTimeSubtract(CMTimeAdd(placed, length), CMTime(seconds: fadeOut, preferredTimescale: 600))
-                p.setVolumeRamp(fromStartVolume: gain, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
-            }
+            let points = layer.segment.speechEnvelope ?? FadeEnvelope.points(fadeIn: layer.segment.fadeIn, fadeOut: layer.segment.fadeOut, duration: length.seconds)
+            FadeEnvelope.apply(points, volume: gain, to: p, at: placed, length: length.seconds)
             tracks.append(track)
             parameters.append(p)
         }
@@ -268,7 +263,7 @@ public enum AudioMix {
         // Every sound is read one second at a time, in order, three times (loudest second, placement, comparison), and none is
         // held at full length: the file's sound, the mix and every layer each used to be a full-length array (a 10-minute film
         // with one music layer held about 1.5 GB of samples, more than an iPhone gives an app).
-        struct Sound { var asset: AVAsset; var track: AVAssetTrack; var range: CMTimeRange; var first: Int; var limit: Int; var volume: Double; var fadeIn: Double; var fadeOut: Double; var length: Double }
+        struct Sound { var asset: AVAsset; var track: AVAssetTrack; var range: CMTimeRange; var first: Int; var limit: Int; var volume: Double; var fadeIn: Double; var fadeOut: Double; var length: Double; var envelope: [FadePoint]? = nil }
         var sounds: [(sound: Sound, name: String)] = []
         for segment in audio {
             let asset = try await assets.asset(for: segment.source)
@@ -280,7 +275,7 @@ public enum AudioMix {
             // the fade out ends where the mix ends the layer: at the end of its sound, or at the end of the file when it runs past it
             let length = min(range.duration.seconds, durationA.seconds - at.seconds)
             sounds.append((Sound(asset: asset, track: track, range: range, first: Int((at.seconds * rate).rounded()), limit: min(Int(range.duration.seconds * rate) + 2048, total - Int((at.seconds * rate).rounded())),
-                                 volume: segment.volume, fadeIn: segment.fadeIn, fadeOut: segment.fadeOut, length: length), segment.source.displayName))
+                                 volume: segment.volume, fadeIn: segment.fadeIn, fadeOut: segment.fadeOut, length: length, envelope: segment.speechEnvelope), segment.source.displayName))
         }
         let baseSound = baseTrack.map { Sound(asset: a, track: $0, range: CMTimeRange(start: .zero, duration: durationA), first: 0, limit: total, volume: 1, fadeIn: 0, fadeOut: 0, length: durationA.seconds) }
         guard CutVerifier.PCMStream(asset: b, track: outTrack, range: CMTimeRange(start: .zero, duration: durationB), settings: settings) != nil else {
@@ -289,7 +284,7 @@ public enum AudioMix {
         let actualSound = Sound(asset: b, track: outTrack, range: CMTimeRange(start: .zero, duration: durationB), first: 0, limit: total + 4096, volume: 1, fadeIn: 0, fadeOut: 0, length: 0)
         func lane(_ sound: Sound?) -> MixLane { MixLane(sound.flatMap { CutVerifier.PCMStream(asset: $0.asset, track: $0.track, range: $0.range, settings: settings) },
                                                        first: sound?.first ?? 0, limit: sound?.limit ?? 0, volume: sound?.volume ?? 1, fadeIn: sound?.fadeIn ?? 0,
-                                                       fadeOut: sound?.fadeOut ?? 0, length: sound?.length ?? 0, rate: rate, frames: frames) }
+                                                       fadeOut: sound?.fadeOut ?? 0, length: sound?.length ?? 0, envelope: sound?.envelope, rate: rate, frames: frames) }
 
         // 1. each layer's loudest whole second, on its own
         var loudest = [Int?](repeating: nil, count: sounds.count)
@@ -396,11 +391,14 @@ public enum AudioMix {
 final class MixLane {
     private let stream: CutVerifier.PCMStream?
     private let first: Int, limit: Int, frames: Int
+    private let envelope: [FadePoint]?
+    private var corner = 0
     private let volume: Double, fadeIn: Double, fadeOut: Double, length: Double, rate: Double
     private var read = 0            // frames of the sound taken so far
     private var ended = false
 
-    init(_ stream: CutVerifier.PCMStream?, first: Int, limit: Int, volume: Double, fadeIn: Double, fadeOut: Double, length: Double, rate: Double, frames: Int) {
+    init(_ stream: CutVerifier.PCMStream?, first: Int, limit: Int, volume: Double, fadeIn: Double, fadeOut: Double, length: Double, envelope: [FadePoint]? = nil, rate: Double, frames: Int) {
+        self.envelope = envelope
         self.stream = stream; self.first = first; self.limit = limit; self.volume = volume
         self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.length = length; self.rate = rate; self.frames = frames
     }
@@ -418,8 +416,15 @@ final class MixLane {
         for f in 0..<(samples.count / 2) {
             let t = Double(read + f) / rate
             var g = volume
-            if fadeIn > 0, t < fadeIn { g *= t / fadeIn }
-            if fadeOut > 0, t > length - fadeOut { g *= max((length - t) / fadeOut, 0) }
+            if let envelope, envelope.count >= 2 {
+                while corner + 2 < envelope.count && t >= envelope[corner + 1].time { corner += 1 }
+                let a = envelope[corner], b = envelope[corner + 1]
+                let fraction = min(1, max(0, (t - a.time) / max(1e-9, b.time - a.time)))
+                g *= a.gain + (b.gain - a.gain) * fraction
+            } else {
+                if fadeIn > 0, t < fadeIn { g *= t / fadeIn }
+                if fadeOut > 0, t > length - fadeOut { g *= max((length - t) / fadeOut, 0) }
+            }
             let o = (from - start + f) * 2
             out[o] = Float(g) * samples[2 * f]
             out[o + 1] = Float(g) * samples[2 * f + 1]

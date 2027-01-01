@@ -8,6 +8,47 @@ public struct OverlayStyle: Codable, Hashable, Sendable {
     public static let stretchRange = 0.2...5.0
     public static let `default` = OverlayStyle(opacity: 1, scale: 0.4, centerX: 0.75, centerY: 0.75)
 
+    public struct Keyframe: Hashable, Codable, Sendable {
+        public let time: Double
+        let x, y, scale, opacity: Double
+        public init(time: Double, style: OverlayStyle) {
+            self.time = time
+            x = style.centerX
+            y = style.centerY
+            scale = style.scale
+            opacity = style.opacity
+        }
+    }
+
+    // Times are measured in the overlay source, so cutting out a section never restarts a move.
+    public private(set) var keyframes: [Keyframe]?
+    public mutating func setMotion(_ frames: [Keyframe]) {
+        let sorted = frames.filter {
+            $0.time.isFinite && $0.time >= 0 && (0...1).contains($0.x) && (0...1).contains($0.y) &&
+            Self.scaleRange.contains($0.scale) && (0...1).contains($0.opacity)
+        }.sorted { $0.time < $1.time }
+        var unique = [Keyframe]()
+        for frame in sorted where unique.last?.time != frame.time { unique.append(frame) }
+        keyframes = unique.count >= 2 ? unique : nil
+    }
+
+    public func evaluated(at seconds: Double) -> Self {
+        guard let frames = keyframes, let first = frames.first, let last = frames.last, seconds.isFinite else { return self }
+        var low = 0, high = frames.count - 1
+        while low + 1 < high {
+            let mid = (low + high) / 2
+            if frames[mid].time <= seconds { low = mid } else { high = mid }
+        }
+        let a = frames[low], b = frames[high]
+        let t = seconds <= first.time ? 0 : seconds >= last.time ? 1 : (seconds - a.time) / (b.time - a.time)
+        var copy = self
+        copy.centerX = a.x + (b.x - a.x) * t
+        copy.centerY = a.y + (b.y - a.y) * t
+        copy.scale = a.scale + (b.scale - a.scale) * t
+        copy.opacity = a.opacity + (b.opacity - a.opacity) * t
+        return copy
+    }
+
     public var opacity: Double
     public var scale: Double
     public var centerX: Double
@@ -32,7 +73,7 @@ public struct OverlayStyle: Codable, Hashable, Sendable {
         self.stretchY = min(max(stretchY, Self.stretchRange.lowerBound), Self.stretchRange.upperBound)
     }
 
-    private enum CodingKeys: String, CodingKey { case opacity, scale, centerX, centerY, stretchX, stretchY, cropLeft, cropRight, cropTop, cropBottom }
+    private enum CodingKeys: String, CodingKey { case keyframes, opacity, scale, centerX, centerY, stretchX, stretchY, cropLeft, cropRight, cropTop, cropBottom }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(opacity: try c.decode(Double.self, forKey: .opacity), scale: try c.decode(Double.self, forKey: .scale),
@@ -40,6 +81,7 @@ public struct OverlayStyle: Codable, Hashable, Sendable {
                   stretchX: try c.decodeIfPresent(Double.self, forKey: .stretchX) ?? 1, stretchY: try c.decodeIfPresent(Double.self, forKey: .stretchY) ?? 1,
                   cropLeft: try c.decodeIfPresent(Double.self, forKey: .cropLeft) ?? 0, cropRight: try c.decodeIfPresent(Double.self, forKey: .cropRight) ?? 0,
                   cropTop: try c.decodeIfPresent(Double.self, forKey: .cropTop) ?? 0, cropBottom: try c.decodeIfPresent(Double.self, forKey: .cropBottom) ?? 0)
+        setMotion(try c.decodeIfPresent([Keyframe].self, forKey: .keyframes) ?? [])
     }
 }
 

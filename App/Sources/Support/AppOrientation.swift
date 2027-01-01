@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// On iPhone the app stays upright except while the full-screen preview is open (the same arrangement as in Taption
+/// On iPhone the app stays upright except in full-screen preview and framing (the same arrangement as in Taption
 /// Encoder: the app delegate answers with whatever `AppOrientationController` currently allows). On iPad every
 /// orientation is always allowed: an iPad app has to turn with the device and live in Split View and Stage Manager
 /// windows (TN3192), so the lock is never applied there.
@@ -33,7 +33,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // a video editor plays its sound with the ring/silent switch on silent, as every editor and player does; the default
         // (ambient) session is silenced by the switch, which looked like "no sound on play"
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // Activation can wait on the audio server. Keep the first screen responsive.
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
         return true
     }
 

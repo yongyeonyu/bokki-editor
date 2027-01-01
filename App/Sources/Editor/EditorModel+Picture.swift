@@ -6,8 +6,8 @@ import CoreGraphics
 extension EditorModel {
     /// Sets the target clip's adjustment inside an edit session (no undo step of its own).
     func liveSetClipAdjust(_ adjust: ClipAdjust) {
-        guard let clipID = targetCut?.clipID, adjust != targetClipAdjust else { return }
-        liveEdit { $0.setClipAdjust(clipID: clipID, adjust: adjust) }
+        guard let cutID = targetCut?.id, adjust != targetClipAdjust else { return }
+        liveEdit { $0.setFrame(cutID: cutID, adjust: adjust) }
     }
 
     /// Shows the whole picture (no crop, no free rotation or zoom) with the crop box on it.
@@ -45,7 +45,7 @@ extension EditorModel {
         let shown = targetClipAdjust
         let seen = insets.seen(turns: shown.quarterTurns, flipped: shown.isFlipped)
         liveSetClipAdjust(ClipAdjust(quarterTurns: shown.quarterTurns, isFlipped: shown.isFlipped, cropLeft: seen.left, cropRight: seen.right,
-                                     cropTop: seen.top, cropBottom: seen.bottom, angle: original.angle, zoom: original.zoom))
+                                     cropTop: seen.top, cropBottom: seen.bottom, angle: original.angle, zoom: original.zoom, offsetX: original.offsetX, offsetY: original.offsetY))
         endSheetEdit(keep: true)
     }
 
@@ -54,24 +54,6 @@ extension EditorModel {
         if pictureCropMode { liveSetClipAdjust(ClipAdjust()); cropOriginal = ClipAdjust() } else { setTargetClipAdjust(ClipAdjust()) }
     }
 
-    // MARK: two fingers
-
-    func pictureGestureBegan() { beginSheetEdit() }
-
-    /// `angle` in degrees and `zoom` relative to where the gesture started (`base`). The angle sticks to the quarter
-    /// turns within 3°.
-    func pictureGestureChanged(base: ClipAdjust, rotation: Double, magnification: Double) {
-        var angle = base.angle + rotation
-        while angle > 180 { angle -= 360 }
-        while angle < -180 { angle += 360 }
-        if let near = [-180.0, -90, 0, 90, 180].first(where: { abs($0 - angle) < 3 }) { angle = near }
-        var next = base
-        next = ClipAdjust(quarterTurns: base.quarterTurns, isFlipped: base.isFlipped, cropLeft: base.cropLeft, cropRight: base.cropRight,
-                          cropTop: base.cropTop, cropBottom: base.cropBottom, angle: angle, zoom: base.zoom * magnification)
-        liveSetClipAdjust(next)
-    }
-
-    func pictureGestureEnded() { endSheetEdit(keep: true) }
 }
 
 /// The four sides cut away, as fractions of a picture.

@@ -39,7 +39,7 @@ struct CutBenchmark {
             let provider = FileSourceProvider(grids: grids)
             #endif
             // Include all file writing, retry and verification work. Exclude initial editor loading.
-            for n in [1, 12] {
+            for n in [1, 12, 60] {
                 let edit = n == 1 ? EditPlan(segments: [
                     CutSegment(source: source, start: RationalTime(grid.times[9000]), end: RationalTime(grid.times[9150]))
                 ]) : plan(n)
@@ -48,7 +48,7 @@ struct CutBenchmark {
                     let dest = output.appendingPathComponent("cuts-\(n)-\(i).mov")
                     let start = now()
                     CutExporter.perfTrace = { line in
-                        if line.contains("export done") { print(n, i, "writer ms", now() - start) }
+                        if line.hasPrefix("round ") { print(n, i, line, "elapsed ms", now() - start) }
                     }
                     defer { CutExporter.perfTrace = nil }
                     let result = try await CutExporter.exportVerified(plan: edit, destination: dest, options: options,

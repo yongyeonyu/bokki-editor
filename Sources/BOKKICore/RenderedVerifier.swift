@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 
 /// Checks for segments that were re-encoded (speed change, volume change, forced fallback). They can never be
 /// byte-identical, so instead of hashes these checks prove: same frame count, display times exactly where the
@@ -34,14 +35,14 @@ extension CutVerifier {
             expected = inRange.map { CMTimeSubtract($0, range.start).seconds / effective }
         }
         let mapping = MediaEditIndex(segments: try await outputTrack.load(.segments))
-        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
+        let read = try await videoTiming(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
         var worst = 0.0
         if read.shown.count != expected.count {
             let message = "\(label): " + tr("re-encoded cut has \(read.shown.count) frames, expected \(expected.count)", "재인코딩한 컷의 프레임이 \(read.shown.count)개입니다 (예상 \(expected.count)개)")
             guard abs(read.shown.count - expected.count) <= 1 else { fail(message); return }
             edgeProblem(message)
         } else {
-            for (want, frame) in zip(expected, read.shown) { worst = max(worst, abs(frame.time.seconds - want)) }
+            for (want, frame) in zip(expected, read.shown) { worst = max(worst, abs(frame.seconds - want)) }
             if worst > renderedTimeTolerance {
                 let message = "\(label): " + String(format: tr("re-encoded frame display time is off by up to %.3f ms", "재인코딩한 프레임 표시 시각이 최대 %.3fms 어긋남"), worst * 1000)
                 // more than a frame off is a wrong picture, not an edge
@@ -50,8 +51,8 @@ extension CutVerifier {
                 edgeProblem(message)
             }
         }
-        guard read.hiddenHashes.isEmpty else {
-            fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
+        guard read.hiddenCount == 0 else {
+            fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenCount) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenCount)프레임)"))
             return
         }
         // Measured on the finished file: against the reference frames the export captured while rendering (a long sped-up
@@ -86,7 +87,7 @@ extension CutVerifier {
         let frameSeconds = ConformTarget.frameDuration(fps: fps).seconds
         let expected = segment.duration.seconds / frameSeconds
         let mapping = MediaEditIndex(segments: try await outputTrack.load(.segments))
-        let read = try await videoFrames(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
+        let read = try await videoTiming(asset: output, track: outputTrack, range: outRange, origin: outRange.start, mapping: mapping, startSlack: 1.0 / 600 + 0.0001)
         // The compositor may skip repeated pictures, but the writer now fills every tick.
         // Allow one partial frame at the cut boundary.
         guard abs(Double(read.shown.count) - expected) <= 1.01, !read.shown.isEmpty else {
@@ -96,18 +97,18 @@ extension CutVerifier {
         var worst = 0.0
         // every frame must sit on the target frame grid, and the first one at the very start of the cut
         for frame in read.shown {
-            let k = (frame.time.seconds / frameSeconds).rounded()
-            worst = max(worst, abs(frame.time.seconds - k * frameSeconds))
+            let k = (frame.seconds / frameSeconds).rounded()
+            worst = max(worst, abs(frame.seconds - k * frameSeconds))
         }
-        if let first = read.shown.first, first.time.seconds > 2 * frameSeconds + 0.002 {
-            fail("\(label): " + String(format: tr("the converted cut starts %.1f ms late", "변환한 컷이 %.1fms 늦게 시작합니다"), first.time.seconds * 1000)); return
+        if let first = read.shown.first, first.seconds > 2 * frameSeconds + 0.002 {
+            fail("\(label): " + String(format: tr("the converted cut starts %.1f ms late", "변환한 컷이 %.1fms 늦게 시작합니다"), first.seconds * 1000)); return
         }
         guard worst <= renderedTimeTolerance else {
             fail("\(label): " + String(format: tr("converted frame display time is off by up to %.3f ms", "변환한 프레임 표시 시각이 최대 %.3fms 어긋남"), worst * 1000))
             return
         }
-        guard read.hiddenHashes.isEmpty else {
-            fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenHashes.count)프레임)"))
+        guard read.hiddenCount == 0 else {
+            fail("\(label): " + tr("deleted footage remains hidden in the file (\(read.hiddenCount) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(read.hiddenCount)프레임)"))
             return
         }
         note("\(label): " + String(format: tr("re-encoded to match the first video: %d frames at %.2f fps, display times within %.2f ms (picture quality isn't measured because the size or frame rate changed)", "첫 영상에 맞춰 재인코딩: %d프레임, %.2f fps, 표시 시각 오차 %.2fms 이내 (크기나 프레임레이트가 바뀌어 화질은 측정하지 않음)"), read.shown.count, fps, worst * 1000))
@@ -264,7 +265,7 @@ extension CutVerifier {
         let x = mono(a, channels), y = mono(b, channelsB ?? channels)
         let window = Int(rate * 0.25), maxLag = Int(rate * 0.025)
         let n = min(x.count, y.count)
-        guard n > window + 2 * maxLag + 1 else { return nil }
+        guard window >= 4, n > window + 2 * maxLag + 1 else { return nil }
 
         // loudest window (steps of a quarter window)
         var bestStart = -1, bestEnergy = 0.0
@@ -277,16 +278,27 @@ extension CutVerifier {
         }
         guard bestStart >= 0, (bestEnergy / Double(window)).squareRoot() > 1e-3 else { return nil }
 
+        return renderedLag(x, y, start: bestStart, window: window, maxLag: maxLag)
+    }
+
+    // Only promote the winning window and its search margins to Double.
+    // Compare every sample at every lag, in order, including both endpoints.
+    static func renderedLag(_ x: [Float], _ y: [Float], start: Int, window: Int, maxLag: Int) -> Int? {
+        guard window > 0, maxLag >= 0, start >= maxLag,
+              start <= x.count - window, start <= y.count - window - maxLag else { return nil }
+        let source = x[start..<(start + window)].map(Double.init)
+        let output = y[(start - maxLag)..<(start + window + maxLag)].map(Double.init)
+        let count = vDSP_Length(window)
         var bestLag = 0, bestScore = -Double.infinity
-        x.withUnsafeBufferPointer { xp in
-            y.withUnsafeBufferPointer { yp in
+        source.withUnsafeBufferPointer { xp in
+            output.withUnsafeBufferPointer { yp in
+                guard let base = xp.baseAddress, let samples = yp.baseAddress else { return }
                 for lag in -maxLag...maxLag {
-                    var dot = 0.0, ey = 0.0
-                    for i in bestStart..<(bestStart + window) {
-                        let yv = Double(yp[i + lag])
-                        dot += Double(xp[i]) * yv; ey += yv * yv
-                    }
-                    let score = dot / max(ey.squareRoot(), 1e-12)
+                    let candidate = samples.advanced(by: maxLag + lag)
+                    var dot = 0.0, energy = 0.0
+                    vDSP_dotprD(base, 1, candidate, 1, &dot, count)
+                    vDSP_svesqD(candidate, 1, &energy, count)
+                    let score = dot / max(energy.squareRoot(), 1e-12)
                     if score > bestScore { bestScore = score; bestLag = lag }
                 }
             }

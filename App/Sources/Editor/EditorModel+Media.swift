@@ -11,6 +11,8 @@ extension EditorModel {
     // MARK: - Thumbnails and waveform
 
     private func startMediaTask(_ work: @escaping @Sendable () async -> Void) {
+        // Don't start a decoder and an audio reader for every imported clip at once.
+        guard mediaTasks.count < 2 else { waitingMedia.append(work); return }
         let token = UUID()
         mediaTasks[token] = Task.detached(priority: .utility) { [weak self] in
             await work()
@@ -20,6 +22,40 @@ extension EditorModel {
 
     private func finishMediaTask(_ token: UUID) {
         mediaTasks[token] = nil
+        if let next = waitingMedia.popFirst() {
+            // Release consumed closures, including the assets they captured.
+            if waitingMedia.isEmpty { waitingMedia = [] }
+            startMediaTask(next)
+        }
+    }
+
+    private var thumbnailLimit: Int {
+        max(1, min(100, thumbnailBudget / max(1, max(project.clips.count, thumbnails.count))))
+    }
+
+    // Leave the time slots intact. The strip already uses the nearest available
+    // picture. Late decoder callbacks must obey the reduced limit too.
+    private func spacing(for count: Int) -> Int {
+        var step = 1
+        let limit = thumbnailLimit
+        while (count + step - 1) / step > limit { step *= 2 }
+        return step
+    }
+
+    func trimThumbnails(pressure: Bool = false) {
+        if pressure { thumbnailBudget = 128 }
+        var updated = thumbnails
+        var changed = false
+        for (id, var set) in thumbnails where set.images.count > thumbnailLimit {
+            let step = spacing(for: set.images.count)
+            var pruned = false
+            for i in set.images.indices where i % step != 0 && set.images[i] != nil {
+                set.images[i] = nil
+                pruned = true
+            }
+            if pruned { updated[id] = set; changed = true }
+        }
+        if changed { thumbnails = updated }
     }
 
     func startThumbnails(for clip: ClipRef) {
@@ -29,8 +65,7 @@ extension EditorModel {
             return
         }
         let seconds = clip.duration.seconds
-        // bounded per clip (about 100 small images): many long clips must not add up to hundreds of MB
-        let count = max(8, min(100, Int(seconds / 0.5)))
+        let count = min(thumbnailLimit, max(8, Int(min(100, seconds / 0.5))))
         let times = (0..<count).map { CMTime(seconds: seconds * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
         thumbnails[clip.id] = ThumbnailSet(times: times, images: Array(repeating: nil, count: count))
         let id = clip.id
@@ -54,20 +89,25 @@ extension EditorModel {
                 batch.append((index, UIImage(cgImage: image)))
                 if batch.count >= 6 {
                     let chunk = batch; batch = []
-                    await MainActor.run { self?.applyThumbnails(chunk, clipID: id) }
+                    await self?.applyThumbnails(chunk, clipID: id)
                 }
             }
             let rest = batch
             guard !rest.isEmpty, !Task.isCancelled else { return }
             AppLog.shared.crumb("thumbnails: done")
-            await MainActor.run { self?.applyThumbnails(rest, clipID: id) }
+            await self?.applyThumbnails(rest, clipID: id)
         }
     }
 
     private func applyThumbnails(_ batch: [(Int, UIImage)], clipID: UUID) {
         guard var set = thumbnails[clipID] else { return }
-        for (i, image) in batch where i < set.images.count { set.images[i] = image }
-        thumbnails[clipID] = set
+        let step = spacing(for: set.images.count)
+        var changed = false
+        for (i, image) in batch where set.images.indices.contains(i) && i % step == 0 {
+            set.images[i] = image
+            changed = true
+        }
+        if changed { thumbnails[clipID] = set }
     }
 
     func startWaveform(for clip: ClipRef) {
@@ -78,7 +118,7 @@ extension EditorModel {
             let result = await Waveform.peaks(of: video)
             guard !Task.isCancelled else { return }
             AppLog.shared.crumb("waveform: done")
-            await MainActor.run { self?.peaks[id] = result }
+            await MainActor.run { [weak self] in self?.peaks[id] = result }
         }
     }
 }
@@ -191,8 +231,9 @@ extension EditorModel {
             else if project.clips.count >= 2 { hint("swipe", tr("Swipe the preview sideways to go to the next video.", "미리보기를 옆으로 쓸면 다음 영상으로 갑니다.")) }
             refitIfNotZoomed()
             for clip in clips { startThumbnails(for: clip); startWaveform(for: clip) }
-            lastAddedClipID = clips.last?.id
-            let addedID = clips.last?.id
+            // Reveal the start of the batch so the first cut stays reachable.
+            let addedID = clips.first?.id
+            lastAddedClipID = addedID
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 1_600_000_000)
                 if self?.lastAddedClipID == addedID { self?.lastAddedClipID = nil }

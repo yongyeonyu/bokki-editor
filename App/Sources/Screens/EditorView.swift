@@ -5,6 +5,27 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Resolve each section on its own SwiftUI body evaluation. Returning chained
+/// opaque types here previously exhausted the device stack before the first frame.
+private struct EditorSection: View {
+    let build: () -> AnyView
+    var body: some View { build() }
+}
+
+// Keep shortcut availability local. Observing the mode on editorStage
+// rebuilt the preview, timeline and toolbar together on every turn.
+private struct EditorShortcuts: ViewModifier {
+    let active: Bool
+    let makeActions: () -> EditorKeyActions
+
+    func body(content: Content) -> some View {
+        let actions = makeActions()
+        content
+            .focusedSceneValue(\.editorKeys, actions)
+            .background(EditorKeyCatcher(active: active, actions: actions).frame(width: 1, height: 1))
+    }
+}
+
 struct EditorView: View {
     @State var model: EditorModel
     let library: PhotoLibrary
@@ -50,6 +71,7 @@ struct EditorView: View {
     @State private var loadAttempt = 0
     /// The window's size class and size pick the arrangement (`EditorArrangement`): a narrow window is the phone layout.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var deckTextSize
     @Environment(\.undoManager) private var undoManager
     @State private var windowSize: CGSize = .zero
 
@@ -93,7 +115,7 @@ struct EditorView: View {
                     }.padding(24).frame(maxWidth: .infinity)
                 }.scrollBounceBehavior(.basedOnSize)
             case .ready:
-                content
+                EditorSection { AnyView(self.content) }
             }
         }
         // the keyboard of the subtitle sheet must not squeeze the editor: the preview (the only flexible part) shrank to
@@ -102,10 +124,7 @@ struct EditorView: View {
         .preferredColorScheme(.dark)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.bkMetrics, arrangement == .phone ? .compact : .regular)
-        // the hardware keyboard's shortcuts (EditorCommands, listed when ⌘ is held)
-        .focusedSceneValue(\.editorKeys, keyActions)
-        // the keys without ⌘ (Space, the arrows, Delete, Esc): see EditorKeyCatcher
-        .background(EditorKeyCatcher(active: !isTyping && !isCovered, actions: keyActions).frame(width: 1, height: 1))
+        .modifier(EditorShortcuts(active: !isTyping && !isCovered, makeActions: { self.keyActions }))
         .onChange(of: ui.sheet?.id) { _, _ in
             // a panel has no dismiss animation to wait for: its closing work runs at once (a sheet's runs in onDismiss)
             if arrangement != .phone { sheetsClosed() }
@@ -113,8 +132,8 @@ struct EditorView: View {
     }
 
     private var monitoredEditor: some View {
-        editorStage
-        .onChange(of: model.project.cuts) { old, new in
+        EditorSection { AnyView(self.editorStage) }
+        .onChange(of: lesson == 0 ? [] : model.project.cuts) { old, new in
             guard lesson != 0 else { return }
             guard !new.isEmpty else { lesson = 0; return }
             let removed = Set(old.filter(\.isDeleted).map(\.id))
@@ -129,6 +148,11 @@ struct EditorView: View {
         }
         .onChange(of: model.exportStage) { _, stage in
             if case .done = stage { lesson = 0 }
+        }
+        .sensoryFeedback(.success, trigger: model.exportStage) { previous, next in
+            guard case .done = next else { return false }
+            if case .done = previous { return false }
+            return true
         }
         .onChange(of: selectionKey) { _, _ in panelSelectionChanged() }
         .task(id: loadAttempt) {
@@ -148,11 +172,14 @@ struct EditorView: View {
             if args.contains("-save") { _ = model.save() }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.autosaveNow() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.trimThumbnails(pressure: true)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .bokkiWillSwitchLanguage)) { _ in model.autosaveNow() }
     }
 
     private var editorDialogs: some View {
-        monitoredEditor
+        EditorSection { AnyView(self.monitoredEditor) }
         .confirmationDialog(tr("Revert to the original cuts?", "원본 상태로 되돌릴까요?"), isPresented: $confirmRevert, titleVisibility: .visible) {
             Button(tr("Revert", "되돌리기"), role: .destructive) { model.revertToOriginal() }
             Button(tr("Keep edits", "편집 유지"), role: .cancel) {}
@@ -221,6 +248,7 @@ struct EditorView: View {
 
     private func acceptMovie(_ request: IncomingMovies.Request) {
         guard incoming.begin(request) else { return }
+        model.switchPage(to: .cuts)
         if model.isPlaying { model.pause() }
         let editID = model.project.id
         model.addProgress = .init(done: 0, total: 1, download: nil)
@@ -263,7 +291,7 @@ struct EditorView: View {
     }
 
     private var incomingPrompt: some View {
-        editorDialogs
+        EditorSection { AnyView(self.editorDialogs) }
             .task(id: canShowCreator) {
                 guard canShowCreator else { return }
                 if model.isPlaying { model.pause() }
@@ -290,7 +318,7 @@ struct EditorView: View {
     }
 
     private var mediaPickers: some View {
-        incomingPrompt
+        EditorSection { AnyView(self.incomingPrompt) }
         .photosPicker(isPresented: $ui.chooseScenes, selection: $sceneItems, maxSelectionCount: nil, selectionBehavior: .ordered,
                       matching: .any(of: [.videos, .images]), photoLibrary: .shared())
         .onChange(of: sceneItems) { _, items in
@@ -325,12 +353,13 @@ struct EditorView: View {
     }
 
     var body: some View {
-        mediaPickers
+        EditorSection { AnyView(self.mediaPickers) }
         .onChange(of: model.propertiesRequest) { _, kind in
             guard let kind else { return }
             switch kind { case .subtitle: ui.sheet = .subtitle(.text); case .audio: ui.sheet = .audio; case .overlay: ui.sheet = .overlay }
             model.propertiesRequest = nil
         }
+        .sheet(item: $ui.pagePanel) { PagePanelView(model: model, panel: $0) }
         .sheet(isPresented: $model.showStartCanvas) { CanvasStartSheet(model: model) }
         .sheet(isPresented: $model.showOutputOptions) {
             OutputSheet(model: model) { model.showOutputOptions = false; Task { await model.requestExport() } }
@@ -468,10 +497,14 @@ struct EditorView: View {
                                apply: { model.applyTimelapse($0) })
                     .bkSheetHeight(380)
             }
+        case .framing:
+            if let cut = model.targetCut {
+                FrameControls(model: model, cutID: cut.id, draft: model.targetClipAdjust, fill: model.targetClipFills == true)
+            }
         case .adjust:
             // the clip panel sits low, like the editors' bottom panel: the preview stays in view and keeps playing changes
             if let cut = model.targetCut, let run = model.project.speedGroupRange(ofCut: cut.id) {
-                ClipPanel(cut: cut, curve: model.targetSpeedCurve,
+                ClipPanel(cut: cut, soundOnly: model.page == .sound, curve: model.targetSpeedCurve,
                           fadeIn: model.project.cuts[run.lowerBound].fadeIn, fadeOut: model.project.cuts[run.upperBound].fadeOut,
                           apply: { speed, curve, volume, muted, fadeIn, fadeOut in
                               model.adjustTarget(speed: speed, curve: curve, volume: volume, muted: muted, fadeIn: fadeIn, fadeOut: fadeOut)
@@ -483,10 +516,14 @@ struct EditorView: View {
                     .presentationBackground(Color(white: 0.11))
             }
         case .help:
-            HelpView(onClose: { ui.sheet = nil })
+            HelpView(currentTip: model.page == .cuts && !model.project.cuts.isEmpty ? EditorGuide.hint(for: model, mediaMenu: ui.mediaMenu).text : nil, onClose: { ui.sheet = nil })
         case .look:
             if let cut = model.targetCut {
-                LookPanel(current: cut.look, still: { await model.lookStill() }, apply: { model.applyLook($0, allCuts: $1) })
+                LookPanel(current: cut.look, tab: ui.colorTab,
+                          allowLog: model.captureInfo[cut.clipID]?.capture.lookApplied != true &&
+                            model.captureInfo[cut.clipID]?.capture.calibrationApplied != true &&
+                            model.project.clip(cut.clipID)?.assetIdentifier.hasPrefix("bokki-render:") != true,
+                          still: { await model.lookStill() }, apply: { model.applyLook($0, allCuts: $1, sameSource: $2) })
                     .bkSheetHeight(560)
             }
         case .soundEffects:
@@ -498,7 +535,7 @@ struct EditorView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            if model.project.clips.isEmpty {
+            if model.sourceRail.clips.isEmpty {
                 // nothing to edit yet: the start screen (docs/UX-MODEL.md), not the editor's empty bars and rows
                 startTopBar
                 StartScreen(library: library, recentProjects: recentProjects, addingSamples: addingSamples,
@@ -517,52 +554,90 @@ struct EditorView: View {
                     .overlay(alignment: .topLeading) { uiTestProbe }
                     .animation(.easeInOut(duration: 0.2), value: model.toast)
             } else {
-                switch arrangement {
-                case .phone:
-                    topBar
-                    preview
-                    controlsRow
-                    ClipStrip(model: model, onAdd: nil)
-                    timelineArea
-                    if settings.showHints || lesson > 0 { hintBar }
-                    toolbar
-                case .wideLandscape:
-                    // three areas: the preview as large as it can be, the property panel beside it (what is a sheet on the
-                    // phone, so the picture stays in view while it changes), and the strip, timeline and tools full width
-                    topBar
+                EditorSection { AnyView(self.topBar) }
+                if arrangement == .wideLandscape {
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            preview
-                            controlsRow
+                            EditorSection { AnyView(self.preview) }
+                            EditorSection { AnyView(self.controlsRow) }
                         }
-                        propertyPanel
+                        EditorSection { AnyView(self.propertyPanel) }
                             .frame(width: BKLayout.sidePanel)
                             .overlay(alignment: .leading) { Rectangle().fill(BKColor.separator).frame(width: 0.5) }
                     }
-                    ClipStrip(model: model, onAdd: nil)
-                    timelineArea
-                    if settings.showHints || lesson > 0 { hintBar }
-                    toolbar
-                case .widePortrait:
-                    // the phone's stack, larger; a property sheet opens as a panel under the tools, not over the preview
-                    topBar
-                    preview
-                    controlsRow
-                    ClipStrip(model: model, onAdd: nil)
-                    timelineArea
-                    if settings.showHints || lesson > 0 { hintBar }
-                    toolbar
-                    if panelSheet != nil {
-                        propertyPanel
-                            .frame(height: min(max(windowSize.height * 0.34, 300), 440))
-                            .bkHairline(.top)
-                            .transition(.move(edge: .bottom))
-                    }
+                } else {
+                    EditorSection { AnyView(self.preview) }
+                    EditorSection { AnyView(self.controlsRow) }
                 }
+                editingDeck
             }
         }
         .animation(BKMotion.standard, value: panelSheet?.id)
         .background(Color.black.ignoresSafeArea())
+    }
+
+    // Budget the bottom deck from the window alone. Selection, tips, clip count
+    // and lane changes must never renegotiate the player's bounds.
+    private var editingDeck: some View {
+        let metrics = arrangement == .phone ? BKMetrics.compact : BKMetrics.regular
+        let dock = metrics.toolRow + 44
+        let strip = metrics.strip + BKLayout.ruler + 20
+        let preferred = strip + metrics.clipStrip + TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight + 44 + BKSpacing.xs
+        let available = windowSize.height - BKLayout.topBar - 44 - dock
+        let tracks = min(preferred, max(64, available - max(76, windowSize.height * 0.28)))
+        let panel = arrangement == .widePortrait && panelSheet != nil
+        let panelHeight = min(320, dock + max(0, tracks - strip))
+        return VStack(spacing: 0) {
+            EditorSection { AnyView(self.trackViewport(height: panel ? tracks + dock - panelHeight : tracks,
+                                                         normalHeight: preferred)) }
+            if panel {
+                EditorSection { AnyView(self.propertyPanel) }
+                    .frame(height: panelHeight)
+                    .bkHairline(.top)
+            } else {
+                HStack(spacing: 0) {
+                    EditorPageDial(model: model, ui: ui)
+                    VStack(spacing: 0) {
+                        EditorSection { AnyView(self.editorModeBar) }
+                            .frame(height: 44)
+                        EditorSection { AnyView(self.toolbar) }
+                    }
+                }
+                .frame(height: dock)
+                .background(EditorInk.dock)
+            }
+        }
+        .frame(height: tracks + dock)
+    }
+
+    // Do not attach another pan recognizer or remeasure a scrolling host on
+    // every dial turn when the full set of single-track controls already fits.
+    @ViewBuilder private func trackViewport(height: CGFloat, normalHeight: CGFloat) -> some View {
+        let compactContent = !model.hasExtraTracks && model.sceneNotes.isEmpty &&
+            lesson == 0 && deckTextSize <= .large && !choosingTips
+        if compactContent && height >= normalHeight {
+            trackRows.frame(height: height)
+        } else {
+            ScrollView(.vertical) { trackRows }
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                .defaultScrollAnchor(.center, for: .alignment)
+                .frame(height: height)
+        }
+    }
+
+    private var trackRows: some View {
+        VStack(spacing: 0) {
+            ClipStrip(model: model, onAdd: nil)
+            EditorSection { AnyView(self.timelineArea) }
+            EditorSection { AnyView(self.cutGuidance) }
+        }
+    }
+
+    @ViewBuilder private var cutGuidance: some View {
+        if model.page == .cuts {
+            if !model.sceneNotes.isEmpty { SceneNoteStrip(model: model) }
+            if settings.showHints || lesson > 0 { hintBar }
+        }
     }
 
     /// The start screen's bar: only the way to the projects, the settings and the guide. Close and Export come with the first video.
@@ -588,13 +663,13 @@ struct EditorView: View {
     private var hintBar: some View {
         let hint = EditorGuide.hint(for: model, mediaMenu: ui.mediaMenu)
         return Group {
-            if lesson > 0 {
+            if lesson > 0, !addingSamples, model.addProgress == nil {
                 HStack {
                     Text(lessonText).font(BKFont.subhead).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("sampleStep-\(lesson)")
                     Button(tr("Skip", "건너뛰기")) { lesson = 0 }.font(BKFont.caption)
                         .frame(minHeight: 44).accessibilityIdentifier("skipLesson")
-                }.padding(10).background(BKColor.stageControl)
+                }.padding(.horizontal, 14).foregroundStyle(EditorInk.muted)
             } else if !dismissedHints.contains(hint.id) {
                 HStack(spacing: 0) {
                     if choosingTips {
@@ -608,7 +683,7 @@ struct EditorView: View {
                             Text(tr("Cancel", "취소")).frame(minWidth: 64, minHeight: 44)
                         }.foregroundStyle(.secondary)
                     } else {
-                        BKHintBar(symbol: hint.symbol, text: hint.text, stateID: hint.id, accessibilityID: "editorHint") { ui.sheet = .help }
+                        BKHintBar(text: hint.text, stateID: hint.id, accessibilityID: "editorHint") { ui.sheet = .help }
                         Button { choosingTips = true } label: { Image(systemName: "xmark.circle").frame(width: 44, height: 44) }
                             .accessibilityLabel(tr("Hide tips", "팁 숨기기"))
                     }
@@ -667,19 +742,29 @@ struct EditorView: View {
     /// Close on the left; on the right the frame chip (shape and size), the grid, More,
     /// and the blue Export pill. Everything here is a component from the design system.
     private var topBar: some View {
-        let empty = model.project.clips.isEmpty
+        let empty = model.sourceRail.clips.isEmpty
         return HStack(spacing: BKSpacing.sm) {
             // every edit is saved by itself: closing keeps it and starts the next one empty
             BKIconButton(systemImage: "xmark", style: .plain, accessibilityLabel: tr("Close", "닫기")) {
                 // a running export belongs to this project: it stops with the editor (a save to Photos already under way finishes)
                 model.autosaveNow(); model.cancelExport(); onClose()
             }
-            if !empty {
-                BKChip(title: frameChipTitle, systemImage: "chevron.down", imagePlacement: .trailing, accessibilityID: "frameChip") { model.showStartCanvas = true }
-                    .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
+            if !empty && (model.page == .cuts || model.page == .captions) {
+                Button {
+                    if model.page == .captions { ui.pagePanel = .ratio }
+                    else { model.showStartCanvas = true }
+                } label: {
+                    Text(frameChipTitle).font(.subheadline.monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(EditorInk.muted)
+                .accessibilityIdentifier("frameChip")
+                .accessibilityLabel(tr("Frame shape and size", "화면 비율·크기"))
+                .accessibilityValue(frameChipTitle)
             }
             Spacer()
-            let removed = model.project.cuts.filter(\.isDeleted).count
+            let removed = model.page == .cuts ? model.stripClips.removed : 0
             if removed > 0 {
                 Button {
                     if model.isPlaying { model.pause() }
@@ -687,8 +772,7 @@ struct EditorView: View {
                 } label: {
                     Label(tr("Removed \(removed)", "지운 장면 \(removed)"), systemImage: "clock.arrow.circlepath")
                         .font(BKFont.caption).lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 7).padding(.vertical, 5)
-                        .background(.tint.opacity(0.14), in: Capsule())
+                        .foregroundStyle(EditorInk.paper)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("removedScenes")
             }
@@ -711,9 +795,13 @@ struct EditorView: View {
                     model.pause()
                     directoryOpen = true
                 } label: { Label(tr("Editing tools", "편집 도구"), systemImage: "square.grid.2x2") }
-                if model.project.isCreatorProject,
+                if model.page == .cuts || model.page == .finish, model.project.isCreatorProject,
                    model.project.overlayList.contains(where: { model.project.clip($0.clipID)?.creatorPhotoID != nil }) {
                     Button {
+                        // Creator photos are overlays. Keep the shortcut in Cuts, but let Decor
+                        // own the change and its undo, just like other overlay edits.
+                        model.switchPage(to: .finish)
+                        guard model.page == .finish else { return }
                         model.pause()
                         if model.perform({ edit in
                             let ids = Set(edit.clips.filter { $0.creatorPhotoID != nil }.map(\.id))
@@ -736,13 +824,15 @@ struct EditorView: View {
                     } label: { Label(tr("BOKKI shooting details", "BOKKI 촬영 정보"), systemImage: "camera.aperture") }
                     .accessibilityIdentifier("cameraInfo")
                 }
-                Button { addFlow { ui.chooseScenes = true } } label: { Label(tr("Add videos & photos", "영상·사진 추가"), systemImage: "photo.on.rectangle.angled") }
+                if model.page == .cuts {
+                    Button { addFlow { ui.chooseScenes = true } } label: { Label(tr("Add videos & photos", "영상·사진 추가"), systemImage: "photo.on.rectangle.angled") }
+                }
                 if removed > 0 {
                     Button { model.cycleGrid() } label: { Label(tr("Grid (\(gridLabel))", "그리드 (\(gridLabel))"), systemImage: "grid") }
                 }
-                Button { addFlow { ui.sheet = .addClips } } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") }
+                if model.page == .cuts { Button { addFlow { ui.sheet = .addClips } } label: { Label(tr("Add videos", "영상 추가"), systemImage: "plus.rectangle.on.rectangle") } }
                 Button { Task { await model.saveCurrentFrame() } } label: { Label(tr("Save frame as photo", "현재 프레임을 사진으로 저장"), systemImage: "camera.viewfinder") }
-                if !empty { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
+                if !empty && model.page == .cuts { Button { model.showStartCanvas = true } label: { Label(tr("Frame shape and size…", "화면 비율·크기…"), systemImage: "aspectratio") } }
                 Button { renameText = RootView.displayName(of: model.project); showRename = true } label: { Label(tr("Rename project…", "프로젝트 이름 바꾸기…"), systemImage: "pencil") }
                 Divider()
                 if let onProjects { Button(action: onProjects) { Label(tr("Projects", "프로젝트"), systemImage: "folder") } }
@@ -750,7 +840,7 @@ struct EditorView: View {
                 Button { ui.sheet = .help } label: { Label(tr("How to use", "사용법"), systemImage: "questionmark.circle") }
                 Divider()
                 Button(role: .destructive) { confirmRevert = true } label: { Label(tr("Revert to original", "원본으로 되돌리기"), systemImage: "arrow.counterclockwise") }
-                    .disabled(model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
+                    .disabled(model.page != .cuts || model.project.cuts.count == model.project.clips.count && !model.project.cuts.contains { $0.isDeleted || $0.needsRender || $0.transitionOut != nil })
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .medium))
                     .frame(width: BKHit.iconDense, height: BKHit.iconDense)
@@ -758,10 +848,17 @@ struct EditorView: View {
             .tint(.white)
             .accessibilityLabel(tr("More", "더 보기"))
             // Export is on the bar, not in the menu: it is what the edit is for
-            BKPrimaryButton(title: tr("Save", "저장"), size: .compact, fillsWidth: false,
-                            isEnabled: model.project.hasKeptCuts, accessibilityID: "exportVideo") {
+            Button {
                 Task { await model.openOutputOptions() }
+            } label: {
+                Text(tr("Save", "저장")).font(.headline)
+                    .foregroundStyle(model.project.hasKeptCuts ? EditorInk.accent : EditorInk.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(!model.project.hasKeptCuts)
+            .accessibilityIdentifier("exportVideo")
         }
         .padding(.horizontal, BKSpacing.sm)
         .frame(height: BKLayout.topBar)
@@ -808,17 +905,27 @@ struct EditorView: View {
     }
 
     /// The preview pages by swipe: between the videos of a project, or through the album for a single video.
-    private var pagesBySwipe: Bool { (model.clipOrder.count > 1 || onAlbumStep != nil) && model.selectedLayer == nil }
+    private var pagesBySwipe: Bool { model.selectedCutID == nil && !model.pictureCropMode && (model.sourceRail.order.count > 1 || onAlbumStep != nil) && model.selectedLayer == nil }
 
     @State private var showFullScreen = false
+
+    private var editingPicture: Bool {
+        model.selectedCutID != nil && model.page == .cuts && model.selectedLayer == nil && !model.pictureCropMode && model.targetCut?.isDeleted == false
+    }
 
     private var preview: some View {
         ZStack {
             Color.black
             EditorPlayer(model: model)
-                .modifier(PictureTwoFingerGesture(model: model))
+                .allowsHitTesting(false)
+                .accessibilityHidden(editingPicture)
+            if editingPicture, let cut = model.targetCut {
+                PictureGestures(model: model, cutID: cut.id, initial: model.targetClipAdjust)
+                    .id(cut.id)
+            }
             StillLayers(model: model)
-            SubtitleOverlay(model: model)
+            EditorSection { AnyView(SubtitleOverlay(model: self.model).allowsHitTesting(self.model.page == .captions)) }
+            CanvasGuide(model: model)
             OverlayHandles(model: model)
             PictureCropOverlay(model: model)
         }
@@ -841,7 +948,7 @@ struct EditorView: View {
                         return
                     }
                     let direction = dx < 0 ? 1 : -1
-                    if model.clipOrder.count <= 1, let step = onAlbumStep, let assetID = model.project.clips.first?.assetIdentifier {
+                    if model.sourceRail.order.count <= 1, let step = onAlbumStep, let assetID = model.project.clips.first?.assetIdentifier {
                         // Single album video: keep the edit points (JSON) before moving on; stops at the ends of the album.
                         if model.hasEdits, !model.save() {                 // never move on and lose the edits
                             withAnimation(.spring(duration: 0.25)) { pageOffset = 0 }
@@ -856,7 +963,7 @@ struct EditorView: View {
                     }
                 }
         )
-        .previewAccessibility(true, next: { _ = model.stepClip(1) }, previous: { _ = model.stepClip(-1) })
+        .previewAccessibility(!editingPicture, next: { _ = model.stepClip(1) }, previous: { _ = model.stepClip(-1) })
         // after the preview's accessibility: the toast and the progress card stay their own elements (a container id would fold them in)
         .overlay { ZStack { statusOverlays } }
         .fullScreenCover(isPresented: $showFullScreen) { FullScreenPreview(model: model) { showFullScreen = false } }
@@ -865,15 +972,22 @@ struct EditorView: View {
     /// The time of the playhead over the length of the edit, like 00:03 / 00:12, counted in the edit (deleted footage is not counted).
     /// (The exact/re-encoded split is in the export sheet.)
     private var timeBadge: some View {
-        HStack(spacing: 3) {
-            Text(Self.clock(model.editTime)).foregroundStyle(.white)
-            Text("/").foregroundStyle(.white.opacity(0.4))
-            Text(Self.clock(model.editDuration)).foregroundStyle(.white.opacity(0.6))
-            if let cut = model.targetCut, cut.isDeleted { Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.bold)).foregroundStyle(.red) }
+        let deleted = model.targetCut?.isDeleted == true
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 3) {
+                Text(Self.clock(model.editTime)).foregroundStyle(.white)
+                Text("/").foregroundStyle(.white.opacity(0.4))
+                Text(Self.clock(model.editDuration)).foregroundStyle(.white.opacity(0.6))
+            }
+            .font(BKFont.mono)
+            if deleted {
+                Text(tr("Deleted", "삭제됨")).font(.caption2.weight(.semibold)).foregroundStyle(EditorInk.accent)
+            }
         }
-        .font(BKFont.mono)
         .lineLimit(1).minimumScaleFactor(0.6)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(formatTime(model.time))
+        .accessibilityValue(deleted ? tr("Deleted", "삭제됨") : "")
         .accessibilityIdentifier("timeBadge")
     }
 
@@ -893,7 +1007,7 @@ struct EditorView: View {
                                         togglePlay: { model.togglePlay() },
                                         stepForward: { model.stepFrame(1) },
                                         nextCut: { model.jumpCut(1) }),
-            leading: { if model.project.clips.isEmpty { infoLine } else { timeBadge } },
+            leading: { if model.sourceRail.clips.isEmpty { infoLine } else { timeBadge } },
             trailing: { editHistoryControls }
         )
     }
@@ -901,7 +1015,7 @@ struct EditorView: View {
     /// Full screen, at the right end of the transport row (undo and redo are at the end of the tool row).
     private var editHistoryControls: some View {
         HStack(spacing: 0) {
-            if !model.project.clips.isEmpty {
+            if !model.sourceRail.clips.isEmpty {
                 BKTransportButton(systemImage: "arrow.up.left.and.arrow.down.right",
                                   accessibilityLabel: tr("Full screen", "전체 화면"),
                                   accessibilityID: "fullScreenButton",
@@ -918,15 +1032,15 @@ struct EditorView: View {
                     .overlay(alignment: .topLeading) { uiTestProbe }
                     .overlay(alignment: .topLeading) {
                         // while the end of the film is on screen, the + rides right behind the last cut (owner, after build 85)
-                        if let x = endPlusX { addVideosButton.offset(x: x, y: addTileTop) }
+                        if model.page == .cuts, let x = endPlusX { addVideosButton.offset(x: x, y: addTileTop) }
                     }
                 // the + that adds more videos to the project, at the end of the picture track: only while the end of
                 // the film is off screen, so there is one + at a time. It keeps its place so the timeline width stays put.
                 addVideosButton
                     .padding(.top, addTileTop)
-                    .opacity(endPlusX == nil ? 1 : 0)
-                    .allowsHitTesting(endPlusX == nil)
-                    .accessibilityHidden(endPlusX != nil)
+                    .opacity(model.page == .cuts && endPlusX == nil ? 1 : 0)
+                    .allowsHitTesting(model.page == .cuts && endPlusX == nil)
+                    .accessibilityHidden(model.page != .cuts || endPlusX != nil)
             }
         }
         .padding(.leading, 12)
@@ -966,14 +1080,14 @@ struct EditorView: View {
     /// Left edge of the + behind the last cut, in timeline points, or nil while the end of the film is off screen.
     private var endPlusX: Double? {
         guard !model.project.cuts.isEmpty, model.viewportWidth > 0 else { return nil }
-        let x = model.geometry.x(forSeconds: model.project.timelineDuration.seconds) + 2
+        let x = model.geometry.x(forSeconds: model.baseTimelineDuration.seconds) + 2
         return x >= 0 && x + 52 <= model.viewportWidth ? x : nil
     }
 
     /// Where the + sits: level with the picture track (under the ruler and the helper rows the timeline keeps space for).
     private var addTileTop: CGFloat {
         let metrics = arrangement == .phone ? BKMetrics.compact : BKMetrics.regular
-        return TimelineView.rulerHeight + (model.selectedCutID != nil ? TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight : 0)
+        return TimelineView.rulerHeight + TimelineView.bowTieRowHeight + TimelineView.speedLaneHeight
             + CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * metrics.laneOverlay + 6 + (metrics.strip - 40) / 2
     }
 
@@ -989,33 +1103,42 @@ struct EditorView: View {
         model.fit(width: width - 64)
     }
 
-    /// Two levels. The main row is what a first-time editor needs (Split, Delete, Text, Music) with the rest behind More;
-    /// a selected piece has its own row with a back arrow (Split, Join, Transition, Speed/Volume, Delete, …).
-    private var toolbar: some View {
-        let clipTools = clipTools
-        // the tools scroll sideways (no More menus); the way back and undo / redo stay put at the ends
-        return BKScrollingToolRow(row: String(describing: toolbox.context) + (model.targetCut?.isDeleted == true ? "-removed" : "")) {
+    // History belongs to the whole project and stays reachable when the tool strip scrolls.
+    private var editorModeBar: some View {
+        HStack(spacing: 0) {
             if clipTools || ui.mediaMenu {
-                BKBackTool { if clipTools { leaveClipTools() } else { ui.mediaMenu = false } }.frame(width: 40)
-                BKToolRowDivider()
-            } else {
+                BKBackTool { if clipTools { leaveClipTools() } else { ui.mediaMenu = false } }.frame(width: 44, height: 44)
+            }
+            // The edge dial leaves room for Back, Tools and both history actions on a narrow phone.
+            if !ui.mediaMenu {
                 BKToolItem(systemImage: "square.grid.2x2", title: tr("Tools", "도구"),
-                           accessibilityID: "toolDirectory", action: { model.pause(); directoryOpen = true })
-                    .frame(width: 48)
-                BKToolRowDivider()
+                           iconOnly: true, accessibilityID: "toolDirectory", action: { model.pause(); directoryOpen = true })
+                    .frame(width: 44)
             }
-        } tools: {
+            Spacer(minLength: 4)
+            BKToolItem(systemImage: "arrow.uturn.backward", title: tr("Undo", "되돌리기"),
+                       isEnabled: model.canUndo, iconOnly: true,
+                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToUndo) }, action: model.undo)
+            BKToolItem(systemImage: "arrow.uturn.forward", title: tr("Redo", "다시 실행"),
+                       isEnabled: model.canRedo, iconOnly: true,
+                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToRedo) }, action: model.redo)
+        }
+        .padding(.horizontal, windowSize.width >= 364 ? 12 : 4)
+        .background(EditorInk.dock)
+    }
+
+    /// A page owns its main row. A selected item exposes its own tools until deselected.
+    private var toolbar: some View {
+        let context = toolbox.context
+        let items = toolbox.tools(for: context)
+        let removed = model.page == .cuts && model.targetCut?.isDeleted == true
+        return BKScrollingToolRow(row: model.page.rawValue + context.rawValue + (removed ? "-removed" : ""), count: items.count) { cell in
             // the rows themselves are data: `EditorToolbox.tools(for:)`
-            ForEach(toolbox.tools) { item in
+            ForEach(items.indices, id: \.self) { index in
+                let item = items[index]
                 tool(item.symbol, item.title, disabled: item.disabled, why: item.why, label: item.label, id: item.accessibilityID, action: item.action)
+                    .frame(width: cell)
             }
-        } trailing: {
-            BKToolRowDivider()
-            // undo and redo never scroll away: the same place on every row
-            BKToolItem(systemImage: "arrow.uturn.backward", title: tr("Undo", "되돌리기"), isEnabled: model.canUndo,
-                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToUndo) }, action: model.undo).frame(width: 50)
-            BKToolItem(systemImage: "arrow.uturn.forward", title: tr("Redo", "다시 실행"), isEnabled: model.canRedo,
-                       onDisabledTap: { model.flash(EditorGuide.Why.nothingToRedo) }, action: model.redo).frame(width: 50)
         }
         // Frame stepping (VoiceOver adjusts the timeline by one frame) and fit-to-width have no buttons any more.
         .accessibilityAction(named: tr("Fit timeline", "타임라인 맞춤")) { model.fit(width: max(viewportWidth - 64, 100)) }
@@ -1040,7 +1163,7 @@ struct EditorView: View {
     }
 
     private func trySamples() {
-        guard !addingSamples, model.project.clips.isEmpty else { return }
+        guard !addingSamples, model.sourceRail.clips.isEmpty else { return }
         addingSamples = true
         model.addProgress = .init(done: 0, total: SampleVideos.numbers.count, download: nil)
         model.addTask = Task {
@@ -1052,7 +1175,7 @@ struct EditorView: View {
                     clips.append(try await SampleVideos.clip(n))
                     model.addProgress?.done = n
                 }
-                guard model.project.clips.isEmpty, try await model.insertPrepared(clips, atEnd: false),
+                guard model.sourceRail.clips.isEmpty, try await model.insertPrepared(clips, atEnd: false),
                       let first = model.project.cuts.first else { return }
                 model.time = model.snapped(CMTime(seconds: first.timelineDuration.seconds / 2, preferredTimescale: 600))
                 model.seekFull(model.time)
@@ -1072,8 +1195,12 @@ struct EditorView: View {
     /// `why` is said in a toast when the tool is tapped while it is off (EditorGuide.Why).
     private func tool(_ symbol: String, _ title: String, disabled: Bool, why: String? = nil, label: String? = nil, id: String? = nil, action: @escaping () -> Void) -> some View {
         BKToolItem(systemImage: symbol, title: title, isEnabled: !disabled, spokenTitle: label, accessibilityID: id,
-                   onDisabledTap: why.map { text in { model.flash(text) } }, action: action)
-            .frame(width: (arrangement == .phone ? BKMetrics.compact : BKMetrics.regular).scrollTool)
+                   onDisabledTap: why.map { text in { model.flash(text) } }, action: {
+                       // Freeze the target only when a tool is actually invoked.
+                       model.pause()
+                       action()
+                   })
+            .padding(.horizontal, 4)
     }
 }
 
@@ -1094,7 +1221,7 @@ extension EditorView {
     func showsInPanel(_ sheet: EditorSheet) -> Bool {
         guard arrangement != .phone else { return false }
         switch sheet {
-        case .speechStudio, .stickers, .removedScenes, .reviewDeleted, .cameraInfo, .placeCard, .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .help: return false
+        case .speechStudio, .stickers, .removedScenes, .reviewDeleted, .cameraInfo, .placeCard, .addClips, .addClipsAtEnd, .addOverlay, .addVideoSound, .framing, .help: return false
         default: return true
         }
     }
@@ -1194,23 +1321,23 @@ extension EditorView {
     /// Something modal covers the editor (an album, the guide, the frame, output and export sheets): no shortcut acts behind it.
     var isCovered: Bool {
         if let sheet = ui.sheet, !showsInPanel(sheet) { return true }
-        return directoryOpen || model.showStartCanvas || model.showOutputOptions || model.exportStage != .idle || ui.filePick != nil
+        return directoryOpen || ui.pagePanel != nil || model.showStartCanvas || model.showOutputOptions || model.exportStage != .idle || ui.filePick != nil
             || ui.showImagePicker || confirmRevert || confirmDiscard
     }
 
     /// The shortcuts call what the buttons call; nothing here edits on its own.
     var keyActions: EditorKeyActions {
         let model = model, ui = ui, undoManager = undoManager
-        let ready = model.loadState == .ready && !model.project.clips.isEmpty
+        let ready = model.loadState == .ready && !model.sourceRail.clips.isEmpty
         let free = ready && !isCovered && !showFullScreen
         let typing = isTyping
         return EditorKeyActions(
             canPlay: ready && !isCovered && !typing,
             canStep: ready && !isCovered && !typing,
-            canEdit: free && !typing,
+            canEdit: free && !typing && (model.page == .cuts || model.selectedLayer != nil),
             canUndo: typing ? (undoManager?.canUndo ?? false) : (free && model.canUndo),
             canRedo: typing ? (undoManager?.canRedo ?? false) : (free && model.canRedo),
-            canDuplicate: free && !typing && model.canDuplicateTarget,
+            canDuplicate: free && !typing && model.page == .cuts && model.canDuplicateTarget,
             canExport: free && !typing && model.project.hasKeptCuts,
             canEscape: ready && !isCovered,
             togglePlay: { model.togglePlay() },

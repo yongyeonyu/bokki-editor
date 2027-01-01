@@ -92,7 +92,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["mediaTool"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — nothing is selected any more")
         XCTAssertEqual(selection(), "none", "the selection stays cleared after the add flow")
     }
@@ -101,16 +101,20 @@ final class SelectionBeforeAddUITests: XCTestCase {
     func testAddingVideosLetsGoOfTheSelectedSubtitleFirst() {
         waitForTimeline()
         // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        app.goToEditorPage("captions")
         let add = app.buttons["Text"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
         XCTAssertTrue(waitForSelection("subtitle"), "the new subtitle is selected (sel=\(selection()))")
         XCTAssertTrue(app.buttons["Subtitle"].firstMatch.exists, "the subtitle tool row is up")
+        XCTAssertFalse(app.buttons["addVideosTile"].exists)
+        app.goToEditorPage("cuts")
+        XCTAssertTrue(waitForSelection("none"), cutlist.label)
 
         tapAddVideosAndWaitForPicker()
         closePicker()
 
-        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["mediaTool"].firstMatch.waitForExistence(timeout: 10),
                       "the plain tool row is back — the subtitle was let go")
         XCTAssertEqual(selection(), "none")
     }
@@ -119,6 +123,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
     func testAddOverlayLetsGoOfTheSelectedSubtitleFirst() {
         waitForTimeline()
         // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        app.goToEditorPage("captions")
         let add = app.buttons["Text"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
@@ -130,16 +135,17 @@ final class SelectionBeforeAddUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the subtitle sheet opens")
         app.buttons["applySubtitle"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "Done closes the subtitle sheet")
-        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10))
+        app.goToEditorPage("finish")
+        XCTAssertTrue(waitForSelection("none"), cutlist.label)
 
-        let overlay = app.buttons["addOverlayTool"].firstMatch
+        let overlay = app.buttons["decorOverlay"].firstMatch
         XCTAssertTrue(overlay.waitForExistence(timeout: 5))
         overlay.tap()
         XCTAssertTrue(waitForSelection("none", timeout: 3), "the overlay picker starts with nothing selected (sel=\(selection()))")
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the overlay picker opens")
         closePicker()
-        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["decorOverlay"].firstMatch.waitForExistence(timeout: 10))
     }
 
     /// The main row's own tabs, pressed with nothing selected: the funnel must not swallow them. (With a piece selected
@@ -149,6 +155,7 @@ final class SelectionBeforeAddUITests: XCTestCase {
         waitForTimeline()
         XCTAssertEqual(selection(), "none", "nothing is selected at launch")
 
+        app.goToEditorPage("sound")
         app.buttons["Music"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Add music from Files…"].firstMatch.waitForExistence(timeout: 10),
                       "Music opens its menu")
@@ -165,18 +172,20 @@ final class SelectionBeforeAddUITests: XCTestCase {
             cutPoint().tap()                                        // select the cut under the playhead
             XCTAssertTrue(waitForSelection("cut"), "\(lane): the cut is selected: \(cutlist.label)")
 
+            app.goToEditorPage("sound")
+            XCTAssertTrue(waitForSelection("none"), cutlist.label)
             let pill = app.buttons["emptySegment-\(lane)"].firstMatch
             XCTAssertTrue(pill.waitForExistence(timeout: 10), "\(lane): the empty lane offers its +")
             pill.tap()
-            // the tap that leaves the cut only moves the selection to the stretch: no picker over a cut that was being edited
+            // Switching modes cleared the cut. The first tap only selects the stretch.
             XCTAssertTrue(waitForSelection("empty", timeout: 3),
-                          "\(lane): the first tap lets go of the cut and selects the stretch (sel=\(selection()))")
+                          "\(lane): after switching modes, the first tap selects the stretch (\(cutlist.label))")
             let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
             XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "\(lane): nothing opens on the first tap")
             pill.tap()
             XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "\(lane): the second tap opens the picker")
             closePicker()
-            XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 10),
+            XCTAssertTrue(app.buttons["clipSound"].firstMatch.waitForExistence(timeout: 10),
                           "\(lane): the plain tool row is back")
         }
     }
@@ -187,14 +196,45 @@ final class SelectionBeforeAddUITests: XCTestCase {
         cutPoint().tap()
         XCTAssertTrue(waitForSelection("cut"), "the cut under the playhead is selected (sel=\(selection()))")
 
+        app.goToEditorPage("captions")
+        XCTAssertTrue(waitForSelection("none"), cutlist.label)
         let pill = app.buttons["emptySegment-subtitle"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the empty subtitle lane offers its +")
         pill.tap()
-        XCTAssertTrue(waitForSelection("empty"), "the first tap lets go of the cut and selects the stretch (sel=\(selection()))")
+        XCTAssertTrue(waitForSelection("empty"), "after switching modes, the first tap selects the stretch (\(cutlist.label))")
         XCTAssertFalse(app.descendants(matching: .any)["subtitleText"].firstMatch.waitForExistence(timeout: 2), "and opens nothing")
         pill.tap()
         XCTAssertTrue(waitForSelection("subtitle"), "the second tap adds a cue that takes the selection (sel=\(selection()))")
         XCTAssertTrue(app.descendants(matching: .any)["subtitleText"].firstMatch.waitForExistence(timeout: 10),
                       "and its text editor opens")
+    }
+}
+
+
+extension XCUIApplication {
+    /// Use the visible dial, including the wrap from Cuts to Color. Never write app state.
+    func goToEditorPage(_ destination: String) {
+        let modes = ["cuts", "captions", "finish", "sound", "color"]
+        let probe = descendants(matching: .any)["cutlist"].firstMatch
+        guard probe.waitForExistence(timeout: 15),
+              let current = modes.firstIndex(where: { probe.label.contains(";page=" + $0 + ";") }),
+              let target = modes.firstIndex(of: destination) else {
+            return XCTFail("Missing editor mode for \(destination): \(probe.debugDescription)")
+        }
+        var index = current
+        let delta = (target - index + modes.count) % modes.count
+        let stride = delta <= modes.count / 2 ? 1 : modes.count - 1
+        while index != target {
+            index = (index + stride) % modes.count
+            let item = buttons["page-" + modes[index]].firstMatch
+            guard item.waitForExistence(timeout: 12),
+                  item.wait(for: \.isEnabled, toEqual: true, timeout: 20),
+                  item.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
+                return XCTFail("Dial cannot reach \(modes[index]): \(probe.label)")
+            }
+            item.tap()
+            XCTAssertTrue(item.wait(for: \.isSelected, toEqual: true, timeout: 10), probe.label)
+        }
+        XCTAssertTrue(probe.label.contains(";page=" + destination + ";"), probe.label)
     }
 }

@@ -14,19 +14,24 @@ public struct ClipAdjust: Hashable, Sendable, Codable {
     public var cropRight: Double
     public var cropTop: Double
     public var cropBottom: Double
-    /// Free rotation on top of the quarter turns, in degrees clockwise (-180…180), and a zoom (1…4) about the picture's
+    /// Free rotation on top of the quarter turns, in degrees clockwise (-180…180), and a zoom (0.1…4) about the picture's
     /// centre, both set with two fingers on the preview. The picture keeps its place and size in the frame; a turned or
     /// zoomed picture is cut off at the frame's edges (zoom in to hide the corners a rotation leaves).
     public var angle: Double
     public var zoom: Double
+    /// Translation as fractions of the displayed canvas, positive right and down.
+    public var offsetX: Double
+    public var offsetY: Double
 
     /// The most that may be cropped away across one direction: something must stay.
     public static let cropLimit = 0.9
 
     public init(quarterTurns: Int = 0, isFlipped: Bool = false, cropLeft: Double = 0, cropRight: Double = 0, cropTop: Double = 0, cropBottom: Double = 0,
-                angle: Double = 0, zoom: Double = 1) {
+                angle: Double = 0, zoom: Double = 1, offsetX: Double = 0, offsetY: Double = 0) {
         self.angle = min(max(angle, -180), 180)
-        self.zoom = min(max(zoom, 1), 4)
+        self.zoom = min(max(zoom, 0.1), 4)
+        self.offsetX = min(max(offsetX, -1), 1)
+        self.offsetY = min(max(offsetY, -1), 1)
         self.quarterTurns = ((quarterTurns % 4) + 4) % 4
         self.isFlipped = isFlipped
         let clamp: (Double) -> Double = { min(max($0, 0), Self.cropLimit) }
@@ -37,9 +42,9 @@ public struct ClipAdjust: Hashable, Sendable, Codable {
     }
 
     public var isCropped: Bool { cropLeft > 0 || cropRight > 0 || cropTop > 0 || cropBottom > 0 }
-    public var isIdentity: Bool { quarterTurns == 0 && !isFlipped && !isCropped && angle == 0 && zoom == 1 }
+    public var isIdentity: Bool { quarterTurns == 0 && !isFlipped && !isCropped && angle == 0 && zoom == 1 && offsetX == 0 && offsetY == 0 }
 
-    private enum CodingKeys: String, CodingKey { case quarterTurns, isFlipped, cropLeft, cropRight, cropTop, cropBottom, angle, zoom }
+    private enum CodingKeys: String, CodingKey { case quarterTurns, isFlipped, cropLeft, cropRight, cropTop, cropBottom, angle, zoom, offsetX, offsetY }
 
     // adjustments saved before free rotation have no angle or zoom
     public init(from decoder: Decoder) throws {
@@ -51,7 +56,9 @@ public struct ClipAdjust: Hashable, Sendable, Codable {
                   cropTop: try c.decodeIfPresent(Double.self, forKey: .cropTop) ?? 0,
                   cropBottom: try c.decodeIfPresent(Double.self, forKey: .cropBottom) ?? 0,
                   angle: try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0,
-                  zoom: try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1)
+                  zoom: try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1,
+                  offsetX: try c.decodeIfPresent(Double.self, forKey: .offsetX) ?? 0,
+                  offsetY: try c.decodeIfPresent(Double.self, forKey: .offsetY) ?? 0)
     }
 
     public func turned(clockwise: Bool) -> ClipAdjust {

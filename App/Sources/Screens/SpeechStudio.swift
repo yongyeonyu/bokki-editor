@@ -13,7 +13,12 @@ struct SpeechStudio: View {
     @State private var running: Task<Void, Never>?
     @State private var file: URL?
     @State private var player: AVAudioPlayer?
-    @State private var mode = 0
+    @State private var mode: Int
+
+    init(model: EditorModel) {
+        self.model = model
+        _mode = State(initialValue: model.page == .captions ? 0 : 1)
+    }
     @State private var includeLayers = false
     @State private var preparedProject: EditProject?
     @State private var playing = false
@@ -27,11 +32,12 @@ struct SpeechStudio: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker(tr("Tool", "도구"), selection: $mode) {
-                    Text(tr("Captions", "자동 자막")).tag(0)
-                    Text(tr("Narrator", "AI 내레이션")).tag(1)
-                    Text(tr("Record", "직접 녹음")).tag(2)
-                }.pickerStyle(.segmented).disabled(recorder != nil || running != nil)
+                if model.page == .sound {
+                    Picker(tr("Tool", "도구"), selection: $mode) {
+                        Text(tr("Narrator", "AI 내레이션")).tag(1)
+                        Text(tr("Record", "직접 녹음")).tag(2)
+                    }.pickerStyle(.segmented).disabled(recorder != nil || running != nil)
+                }
                 if mode == 0 {
                     Section {
                         Toggle(tr("Include added audio", "추가한 소리도 포함"), isOn: Binding(

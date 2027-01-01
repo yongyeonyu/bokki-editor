@@ -7,7 +7,11 @@ import SwiftUI
 /// The looks the app ships (`Resources/Looks/*.cubebin`) with the names shown on screen, in the order shown.
 enum LookCatalog {
     static let all = CameraLookCatalog.available
-    static func name(_ id: String) -> String { all.first { $0.id == id }?.name ?? id }
+    static func name(_ id: String) -> String {
+        if id.hasPrefix("user-") { return tr("Imported LUT", "가져온 LUT") }
+        if id == "editor-neutral" { return tr("Adjustments", "색보정") }
+        return all.first { $0.id == id }?.name ?? id
+    }
     /// Called once at launch: the engine reads the tables from the app bundle.
     static func install() { LookLibrary.folder = Bundle.main.resourceURL }
 }
@@ -53,10 +57,10 @@ extension EditorModel {
     }
 
     /// The target cut's look (`nil`: none), or every cut's with `allCuts`; one undo step. The clip is made right after.
-    func applyLook(_ look: CutLook?, allCuts: Bool) {
+    func applyLook(_ look: CutLook?, allCuts: Bool, sameSource: Bool = false) {
         guard let cut = targetCut, !cut.isDeleted else { return }
         looks.failed.removeAll()
-        guard perform({ try $0.setLook(look, cutID: cut.id, allCuts: allCuts) }) else { return }
+        guard perform({ try $0.setLook(look, cutID: cut.id, allCuts: allCuts, sameSource: sameSource) }) else { return }
         EditorAnalytics.feature("look", look == nil ? "remove" : "apply")
         if let look {
             flash(String(format: allCuts ? tr("Filter on every cut: %@", "모든 컷에 필터: %@") : tr("Filter: %@", "필터: %@"), LookCatalog.name(look.id)))
@@ -69,11 +73,12 @@ extension EditorModel {
     func ensureLooks() {
         guard looks.task == nil else { return }
         var missing: [(cut: Cut, url: URL, source: SourceRef)] = []
+        var queued = Set<URL>()
         for cut in project.cuts where cut.look != nil && !cut.isDeleted {
             // a clip given up on (failed or stopped) is tried again only once it exists: a save made it in the cache
             guard let url = lookURL(for: cut), let source = timelapseSource(for: cut), lookTrack(for: cut) == nil,
                   !looks.failed.contains(url) || madeLook(for: cut) != nil,
-                  !missing.contains(where: { $0.url == url }) else { continue }
+                  queued.insert(url).inserted else { continue }
             missing.append((cut, url, source))
         }
         guard !missing.isEmpty else { return }

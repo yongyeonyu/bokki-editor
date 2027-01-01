@@ -55,6 +55,8 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
     public var centerY: Double
     public var background: Bool
     public var outline: Double
+    public var wordHighlight: Bool? = nil
+    public var shadow: Double
     public var bold: Bool
     /// A font family of the device (nil: the system's).
     public var font: String?
@@ -64,13 +66,14 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
     public var color: String?
 
     public init(size: Double = 0.045, atTop: Bool = false, centerX: Double = 0.5, centerY: Double? = nil, background: Bool = true,
-                outline: Double = 0, bold: Bool = false, font: String? = nil, italic: Bool = false, color: String? = nil) {
+                outline: Double = 0, shadow: Double = 0, bold: Bool = false, font: String? = nil, italic: Bool = false, color: String? = nil) {
         self.size = min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
         self.atTop = atTop
         self.centerX = min(max(centerX, 0), 1)
         self.centerY = min(max(centerY ?? (atTop ? 0.1 : 0.9), 0), 1)
         self.background = background
         self.outline = min(max(outline, Self.outlineRange.lowerBound), Self.outlineRange.upperBound)
+        self.shadow = shadow.isFinite ? min(1, max(0, shadow)) : 0
         self.bold = bold
         self.font = font
         self.italic = italic
@@ -92,7 +95,7 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
         return (Double(value >> 16 & 0xFF) / 255, Double(value >> 8 & 0xFF) / 255, Double(value & 0xFF) / 255)
     }
 
-    private enum CodingKeys: String, CodingKey { case size, atTop, centerX, centerY, background, outline, bold, font, italic, color }
+    private enum CodingKeys: String, CodingKey { case size, atTop, centerX, centerY, background, outline, shadow, wordHighlight, bold, font, italic, color }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let atTop = try c.decodeIfPresent(Bool.self, forKey: .atTop) ?? false
@@ -101,10 +104,12 @@ public struct SubtitleStyle: Codable, Hashable, Sendable {
                   centerY: try c.decodeIfPresent(Double.self, forKey: .centerY),
                   background: try c.decodeIfPresent(Bool.self, forKey: .background) ?? true,
                   outline: try c.decodeIfPresent(Double.self, forKey: .outline) ?? 0,
+                  shadow: try c.decodeIfPresent(Double.self, forKey: .shadow) ?? 0,
                   bold: try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false,
                   font: try c.decodeIfPresent(String.self, forKey: .font),
                   italic: try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false,
                   color: try c.decodeIfPresent(String.self, forKey: .color))
+        wordHighlight = try c.decodeIfPresent(Bool.self, forKey: .wordHighlight)
     }
 }
 
@@ -134,4 +139,16 @@ extension ClipRef {
     public var isImage: Bool { assetIdentifier.hasPrefix(Self.imagePrefix) }
     /// The movie's file name inside the app's image folder.
     public var imageFileName: String? { isImage ? String(assetIdentifier.dropFirst(Self.imagePrefix.count)) : nil }
+}
+
+public enum CaptionWords {
+    /// Use the same spacing and grapheme boundaries in SwiftUI and Core Text.
+    public static func ranges(_ text: String) -> [Range<String.Index>] {
+        let parts = text.split(whereSeparator: { $0.isWhitespace })
+        guard parts.count > 1 else { return [] }
+        let step = max(1, (parts.count + 119) / 120)
+        return stride(from: 0, to: parts.count, by: step).map { index in
+            parts[index].startIndex..<parts[min(index + step, parts.count) - 1].endIndex
+        }
+    }
 }

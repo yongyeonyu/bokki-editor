@@ -190,7 +190,7 @@ public enum CutExporter {
         }
         if renderedSeconds > 0 {
             notes.append(tr("Camera data tracks (timed metadata) are not carried in re-encoded cuts.", "재인코딩한 컷에는 카메라 데이터 트랙(시간 메타데이터)이 포함되지 않습니다."))
-            notes.append(String(format: tr("%.2f s was re-encoded (speed change or fallback) at the source's codec, size and color with very high quality; the rest is an exact copy.", "%.2f초는 원본과 같은 코덱·크기·색으로 매우 높은 화질로 재인코딩했고(속도 변경 또는 대체 경로), 나머지는 그대로 복사했습니다."), renderedSeconds))
+            notes.append(String(format: tr("Re-encoded %.2f s for a speed change or fallback using the original codec, size and color.", "속도 변경 또는 대체 처리로 %.2f초를 원본과 같은 코덱·크기·색으로 재인코딩했습니다."), renderedSeconds))
         }
         let unavailable = Set(resolved.filter(\.privacyUnavailable).map { $0.segment.source.displayName })
         if !unavailable.isEmpty {
@@ -198,7 +198,7 @@ public enum CutExporter {
             notes.append(tr("Privacy cut isn't available for \(names) (its frames are stored out of order). Footage just before a cut may remain hidden in the file.", "\(names)에는 프라이버시 컷을 적용할 수 없습니다 (프레임이 순서대로 저장되지 않음). 컷 바로 앞 장면이 파일에 숨은 채 남아 있을 수 있습니다."))
         }
         if reencodedSeconds > 0 {
-            notes.append(String(format: tr("Privacy cut: %.2f s at the start of cuts was re-encoded so deleted footage doesn't stay in the file; the rest is an exact copy.", "프라이버시 컷: 지운 장면이 파일에 남지 않도록 컷 시작 %.2f초를 재인코딩했고, 나머지는 그대로 복사했습니다."), reencodedSeconds))
+            notes.append(String(format: tr("Re-encoded %.2f s at the start of cuts to keep deleted footage out of the file.", "지운 장면이 파일에 남지 않도록 컷 시작 부분 총 %.2f초를 재인코딩했습니다."), reencodedSeconds))
         }
 
         let copyMetadataTracks: Bool
@@ -239,7 +239,9 @@ public enum CutExporter {
                     // reference clip's rotation on top of it (a portrait phone clip came out lying on its side)
                     track.preferredTransform = options.output == nil ? try await source.load(.preferredTransform) : .identity
                     // a chosen frame rate needs a clock that holds it: the saved track counted in the first clip's 600 ticks
-                    track.naturalTimeScale = ConformTarget.clock(holding: options.output?.frameRate, from: try await source.load(.naturalTimeScale))
+                    let nominal = target.map { 1 / $0.frameDuration.seconds } ?? 0
+                    track.naturalTimeScale = ConformTarget.renderClock(chosen: options.output?.frameRate,
+                        nominal: nominal, source: try await source.load(.naturalTimeScale))
                 }
                 if let tag = try? await source.load(.extendedLanguageTag) { track.extendedLanguageTag = tag }
                 pairs.append((type, index, track))
@@ -836,8 +838,8 @@ public enum CutExporter {
             }
             var extra = notes
             if !rendered.isEmpty {
-                extra.append(tr("\(rendered.count) cut(s) couldn't be copied exactly, so they were re-encoded; the others are exact copies.",
-                                "정확히 복사할 수 없는 컷 \(rendered.count)개는 재인코딩했고, 나머지는 그대로 복사했습니다."))
+                extra.append(tr("\(rendered.count) cut(s) were re-encoded after verification.",
+                                "검증 결과에 따라 컷 \(rendered.count)개를 재인코딩했습니다."))
             }
             if report.ok { return (extra, report, usedOptions) }
             if options.copyOnly {

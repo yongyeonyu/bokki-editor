@@ -1,5 +1,30 @@
 import AVFoundation
 
+extension OverlayStyle {
+    /// Preview and final render use identical source-time ramps even across deleted portions.
+    public func animate(_ layer: AVMutableVideoCompositionLayerInstruction, range: CMTimeRange,
+                        sourceStart: CMTime, transform: (OverlayStyle) -> CGAffineTransform) {
+        if let frames = keyframes {
+            var times = [range.start]
+            for frame in frames where frame.time > sourceStart.seconds && frame.time < (sourceStart + range.duration).seconds {
+                let t = range.start + CMTime(seconds: frame.time - sourceStart.seconds, preferredTimescale: 60000)
+                if t > times.last!, t < range.end { times.append(t) }
+            }
+            times.append(range.end)
+            for (start, end) in zip(times, times.dropFirst()) where end > start {
+                let span = CMTimeRange(start: start, end: end)
+                let a = evaluated(at: (sourceStart + (start - range.start)).seconds)
+                let b = evaluated(at: (sourceStart + (end - range.start)).seconds)
+                layer.setTransformRamp(fromStart: transform(a), toEnd: transform(b), timeRange: span)
+                layer.setOpacityRamp(fromStartOpacity: Float(a.opacity), toEndOpacity: Float(b.opacity), timeRange: span)
+            }
+        } else {
+            layer.setTransform(transform(self), at: range.start)
+            layer.setOpacity(Float(opacity), at: range.start)
+        }
+    }
+}
+
 extension JoinLayout {
     /// The layer transform that draws an overlay: its picture fitted into the canvas like any clip, then scaled about the canvas
     /// centre by `style.scale` and moved so its centre sits at (`centerX`, `centerY`) of the canvas. The canvas is the first clip's frame
@@ -195,8 +220,6 @@ extension Renderer {
 
         // the picture: per piece a plain base layer; inside the overlay window the overlay layer on top of it
         let overlayNatural = try await overlayVideo.load(.naturalSize), overlayPreferred = try await overlayVideo.load(.preferredTransform)
-        let overlayTransform = JoinLayout.overlayTransform(naturalSize: overlayNatural, preferredTransform: overlayPreferred,
-                                                           canvasNaturalSize: target.storedSize, canvasTransform: target.transform, style: style)
         var instructions: [AVVideoCompositionInstructionProtocol] = []
         for slot in slots {
             let base = slot.range
@@ -214,9 +237,11 @@ extension Renderer {
                 var layers: [AVVideoCompositionLayerInstruction] = [baseLayer]
                 if withOverlay {
                     let top = AVMutableVideoCompositionLayerInstruction(assetTrack: cvTop)
-                    top.setTransform(overlayTransform, at: range.start)
+                    style.animate(top, range: range, sourceStart: overlayRange.start + (range.start - overlayInsertAt)) { pose in
+                        JoinLayout.overlayTransform(naturalSize: overlayNatural, preferredTransform: overlayPreferred,
+                                                    canvasNaturalSize: target.storedSize, canvasTransform: target.transform, style: pose)
+                    }
                     if let crop = JoinLayout.cropRectangle(naturalSize: overlayNatural, preferredTransform: overlayPreferred, style: style) { top.setCropRectangle(crop, at: range.start) }
-                    top.setOpacity(Float(style.opacity), at: range.start)
                     layers = [top, baseLayer]                          // the first layer is the topmost
                 }
                 let instruction = AVMutableVideoCompositionInstruction()

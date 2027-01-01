@@ -42,7 +42,7 @@ enum EditorGuide {
             case .audio: tr("a sound", "소리를")
             }
             return Hint(id: "empty-\(empty.kind)", symbol: "plus.circle",
-                        text: tr("Tap the yellow box again to add \(what) there.", "노란 칸을 한 번 더 누르면 거기에 \(what) 넣습니다."))
+                        text: tr("Tap the selected box again to add \(what) there.", "선택한 칸을 한 번 더 누르면 거기에 \(what) 넣습니다."))
         }
         if model.selectedGapCutID != nil {
             return Hint(id: "gap", symbol: "rectangle.dashed",
@@ -53,8 +53,8 @@ enum EditorGuide {
         if model.selectedCutID != nil {
             if model.targetCut?.isDeleted == true { return deleted }
             return Hint(id: "cut", symbol: "hand.draw",
-                        text: tr("Don't need this piece? Tap Delete. Drag a yellow end to shorten it.",
-                                 "필요 없는 조각이면 삭제를 누르세요. 노란 끝을 끌면 짧아집니다."))
+                        text: tr("Don't need this piece? Tap Delete. Drag an edge to shorten it.",
+                                 "필요 없는 조각이면 삭제를 누르세요. 양쪽 끝을 끌면 짧아집니다."))
         }
         if mediaMenu {
             return Hint(id: "media", symbol: "photo.on.rectangle",

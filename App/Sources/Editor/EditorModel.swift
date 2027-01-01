@@ -6,6 +6,44 @@ import Observation
 import Photos
 import UIKit
 
+/// Limit both directions independently. Count timeline elements without walking
+/// large arrays on every gesture. Always keep the most recent step.
+struct EditorHistory {
+    private(set) var entries: [EditProject] = []
+    private var pages: [EditorPage?] = []
+    var lastPage: EditorPage? { pages.last ?? nil }
+    private var elements = 0
+    var last: EditProject? { entries.last }
+    var isEmpty: Bool { entries.isEmpty }
+    var count: Int { entries.count }
+
+    private func cost(_ p: EditProject) -> Int {
+        let layers = (p.overlays?.count ?? 0) + (p.audioClips?.count ?? 0)
+        return p.cuts.count + p.clips.count + (p.subtitles?.count ?? 0) + layers
+    }
+
+    mutating func append(_ project: EditProject, page: EditorPage? = nil) {
+        pages.append(page)
+        entries.append(project)
+        elements += cost(project)
+        var drop = 0
+        while count - drop > 1 && (count - drop > 100 || elements > 12_000) {
+            elements -= cost(entries[drop])
+            drop += 1
+        }
+        if drop > 0 { entries.removeFirst(drop); pages.removeFirst(drop) }
+    }
+
+    mutating func popLast() -> EditProject? {
+        guard let item = entries.popLast() else { return nil }
+        pages.removeLast()
+        elements -= cost(item)
+        return item
+    }
+
+    mutating func removeAll() { self = EditorHistory() }
+}
+
 struct ThumbnailSet {
     var times: [CMTime]
     var images: [UIImage?]
@@ -23,20 +61,199 @@ final class EditorModel {
         case failed(String)
     }
 
+    var page: EditorPage = .cuts
+    var sceneNotes: [UUID: String] = [:]
+    var recognizedCaptions: [SubtitleSegment] = []
+    var guideFormat: GuideFormat = .off
+    // The source rail changes only when its tiles, order or deletion badges change.
+    struct SourceRail: Equatable {
+        var clips: [ClipRef] = []
+        var order: [UUID] = []
+        var kept: Set<UUID> = []
+    }
+    private(set) var sourceRail = SourceRail()
+    private(set) var hasExtraTracks = false
+    private func updateSourceRail() {
+        let layered = !project.audioList.isEmpty || !project.overlayList.isEmpty || !project.subtitleList.isEmpty
+        if layered != hasExtraTracks { hasExtraTracks = layered }
+        let summary = stripClips
+        let next = SourceRail(clips: project.clips, order: summary.order, kept: summary.kept)
+        if next != sourceRail { sourceRail = next }
+    }
+
     var project: EditProject {
         didSet {
+            if project.clips.count > oldValue.clips.count { trimThumbnails() }
             cachedIndex = nil
             cachedPlayback = nil
+            plainVisibilityEdit = false
+            intactPlayback = nil
+            cachedCaptions = nil
             cachedDuration = nil
+            cachedMapping = nil
+            cachedStarts = nil
+            cachedStrip = nil
+            cachedRulerRanges = nil
+            cachedScrubIndex = nil
+            cachedKeptRanges = nil
+            cachedBaseDuration = nil
+            cachedClips = nil
+            cachedLaneItems.removeAll(keepingCapacity: true)
+            cachedDeletedRanges = nil
+            cachedEditDuration = nil
+            cachedSpots = nil
+            updateSourceRail()
         }
     }
+    @ObservationIgnored private var cachedMapping: (compressed: Bool, value: TimelineMapping)?
+    @ObservationIgnored private var cachedStarts: [CMTime]?
+    @ObservationIgnored private var cachedCaptions: (rows: [ResolvedSubtitle], ends: [CMTime])?
+
+    /// A prefix maximum keeps the earliest active subtitle when cues overlap.
+    func caption(at t: CMTime) -> ResolvedSubtitle? {
+        _ = project.subtitles
+        if cachedCaptions == nil {
+            let rows = project.resolvedSubtitles()
+            var latest = CMTime.negativeInfinity
+            let ends = rows.map { item -> CMTime in
+                latest = max(latest, item.end)
+                return latest
+            }
+            cachedCaptions = (rows, ends)
+        }
+        guard let cache = cachedCaptions else { return nil }
+        var lo = 0, hi = cache.rows.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if cache.ends[mid] <= t { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo < cache.rows.count, cache.rows[lo].start <= t else { return nil }
+        return cache.rows[lo]
+    }
+    @ObservationIgnored private var cachedSpots: [DissolveSpot]?
+
+    var timelineMapping: TimelineMapping {
+        let snapshot = project
+        let compressed = !showDeletedCuts
+        if let cachedMapping, cachedMapping.compressed == compressed { return cachedMapping.value }
+        let value = snapshot.timelineMapping(compressDeleted: compressed)
+        cachedMapping = (compressed, value)
+        return value
+    }
+
+    @ObservationIgnored private var cachedStrip: StripGeometry?
+    @ObservationIgnored private var cachedRulerRanges: [ClosedRange<Double>]?
+
+    var stripGeometry: StripGeometry {
+        let snapshot = project
+        if let cachedStrip { return cachedStrip }
+        let value = StripGeometry(snapshot, starts: timelineStarts)
+        cachedStrip = value
+        return value
+    }
+
+    @ObservationIgnored private var cachedScrubIndex: EditProject.ScrubIndex?
+    @ObservationIgnored private var plainVisibilityEdit = false
+    @ObservationIgnored private var intactPlayback: EditProject.PlaybackIndex?
+    @ObservationIgnored private var cachedKeptRanges: [CMTimeRange]?
+
+    // The empty overlay, sound and subtitle rows share the base timeline
+    // (not the extended duration of any overhanging layer).
+    @ObservationIgnored private var cachedBaseDuration: CMTime?
+    var baseTimelineDuration: CMTime {
+        let snapshot = project
+        if let cachedBaseDuration { return cachedBaseDuration }
+        let length = snapshot.timelineDuration
+        cachedBaseDuration = length
+        return length
+    }
+
+    private func nearestSnap(to seconds: Double) -> Double? {
+        if cachedScrubIndex == nil { cachedScrubIndex = EditProject.ScrubIndex(project) }
+        return cachedScrubIndex?.nearest(to: seconds)
+    }
+
+    // Plain cuts occupy the same source spans when only the deletion flags
+    // change. Merge by run boundaries instead of adding every CMTime again.
+    private static func visibleRuns(_ cuts: [Cut], starts: [CMTime], end: CMTime) -> [CMTimeRange] {
+        var runs = [CMTimeRange]()
+        var start: CMTime?
+        for i in cuts.indices {
+            if cuts[i].isDeleted {
+                if let lower = start {
+                    runs.append(CMTimeRange(start: lower, end: starts[i]))
+                    start = nil
+                }
+            } else if start == nil {
+                start = starts[i]
+            }
+        }
+        if let start { runs.append(CMTimeRange(start: start, end: end)) }
+        return runs
+    }
+
+    private var keptRanges: [CMTimeRange] {
+        let snapshot = project
+        if let cachedKeptRanges { return cachedKeptRanges }
+        let ranges: [CMTimeRange]
+        if plainVisibilityEdit, let starts = cachedStarts, starts.count == snapshot.cuts.count,
+           let end = cachedBaseDuration, end.isNumeric {
+            ranges = Self.visibleRuns(snapshot.cuts, starts: starts, end: end)
+        } else {
+            ranges = snapshot.keptTimelineRanges()
+        }
+        cachedKeptRanges = ranges
+        return ranges
+    }
+
+    func nextPlayableTime(from time: CMTime) -> CMTime? {
+        let ranges = keptRanges
+        var lo = 0, hi = ranges.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if ranges[mid].end <= time { lo = mid + 1 } else { hi = mid }
+        }
+        return lo == ranges.count ? nil : CMTimeMaximum(time, ranges[lo].start)
+    }
+
+    var rulerRanges: [ClosedRange<Double>] {
+        _ = project // Observe edits even when the cache is warm.
+        if let cachedRulerRanges { return cachedRulerRanges }
+        let ranges = keptRanges.compactMap { range -> ClosedRange<Double>? in
+            let start = range.start.seconds, end = range.end.seconds
+            guard start.isFinite, end.isFinite, end >= start else { return nil }
+            return start...end
+        }
+        cachedRulerRanges = ranges
+        return ranges
+    }
+
+    var timelineStarts: [CMTime] {
+        let snapshot = project
+        if let cachedStarts { return cachedStarts }
+        let starts = snapshot.timelineStarts()
+        cachedStarts = starts
+        return starts
+    }
+
     @ObservationIgnored private var cachedIndex: EditProject.TimelineIndex?
     @ObservationIgnored private var cachedPlayback: EditProject.PlaybackIndex?
-    private var playbackIndex: EditProject.PlaybackIndex {
+    var playbackIndex: EditProject.PlaybackIndex {
+        let snapshot = project
         if let cachedPlayback { return cachedPlayback }
-        let result = EditProject.PlaybackIndex(project)
+        let result = EditProject.PlaybackIndex(snapshot)
         cachedPlayback = result
         return result
+    }
+    @ObservationIgnored private var cachedEditDuration: CMTime?
+    var editDuration: CMTime {
+        let snapshot = project
+        if let cachedEditDuration { return cachedEditDuration }
+        // For plain cuts, the transport index already contains the exact
+        // output end. Build it only when a clock actually needs it.
+        let length = plainVisibilityEdit ? playbackIndex.keptTime(forTimeline: baseTimelineDuration) : snapshot.keptDuration
+        cachedEditDuration = length
+        return length
     }
     @ObservationIgnored private var cachedDuration: CMTime?
     private var playheadIndex: EditProject.TimelineIndex {
@@ -100,6 +317,8 @@ final class EditorModel {
     /// Which album picker an empty segment's + asked for (the view opens it and clears this).
     var showAlbumForEmpty: LaneKind?
     var thumbnails: [UUID: ThumbnailSet] = [:]
+    @ObservationIgnored var waitingMedia: ArraySlice<@Sendable () async -> Void> = []
+    @ObservationIgnored var thumbnailBudget = 512
     @ObservationIgnored var mediaTasks: [UUID: Task<Void, Never>] = [:]
     // One decoded picture replaces repeated decoding of the same image by the player.
     var stillPictures: [UUID: UIImage] = [:]
@@ -127,7 +346,14 @@ final class EditorModel {
     var toastIsError = false
     var errorMessage: String? { didSet { if let errorMessage { AppLog.shared.log("error shown: \(errorMessage)") } } }
     /// While a trim or reorder is being dragged, the project as it would look if released now.
-    var previewProject: EditProject?
+    @ObservationIgnored var cachedLaneItems: [LaneKind: LaneSnapshot] = [:]
+    @ObservationIgnored var cachedDeletedRanges: [(start: Double, end: Double)]?
+    var previewProject: EditProject? {
+        didSet {
+            cachedLaneItems.removeAll(keepingCapacity: true)
+            cachedDeletedRanges = nil
+        }
+    }
     /// What the current touch is doing (for highlighting handles and the lifted cut).
     var dragMode: TimelineInteraction.Mode = .idle
     var viewportWidth: Double = 0
@@ -140,6 +366,12 @@ final class EditorModel {
     @ObservationIgnored private let store: ProjectStore
     @ObservationIgnored var videos: [UUID: AVURLAsset] = [:]
     @ObservationIgnored var grids: [UUID: FrameGrid] = [:]
+    @ObservationIgnored private(set) var previewFiles: [UUID: PreviewFile] = [:]
+    #if DEBUG
+    var uiTestPreview = "pending"
+    #else
+    var uiTestPreview: String { "unavailable" }
+    #endif
     @ObservationIgnored var videoTracks: [UUID: AVAssetTrack] = [:]
     @ObservationIgnored var audioTracks: [UUID: AVAssetTrack] = [:]
     /// Made timelapse clips (`TimelapseBaker`) by cache file, opened once; the preview plays them in place of the footage.
@@ -192,8 +424,8 @@ final class EditorModel {
     }
     @ObservationIgnored var clipTransforms: [UUID: CGAffineTransform] = [:]
     // Observed: the Undo and Redo buttons follow the stacks even when nothing else changes (a sheet's Done only adds an undo entry).
-    var undoStack: [EditProject] = []
-    var redoStack: [EditProject] = []
+    var undoStack = EditorHistory()
+    var redoStack = EditorHistory()
     @ObservationIgnored private(set) var fullItem: AVPlayerItem?
     @ObservationIgnored private var keptItem: AVPlayerItem?
     @ObservationIgnored private var timeObserver: Any?
@@ -267,6 +499,7 @@ final class EditorModel {
         self.store = store
         self.videos = prefetched
         self.hasUnsavedChanges = isNew
+        updateSourceRail()
         // UI tests make each timelapse afresh, not from a clip an earlier run left
         // (once per launch: an editor made again during the run must not delete a clip being made)
         if CommandLine.arguments.contains("-ui-test") { _ = Self.uiTestTimelapseCacheCleared; _ = Self.uiTestLookCacheCleared }
@@ -291,10 +524,10 @@ final class EditorModel {
     /// Undo stops at the first videos: one step further is the empty start screen, which has no Redo, so every edit
     /// made since would be out of reach.
     var canUndo: Bool {
-        guard let previous = undoStack.last else { return false }
+        guard let previous = undoStack.last, allowsHistory(undoStack) else { return false }
         return !(previous.clips.isEmpty && !project.clips.isEmpty)
     }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canRedo: Bool { allowsHistory(redoStack) }
     /// How far the editor can be explored: the end of the base and of every overlay, sound and subtitle (they may run past the picture).
     var duration: CMTime {
         let snapshot = project
@@ -318,10 +551,25 @@ final class EditorModel {
     // MARK: - Loading
 
     /// Size and rotation of a clip, for placing clips of different formats in one preview frame.
+    @ObservationIgnored private var continuousMedia: [UUID: (video: ObjectIdentifier, audio: ObjectIdentifier?, span: CMTimeRange)] = [:]
+
     func recordGeometry(of clip: ClipRef) async throws {
         guard let track = videoTracks[clip.id] else { return }
         naturalSizes[clip.id] = try await track.load(.naturalSize)
         clipTransforms[clip.id] = try await track.load(.preferredTransform)
+        continuousMedia[clip.id] = nil
+        // Batch insertion is safe only inside a continuous run of media on both tracks.
+        let sound = audioTracks[clip.id]
+        guard let segments = try? await track.load(.segments), segments.count == 1,
+              !segments[0].isEmpty else { return }
+        var span = segments[0].timeMapping.target
+        if let sound {
+            guard let parts = try? await sound.load(.segments), parts.count == 1,
+                  !parts[0].isEmpty else { return }
+            span = CMTimeRangeGetIntersection(span, otherRange: parts[0].timeMapping.target)
+        }
+        guard videoTracks[clip.id] === track, audioTracks[clip.id] === sound else { return }
+        continuousMedia[clip.id] = (ObjectIdentifier(track), sound.map { ObjectIdentifier($0) }, span)
     }
 
     /// Dissolves are measured in whole frames of the video the join is matched to (the one with the most pixels), as the
@@ -336,7 +584,19 @@ final class EditorModel {
             DissolveFrame.duration = frame
             cachedIndex = nil
             cachedPlayback = nil
+            plainVisibilityEdit = false
+            intactPlayback = nil
+            cachedCaptions = nil
             cachedDuration = nil
+            cachedMapping = nil
+            cachedStarts = nil
+            cachedStrip = nil
+            cachedRulerRanges = nil
+            cachedScrubIndex = nil
+            cachedKeptRanges = nil
+            cachedBaseDuration = nil
+            cachedEditDuration = nil
+            cachedSpots = nil
         }
     }
 
@@ -441,8 +701,8 @@ final class EditorModel {
             await updateDissolveFrame()
             await loadMusicTracks()
             if !isNewProject, undoStack.isEmpty, redoStack.isEmpty, let previous = store.history(for: project) {
-                undoStack = previous.undo
-                redoStack = previous.redo
+                for step in previous.undo { undoStack.append(step) }
+                for step in previous.redo { redoStack.append(step) }
             }
             if !isOutputOriginal || hasMixedFrames { await refreshOutput() }
             try Task.checkCancellation()
@@ -505,16 +765,26 @@ final class EditorModel {
     // A single track needs only a player layer for straight cuts. Keep the
     // compositor for effects, where more than one picture can be visible.
     private(set) var layerFraming = false
+    // Transient control points are observed only by the video surface. Never
+    // invalidate the timeline or autosave while a finger is moving.
+    var gestureFrame: (cutID: UUID, adjust: ClipAdjust)?
+    var canDragFrameDirectly: Bool {
+        guard let cut = cutAtPlayhead, cut.id == targetCut?.id,
+              let item = player.currentItem, item.videoComposition == nil,
+              canvasDisplaySize != nil, naturalSizes[cut.clipID] != nil,
+              clipTransforms[cut.clipID] != nil else { return false }
+        return !targetClipAdjust.isCropped
+    }
 
     private var canFrameOnLayer: Bool {
-        guard !project.hasExplicitPlacement, project.overlayList.isEmpty || drawsStillLayers,
+        guard previewFiles.isEmpty, !project.hasExplicitPlacement, project.overlayList.isEmpty || drawsStillLayers,
               let reference = referenceClipID, let rotation = clipTransforms[reference] else { return false }
         var needsLayout = outputSpec != nil
         for cut in project.cuts {
-            guard cut.transitionOut == nil, project.clipAdjusts?[cut.clipID] == nil,
+            guard cut.transitionOut == nil, project.pictureAdjust(for: cut)?.isCropped != true,
                   let t = clipTransforms[cut.clipID], let size = naturalSizes[cut.clipID],
                   size.width > 0, size.height > 0 else { return false }
-            if t != rotation || size != naturalSizes[reference] { needsLayout = true }
+            if t != rotation || size != naturalSizes[reference] || project.pictureAdjust(for: cut) != nil { needsLayout = true }
         }
         return needsLayout
     }
@@ -534,7 +804,7 @@ final class EditorModel {
         var layout: AVVideoComposition?
     }
 
-    private func makeComposition(kept: Bool, includeLayers: Bool, forPlayback: Bool) -> PreviewMedia? {
+    private func makeComposition(kept: Bool, includeLayers: Bool, forPlayback: Bool, batch: Bool = true) -> PreviewMedia? {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -550,18 +820,59 @@ final class EditorModel {
         // A cut that follows a dissolve starts after the dissolve's length: the dissolve already shows its first part
         // (exactly as the export does), so the picture must not start over at its beginning.
         var headSkip: [UUID: CMTime] = [:]
-        for index in project.cuts.indices where project.canDissolve(afterCutAt: index) {
+        for index in project.cuts.indices where project.cuts[index].transitionOut != nil && project.canDissolve(afterCutAt: index) {
             if let next = project.nextKeptIndex(after: index) { headSkip[project.cuts[next].id] = project.dissolveLength(afterCutAt: index) }
         }
         // With explicit placement (gaps, free positions) every cut goes where the timeline puts it; empty stretches stay empty
         // (picture black, sound silent). Otherwise the cuts follow one another, as they always did.
         let explicit = project.hasExplicitPlacement
+        var proxyCuts: [UUID: PreviewFile] = [:]
+        let allowProxy = forPlayback && !previewFiles.isEmpty && !project.cuts.contains { $0.transitionOut != nil }
         var placedRanges: [UUID: CMTimeRange] = [:]
         let places = explicit ? project.placements() : []
         let order = explicit
             ? project.cuts.indices.filter { !(kept && project.cuts[$0].isDeleted) }.sorted { CMTimeCompare(places[$0].start, places[$1].start) < 0 }
             : project.cuts.indices.filter { !(kept && project.cuts[$0].isDeleted) }
-        for index in order {
+        // Keep the original item layout, transforms and audio mix. Avoid one AVFoundation
+        // edit per track per cut for sequential, unmodified footage.
+        var batched = false
+        if batch, forPlayback, !explicit, !allowProxy, order.count >= 12,
+           project.overlayList.isEmpty, project.audioList.isEmpty, headSkip.isEmpty {
+            var pictures = [AVAssetTrack](), sounds = [AVAssetTrack](), ranges = [NSValue]()
+            var length = CMTime.zero
+            for index in order {
+                let cut = project.cuts[index]
+                let id = cut.clipID
+                let sound = audioTracks[id]
+                guard cut.speed == 1, cut.timelapse == nil, cut.transitionOut == nil, cut.look == nil,
+                      cut.effectiveVolume == 1, cut.fadeIn == 0, cut.fadeOut == 0,
+                      let picture = videoTracks[id], let media = continuousMedia[id],
+                      media.video == ObjectIdentifier(picture),
+                      media.audio == sound.map({ ObjectIdentifier($0) }) else { break }
+                let range = CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime)
+                guard range.duration > .zero, range.duration == cut.timelineDuration,
+                      media.span.start <= range.start, range.end <= media.span.end else { break }
+                ranges.append(NSValue(timeRange: range))
+                pictures.append(picture)
+                if let sound { sounds.append(sound) }
+                length = length + range.duration
+            }
+            if ranges.count == order.count, sounds.isEmpty || (sounds.count == order.count && audio != nil) {
+                do {
+                    try video.insertTimeRanges(ranges, of: pictures, at: .zero)
+                    if !sounds.isEmpty { try audio?.insertTimeRanges(ranges, of: sounds, at: .zero) }
+                    if video.timeRange.duration == length && (sounds.isEmpty || audio?.timeRange.duration == length) {
+                        cursor = length
+                        gain?.setVolume(1, at: .zero)
+                        batched = true
+                    }
+                } catch { /* Never reuse a partially inserted composition. */ }
+                if !batched {
+                    return makeComposition(kept: kept, includeLayers: includeLayers, forPlayback: forPlayback, batch: false)
+                }
+            }
+        }
+        for index in order where !batched {
             let cut = project.cuts[index]
             let skip = headSkip[cut.id] ?? .zero            // in output seconds
             // a sped-up cut skips the same output time, which is more source footage than `skip` itself
@@ -579,6 +890,9 @@ final class EditorModel {
             } else {
                 // a cut with a look plays its made clip (which starts at the cut's start); until it is made, the footage
                 if let made = lookTrack(for: cut), (try? video.insertTimeRange(CMTimeRange(start: CMTimeAdd(made.offset, sourceSkip), duration: range.duration), of: made.track, at: cursor)) != nil {
+                } else if allowProxy, let file = previewFiles[cut.clipID], file.range.start <= range.start, file.range.end >= range.end,
+                          (try? video.insertTimeRange(range, of: file.track, at: cursor)) != nil {
+                    proxyCuts[cut.id] = file
                 } else if let source = videoTracks[cut.clipID] { try? video.insertTimeRange(range, of: source, at: cursor) }
                 if let source = audioTracks[cut.clipID] { try? audio?.insertTimeRange(range, of: source, at: cursor) }
             }
@@ -594,7 +908,7 @@ final class EditorModel {
             if let gain {
                 let level = Float(cut.effectiveVolume), whole = cut.timelineDuration.seconds
                 let envelope = FadeEnvelope.points(fadeIn: cut.fadeIn, fadeOut: cut.fadeOut, duration: whole)
-                let out = project.canDissolve(afterCutAt: index) && project.nextKeptIndex(after: index) != nil
+                let out = cut.transitionOut != nil && project.canDissolve(afterCutAt: index)
                     ? min(project.dissolveLength(afterCutAt: index).seconds, whole - skip.seconds) : 0
                 let tailStart = whole - out
                 FadeEnvelope.apply(FadeEnvelope.slice(envelope, from: skip.seconds, to: tailStart), volume: level, to: gain,
@@ -607,7 +921,7 @@ final class EditorModel {
             }
             placedRanges[cut.id] = CMTimeRange(start: cursor, duration: CMTimeSubtract(cut.timelineDuration, skip))
             cursor = cursor + CMTimeSubtract(cut.timelineDuration, skip)
-            if project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
+            if cut.transitionOut != nil, project.canDissolve(afterCutAt: index), let next = project.nextKeptIndex(after: index),
                let nextSource = videoTracks[project.cuts[next].clipID] {
                 let length = project.dissolveLength(afterCutAt: index)   // the same length the timeline and the export use
                 if CMTimeCompare(length, .zero) > 0 {
@@ -658,7 +972,7 @@ final class EditorModel {
                 let offset = CMTimeSubtract(piece.timeline.start, ov.timelineStart.cmTime)
                 let range = CMTimeRange(start: CMTimeAdd(ov.start.cmTime, offset), duration: piece.timeline.duration)
                 guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { composition.removeTrack(track); continue }
-                overlayWindows.append(OverlayWindow(range: CMTimeRange(start: at, duration: range.duration), track: track, overlay: ov))
+                overlayWindows.append(OverlayWindow(range: CMTimeRange(start: at, duration: range.duration), track: track, overlay: ov, sourceStart: range.start))
                 if !ov.isMuted, let sound = audioTracks[ov.clipID], let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
                    (try? audioTrack.insertTimeRange(range, of: sound, at: at)) != nil {
                     let parameters = AVMutableAudioMixInputParameters(track: audioTrack)
@@ -685,11 +999,9 @@ final class EditorModel {
                 let level = Float(clip.volume)
                 let length = range.duration.seconds
                 let fadeIn = k == 0 ? min(clip.fadeIn, length / 2) : 0, fadeOut = k == pieces.count - 1 ? min(clip.fadeOut, length / 2) : 0
-                if fadeIn > 0 { parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: CMTime(seconds: fadeIn, preferredTimescale: 600))) } else { parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: level, timeRange: CMTimeRange(start: at, duration: range.duration)) }
-                if fadeOut > 0 {
-                    let from = CMTimeAdd(at, CMTime(seconds: length - fadeOut, preferredTimescale: 600))
-                    parameters.setVolumeRamp(fromStartVolume: level, toEndVolume: 0, timeRange: CMTimeRange(start: from, duration: CMTime(seconds: fadeOut, preferredTimescale: 600)))
-                }
+                let envelope = project.dialogueGain(for: clip, timeline: piece.timeline, fadeIn: fadeIn, fadeOut: fadeOut)
+                    ?? FadeEnvelope.points(fadeIn: fadeIn, fadeOut: fadeOut, duration: length)
+                FadeEnvelope.apply(envelope, volume: level, to: parameters, at: at, length: length)
                 overlayGains.append(parameters)
             }
         }
@@ -709,7 +1021,7 @@ final class EditorModel {
         let transform = layerFraming ? .identity : (reference.flatMap { clipTransforms[$0] } ?? .identity)
         video.preferredTransform = transform
         overlay?.preferredTransform = transform
-        if !layerFraming, let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows) {
+        if !layerFraming, let layout = previewLayout(composition: composition, track: video, overlay: overlay, dissolves: dissolves.map(\.range), kept: kept, placed: explicit ? placedRanges : nil, overlayWindows: overlayWindows, proxies: proxyCuts) {
             media.layout = layout
         }
         return media
@@ -736,18 +1048,22 @@ final class EditorModel {
         var range: CMTimeRange
         var track: AVMutableCompositionTrack
         var overlay: OverlayClip
+        var sourceStart: CMTime
     }
 
     /// When the clips differ in size or rotation, each cut is placed in the first clip's frame the way the export will place it.
     private func previewLayout(composition: AVMutableComposition, track: AVMutableCompositionTrack, overlay: AVMutableCompositionTrack?,
-                               dissolves: [CMTimeRange], kept: Bool, placed: [UUID: CMTimeRange]?, overlayWindows: [OverlayWindow]) -> AVVideoComposition? {
+                               dissolves: [CMTimeRange], kept: Bool, placed: [UUID: CMTimeRange]?, overlayWindows: [OverlayWindow], proxies: [UUID: PreviewFile]) -> AVVideoComposition? {
         var shown = project.cuts.filter { !(kept && $0.isDeleted) }
         // explicit placement: in timeline order, with a plain (black) instruction over every empty stretch
         if let placed { shown.sort { CMTimeCompare(placed[$0.id]?.start ?? .zero, placed[$1.id]?.start ?? .zero) < 0 } }
         guard let reference = referenceClipID ?? shown.first?.clipID,
               let refSize = naturalSizes[reference], let refTransform = clipTransforms[reference] else { return nil }
         let differs = shown.contains { cut in
-            guard let size = naturalSizes[cut.clipID], let t = clipTransforms[cut.clipID] else { return false }
+            // A same-size proxy with the same orientation can play directly.
+            // Only require the compositor when the actual source geometry changes.
+            guard let size = proxies[cut.id]?.size ?? naturalSizes[cut.clipID],
+                  let t = proxies[cut.id]?.transform ?? clipTransforms[cut.clipID] else { return false }
             guard t == refTransform else { return true }
             if size == refSize { return false }
             // A full-frame still of the same shape only needs the player's
@@ -759,19 +1075,31 @@ final class EditorModel {
         var layoutSize = refSize, layoutTransform = refTransform
         if let spec = outputSpec { layoutSize = spec.size; layoutTransform = .identity }
         let outputFills = outputSpec?.fit == .fill
-        let adjusts = project.clipAdjusts ?? [:]
-        let adjusted = shown.contains { adjusts[$0.clipID] != nil }
+        let adjusted = shown.contains { project.pictureAdjust(for: $0) != nil }
         guard differs || adjusted || outputSpec != nil || !dissolves.isEmpty || placed != nil || !overlayWindows.isEmpty else { return nil }
-        func placement(_ clipID: UUID) -> CGAffineTransform? {
-            guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
+        // Scale every destination transform together. Crop rectangles remain in source pixels.
+        // The playback composition is never used for export, frame extraction or source timing.
+        let display = CGRect(origin: .zero, size: layoutSize).applying(layoutTransform)
+        let half = max(display.width, display.height) >= 3840 &&
+            display.width.truncatingRemainder(dividingBy: 4) == 0 &&
+            display.height.truncatingRemainder(dividingBy: 4) == 0
+        let factor: CGFloat = half ? 0.5 : 1
+        let previewScale = CGAffineTransform(scaleX: factor, y: factor)
+        let previewSize = CGSize(width: display.width * factor, height: display.height * factor)
+        func placement(_ cut: Cut) -> CGAffineTransform? {
+            let clipID = cut.clipID
+            guard let size = proxies[cut.id]?.size ?? naturalSizes[clipID],
+                  let t = proxies[cut.id]?.transform ?? clipTransforms[clipID] else { return nil }
             // the layout is expressed in the first clip's stored pixels; the preview renders in display space, so rotate it forward again
-            let fill = project.clipFills?[clipID] ?? outputFills
-            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill, adjust: adjusts[clipID]).concatenating(layoutTransform)
+            let fill = project.pictureFill(for: cut) ?? outputFills
+            return JoinLayout.transform(naturalSize: size, preferredTransform: t, targetNaturalSize: layoutSize, targetTransform: layoutTransform, fill: fill, adjust: project.pictureAdjust(for: cut)).concatenating(layoutTransform).concatenating(previewScale)
         }
         // a cropped clip shows only its kept part, in the preview as in the export
-        func crop(_ clipID: UUID) -> CGRect? {
-            guard let size = naturalSizes[clipID], let t = clipTransforms[clipID] else { return nil }
-            return JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, adjust: adjusts[clipID])
+        func crop(_ cut: Cut) -> CGRect? {
+            let clipID = cut.clipID
+            guard let size = proxies[cut.id]?.size ?? naturalSizes[clipID],
+                  let t = proxies[cut.id]?.transform ?? clipTransforms[clipID] else { return nil }
+            return JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, adjust: project.pictureAdjust(for: cut))
         }
         var cursor = CMTime.zero
         var instructions: [AVVideoCompositionInstructionProtocol] = []
@@ -796,20 +1124,19 @@ final class EditorModel {
             for (part, blended) in [(plain, false), (dissolve, true)] {
                 guard let part, CMTimeCompare(part.duration, .zero) > 0 else { continue }
                 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-                if let t = placement(cut.clipID) { layer.setTransform(t, at: part.start) }
-                if let kept = crop(cut.clipID) { layer.setCropRectangle(kept, at: part.start) }
+                if let t = placement(cut) { layer.setTransform(t, at: part.start) }
+                if let kept = crop(cut) { layer.setCropRectangle(kept, at: part.start) }
                 var layers: [AVVideoCompositionLayerInstruction] = [layer]
                 let style = blended ? (cut.transitionStyle ?? .dissolve) : .dissolve
                 if blended, let overlay, let next = shown.dropFirst(index + 1).first(where: { !$0.isDeleted }) {
                     // the same look as the export: this cut on top goes away (fade, push, zoom, wipe) over the next one
                     let under = AVMutableVideoCompositionLayerInstruction(assetTrack: overlay)
-                    let placeB = placement(next.clipID) ?? .identity
+                    let placeB = placement(next) ?? .identity
                     under.setTransform(placeB, at: part.start)
-                    if let kept = crop(next.clipID) { under.setCropRectangle(kept, at: part.start) }
-                    let frame = CGRect(origin: .zero, size: layoutSize).applying(layoutTransform)
-                    TransitionRender.apply(style, a: layer, b: under, placeA: placement(cut.clipID) ?? .identity, placeB: placeB,
-                                           cropA: crop(cut.clipID), naturalA: naturalSizes[cut.clipID] ?? .zero,
-                                           size: CGSize(width: abs(frame.width), height: abs(frame.height)), whole: part)
+                    if let kept = crop(next) { under.setCropRectangle(kept, at: part.start) }
+                    TransitionRender.apply(style, a: layer, b: under, placeA: placement(cut) ?? .identity, placeB: placeB,
+                                           cropA: crop(cut), naturalA: proxies[cut.id]?.size ?? naturalSizes[cut.clipID] ?? .zero,
+                                           size: previewSize, whole: part)
                     layers = [layer, under]
                 }
                 let instruction = AVMutableVideoCompositionInstruction()
@@ -829,8 +1156,13 @@ final class EditorModel {
         // overlays: every base instruction is split at the overlay windows, and inside a window the overlay's layer goes on top
         for window in overlayWindows {
             guard let size = naturalSizes[window.overlay.clipID], let t = clipTransforms[window.overlay.clipID] else { continue }
-            let drawn = JoinLayout.overlayTransform(naturalSize: size, preferredTransform: t, canvasNaturalSize: layoutSize, canvasTransform: layoutTransform,
-                                                    style: window.overlay.style).concatenating(layoutTransform)
+            func place(_ top: AVMutableVideoCompositionLayerInstruction, _ range: CMTimeRange) {
+                window.overlay.style.animate(top, range: range, sourceStart: window.sourceStart + (range.start - window.range.start)) { pose in
+                    JoinLayout.overlayTransform(naturalSize: size, preferredTransform: t, canvasNaturalSize: layoutSize,
+                                                canvasTransform: layoutTransform, style: pose)
+                        .concatenating(layoutTransform).concatenating(previewScale)
+                }
+            }
             var layered: [AVVideoCompositionInstructionProtocol] = []
             for case let base as AVMutableVideoCompositionInstruction in instructions {
                 let overlap = base.timeRange.intersection(window.range)
@@ -846,9 +1178,8 @@ final class EditorModel {
                     var layers = (base.layerInstructions as? [AVVideoCompositionLayerInstruction])?.compactMap { ($0 as? AVMutableVideoCompositionLayerInstruction)?.mutableCopy() as? AVMutableVideoCompositionLayerInstruction } ?? []
                     if drawsOverlay {
                         let top = AVMutableVideoCompositionLayerInstruction(assetTrack: window.track)
-                        top.setTransform(drawn, at: range.start)
+                        place(top, range)
                         if let crop = JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, style: window.overlay.style) { top.setCropRectangle(crop, at: range.start) }
-                        top.setOpacity(Float(window.overlay.style.opacity), at: range.start)
                         layers.insert(top, at: 0)
                     }
                     part.layerInstructions = layers
@@ -865,17 +1196,15 @@ final class EditorModel {
                 tail.timeRange = CMTimeRange(start: covered, end: window.range.end)
                 tail.backgroundColor = CGColor(gray: 0, alpha: 1)
                 let top = AVMutableVideoCompositionLayerInstruction(assetTrack: window.track)
-                top.setTransform(drawn, at: covered)
+                place(top, tail.timeRange)
                 if let crop = JoinLayout.cropRectangle(naturalSize: size, preferredTransform: t, style: window.overlay.style) { top.setCropRectangle(crop, at: covered) }
-                top.setOpacity(Float(window.overlay.style.opacity), at: covered)
                 tail.layerInstructions = [top]
                 instructions.append(tail)
             }
         }
         let layout = AVMutableVideoComposition()
         // the composition shows the first clip's display orientation, so the render size is the display size
-        let display = CGRect(origin: .zero, size: layoutSize).applying(layoutTransform)
-        layout.renderSize = CGSize(width: abs(display.width), height: abs(display.height))
+        layout.renderSize = previewSize
         layout.frameDuration = CMTime(value: 1, timescale: 60)
         layout.instructions = instructions
         return layout
@@ -883,19 +1212,59 @@ final class EditorModel {
 
     @ObservationIgnored private var itemObservers: [NSKeyValueObservation] = []
 
+    func setPreviewFile(_ file: PreviewFile?, for source: UUID) {
+        // A composition stores URLs. PreviewFile deletes its movie on deinit.
+        // Detach the playing item before releasing the previous source.
+        pause()
+        let previous = previewFiles[source]
+        previewFiles[source] = file
+        withExtendedLifetime(previous) { rebuildItems() }
+    }
+
     func rebuildItems() {
+        #if DEBUG
+        uiTestPreview = "pending"
+        #endif
         ensureTimelapses()
         ensureLooks()
         layerFraming = canFrameOnLayer
         fullItem = makeItem(kept: false)
-        keptItem = makeItem(kept: true)
+        keptItem = canSharePreview ? fullItem : makeItem(kept: true)
+        observePreviewItems()
+        if !isPlaying {
+            player.replaceCurrentItem(with: fullItem)
+            seekFull(time)
+        }
+    }
+
+    private var canSharePreview: Bool {
+        project.overlayList.isEmpty && project.audioList.isEmpty && !project.hasExplicitPlacement
+            && !project.cuts.contains { $0.isDeleted || $0.transitionOut != nil }
+    }
+
+    private func observePreviewItems() {
         // a preview that cannot be built says so instead of staying blank — but only the item in the player is on screen,
         // so a failure of the other one (the kept-cuts copy) is logged, not shown: a message about a picture nobody sees
         // is worse than no message at all.
-        let watched: [(String, AVPlayerItem?)] = [("full", fullItem), ("kept", keptItem)]
+        let watched: [(String, AVPlayerItem?)] = [("full", fullItem), ("kept", keptItem === fullItem ? nil : keptItem)]
         itemObservers = watched.compactMap { name, item in
             item.map { item in
                 item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                    #if DEBUG
+                    if name == "full", item.status == .readyToPlay, CommandLine.arguments.contains("-ui-test") {
+                        Task { @MainActor in
+                            guard let self, self.fullItem === item else { return }
+                            let urls = Set(self.previewFiles.values.map(\.url))
+                            let usesProxy = !urls.isEmpty && item.asset.tracks(withMediaType: .video).contains { track in
+                                track.segments.contains { segment in
+                                    guard let url = (segment as? AVCompositionTrackSegment)?.sourceURL else { return false }
+                                    return urls.contains(url)
+                                }
+                            }
+                            self.uiTestPreview = usesProxy ? "proxy" : "original"
+                        }
+                    }
+                    #endif
                     guard item.status == .failed else { return }
                     let message = item.error.map { "\($0.localizedDescription) \(($0 as NSError).code)" } ?? "?"
                     // what was built, and what the player itself says about it: the log is the only way to tell a broken
@@ -903,17 +1272,15 @@ final class EditorModel {
                     let events = item.errorLog()?.events.map { "\($0.errorStatusCode)/\($0.errorDomain): \($0.errorComment ?? "-")" } ?? []
                     let current = self.map { $0.player.currentItem === item } ?? false
                     NSLog("BOKKI preview failed (\(name)): \(message) \(String(describing: item.error))")
-                    AppLog.shared.log("preview failed (\(name)) current=\(current ? "Y" : "N"): \(message) [\(self?.signature(of: item, kept: name == "kept") ?? "-")] errorLog: \(events)")
+                    let cause = (item.error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? NSError
+                    let reason = cause.map { "\($0.domain)/\($0.code)" } ?? "-"
+                    AppLog.shared.log("preview failed (\(name)) current=\(current ? "Y" : "N"): \(message) [\(self?.signature(of: item, kept: name == "kept") ?? "-")] cause=\(reason) errorLog: \(events)")
                     Task { @MainActor in
                         guard let self, self.player.currentItem === item else { return }
                         self.flash(tr("The preview couldn't be built: ", "미리보기를 만들지 못했습니다: ") + message)
                     }
                 }
             }
-        }
-        if !isPlaying {
-            player.replaceCurrentItem(with: fullItem)
-            seekFull(time)
         }
     }
 
@@ -956,7 +1323,7 @@ final class EditorModel {
         time = snapped(t)
         // the playhead sticks to the end of any segment (clip, overlay, sound, subtitle)
         let reach = snapReach
-        if let point = project.snapPoints().min(by: { abs($0 - t.seconds) < abs($1 - t.seconds) }),
+        if let point = nearestSnap(to: t.seconds),
            abs(point - t.seconds) <= reach || (lastSnap == point && abs(point - t.seconds) <= reach * Self.releaseFactor) {
             // the buzz comes once when the playhead takes hold of a point; it holds the point until the finger is well away
             if lastSnap != point { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -1008,15 +1375,45 @@ final class EditorModel {
 
     func togglePlay() { isPlaying ? pause() : play() }
 
+    // Simple removal-only changes can reuse the composition's track segments.
+    // Remove whole holes backwards so later edits never move earlier ranges.
+    // Timed instructions, volume ramps and mixed layers need the normal builder.
+    private func trimmedPlaybackItem() -> AVPlayerItem? {
+        guard let fullItem, fullItem.videoComposition == nil,
+              project.overlayList.isEmpty, project.audioList.isEmpty, !project.hasExplicitPlacement,
+              project.cuts.allSatisfy({ $0.speed == 1 && $0.transitionOut == nil &&
+                  $0.timelapse == nil && $0.look == nil && $0.effectiveVolume == 1 &&
+                  $0.fadeIn == 0 && $0.fadeOut == 0 }),
+              let source = fullItem.asset as? AVComposition,
+              source.duration == baseTimelineDuration else { return nil }
+        let ranges = keptRanges
+        guard !ranges.isEmpty, ranges.count <= 16,
+              let copy = source.mutableCopy() as? AVMutableComposition else { return nil }
+        var end = source.duration
+        for range in ranges.reversed() {
+            if range.end < end { copy.removeTimeRange(CMTimeRange(start: range.end, end: end)) }
+            end = range.start
+        }
+        if end > .zero { copy.removeTimeRange(CMTimeRange(start: .zero, end: end)) }
+        guard copy.duration == project.keptDuration else { return nil }
+        let item = AVPlayerItem(asset: copy)
+        item.audioTimePitchAlgorithm = .spectral
+        return item
+    }
+
     func play() {
-        // the kept-cuts copy is built eagerly but only played here; if that one failed, build it again rather than play black
         if keptItem?.status == .failed { rebuildItems() }
+        if keptItem == nil, project.hasKeptCuts {
+            keptItem = trimmedPlaybackItem() ?? makeItem(kept: true)
+            observePreviewItems()
+        }
         guard project.hasKeptCuts, let kept = keptItem else { flash(tr("No cuts to play", "재생할 컷이 없습니다")); return }
-        let start = project.playableTime(from: time) ?? project.keptTimelineRanges().first?.start ?? .zero
+        let start = nextPlayableTime(from: time) ?? keptRanges.first?.start ?? .zero
         time = snapped(start)
         isStartingPlayback = true
         isPlaying = true
-        player.replaceCurrentItem(with: kept)
+        seekTarget = nil
+        if player.currentItem !== kept { player.replaceCurrentItem(with: kept) }
         player.seek(to: project.keptTime(forTimeline: time), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isPlaying else { return }
@@ -1033,7 +1430,7 @@ final class EditorModel {
         isPlaying = false
         isStartingPlayback = false
         time = snapped(playbackIndex.timelineTime(forKept: keptTime))
-        player.replaceCurrentItem(with: fullItem)
+        if player.currentItem !== fullItem { player.replaceCurrentItem(with: fullItem) }
         seekFull(time)
     }
 
@@ -1043,7 +1440,7 @@ final class EditorModel {
         isPlaying = false
         isStartingPlayback = false
         time = project.keptTimelineRanges().last?.end ?? duration
-        player.replaceCurrentItem(with: fullItem)
+        if player.currentItem !== fullItem { player.replaceCurrentItem(with: fullItem) }
         seekFull(snapped(time))
     }
 
@@ -1052,26 +1449,23 @@ final class EditorModel {
     /// Cuts at the playhead: the selected layer only, or (nothing selected) the base cut and every overlay, sound and subtitle under it.
     /// Whether the selected cut's clip fills the chosen canvas (cropped) rather than fitting it (black bars).
     var targetClipFills: Bool? {
-        guard let clipID = targetCut?.clipID else { return nil }
-        return project.clipFills?[clipID] ?? (outputSpec?.fit == .fill)
+        guard let cut = targetCut else { return nil }
+        return project.pictureFill(for: cut) ?? (outputSpec?.fit == .fill)
     }
 
-    /// Switches the selected cut's clip between fit and fill (undoable).
     func toggleTargetClipFill() {
-        guard let clipID = targetCut?.clipID, let current = targetClipFills else { return }
-        perform { $0.setClipFill(clipID: clipID, fill: !current) }
+        guard let id = targetCut?.id, let current = targetClipFills else { return }
+        let adjust = targetClipAdjust
+        liveEdit { $0.setFrame(cutID: id, adjust: adjust, fill: !current) }
     }
 
-    /// The turn, mirror and crop of the selected cut's clip (the same for every cut of that clip).
     var targetClipAdjust: ClipAdjust {
-        guard let clipID = targetCut?.clipID else { return ClipAdjust() }
-        return project.clipAdjusts?[clipID] ?? ClipAdjust()
+        targetCut.flatMap { project.pictureAdjust(for: $0) } ?? ClipAdjust()
     }
 
-    /// Sets the selected cut's clip adjustment (undoable). The clip is re-encoded on export from then on.
     func setTargetClipAdjust(_ adjust: ClipAdjust) {
-        guard let clipID = targetCut?.clipID, adjust != targetClipAdjust else { return }
-        perform { $0.setClipAdjust(clipID: clipID, adjust: adjust) }
+        guard let id = targetCut?.id, adjust != targetClipAdjust else { return }
+        perform { $0.setFrame(cutID: id, adjust: adjust) }
     }
 
     /// Whether the cut boundary at the playhead can be joined (both sides are the same file, in one run).
@@ -1096,6 +1490,7 @@ final class EditorModel {
     }
 
     func split() {
+        guard page == .cuts || selectedLayer != nil else { return }
         let at = time
         let snap: (ClipRef, CMTime) -> CMTime = { clip, t in self.grids[clip.id]?.nearest(t) ?? t }
         if let layer = selectedLayer {
@@ -1109,13 +1504,9 @@ final class EditorModel {
             return
         }
         let didSplit = perform { p in
-            let under = p.layersUnder(timeline: at)
-            var did = false
-            if (try? p.split(atTimeline: at, snap: snap)) != nil { did = true }
-            for id in under.overlays { if (try? p.splitOverlay(overlayID: id, atTimeline: at)) != nil { did = true } }
-            for id in under.audio { if (try? p.splitAudio(audioID: id, atTimeline: at)) != nil { did = true } }
-            for id in under.subtitles { if (try? p.splitSubtitle(id: id, atTimeline: at)) != nil { did = true } }
-            if !did { throw EditError.onBoundary }
+            // A page-one split changes only the filmstrip. Attached tracks
+            // split later only if the source pieces actually move apart.
+            try p.split(atTimeline: at, snap: snap)
         }
         if didSplit { EditorAnalytics.feature("cut", "split") }
         if let loc = playheadIndex.location(atTimeline: time) { selectedCutID = project.cuts[loc.index].id }
@@ -1223,7 +1614,9 @@ final class EditorModel {
     struct DissolveSpot: Identifiable { let id: UUID; let cutID: UUID; let seconds: Double; let active: Double?; var style: TransitionStyle? = nil }
     var dissolveSpots: [DissolveSpot] {
         let p = displayProject
-        let starts = p.timelineStarts()
+        let stable = previewProject == nil
+        if stable, let cachedSpots { return cachedSpots }
+        let starts = stable ? timelineStarts : p.timelineStarts()
         var spots: [DissolveSpot] = []
         for i in p.cuts.indices where p.canDissolve(afterCutAt: i) {
             guard let next = p.nextKeptIndex(after: i) else { continue }
@@ -1232,6 +1625,7 @@ final class EditorModel {
             let from = starts[i].seconds + p.cuts[i].timelineDuration.seconds, to = starts[next].seconds
             spots.append(DissolveSpot(id: p.cuts[i].id, cutID: p.cuts[i].id, seconds: (from + to) / 2, active: p.cuts[i].transitionOut, style: p.cuts[i].transitionStyle))
         }
+        if stable { cachedSpots = spots }
         return spots
     }
 
@@ -1258,6 +1652,7 @@ final class EditorModel {
     }
 
     func toggleDeleteOfTarget() {
+        guard page == .cuts else { return }
         guard let cut = targetCut else { return }
         selectedCutID = cut.id
         let deleting = !cut.isDeleted
@@ -1271,6 +1666,7 @@ final class EditorModel {
 
     /// Puts a copy of the target cut right after it, selects the copy and moves the playhead to its start.
     func duplicateTargetCut() {
+        guard page == .cuts else { return }
         guard let cut = targetCut else { return }
         var copyID: UUID?
         guard perform({ copyID = try $0.duplicateCut(cutID: cut.id) }), let copyID,
@@ -1281,12 +1677,23 @@ final class EditorModel {
         flash(tr("Cut duplicated", "컷을 복제했습니다"))
     }
 
-    /// Videos in the order they first appear on the timeline.
-    var clipOrder: [UUID] {
-        var seen = Set<UUID>(), order: [UUID] = []
-        for cut in project.cuts where seen.insert(cut.clipID).inserted { order.append(cut.clipID) }
-        return order
+    /// A split clip stays available until its last visible cut is removed.
+    /// Compute this once per edit, independent of the playhead and tile count.
+    @ObservationIgnored private var cachedClips: (order: [UUID], kept: Set<UUID>, removed: Int)?
+    var stripClips: (order: [UUID], kept: Set<UUID>, removed: Int) {
+        let snapshot = project
+        if let cachedClips { return cachedClips }
+        var seen = Set<UUID>(), kept = Set<UUID>(), order: [UUID] = []
+        var removed = 0
+        for cut in snapshot.cuts {
+            if cut.isDeleted { removed += 1 }
+            if seen.insert(cut.clipID).inserted { order.append(cut.clipID) }
+            if !cut.isDeleted { kept.insert(cut.clipID) }
+        }
+        cachedClips = (order, kept, removed)
+        return (order, kept, removed)
     }
+    var clipOrder: [UUID] { stripClips.order }
 
     /// Swipe paging in the preview: the next (+1) or previous (-1) video. The timeline follows because its playhead moves.
     /// Returns false when there is no such video.
@@ -1296,21 +1703,24 @@ final class EditorModel {
         guard order.count > 1, let current = cutAtPlayhead?.clipID, let index = order.firstIndex(of: current) else { return false }
         let target = index + delta
         guard order.indices.contains(target) else { return false }
-        jumpToClip(order[target])
+        // A swipe pages through footage. Selecting a cut here would turn the next swipe into a pan.
+        jumpToClip(order[target], selectCut: false)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return true
     }
 
     /// Moves the playhead to the start of a video's first cut (tapping its tile in the clip strip).
-    func jumpToClip(_ id: UUID) {
+    func jumpToClip(_ id: UUID, selectCut: Bool = true) {
         guard let index = project.cuts.firstIndex(where: { $0.clipID == id }) else { return }
         if isPlaying { pause() }
-        selectedCutID = project.cuts[index].id
+        clearSelection()
+        if selectCut && page == .cuts { selectedCutID = project.cuts[index].id }
         time = snapped(project.timelineStart(ofCutAt: index))
         seekFull(time)
     }
 
     func selectCut(atTimeline t: CMTime) {
+        guard page == .cuts else { clearSelection(); scrub(to: t); return }
         tappedEmpty = nil
         selectedOverlayID = nil
         selectedAudioID = nil
@@ -1328,7 +1738,7 @@ final class EditorModel {
         selectedGapCutID = nil
         selectedCutID = (selectedCutID == id) ? nil : id
         if selectedCutID != nil {
-            hint("reorder", tr("Tap a yellow handle, then drag it to trim. Hold the cut to move it. Drag the speed row up or down to change its speed.", "노란 핸들을 탭한 뒤 끌면 길이가 바뀝니다. 컷을 길게 누르면 옮길 수 있고, 속도 줄을 위아래로 끌면 속도가 바뀝니다."))
+            hint("reorder", tr("Tap a trim handle, then drag it to trim. Hold the cut to move it. Drag the speed row up or down to change its speed.", "길이 조절 핸들을 탭한 뒤 끌면 길이가 바뀝니다. 컷을 길게 누르면 옮길 수 있고, 속도 줄을 위아래로 끌면 속도가 바뀝니다."))
         }
     }
 
@@ -1355,14 +1765,14 @@ final class EditorModel {
 
     func undo() {
         guard canUndo, let previous = undoStack.popLast() else { return }
-        redoStack.append(project)
+        redoStack.append(project, page: page)
         apply(previous)
         EditorAnalytics.feature("undo", "undo")
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(project)
+        guard canRedo, let next = redoStack.popLast() else { return }
+        undoStack.append(project, page: page)
         apply(next)
         EditorAnalytics.feature("undo", "redo")
     }
@@ -1370,26 +1780,58 @@ final class EditorModel {
     /// Makes one undoable edit. Returns false (after showing why) when the edit threw and nothing changed, so a
     /// caller never carries on with ids from the discarded copy.
     @discardableResult
-    func perform(rebuild: Bool = true, _ edit: (inout EditProject) throws -> Void) -> Bool {
+    func perform(rebuild: Bool = true, followLayers: Bool = true, _ edit: (inout EditProject) throws -> Void) -> Bool {
         var copy = project
         do { try edit(&copy) } catch {
             flash(error.localizedDescription, error: true)
             return false
         }
+        guard allowsEdit(copy) else { return false }
+        if followLayers { copy.followSourceLayers(from: project) }
         // a properties sheet is open: its visit becomes one undo step when it closes, so an edit made meanwhile
         // (a drag on the preview) joins that visit instead of stacking under the sheet's snapshot
         if sheetSnapshot != nil {
             apply(copy, rebuild: rebuild)
             return true
         }
-        undoStack.append(project)
+        undoStack.append(project, page: page)
         redoStack.removeAll()
         apply(copy, rebuild: rebuild)
         return true
     }
 
     /// Applies a project change that already has its undo entry.
-    func commit(_ newProject: EditProject) { apply(newProject) }
+    func commit(_ newProject: EditProject) {
+        guard allowsEdit(newProject) else { return }
+        var next = newProject
+        next.followSourceLayers(from: project)
+        apply(next)
+    }
+
+    // With plain cuts the full strip includes the deleted footage. Changing
+    // visibility only affects the kept playback item, not its source tracks.
+    private func keepsFullPreview(_ next: EditProject) -> Bool {
+        let project = self.project
+        guard let fullItem, fullItem.status == .readyToPlay, player.currentItem === fullItem,
+              project.cuts.count == next.cuts.count, project.overlayList.isEmpty,
+              project.audioList.isEmpty, !project.hasExplicitPlacement,
+              let reference = referenceClipID else { return false }
+        var comparable = next
+        comparable.modifiedAt = project.modifiedAt
+        comparable.playhead = project.playhead
+        var changed = false
+        for i in project.cuts.indices {
+            let cut = project.cuts[i]
+            guard cut.transitionOut == nil, cut.look == nil, cut.timelapse == nil else { return false }
+            if cut.isDeleted != comparable.cuts[i].isDeleted {
+                comparable.cuts[i].isDeleted = cut.isDeleted
+                changed = true
+            }
+        }
+        return changed && comparable == project && next.cuts.contains { !$0.isDeleted && $0.clipID == reference }
+    }
+
+    @ObservationIgnored private lazy var editFeedback = UIImpactFeedbackGenerator(style: .light)
 
     private func apply(_ newProject: EditProject, rebuild: Bool = true, haptic: Bool = true) {
         // every change (an edit, undo, redo) stops playback: the playing item is only replaced while paused, and an
@@ -1409,7 +1851,73 @@ final class EditorModel {
                 musicAssets[piece.id] = musicAssets[source.id]
             }
         }
+        let reuseFull = rebuild && keepsFullPreview(newProject)
+        let previousReference = reuseFull ? referenceClipID : nil
+        let previousTime = time
+        let previousBase = cachedBaseDuration
+        let previousStrip = cachedStrip
+        let previousStarts = cachedStarts
+        let previousIndex = cachedIndex
+        let previousDuration = cachedDuration
+        let previousMapping = cachedMapping
+        let previousSnap = cachedScrubIndex
+        if project.id != newProject.id {
+            recognizedCaptions = []
+            sceneNotes = [:]
+        } else if !recognizedCaptions.isEmpty && (project.cuts.count != newProject.cuts.count ||
+            zip(project.cuts, newProject.cuts).contains(where: { a, b in
+                a.id != b.id || a.clipID != b.clipID || a.start != b.start || a.end != b.end ||
+                a.speed != b.speed || a.timelapse != b.timelapse || a.gapBefore != b.gapBefore
+            })) {
+            // Keep local speech drafts separate from user-authored captions.
+            var before = project, after = newProject
+            before.audioClips = nil
+            before.overlays = nil
+            before.subtitles = recognizedCaptions
+            after.audioClips = nil
+            after.overlays = nil
+            after.subtitles = recognizedCaptions
+            after.followSourceLayers(from: before)
+            recognizedCaptions = after.subtitleList.sorted { $0.start < $1.start }
+            let previous = sceneNotes
+            var firstCue = 0
+            var lastStart = CMTime.zero
+            var notes = [UUID: String]()
+            let starts = newProject.timelineStarts()
+            for (i, cut) in newProject.cuts.enumerated() {
+                if let text = previous[cut.id] { notes[cut.id] = text; continue }
+                let end = starts[i] + cut.timelineDuration
+                if starts[i] < lastStart { firstCue = 0 }
+                lastStart = starts[i]
+                while firstCue < recognizedCaptions.count && recognizedCaptions[firstCue].end.cmTime <= starts[i] {
+                    firstCue += 1
+                }
+                let text = recognizedCaptions[firstCue...].prefix { $0.start.cmTime < end }
+                    .filter { $0.end.cmTime > starts[i] }.map(\.text).joined(separator: " ")
+                if !text.isEmpty { notes[cut.id] = text }
+            }
+            sceneNotes = notes
+        }
+        // Keep one all-visible clock only across verified visibility-only
+        // edits. Undo and explicit restoration can return to it in one step.
+        let intact = reuseFull && stripClips.removed == 0 ? cachedPlayback : intactPlayback
         project = newProject
+        if reuseFull {
+            intactPlayback = intact
+            if stripClips.removed == 0 { cachedPlayback = intact }
+            cachedStarts = previousStarts
+            cachedStrip = previousStrip
+            cachedBaseDuration = previousBase
+            plainVisibilityEdit = true
+            // Plain visibility changes preserve source offsets. Anchored
+            // captions and compressed display ranges can still change.
+            cachedIndex = previousIndex
+            if newProject.subtitleList.isEmpty {
+                cachedDuration = previousDuration
+                cachedScrubIndex = previousSnap
+                if previousMapping?.compressed == false { cachedMapping = previousMapping }
+            }
+        }
         // the app starts on an empty editor, fitted to an empty timeline (the most zoomed in): whatever puts the
         // first videos in (the + flows, the samples, an undo) fits it again, or the timeline opens on a tenth of a second
         if wasEmpty && !project.clips.isEmpty { refitIfNotZoomed() }
@@ -1422,11 +1930,19 @@ final class EditorModel {
         if let id = selectedOverlayID, !project.overlayList.contains(where: { $0.id == id }) { selectedOverlayID = nil }
         if let id = selectedAudioID, !project.audioList.contains(where: { $0.id == id }) { selectedAudioID = nil }
         if let id = selectedSubtitleID, !project.subtitleList.contains(where: { $0.id == id }) { selectedSubtitleID = nil }
-        time = snapped(time)
+        let aligned = snapped(time)
+        if aligned != time { time = aligned }
         // a cut deleted under the playhead leaves it in footage the compressed timeline does not show
         keepPlayheadInKept()
-        if rebuild { rebuildItems() }
-        if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if reuseFull && referenceClipID == previousReference {
+            let wasSeparate = keptItem != nil && keptItem !== fullItem
+            keptItem = canSharePreview ? fullItem : nil
+            if wasSeparate { observePreviewItems() }
+            if time != previousTime { seekFull(time) }
+        } else if rebuild {
+            rebuildItems()
+        }
+        if haptic { editFeedback.impactOccurred() }
     }
 
     // MARK: - Properties sheets: changes show as they are made
@@ -1444,7 +1960,8 @@ final class EditorModel {
         guard sheetSnapshot != nil else { perform(edit); return }
         var copy = project
         do { try edit(&copy) } catch { flash(error.localizedDescription, error: true); return }
-        guard copy != project else { return }
+        guard copy != project, allowsEdit(copy) else { return }
+        copy.followSourceLayers(from: project)
         apply(copy, rebuild: rebuild, haptic: false)
     }
 
@@ -1452,7 +1969,14 @@ final class EditorModel {
         guard let snapshot = sheetSnapshot else { return }
         sheetSnapshot = nil
         guard snapshot != project else { return }
-        if keep { undoStack.append(snapshot); redoStack.removeAll() } else { apply(snapshot) }
+        if keep {
+            undoStack.append(snapshot, page: page)
+            redoStack.removeAll()
+            hasUnsavedChanges = true
+            scheduleAutosave()
+        } else {
+            apply(snapshot)
+        }
     }
 
     /// Set when a lane piece is double tapped: the view opens that piece's properties (overlay, subtitle or sound).
@@ -1500,11 +2024,11 @@ final class EditorModel {
     /// different URLs, so the planner will read those files even if the clip ID is unchanged.
     var previewGrids: [SourceRef: FrameGrid] {
         var known: [SourceRef: FrameGrid] = [:]
-        for clip in project.clips {
-            guard let video = videos[clip.id], let grid = grids[clip.id] else { continue }
+        for cut in project.cuts {
+            guard let clip = project.clip(cut.clipID), let video = videos[clip.id], let grid = grids[clip.id] else { continue }
             var source = SourceRef(id: clip.assetIdentifier, url: video.url)
-            source.fill = project.clipFills?[clip.id]
-            source.adjust = project.clipAdjusts?[clip.id]
+            source.fill = project.pictureFill(for: cut)
+            source.adjust = project.pictureAdjust(for: cut)
             known[source] = grid
         }
         return known
@@ -1530,7 +2054,7 @@ final class EditorModel {
                 guard let segment = segmentOfCut[index], kinds.indices.contains(segment) else { continue }
                 var kind = kinds[segment]
                 // a dissolve re-encodes a short stretch of this cut even when the rest is copied
-                if case .exact = kind, project.canDissolve(afterCutAt: index), cut.transitionOut != nil {
+                if case .exact = kind, cut.transitionOut != nil, project.canDissolve(afterCutAt: index) {
                     kind = .partial(seconds: project.dissolveLength(afterCutAt: index).seconds)
                 }
                 // a filter or a timelapse is made into a new clip: the whole cut is re-encoded, whatever the copy plan says
@@ -1607,14 +2131,19 @@ final class EditorModel {
     private var outputReference: UUID?
     @ObservationIgnored private var referenceCuts: [Cut] = []
     var referenceClipID: UUID? {
-        let kept = project.cuts.filter { !$0.isDeleted }
-        if let id = outputReference, kept.contains(where: { $0.clipID == id }) { return id }
-        return kept.first(where: { project.clip($0.clipID)?.isImage == false })?.clipID ?? kept.first?.clipID
+        let snapshot = project
+        if let id = outputReference, stripClips.kept.contains(id) { return id }
+        var first: UUID?
+        for cut in snapshot.cuts where !cut.isDeleted {
+            if first == nil { first = cut.clipID }
+            if snapshot.clip(cut.clipID)?.isImage == false { return cut.clipID }
+        }
+        return first
     }
     /// The usual frame rates up to that of the footage selected by the encoder.
     var frameRateChoices: [Double] {
         let reference = referenceClipID.flatMap { clipFPS[$0] } ?? 30
-        return [24, 25, 29.97, 30, 50, 59.94, 60].filter { $0 <= reference + 0.1 }
+        return [24, 25, 29.97, 30, 50, 59.94, 60, 119.88, 120, 240].filter { $0 <= reference + 0.1 }
     }
     static func frameRateLabel(_ fps: Double) -> String { fps == fps.rounded() ? "\(Int(fps)) fps" : String(format: "%.2f fps", fps) }
     var isOutputOriginal: Bool { outputCodec == .source && outputCanvas == .original && outputPreset == .original && outputFrameRate == nil }
@@ -1637,12 +2166,8 @@ final class EditorModel {
         outputCodec = codec
         outputContainer = container
         applyingFrame = false
-        let changes = Set(overrides.keys).union(project.clipFills?.keys.map { $0 } ?? [])
-            .filter { overrides[$0] != project.clipFills?[$0] }
-        if !changes.isEmpty {
-            perform { project in
-                for id in changes { project.setClipFill(clipID: id, fill: overrides[id]) }
-            }
+        if overrides != project.frameOverrides {
+            perform { $0.applyFrameOverrides(overrides) }
         }
         outputChanged()
     }
@@ -1801,6 +2326,16 @@ final class EditorModel {
     @ObservationIgnored private var autosaveTask: Task<Void, Never>?
 
     /// Every edit is saved a moment later (and when the app leaves the screen): nothing is lost if the app is closed.
+    // A background transition can save during a live property edit. Persist
+    // the committed project and its matching history until Done is pressed.
+    private func saveCommittedProject() -> Bool {
+        if let snapshot = sheetSnapshot {
+            return store.save(snapshot, undo: undoStack.entries, redo: redoStack.entries)
+        }
+        project.playhead = RationalTime(time)
+        return store.save(project, undo: undoStack.entries, redo: redoStack.entries)
+    }
+
     func scheduleAutosave() {
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -1815,8 +2350,7 @@ final class EditorModel {
         // Opening Settings or dismissing a failed load must not replace saved undo
         // history with the empty stacks present before media loading completes.
         guard loadState == .ready, !project.clips.isEmpty else { return }
-        project.playhead = RationalTime(time)
-        guard store.save(project, undo: undoStack, redo: redoStack) else { return }
+        guard saveCommittedProject() else { return }
         hasUnsavedChanges = false
         isNewProject = false
         UserDefaults.standard.set(project.id.uuidString, forKey: Self.restoreKey)
@@ -1828,8 +2362,7 @@ final class EditorModel {
     func save() -> Bool {
         guard loadState == .ready else { return false }
         if isPlaying { pause() }
-        project.playhead = RationalTime(time)
-        guard store.save(project, undo: undoStack, redo: redoStack) else { flash(tr("Couldn't save", "저장하지 못했습니다")); return false }
+        guard saveCommittedProject() else { flash(tr("Couldn't save", "저장하지 못했습니다")); return false }
         hasUnsavedChanges = false
         isNewProject = false
         return true

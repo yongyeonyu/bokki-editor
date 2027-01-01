@@ -6,7 +6,8 @@ struct CaptureDetails: View {
     let model: EditorModel
     @Environment(\.dismiss) private var dismiss
     private var eligible: [Cut] {
-        model.project.lookTargets(captures: model.captureInfo.mapValues(\.capture),
+        guard model.page == .color else { return [] }
+        return model.project.lookTargets(captures: model.captureInfo.mapValues(\.capture),
                                   supported: CameraLookCatalog.supported)
     }
 
@@ -25,7 +26,12 @@ struct CaptureDetails: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if model.project.captureOrder(cameraIDs: model.cameraIDs) != nil {
+                if model.page != .color && model.bokkiSources.contains(where: { model.captureInfo[$0.id]?.capture.recipe != nil }) {
+                    Text(tr("Open shooting details in Color to match camera looks.",
+                            "촬영 룩을 맞추려면 색감에서 촬영 정보를 열어 주세요."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.page == .cuts, model.project.captureOrder(cameraIDs: model.cameraIDs) != nil {
                     Section {
                         Button {
                             let ids = model.cameraIDs

@@ -60,15 +60,19 @@ for file in tests.glob('*.swift'):
 team = re.search(r'DEVELOPMENT_TEAM = (\w+);', (repo / 'App/BOKKI.xcodeproj/project.pbxproj').read_text())[1]
 app_info = plistlib.loads((repo / 'App/Info-extra.plist').read_bytes())
 # Declare the same type and CAM availability query without registering a document
-# handler or the shipping app's URL scheme. Only the test host forces portrait.
+# handler or the shipping app's URL scheme. Support all iPad orientations without changing the store app.
 test_info = {
     'LSApplicationQueriesSchemes': ['bokkicam'],
     'UTImportedTypeDeclarations': app_info['UTImportedTypeDeclarations'],
     'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait'],
+    'UISupportedInterfaceOrientations~ipad': [
+        'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
+        'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
+    ],
 }
 (work / 'CheckInfo.plist').write_bytes(plistlib.dumps(test_info))
 spec = dict(name='EditorChecks',packages={'Engine': {'path': str(repo)}},
-    settings={'base': {'DEVELOPMENT_TEAM':team, 'CODE_SIGN_STYLE':'Automatic','SWIFT_VERSION':'5.0','ENABLE_TESTABILITY':'YES','GENERATE_INFOPLIST_FILE':'YES','IPHONEOS_DEPLOYMENT_TARGET':'18.0','TARGETED_DEVICE_FAMILY':'1'}},
+    settings={'base': {'DEVELOPMENT_TEAM':team, 'CODE_SIGN_STYLE':'Automatic','SWIFT_VERSION':'5.0','ENABLE_TESTABILITY':'YES','GENERATE_INFOPLIST_FILE':'YES','IPHONEOS_DEPLOYMENT_TARGET':'18.0','TARGETED_DEVICE_FAMILY':'1,2'}},
     targets={
         'EditorChecks': dict(type='application',platform='iOS',sources=['Host'],settings={'INFOPLIST_FILE':'CheckInfo.plist','PRODUCT_BUNDLE_IDENTIFIER':'com.bokki.editor.creatorchecks','INFOPLIST_KEY_UIApplicationSceneManifest_Generation':'YES','INFOPLIST_KEY_UILaunchScreen_Generation':'YES','INFOPLIST_KEY_CFBundleDisplayName':'Editor Checks'}),
         'Checks': dict(type='bundle.unit-test',platform='iOS',sources=['Checks'],settings={'PRODUCT_BUNDLE_IDENTIFIER':'com.bokki.editor.creatorchecks.tests'},dependencies=[{'target':'EditorChecks'},{'package':'Engine','product':'BOKKICore'}])},

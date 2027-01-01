@@ -29,6 +29,22 @@ extension EditProject {
         return nil
     }
 
+    /// A same-length source replacement must not hide a legacy source-anchored cue.
+    public mutating func preserveCaptionsBeforeReplacing(_ cut: Cut) {
+        guard let i = cuts.firstIndex(of: cut), var list = subtitles,
+              list.contains(where: { $0.anchorClipID == cut.clipID }) else { return }
+        let begin = timelineStart(ofCutAt: i)
+        for j in list.indices where list[j].anchorClipID == cut.clipID {
+            guard let start = fullTimelineStart(of: list[j]), start >= begin, start < begin + cut.timelineDuration else { continue }
+            let duration = list[j].end.cmTime - list[j].start.cmTime
+            list[j].start = RationalTime(start)
+            list[j].end = RationalTime(start + duration)
+            list[j].anchorClipID = nil
+            list[j].anchorSource = nil
+        }
+        subtitles = list
+    }
+
     /// The subtitles that are on the timeline, in time order.
     public func resolvedSubtitles() -> [ResolvedSubtitle] {
         subtitleList.compactMap { segment -> ResolvedSubtitle? in
@@ -49,6 +65,52 @@ extension EditProject {
     /// Times (seconds, full timeline) that moving things stick to: the start, every cut, overlay, sound and subtitle edge, the end.
     /// `excluding` leaves out the item being dragged.
     public func snapPoints(excluding id: UUID? = nil) -> [Double] { snapCandidates(excluding: id).map(\.seconds) }
+
+    /// Prepared once per edit for repeated playhead moves. Equal distances
+    /// follow the original candidate order, just like min(by:) on snapPoints.
+    public struct ScrubIndex: Sendable {
+        private let points: [(offset: Int, element: Double)]
+
+        public init(_ project: EditProject) {
+            // Plain neighbouring cuts share one boundary. Keep the timeline
+            // ends first for ties, then visit each interior edge once.
+            if project.overlayList.isEmpty, project.audioList.isEmpty, project.subtitleList.isEmpty,
+               project.cuts.allSatisfy({ $0.transitionOut == nil && $0.trackID == nil && $0.gapBefore == nil }) {
+                var edges: [Double] = [0, 0]
+                edges.reserveCapacity(project.cuts.count + 2)
+                var end = CMTime.zero
+                for cut in project.cuts {
+                    edges.append(end.seconds)
+                    end = end + cut.timelineDuration
+                }
+                edges[1] = end.seconds
+                self.init(points: edges)
+            } else {
+                self.init(points: project.snapPoints())
+            }
+        }
+
+        init(points: [Double]) {
+            let sorted = points.enumerated().filter { $0.element.isFinite }.sorted { $0.element < $1.element }
+            var unique = [(offset: Int, element: Double)]()
+            for point in sorted where unique.last?.element != point.element { unique.append(point) }
+            self.points = unique
+        }
+
+        public func nearest(to time: Double) -> Double? {
+            guard time.isFinite, !points.isEmpty else { return nil }
+            var lo = 0, hi = points.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if points[mid].element < time { lo = mid + 1 } else { hi = mid }
+            }
+            if lo == 0 { return points[0].element }
+            if lo == points.count { return points[lo - 1].element }
+            let left = points[lo - 1], right = points[lo]
+            let a = time - left.element, b = right.element - time
+            return a < b || (a == b && left.offset < right.offset) ? left.element : right.element
+        }
+    }
 
     /// What a dragged edge sticks to, with a rank for ties: a cut boundary (3) beats the start or end of a layer (1) and the
     /// timeline's own ends (0); the playhead (2) is added by the editor. Same list, same ranks, for every drag.

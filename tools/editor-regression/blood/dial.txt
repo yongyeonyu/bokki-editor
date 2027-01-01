@@ -1,0 +1,4 @@
+DIAL expected=2345154321 trace=2345154321 turns=10 expectedPlay=10 play=10 stop=0 swap=0 thermal=0 n=128 max=24.4 over34=0
+DIAL expected=23451 trace=23451 turns=5 expectedPlay=0 play=0 stop=0 swap=0 thermal=0 n=61 max=32.6 over34=0
+DIAL expected=23451 trace=23451 turns=5 expectedPlay=0 play=0 stop=0 swap=0 thermal=0 n=55 max=53.5 over34=1
+DIAL expected=2345154321 trace=2345154321 turns=10 expectedPlay=0 play=0 stop=0 swap=0 thermal=0 n=121 max=68.2 over34=3

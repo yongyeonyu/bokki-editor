@@ -102,7 +102,7 @@ struct OutputSheet: View {
             Form {
                 if let size = model.canvasDisplaySize {
                     let guides = model.project.frameGuides(target: size, fill: model.outputSpec?.fit == .fill,
-                                                          overrides: model.project.clipFills ?? [:], displaySize: model.displaySize(of:))
+                                                          overrides: model.project.frameOverrides, displaySize: model.displaySize(of:))
                     if guides.contains(where: \.crops) {
                         Section {
                             FrameSummary(guides: guides)
@@ -271,10 +271,12 @@ struct OutputSheet: View {
             Picker(tr("Frame shape", "화면 비율"), selection: $model.outputCanvas) {
                 Text(tr("Original", "원본")).tag(OutputSpec.Canvas.original)
                 Text(tr("Portrait", "세로")).tag(OutputSpec.Canvas.portrait)
+                Text("4:5").tag(OutputSpec.Canvas.fourFive)
+                Text("3:4").tag(OutputSpec.Canvas.threeFour)
                 Text("1:1").tag(OutputSpec.Canvas.square)
                 Text(tr("Landscape", "가로")).tag(OutputSpec.Canvas.landscape)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             Text(model.outputCanvas == .original
                  ? tr("The video's own shape, as it was filmed.", "촬영한 그대로의 모양입니다.")
                  : tr("Portrait 9:16 · Landscape 16:9", "세로 9:16 · 가로 16:9"))
@@ -393,24 +395,25 @@ private struct FrameExamples: View {
                         }
                     }
                     .scrollIndicators(.hidden)
-                    if affected.contains(where: { overrides[$0.id] != nil }) {
+                    let resetKeys = FrameGuide.resetKeys(for: affected)
+                    if resetKeys.contains(where: { overrides[$0] != nil }) {
                         Button(tr("Use default for these clips", "이 원본들의 개별 설정 해제")) {
-                            for item in affected { overrides[item.id] = nil }
+                            for id in resetKeys { overrides[id] = nil }
                         }.font(.footnote).buttonStyle(.borderless).accessibilityIdentifier("resetFrameOverrides")
                     }
                 }
             } header: {
                 Text(tr("Different shapes", "비율이 다른 원본"))
             } footer: {
-                Text(tr("Tap a thumbnail to switch between Fit and Fill for every cut from that clip. Percentages combine both edges.",
-                        "미리보기를 누르면 해당 원본의 모든 컷이 맞춤 또는 채우기로 바뀌어요. 잘리는 비율은 양쪽을 합한 값이에요."))
+                Text(tr("Tap to switch Fit or Fill. Individually framed cuts appear separately. Percentages combine both edges.",
+                        "눌러서 맞춤과 채우기를 바꿔요. 화면을 따로 조정한 원본은 컷별로 표시돼요. 잘리는 비율은 양쪽을 합한 값이에요."))
             }
         }
     }
 
     private func thumbnail(_ guide: FrameGuide) -> UIImage? {
-        guard let set = model.thumbnails[guide.id] else { return nil }
-        if model.project.clip(guide.id)?.isImage == true { return set.images.first ?? nil }
+        guard let set = model.thumbnails[guide.cut.clipID] else { return nil }
+        if model.project.clip(guide.cut.clipID)?.isImage == true { return set.images.first ?? nil }
         let cut = guide.cut
         let middle = (cut.start.seconds + cut.end.seconds) / 2
         let index = set.times.indices.filter {
@@ -426,7 +429,7 @@ private struct FrameExamples: View {
         let image = thumbnail(guide)
         return Button {
             let next = !guide.fill
-            overrides[guide.id] = next == defaultFill ? nil : next
+            overrides[guide.id] = next == (guide.id == guide.cut.id ? (overrides[guide.cut.clipID] ?? defaultFill) : defaultFill) ? nil : next
         } label: {
             VStack(spacing: 6) {
                 ZStack {
@@ -476,7 +479,7 @@ struct CanvasStartSheet: View {
         _fps = State(initialValue: model.outputFrameRate)
         _codec = State(initialValue: model.outputCodec)
         _container = State(initialValue: model.outputContainer)
-        _overrides = State(initialValue: model.project.clipFills ?? [:])
+        _overrides = State(initialValue: model.project.frameOverrides)
     }
 
     private var target: CGSize? {
@@ -497,9 +500,12 @@ struct CanvasStartSheet: View {
                                 Text(tr("Original", "원본")).tag(OutputSpec.Canvas.original)
                             }
                             Text(tr("Vertical 9:16", "세로 9:16")).tag(OutputSpec.Canvas.portrait)
+                            Text("4:5").tag(OutputSpec.Canvas.fourFive)
+                            Text("3:4").tag(OutputSpec.Canvas.threeFour)
                             Text(tr("Square 1:1", "정사각 1:1")).tag(OutputSpec.Canvas.square)
                             Text(tr("Horizontal 16:9", "가로 16:9")).tag(OutputSpec.Canvas.landscape)
-                        }.pickerStyle(.segmented)
+                        }.pickerStyle(.menu)
+                        .accessibilityIdentifier("frameShape")
                         if canvas != .original {
                             Picker(tr("Picture", "화면 채우기"), selection: $fit) {
                                 Text(tr("Fit (black bars)", "맞춤 (검은 여백)")).tag(OutputSpec.Fit.fit)

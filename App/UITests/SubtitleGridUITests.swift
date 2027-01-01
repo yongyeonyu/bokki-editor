@@ -7,7 +7,7 @@ final class SubtitleGridUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro"]
+        app.launchArguments = ["-lang", "en", "-open", "0", "-ui-test", "-pro", "-portrait-fixture"]
         app.launch()
     }
 
@@ -32,6 +32,7 @@ final class SubtitleGridUITests: XCTestCase {
     func testSubtitleSheetAcceptsTextAndLineBreakThenCloses() {
         waitForTimeline()
         // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        app.goToEditorPage("captions")
         let add = app.buttons["Text"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
@@ -58,8 +59,10 @@ final class SubtitleGridUITests: XCTestCase {
 
     /// A subtitle and an overlay video in one edit, exported with the subtitles burned in: the path that failed with -11841.
     func testExportWithSubtitleAndOverlayFinishesAndSaves() {
+        executionTimeAllowance = 1800
         waitForTimeline()
         // Text on the main row adds a subtitle at the playhead; it becomes selected and its tool row offers the sheet
+        app.goToEditorPage("captions")
         let add = app.buttons["Text"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()
@@ -68,19 +71,35 @@ final class SubtitleGridUITests: XCTestCase {
         tool.tap()
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.tap()
+        // The sheet focuses its own field. A second tap during keyboard presentation can open the edit menu.
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
         field.typeText("Overlay test")
-        app.buttons["applySubtitle"].firstMatch.tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+        let typed = expectation(for: NSPredicate(format: "value == %@", "Overlay test"), evaluatedWith: field)
+        wait(for: [typed], timeout: 15)
+        let apply = app.buttons["applySubtitle"].firstMatch
+        XCTAssertTrue(apply.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        apply.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 20), "Done closes the subtitle sheet")
 
-        app.buttons["addOverlayTool"].firstMatch.tap()
-        let cell = app.descendants(matching: .any).matching(identifier: "asset-cell").firstMatch
-        XCTAssertTrue(cell.waitForExistence(timeout: 20), "the overlay picker opens with the album")
+        app.goToEditorPage("finish")
+        app.buttons["decorOverlay"].firstMatch.tap()
+        // The newest movie can be a previous export. Use the same rotated 7 s overlay on every run.
+        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the overlay picker opens with the album")
+        let cell = cells.matching(NSPredicate(format: "value == 'portrait-fixture'")).firstMatch
+        for _ in 0..<24 {
+            if cell.exists && cell.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 10), "ui-portrait-rotated.mov not found")
         cell.tap()
         let addButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add (' OR label BEGINSWITH 'Add 1'")).firstMatch
         XCTAssertTrue(addButton.waitForExistence(timeout: 5))
         addButton.tap()
-        sleep(3)
+        let probe = app.descendants(matching: .any)["cutlist"].firstMatch
+        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'subs=0.000-3.000' AND label CONTAINS 'ovs=0.000+7.0'"),
+                                evaluatedWith: probe)
+        wait(for: [ready], timeout: 60)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "editor-with-subtitle-and-overlay"
         shot.lifetime = .keepAlways
@@ -92,8 +111,11 @@ final class SubtitleGridUITests: XCTestCase {
         let start = app.buttons["startExport"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 30), "the export options open")
         start.tap()
-        XCTAssertTrue(app.staticTexts["Saved to your library"].waitForExistence(timeout: 1500),
-                      "the export with an overlay and subtitles finishes and saves")
+        let result = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Saved to your library", "Export failed"])).firstMatch
+        guard result.waitForExistence(timeout: 1500) else {
+            return XCTFail("No export result. " + app.descendants(matching: .any)["cutlist"].firstMatch.label)
+        }
+        XCTAssertEqual(result.label, "Saved to your library", app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
     }
 
     /// The + of the subtitle lane's empty segment: the first tap only selects the stretch, the second adds a subtitle
@@ -107,14 +129,15 @@ final class SubtitleGridUITests: XCTestCase {
         let probe = app.descendants(matching: .any)["cutlist"].firstMatch
         let playhead = Self.number("playhead", in: probe.label)
         XCTAssertGreaterThan(playhead, 0.5, "the timeline moved: \(probe.label)")
+        app.goToEditorPage("captions")
         let plus = app.buttons["emptySegment-subtitle"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 10), "the subtitle lane shows an empty segment")
         plus.tap()
         let field = app.descendants(matching: .any)["subtitleText"].firstMatch
         XCTAssertFalse(field.waitForExistence(timeout: 2), "one tap selects the stretch and opens nothing")
         XCTAssertTrue(plus.isSelected, "the stretch shows as selected")
-        // the hint says the next tap adds (test.md 2-9 (f))
-        XCTAssertEqual(app.buttons["editorHint"].firstMatch.value as? String, "empty-subtitle", "the hint is about the second tap")
+        XCTAssertFalse(app.buttons["editorHint"].exists, "the cut lesson must stay off the captions page")
+        XCTAssertTrue(plus.isHittable, probe.label)
         plus.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the second tap adds a subtitle and opens its text sheet")
         // at the playhead, 3 s long like the Text tool's, not the whole stretch (test.md 2-9 (b))
@@ -135,6 +158,7 @@ final class SubtitleGridUITests: XCTestCase {
     /// Adds a subtitle from the main row and leaves it selected, its own tool row showing.
     private func addSubtitle() {
         waitForTimeline()
+        app.goToEditorPage("captions")
         let add = app.buttons["Text"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the main row offers Text")
         add.tap()

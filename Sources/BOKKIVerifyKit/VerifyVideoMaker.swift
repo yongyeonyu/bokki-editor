@@ -47,9 +47,18 @@ public enum VerifyVideoMaker {
         // Preserve the old timebase for 24/30 fps. At 240 fps a 600 Hz clock
         // would alternate between two and three ticks per frame.
         videoIn.mediaTimeScale = 600 % fps == 0 ? 600 : fps
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: spec.width, kCVPixelBufferHeightKey as String: spec.height,
-        ])
+        // Keep the pool alive for the entire video lane. Repeated high-rate
+        // exports have crashed inside the writer adaptor's transient pool.
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: spec.width,
+            kCVPixelBufferHeightKey as String: spec.height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
+        ]
+        var created: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &created) == kCVReturnSuccess,
+              let pool = created else { throw NSError(domain: "verify", code: 8) }
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: nil)
         let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: spec.sampleRate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000,
         ])
@@ -77,7 +86,6 @@ public enum VerifyVideoMaker {
             lanes.feed(0, input: videoIn, queue: "verify.video") {
                 guard frame < frames else { return .finished }
                 return autoreleasepool {
-                    guard let pool = adaptor.pixelBufferPool else { return .failed }
                     var buffer: CVPixelBuffer?
                     guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer,
                           draw(buffer, clip: spec.clip, index: frame, width: spec.width, height: spec.height, fps: spec.fps),

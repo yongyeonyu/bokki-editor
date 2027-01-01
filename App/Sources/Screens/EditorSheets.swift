@@ -146,6 +146,7 @@ struct OverlaySheet: View {
     var cancel: () -> Void = {}
     var done: () -> Void = {}
     @State private var style: OverlayStyle
+    @State private var endPose = false
     @State private var soundOn: Bool
     @State private var volume: Double
     private var dismiss = BKDismiss()
@@ -155,7 +156,7 @@ struct OverlaySheet: View {
         self.apply = apply
         self.cancel = cancel
         self.done = done
-        _style = State(initialValue: overlay.style)
+        _style = State(initialValue: overlay.style.evaluated(at: overlay.start.seconds))
         _soundOn = State(initialValue: !overlay.isMuted)
         _volume = State(initialValue: overlay.volume)
     }
@@ -163,20 +164,41 @@ struct OverlaySheet: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(tr("Overlay", "오버레이")).font(.headline)
+            ScrollView {
+            VStack(spacing: 12) {
+            Toggle(tr("Animate position and size", "위치·크기 애니메이션"), isOn: Binding(
+                get: { style.keyframes != nil },
+                set: { enabled in
+                    endPose = false
+                    style.setMotion(enabled ? [.init(time: overlay.start.seconds, style: style),
+                                               .init(time: overlay.end.seconds, style: style)] : [])
+                    push()
+                }))
+            if style.keyframes != nil {
+                Picker(tr("Keyframe", "키프레임"), selection: Binding(get: { endPose }, set: { end in
+                    endPose = end
+                    style = style.evaluated(at: end ? overlay.end.seconds : overlay.start.seconds)
+                })) {
+                    Text(tr("Start", "시작")).tag(false)
+                    Text(tr("End", "끝")).tag(true)
+                }.pickerStyle(.segmented)
+            }
             slider(tr("Opacity", "투명도"), value: $style.opacity, range: 0...1, format: { "\(Int($0 * 100))%" })
             slider(tr("Size", "크기"), value: $style.scale, range: OverlayStyle.scaleRange, format: { "\(Int($0 * 100))%" })
             slider(tr("Horizontal", "가로 위치"), value: $style.centerX, range: 0...1, format: { "\(Int($0 * 100))%" })
             slider(tr("Vertical", "세로 위치"), value: $style.centerY, range: 0...1, format: { "\(Int($0 * 100))%" })
-            DisclosureGroup(tr("Crop", "크롭")) {
+            DisclosureGroup(tr("Rectangular mask", "사각 마스크·크롭")) {
                 slider(tr("Left", "왼쪽"), value: $style.cropLeft, range: 0...0.8, format: { "\(Int($0 * 100))%" })
                 slider(tr("Right", "오른쪽"), value: $style.cropRight, range: 0...0.8, format: { "\(Int($0 * 100))%" })
                 slider(tr("Top", "위"), value: $style.cropTop, range: 0...0.8, format: { "\(Int($0 * 100))%" })
                 slider(tr("Bottom", "아래"), value: $style.cropBottom, range: 0...0.8, format: { "\(Int($0 * 100))%" })
             }
+            }
+            }
             Toggle(tr("Overlay sound on", "오버레이 소리 켜기"), isOn: $soundOn)
             if soundOn { slider(tr("Volume", "볼륨"), value: $volume, range: 0...2, format: { "\(Int($0 * 100))%" }) }
             HStack {
-                Button(tr("Reset", "초기화"), role: .destructive) { style = .default; soundOn = true; volume = 1; push() }.buttonStyle(.bordered)
+                Button(tr("Reset", "초기화"), role: .destructive) { style = .default; endPose = false; soundOn = true; volume = 1; push() }.buttonStyle(.bordered)
                 Spacer()
                 Button(tr("Cancel", "취소")) { cancel(); dismiss() }.buttonStyle(.bordered)
                 Button(tr("Done", "완료")) { push(); done(); dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("applyOverlay")
@@ -187,7 +209,17 @@ struct OverlaySheet: View {
     }
 
     /// Changes show on the preview as they are made (sliders when the finger lifts).
-    private func push() { apply(style, !soundOn, volume) }
+    private func push() {
+        style.cropRight = min(style.cropRight, OverlayStyle.maxCrop - style.cropLeft)
+        style.cropBottom = min(style.cropBottom, OverlayStyle.maxCrop - style.cropTop)
+        if var frames = style.keyframes {
+            let time = endPose ? overlay.end.seconds : overlay.start.seconds
+            frames.removeAll { abs($0.time - time) < 0.00001 }
+            frames.append(.init(time: time, style: style))
+            style.setMotion(frames)
+        }
+        apply(style, !soundOn, volume)
+    }
 
     private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: @escaping (Double) -> String) -> some View {
         HStack {
@@ -336,17 +368,22 @@ struct SubtitleSheet: View {
                                 leadingImage: "textformat.size.smaller",
                                 trailingImage: "textformat.size.larger",
                                 accessibilityLabel: tr("Size", "크기"))
-                    // look
-                    HStack(spacing: BKSpacing.sm) {
-                        BKChip(title: tr("Background", "배경"), style: .solid, isSelected: style.background) { style.background.toggle() }
-                        BKChip(title: tr("Outline", "테두리"), style: .solid, isSelected: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
-                        BKChip(title: tr("Bold", "진하게"), style: .solid, isSelected: style.bold) { style.bold.toggle() }
-                        BKChip(title: tr("Italic", "기울임"), style: .solid, isSelected: style.italic) { style.italic.toggle() }
-                        if style.color != nil {
-                            // a colour comes only from an SRT file; this takes it back to white
-                            BKChip(title: tr("White", "흰색으로"), style: .solid, isSelected: false) { style.color = nil }
+                    Toggle(tr("Highlight words in sequence", "단어 순서대로 강조"), isOn: Binding(
+                        get: { style.wordHighlight == true }, set: { style.wordHighlight = $0 ? true : nil }))
+                        .accessibilityIdentifier("highlightWords")
+                    BKSliderRow(value: $style.shadow, range: 0...1, title: tr("Text shadow", "글자 그림자"))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: BKSpacing.sm) {
+                            BKChip(title: tr("Background", "배경"), style: .solid, isSelected: style.background) { style.background.toggle() }
+                            BKChip(title: tr("Outline", "테두리"), style: .solid, isSelected: style.outline > 0) { style.outline = style.outline > 0 ? 0 : 0.06 }
+                            BKChip(title: tr("Bold", "진하게"), style: .solid, isSelected: style.bold) { style.bold.toggle() }
+                            BKChip(title: tr("Italic", "기울임"), style: .solid, isSelected: style.italic) { style.italic.toggle() }
+                            if style.color != nil {
+                                // a colour comes only from an SRT file; this takes it back to white
+                                BKChip(title: tr("White", "흰색으로"), style: .solid, isSelected: false) { style.color = nil }
+                            }
+                            Spacer()
                         }
-                        Spacer()
                     }
                     if style.outline > 0 {
                         BKSliderRow(value: $style.outline, range: 0.02...SubtitleStyle.outlineRange.upperBound,

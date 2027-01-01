@@ -53,6 +53,8 @@ extension EditorModel {
     /// adds only those (`look` and `sfx` only when named).
     func addDemoLayers(library: PhotoLibrary) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let initialPage = page
+        defer { switchPage(to: initialPage) }
         let spec = CommandLine.arguments.first { $0.hasPrefix("-layers=") }.map { String($0.dropFirst("-layers=".count)) } ?? "all"
         let which = spec == "all" ? ["pip", "music", "sub"] : spec.split(separator: ",").map(String.init)
         let d = duration.seconds
@@ -65,14 +67,20 @@ extension EditorModel {
             library.videos.enumerateObjects { a, _, stop in if !own.contains(a.localIdentifier), a.duration >= least { others.append(a) }; if others.count >= 2 { stop.pointee = true } }
         }
         if which.contains("pip"), let pip = others.first {
+            switchPage(to: .finish)
             scrub(to: at(0.4))
             // the demo overlay is cut at the end of the picture: one that runs past it makes the movie longer (see
             // `editPlan`), which is its own case and not what a demo of "every layer at once" is for
             pendingEmptySeconds = max(0, d - d * 0.4)
             await addOverlays([pip])
         }
-        if which.contains("music"), others.count > 1 { scrub(to: at(0.1)); await addVideoSounds([others[1]]) }
+        if which.contains("music"), others.count > 1 {
+            switchPage(to: .sound)
+            scrub(to: at(0.1))
+            await addVideoSounds([others[1]])
+        }
         if which.contains("sub") {
+            switchPage(to: .captions)
             scrub(to: at(0.2))
             // `-subtitle=...` puts the text on it (store screenshots); the default names what the run is for
             let text = CommandLine.arguments.first { $0.hasPrefix("-subtitle=") }.map { String($0.dropFirst("-subtitle=".count)) } ?? "BOKKI 자막 burn-in test"
@@ -82,10 +90,12 @@ extension EditorModel {
         // `look` (or `look:<id>`, default hanoi_90s) puts a filter on the first kept cut; `sfx` a built-in sound effect at 30 %:
         // the device checks of a filtered save and of an effect in the saved sound (test.md K2–K4) without touching the screen
         if let item = which.first(where: { $0 == "look" || $0.hasPrefix("look:") }), let first = project.cuts.first(where: { !$0.isDeleted }) {
+            switchPage(to: .color)
             selectedCutID = first.id
             applyLook(CutLook(id: item.hasPrefix("look:") ? String(item.dropFirst(5)) : "hanoi_90s"), allCuts: false)
         }
         if which.contains("sfx"), let sound = BuiltInSound.all.first, let url = sound.url {
+            switchPage(to: .sound)
             scrub(to: at(0.3))
             await addMusic(from: url, kind: .effect, named: sound.name)
         }
@@ -97,8 +107,12 @@ extension EditorModel {
     func applyDemoAdjustments() {
         let kept = project.cuts.filter { !$0.isDeleted }
         guard let first = kept.first, let last = kept.last else { return }
+        let initialPage = page
+        defer { switchPage(to: initialPage) }
+        switchPage(to: .cuts)
         selectedCutID = first.id
         adjustTarget(speed: 2, keepCurve: true, volume: 1, muted: false)
+        switchPage(to: .sound)
         selectedCutID = last.id
         adjustTarget(speed: 1, keepCurve: true, volume: 0.5, muted: false)
     }
@@ -207,6 +221,8 @@ extension EditorModel {
         _ = timelapseReady
         _ = looks.ready
         // looks: id@strength per cut ("-" for none), and whether their made clips are open in the preview
+        let renderIDs = Set(project.clips.lazy.filter { $0.assetIdentifier.hasPrefix("bokki-render:") }.map(\.id))
+        let rendered = project.cuts.lazy.filter { renderIDs.contains($0.clipID) }.count
         let lookList = project.cuts.map { $0.look.map { "\($0.id)@\(Int(($0.intensity * 100).rounded()))" } ?? "-" }.joined(separator: ",")
         let looksMade = project.cuts.filter { $0.look != nil && $0.timelapse == nil && !$0.isDeleted }.allSatisfy { lookTrack(for: $0) != nil }
         let cuts = project.cuts.map { String(format: "%.3f-%.3f%@", $0.start.seconds, $0.end.seconds, $0.isDeleted ? "x" : "") }.joined(separator: ",")
@@ -221,6 +237,7 @@ extension EditorModel {
         let subs = project.subtitleList.map { String(format: "%.3f-%.3f", $0.start.seconds, $0.end.seconds) }.joined(separator: ",")
         let stills = drawsStillLayers ? project.overlayList.filter { time >= $0.timelineStart.cmTime && time < $0.timelineEnd }.count : 0
         let ovs = project.overlayList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
+        let audioSources = project.audioList.map { $0.clipID == nil ? "file" : "clip" }.joined(separator: ",")
         let aus = project.audioList.map { String(format: "%.3f+%.3f", $0.timelineStart.seconds, $0.end.seconds - $0.start.seconds) }.joined(separator: ",")
         // the size of the picture the preview shows, its rotation applied (a portrait video lying on its side is wider than tall)
         let frame: CGSize = {
@@ -232,7 +249,9 @@ extension EditorModel {
             return CGSize(width: abs(rect.width), height: abs(rect.height))
         }()
         // `said`: the last toast, kept after it fades (a UI test that looks for the toast itself can miss its 2.2 s)
-        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;frame=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, String(format: "%.0fx%.0f", frame.width, frame.height), cuts) + ";stills=\(stills);out=" + (project.output.map { "\($0.canvas)/\($0.preset)/\($0.fit)" } ?? "-") + ";said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
+        let picture = targetClipAdjust
+        let framing = String(format: ";framing=%.4f,%.4f,%.4f,%.4f;", picture.offsetX, picture.offsetY, picture.zoom, picture.angle)
+        return String(format: "pps=%.4f;playhead=%.4f;total=%.4f;clip=%d;mode=%@;sel=%@;order=%@;touches=%@;dissolves=%@;tl=%@;tlready=%@;look=%@;lookready=%@;subs=%@;ovs=%@;aus=%@;frame=%@;cuts=%@", pointsPerSecond, time.seconds, project.timelineDuration.seconds, clipIndex, String(describing: dragMode), selectionKind, order, touchLog.joined(separator: " "), dissolves, timelapses, made ? "Y" : "N", lookList, looksMade ? "Y" : "N", subs, ovs, aus, String(format: "%.0fx%.0f", frame.width, frame.height), cuts) + ";stills=\(stills);rendered=\(rendered);preview=\(uiTestPreview);audioSources=\(audioSources);out=" + (project.output.map { "\($0.canvas)/\($0.preset)/\($0.fit)" } ?? "-") + ";page=\(page.rawValue)" + framing + "said=" + lastSaid.replacingOccurrences(of: ";", with: ",") + ";name=" + project.name.replacingOccurrences(of: ";", with: ",")
     }
 }
 

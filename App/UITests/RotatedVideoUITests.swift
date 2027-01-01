@@ -7,15 +7,19 @@ final class RotatedVideoUITests: XCTestCase {
 
     func testAPortraitVideoAddedToAnEmptyEditStandsUpright() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-lang", "en", "-ui-test"]
+        app.launchArguments = ["-lang", "en", "-ui-test", "-portrait-fixture"]
         app.launch()
         let add = app.descendants(matching: .any)["addFirstVideos"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 60), "the editor never appeared")
         add.tap()
         let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 60))
-        let film = cells.matching(NSPredicate(format: "label BEGINSWITH 'Video, 0:07'")).firstMatch
-        try XCTSkipUnless(film.waitForExistence(timeout: 10), "ui-portrait-rotated.mov is not in this simulator's library")
+        let film = cells.matching(NSPredicate(format: "value == 'portrait-fixture'")).firstMatch
+        for _ in 0..<24 {
+            if film.exists && film.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(film.wait(for: \.isHittable, toEqual: true, timeout: 10), "ui-portrait-rotated.mov not found")
         film.tap()
         XCTAssertTrue(app.buttons["mergeVideos"].waitForExistence(timeout: 10))
         app.buttons["mergeVideos"].tap()

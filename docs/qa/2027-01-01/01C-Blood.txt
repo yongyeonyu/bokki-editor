@@ -1,0 +1,31 @@
+Blood
+PCM median=0.750291656004265 signature=26813.3275244236
+Dial paused MiB=38.7/45.3/44.8 n=107 p95=25.8 max=39.3 over34=2 actionMax=0.0 thermal=0
+2345154321 #10 w1 min108 f63.8 s0.5
+n95 med16.7 max71.9 >34:3 pre16.8
+play0 stop0 swap0 dt0.00
+cross71.9 after16.9
+Dial playing MiB=48.9/52.3/52.3 n=111 p95=18.6 max=25.9 over34=0 actionMax=0.0 thermal=0
+2345154321 #10 w1 min106 f16.9 s0.1
+n100 med16.7 max28.2 >34:0 pre16.8
+play10 stop0 swap0 dt1.65
+cross28.2 after16.9
+CUTPROBE UHD | 30-seek MiB=45.1/48.8/47.3 n=94 p95=22.1 max=32.4 over34=0 actionMax=3.9 thermal=0 | settle_ms=0.00 | 30-edit MiB=47.3/49.8/46.4 n=100 p95=42.6 max=57.1 over34=9 actionMax=2.5 thermal=0 | 30-play MiB=46.4/50.9/47.3 n=185 p95=16.8 max=28.8 over34=0 actionMax=0.3 thermal=0 | 120-seek MiB=45.5/48.5/47.3 n=94 p95=18.9 max=40.8 over34=1 actionMax=2.9 thermal=0 | settle_ms=0.00 | 120-edit MiB=47.3/49.8/46.5 n=97 p95=46.4 max=50.0 over34=10 actionMax=5.0 thermal=0 | 120-play MiB=46.5/51.0/47.3 n=185 p95=18.2 max=23.2 over34=0 actionMax=0.3 thermal=0 | 300-seek MiB=45.6/48.7/47.4 n=94 p95=24.9 max=42.3 over34=1 actionMax=4.6 thermal=0 | settle_ms=0.00 | 300-edit MiB=47.4/49.8/46.6 n=99 p95=46.5 max=49.4 over34=10 actionMax=7.3 thermal=0 | 300-play MiB=46.6/51.3/47.2 n=184 p95=16.8 max=28.8 over34=0 actionMax=1.3 thermal=0 | skipPlayer=2.103 timeline=3.103 | seconds=299.0/300.0 | playAfterDeleteMS=12.9
+120 edit.apply=4.472125001484528
+120 play.apply=250.90479166829027
+120 play.rebuild=243.12437500339
+120 play.save=13.717791676754132
+30 edit.apply=1.8253333400934935
+30 play.apply=121.27191666513681
+30 play.rebuild=116.08070833608508
+30 play.save=11.072083318140358
+300 edit.apply=6.74237500061281
+300 play.apply=3.8303750043269247
+300 play.save=15.131249994738027
+Dial playing.apply=59.43866667803377
+Dial playing.rebuild=57.41541666793637
+Dial playing.save=8.292083337437361
+Loading 4K.apply=8.380124985706061
+Loading 4K.rebuild=13.914291659602895
+Loading 4K.save=5.256791686406359
+swift=0 native=2478 failed=0 T0

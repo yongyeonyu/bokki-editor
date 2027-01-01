@@ -38,8 +38,11 @@ public enum FinalierExport {
             omitted.append(tr("mute, volume and fades", "음소거·음량·페이드"))
         }
         if cuts.contains(where: { $0.look != nil }) { omitted.append(tr("filters", "필터")) }
-        if cuts.contains(where: { project.clipAdjusts?[$0.clipID] != nil }) {
-            omitted.append(tr("rotation, mirror and crop", "회전·반전·자르기"))
+        if cuts.contains(where: { project.pictureFill(for: $0) != nil }) {
+            omitted.append(tr("Fit and Fill settings", "화면 맞춤·채우기 설정"))
+        }
+        if cuts.contains(where: { project.pictureAdjust(for: $0) != nil }) {
+            omitted.append(tr("position, size, rotation, mirror and crop", "위치·크기·회전·반전·자르기"))
         }
         if cuts.contains(where: { $0.speed != 1 || $0.timelapse != nil || $0.speedGroup != nil }) {
             omitted.append(tr("speed and timelapse", "속도·타임랩스"))

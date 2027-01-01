@@ -12,11 +12,6 @@ extension EditorModel {
     /// What the timeline draws: the live drag preview when there is one.
     var displayProject: EditProject { previewProject ?? project }
 
-    /// How the timeline is drawn right now: everything, or only what plays (deleted footage closed up).
-    /// It comes from the committed project, not from a drag preview, so a trim or a reorder does not make the
-    /// whole timeline jump under the finger while it is being dragged.
-    var timelineMapping: TimelineMapping { project.timelineMapping(compressDeleted: !showDeletedCuts) }
-
     var geometry: TimelineGeometry {
         TimelineGeometry(pointsPerSecond: pointsPerSecond, viewportWidth: viewportWidth, playhead: time.seconds, mapping: timelineMapping)
     }
@@ -31,7 +26,7 @@ extension EditorModel {
     /// Keeps the playhead out of deleted footage while the timeline does not show it: a snap, a jump or a cut
     /// deleted under the playhead must not park it where nothing plays.
     func keepPlayheadInKept() {
-        guard !showDeletedCuts, let playable = project.playableTime(from: time), playable != time else { return }
+        guard !showDeletedCuts, let playable = nextPlayableTime(from: time), playable != time else { return }
         time = playable
     }
 
@@ -55,7 +50,7 @@ extension EditorModel {
     private func touchHeld() {
         logTouch("H")
         // with nothing selected the strip only scrubs: a cut has to be selected (tap) before it can be picked up
-        guard selectedCutID != nil, touch.longPress() else { logTouch("Hfail"); return }
+        guard page == .cuts, selectedCutID != nil, touch.longPress() else { logTouch("Hfail"); return }
         dragMode = touch.mode
         // a handle picked up by holding it stays selected, like a tapped one
         if case .trim(_, let edge, _) = touch.mode, let id = selectedCutID { selectedHandle = (id, edge) }
@@ -103,7 +98,7 @@ extension EditorModel {
             selectCut(atTimeline: CMTime(seconds: geometry.seconds(forX: x), preferredTimescale: 600))
         case .trim, .reorder:
             if let preview = previewProject, preview != project {
-                undoStack.append(project)
+                undoStack.append(project, page: page)
                 redoStack.removeAll()
                 commit(preview)
             }
@@ -157,11 +152,11 @@ extension EditorModel {
         }
         let follows = AppSettings.followInsertedScene
         var at = firstAt
-        let inserted = perform { p in
+        let inserted = perform(followLayers: false) { p in
             for (clip, _) in added {
                 let id = try p.insertClip(clip, atTimeline: at, moveLayers: follows, snap: { c, t in self.grids[c.id]?.nearest(t) ?? t })
                 if let original = frozenFrom {
-                    let adjust = p.clipAdjusts?[original.clipID], fill = p.clipFills?[original.clipID]
+                    let adjust = p.pictureAdjust(for: original), fill = p.pictureFill(for: original)
                     p.setClipAdjust(clipID: clip.id, adjust: adjust)
                     p.setClipFill(clipID: clip.id, fill: fill)
                     if let look = original.look { try p.setLook(look, cutID: id) }
@@ -172,8 +167,9 @@ extension EditorModel {
         guard inserted else { return false }
         for (clip, _) in added { startThumbnails(for: clip); startWaveform(for: clip) }
         await updateDissolveFrame()
-        lastAddedClipID = added.last?.0.id
-        let addedID = added.last?.0.id
+        // Reveal the start of the batch so the first cut stays reachable.
+        let addedID = added.first?.0.id
+        lastAddedClipID = addedID
         Task { try? await Task.sleep(nanoseconds: 1_600_000_000); if lastAddedClipID == addedID { lastAddedClipID = nil } }
         if atEnd {
             // the end may be off screen (the + then waits at the right edge): show the first video that went in

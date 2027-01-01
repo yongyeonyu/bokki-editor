@@ -96,6 +96,9 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     /// What is applied to the cut beyond the fields above (a colour look; later, whatever a merged feature adds). nil: nothing.
     /// Version 7.
     public var effects: [CutEffect]?
+    /// nil inherits the original source setting. Identity explicitly clears a legacy adjustment.
+    public var frameAdjust: ClipAdjust?
+    public var frameFill: Bool?
     /// Keys of the saved cut this build does not know, and values of known keys it could not read (a transition style or a
     /// timelapse written by a newer build). They are written back unchanged.
     public var extra: [String: ProjectJSON]?
@@ -128,7 +131,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         self.gapBefore = gapBefore
     }
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve, timelapse, effects }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, start, end, isDeleted, speed, volume, isMuted, transitionOut, transitionStyle, fadeIn, fadeOut, trackID, gapBefore, speedGroup, speedCurve, timelapse, effects, frameAdjust, frameFill }
 
     // Projects saved before speed/volume existed have no such keys: they decode as 1x, full volume, not muted.
     public init(from decoder: Decoder) throws {
@@ -156,6 +159,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         if let lapse = timelapse, !lapse.hasValidTiming {
             throw DecodingError.dataCorruptedError(forKey: .timelapse, in: c, debugDescription: "Invalid timelapse interval or rate")
         }
+        frameAdjust = try c.decodeIfPresent(ClipAdjust.self, forKey: .frameAdjust)
+        frameFill = try c.decodeIfPresent(Bool.self, forKey: .frameFill)
         effects = try c.decodeIfPresent([CutEffect].self, forKey: .effects)
         var kept = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue)) ?? [:]
         // a value of a known key that this build cannot read (a transition a newer build added) is kept too: the cut plays
@@ -184,6 +189,8 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(speedGroup, forKey: .speedGroup)
         try c.encodeIfPresent(speedCurve, forKey: .speedCurve)
         try c.encodeIfPresent(timelapse, forKey: .timelapse)
+        try c.encodeIfPresent(frameAdjust, forKey: .frameAdjust)
+        try c.encodeIfPresent(frameFill, forKey: .frameFill)
         try c.encodeIfPresent(effects, forKey: .effects)
         // a kept value gives way to one set in this build
         var skip: Set<String> = []
@@ -227,6 +234,7 @@ public struct Cut: Codable, Hashable, Identifiable, Sendable {
     func hasSameSettings(as other: Cut) -> Bool {
         isDeleted == other.isDeleted && speed == other.speed && volume == other.volume && isMuted == other.isMuted && fadeOut == 0 && other.fadeIn == 0
             && speedGroup == other.speedGroup && speedCurve == other.speedCurve && timelapse == other.timelapse
+            && frameAdjust == other.frameAdjust && frameFill == other.frameFill
             && effects == other.effects && extra == other.extra
     }
 }
@@ -611,6 +619,32 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
         return (left.id, right.id)
     }
 
+    public enum FrameScope: Hashable, Sendable { case cut, source, project }
+
+    public func pictureAdjust(for cut: Cut) -> ClipAdjust? {
+        let value = cut.frameAdjust ?? clipAdjusts?[cut.clipID]
+        return value?.isIdentity == true ? nil : value
+    }
+
+    public func pictureFill(for cut: Cut) -> Bool? { cut.frameFill ?? clipFills?[cut.clipID] }
+
+    public mutating func setFrame(cutID: UUID, adjust: ClipAdjust, fill: Bool? = nil, scope: FrameScope = .cut) {
+        guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { return }
+        let source = cuts[index].clipID
+        var changed = false
+        func update(_ i: Int) {
+            let clip = cuts[i].clipID
+            let value = adjust == (clipAdjusts?[clip] ?? ClipAdjust()) ? nil : adjust
+            if cuts[i].frameAdjust != value { cuts[i].frameAdjust = value; changed = true }
+            if let fill, cuts[i].frameFill != fill { cuts[i].frameFill = fill; changed = true }
+        }
+        if scope == .cut { update(index) }
+        else {
+            for i in cuts.indices where scope == .project || cuts[i].clipID == source { update(i) }
+        }
+        if changed { touch() }
+    }
+
     /// Sets one clip's turn, mirror and crop (nil or an adjustment that changes nothing = as filmed again).
     public mutating func setClipAdjust(clipID: UUID, adjust: ClipAdjust?) {
         var all = clipAdjusts ?? [:]
@@ -621,6 +655,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
 
     /// Sets how one clip fills a chosen canvas (nil = the output's choice again).
     public mutating func setClipFill(clipID: UUID, fill: Bool?) {
+        for i in cuts.indices where cuts[i].clipID == clipID { cuts[i].frameFill = nil }
         var fills = clipFills ?? [:]
         fills[clipID] = fill
         clipFills = fills.isEmpty ? nil : fills
@@ -976,6 +1011,7 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
     public struct PlaybackIndex: Sendable {
         private struct Span: Sendable {
             let timelineStart: CMTime
+            let timelineEnd: CMTime
             let outputStart: CMTime
             let outputEnd: CMTime
         }
@@ -993,17 +1029,33 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 for (i, cut) in project.cuts.enumerated() {
                     let length = project.playbackLength(i, overlap: &overlap)
                     if !length.isNumeric || length < .zero { needsFallback = true; break }
+                    let timelineEnd = cursor + length
                     if !cut.isDeleted {
                         let next = output + length
-                        parts.append(Span(timelineStart: cursor, outputStart: output, outputEnd: next))
+                        parts.append(Span(timelineStart: cursor, timelineEnd: timelineEnd, outputStart: output, outputEnd: next))
                         output = next
                     }
-                    cursor = cursor + length
+                    cursor = timelineEnd
                 }
             }
             spans = parts
             end = cursor
             fallback = needsFallback ? project : nil
+        }
+
+        /// Ruler labels and the transport clock use the same boundaries as playback.
+        /// Inside a hole, show the output position of the next kept span.
+        public func keptTime(forTimeline time: CMTime) -> CMTime {
+            if let deleted { return deleted.keptTime(time) }
+            if let fallback { return fallback.keptTime(forTimeline: time) }
+            var lo = 0, hi = spans.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if time < spans[mid].timelineEnd { hi = mid } else { lo = mid + 1 }
+            }
+            guard lo < spans.count else { return spans.last?.outputEnd ?? .zero }
+            let span = spans[lo]
+            return span.outputStart + CMTimeMaximum(time - span.timelineStart, .zero)
         }
 
         public func timelineTime(forKept time: CMTime) -> CMTime {
@@ -1158,8 +1210,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 previousOutputEnd = CMTimeAdd(outputStart, cut.timelineDuration)
             }
             var ref = source(clip)
-            ref.fill = clipFills?[clip.id]
-            ref.adjust = clipAdjusts?[clip.id]
+            ref.fill = pictureFill(for: cut)
+            ref.adjust = pictureAdjust(for: cut)
             // a dissolve that no longer makes sense (the cuts became one piece, or one was retimed) is simply not exported
             let dissolve = canDissolve(afterCutAt: index) ? cut.transitionOut : nil
             var candidate = CutSegment(source: ref, start: cut.start, end: cut.end, speed: cut.speed, volume: cut.effectiveVolume,
@@ -1222,6 +1274,8 @@ public struct EditProject: Codable, Hashable, Identifiable, Sendable {
                 let start = CMTimeAdd(clip.start.cmTime, offset), end = CMTimeAdd(start, piece.timeline.duration)
                 audioSegments.append(AudioSegment(source: reference, start: RationalTime(start), end: RationalTime(end), outputStart: RationalTime(piece.outputStart),
                                                   volume: clip.volume, fadeIn: k == 0 ? clip.fadeIn : 0, fadeOut: k == pieces.count - 1 ? clip.fadeOut : 0))
+                audioSegments[audioSegments.count - 1].speechEnvelope = dialogueGain(for: clip, timeline: piece.timeline,
+                    fadeIn: k == 0 ? clip.fadeIn : 0, fadeOut: k == pieces.count - 1 ? clip.fadeOut : 0)
             }
         }
         audioSegments.sort { CMTimeCompare($0.outputStart.cmTime, $1.outputStart.cmTime) < 0 }

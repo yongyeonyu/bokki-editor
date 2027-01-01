@@ -1,0 +1,37 @@
+Swift
+QA01E
+PCM median=1.5056249976623803 signature=26813.3275244236
+Dial paused MiB=39.7/45.8/45.4 n=106 p95=27.4 max=43.3 over34=3 actionMax=0.0 thermal=0
+2345154321 #10 w1 min108 f37.5 s0.4
+n94 med16.7 max50.7 >34:4 pre16.9
+play0 stop0 swap0 dt0.00
+cross50.7 after23.5
+Dial playing MiB=49.6/53.1/51.0 n=111 p95=17.8 max=28.3 over34=0 actionMax=0.0 thermal=0
+2345154321 #10 w1 min106 f16.3 s0.1
+n101 med16.7 max27.4 >34:0 pre16.9
+play10 stop0 swap0 dt1.68
+cross27.4 after17.0
+batch=30
+batch=120
+batch=300
+CUTPROBE UHD | 30-seek MiB=45.6/49.0/47.8 n=95 p95=23.5 max=28.0 over34=0 actionMax=1.1 thermal=0 | settle_ms=0.00 | 30-edit MiB=47.8/49.2/47.0 n=110 p95=32.9 max=39.7 over34=6 actionMax=1.6 thermal=0 | 30-play MiB=47.0/51.7/47.8 n=185 p95=18.0 max=24.4 over34=0 actionMax=0.4 thermal=0 | 120-seek MiB=45.9/49.5/47.8 n=93 p95=19.9 max=49.5 over34=1 actionMax=1.4 thermal=0 | settle_ms=0.00 | 120-edit MiB=47.8/50.2/46.9 n=109 p95=33.9 max=43.1 over34=6 actionMax=2.0 thermal=0 | 120-play MiB=46.9/51.4/47.5 n=184 p95=18.4 max=26.3 over34=0 actionMax=0.4 thermal=0 | 300-seek MiB=45.9/49.2/47.8 n=94 p95=24.7 max=29.1 over34=0 actionMax=1.8 thermal=0 | settle_ms=0.00 | 300-edit MiB=47.8/49.1/47.0 n=107 p95=30.1 max=47.6 over34=5 actionMax=2.9 thermal=0 | 300-play MiB=47.0/51.9/47.8 n=184 p95=17.3 max=25.3 over34=0 actionMax=0.3 thermal=0 | skipPlayer=2.101 timeline=3.101 | seconds=299.0/300.0 | playAfterDeleteMS=6.3
+120 edit.apply=1.4516666706185788
+120 play.save=8.30537499859929
+120 setup.apply=84.14820831967518
+120 setup.rebuild=83.3145416690968
+120 setup.save=10.031291662016883
+30 edit.apply=1.148208335507661
+30 play.save=6.385708315065131
+30 setup.apply=40.911666670581326
+30 setup.rebuild=40.142125013517216
+30 setup.save=9.269916656194255
+300 edit.apply=2.066541666863486
+300 play.apply=2.005124988500029
+300 play.save=15.334791678469628
+300 setup.apply=145.49370831809938
+300 setup.rebuild=143.9060833363328
+300 setup.save=14.887041674228385
+Loading 4K.apply=4.358125006547198
+Loading 4K.rebuild=4.247791657689959
+Loading 4K.save=3.127250005491078
+swift=2489 native=0 failed=0 T0

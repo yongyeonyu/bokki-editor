@@ -11,12 +11,14 @@ public struct OutputSpec: Sendable, Equatable {
 
     /// Shape of the canvas.
     public enum Canvas: String, Sendable, CaseIterable {
-        case original, portrait, square, landscape
+        case original, portrait, square, landscape, fourFive, threeFour
         /// width : height, nil for the reference clip's own shape
         public var ratio: Double? {
             switch self {
             case .original: nil
             case .portrait: 9.0 / 16.0
+            case .fourFive: 4.0 / 5.0
+            case .threeFour: 3.0 / 4.0
             case .square: 1
             case .landscape: 16.0 / 9.0
             }

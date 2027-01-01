@@ -59,10 +59,23 @@ struct AlbumGrid: View {
                 guard !excluded.contains(id) else { return }
                 if let i = selection.firstIndex(of: id) { selection.remove(at: i) } else { selection.append(id) }
             }
+            .disabled(excluded.contains(id))
     }
 }
 
 struct AssetCell: View {
+    private var accessibleState: String {
+        if skimming { return tr("skimming", "훑어보는 중") }
+        #if DEBUG
+        // A duration alone is ambiguous after a seven-second movie is exported.
+        if CommandLine.arguments.contains("-portrait-fixture"), asset.pixelWidth == 360, asset.pixelHeight == 640,
+           PHAssetResource.assetResources(for: asset).contains(where: { $0.originalFilename == "ui-portrait-rotated.mov" }) {
+            return "portrait-fixture"
+        }
+        #endif
+        return ""
+    }
+
     let library: PhotoLibrary
     let asset: PHAsset
     let edited: Bool
@@ -114,7 +127,7 @@ struct AssetCell: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("asset-cell")
-            .accessibilityValue(skimming ? tr("skimming", "훑어보는 중") : "")
+            .accessibilityValue(accessibleState)
             .accessibilityLabel(tr("Video, \(formatDuration(asset.duration))", "비디오, \(formatDuration(asset.duration))") + (edited ? tr(", edited", ", 편집됨") : ""))
             .accessibilityAddTraits(.isButton)
             .task(id: asset.localIdentifier) {

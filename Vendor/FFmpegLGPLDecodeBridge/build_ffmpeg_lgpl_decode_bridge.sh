@@ -96,7 +96,7 @@ build_slice() {
     --extra-cflags="-arch $arch $min_flag=$MIN_IOS_VERSION -isysroot $sdk_path" \
     --extra-ldflags="-arch $arch $min_flag=$MIN_IOS_VERSION -isysroot $sdk_path" \
     "${COMMON_CONFIGURE_FLAGS[@]}"
-  make -j"$(sysctl -n hw.logicalcpu)"
+  make -j"${JOBS:-1}"
   make install
   popd >/dev/null
 

@@ -100,14 +100,35 @@ public struct CutLook: Codable, Hashable, Sendable {
     public var id: String
     /// 0 (the original picture) … 1 (the full look).
     public var intensity: Double
-    public init(id: String, intensity: Double = 1) { self.id = id; self.intensity = min(max(intensity, 0), 1) }
+    public var inputLUT: String?
+    public var adjustments: [String: Double]?
+    public init(id: String, intensity: Double = 1, adjustments: [String: Double]? = nil, inputLUT: String? = nil) {
+        self.inputLUT = inputLUT == id ? nil : inputLUT
+        self.id = id
+        self.intensity = min(max(intensity, 0), 1)
+        let values = adjustments?.filter { $0.value.isFinite && $0.value != 0 && abs($0.value) <= 1 }
+        self.adjustments = values?.isEmpty == false ? values : nil
+    }
+
+    public var renderKey: String {
+        let base = inputLUT.map { $0 + ">" + id } ?? id
+        guard let adjustments else { return base }
+        return base + "|" + adjustments.keys.sorted().map { $0 + "=" + String(adjustments[$0]!.bitPattern) }.joined(separator: ",")
+    }
 
     init?(_ effect: CutEffect) {
         guard effect.kind == CutEffect.lookKind, let id = effect.params["id"]?.stringValue else { return nil }
-        self.init(id: id, intensity: effect.params["intensity"]?.doubleValue ?? 1)
+        var values: [String: Double]?
+        if case .object(let raw) = effect.params["adjustments"] { values = raw.compactMapValues { $0.doubleValue } }
+        self.init(id: id, intensity: effect.params["intensity"]?.doubleValue ?? 1, adjustments: values, inputLUT: effect.params["inputLUT"]?.stringValue)
     }
 
-    var params: ProjectJSON { .object(["id": .string(id), "intensity": .double(intensity)]) }
+    var params: ProjectJSON {
+        var raw: [String: ProjectJSON] = ["id": .string(id), "intensity": .double(intensity)]
+        if let inputLUT { raw["inputLUT"] = .string(inputLUT) }
+        if let adjustments { raw["adjustments"] = .object(adjustments.mapValues(ProjectJSON.double)) }
+        return .object(raw)
+    }
 }
 
 extension Array where Element == CutEffect {

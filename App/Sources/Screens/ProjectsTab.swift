@@ -86,6 +86,7 @@ struct ProjectsTab: View {
                                     }
                                     Button { duplicate(project) } label: { Label(tr("Duplicate", "복제"), systemImage: "plus.square.on.square") }
                                     Button { exportingProject = project } label: { Label(tr("Export as FINALiER project", "FINALiER 프로젝트로 내보내기"), systemImage: "square.and.arrow.up") }
+                                        .accessibilityIdentifier("projectExportFinalier")
                                     Divider()
                                     Button(role: .destructive) { askToDelete(project) } label: { Label(tr("Delete", "삭제"), systemImage: "trash") }
                                 }

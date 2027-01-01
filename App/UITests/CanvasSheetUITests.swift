@@ -18,6 +18,16 @@ final class CanvasSheetUITests: XCTestCase {
         return (app, probe)
     }
 
+    private func selectSquare(_ app: XCUIApplication) {
+        let shape = app.buttons["frameShape"].firstMatch
+        XCTAssertTrue(shape.waitForExistence(timeout: 10))
+        shape.tap()
+        let square = app.buttons["Square 1:1"].firstMatch
+        XCTAssertTrue(square.waitForExistence(timeout: 10))
+        square.tap()
+        XCTAssertTrue(app.buttons["Fill (crop)"].firstMatch.waitForExistence(timeout: 10))
+    }
+
     func testFramingDraftAndIndividualClipAfterReopen() throws {
         let (app, probe) = openSamples()
         let chip = app.descendants(matching: .any)["frameChip"].firstMatch
@@ -29,7 +39,7 @@ final class CanvasSheetUITests: XCTestCase {
             XCTAssertTrue(auto.waitForExistence(timeout: 12))
             XCTAssertEqual(auto.value as? String, "1")
             (auto.switches.firstMatch.exists ? auto.switches.firstMatch : auto).tap()
-            app.buttons["Square 1:1"].tap()
+            selectSquare(app)
             app.buttons["Fill (crop)"].tap()
             XCTAssertTrue(warning.waitForExistence(timeout: 6))
             XCTAssertTrue(warning.label.contains("44%") && warning.label.contains("6 clips"), warning.label)
@@ -111,8 +121,7 @@ final class CanvasSheetUITests: XCTestCase {
         }
         flip(match, to: "0")
         XCTAssertEqual(match.value as? String, "0", "the switch did not turn off (frame=\(match.frame), knob=\(match.switches.firstMatch.frame))")
-        XCTAssertTrue(app.buttons["Square 1:1"].waitForExistence(timeout: 5), "the frame choices did not appear")
-        app.buttons["Square 1:1"].tap()
+        selectSquare(app)
         app.buttons["Fill (crop)"].tap()
         app.buttons["applyFrame"].tap()
         let kept = expectation(for: NSPredicate(format: "label CONTAINS 'out=square/hd1080/fill'"), evaluatedWith: cutlist)

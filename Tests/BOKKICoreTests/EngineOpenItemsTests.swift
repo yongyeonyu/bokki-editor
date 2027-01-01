@@ -170,6 +170,9 @@ final class EngineOpenItemsTests: XCTestCase {
 
     /// An H.264 copy of A1 with B-frames (frame reordering) and a key frame every 30 frames, picture only.
     private func bFrameClip() async throws -> URL {
+        if let fixture = ProcessInfo.processInfo.environment["BOKKI_REORDER_FIXTURE"] {
+            return URL(fileURLWithPath: fixture)
+        }
         let url = dir.appendingPathComponent("bframes.mov")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let asset = AVURLAsset(url: try fixture("A1.mov"))

@@ -8,6 +8,7 @@
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -552,6 +553,37 @@ static int32_t taption_ffmpeg_deliver_decoded_nv12_frame(
     return TaptionFFmpegDecodeBridgeStatusOK;
 }
 
+// Only drain on a clean end of input. Some demuxers return EOF after an I/O error.
+static int taption_ffmpeg_finish_input(AVFormatContext *input, AVCodecContext *decoder, AVStream *stream,
+                                       int readStatus, char *errorBuffer, int32_t capacity) {
+    if (readStatus == AVERROR_EOF && input->pb && input->pb->error < 0) {
+        readStatus = input->pb->error;
+    }
+    if (readStatus != AVERROR_EOF) {
+        taption_ffmpeg_set_av_error(errorBuffer, capacity, "FFmpeg failed while reading input", readStatus);
+        return TaptionFFmpegDecodeBridgeStatusDecodeFailed;
+    }
+    // MOV can report EOF on truncated fast-start files even with pb->error == 0.
+    // Its sample offsets are file-relative. Other demuxers can index timestamps or blocks instead.
+    if (input->pb && input->iformat && strncmp(input->iformat->name, "mov,", 4) == 0) {
+        int entries = avformat_index_get_entries_count(stream);
+        const AVIndexEntry *last = entries > 0 ? avformat_index_get_entry(stream, entries - 1) : NULL;
+        if (last && last->pos >= 0 && last->size > 0) {
+            int64_t length = avio_size(input->pb);
+            if (length >= 0 && last->pos > length - last->size) {
+                taption_ffmpeg_set_error(errorBuffer, capacity, "MOV ends before the last indexed sample.");
+                return TaptionFFmpegDecodeBridgeStatusDecodeFailed;
+            }
+        }
+    }
+    int flushStatus = avcodec_send_packet(decoder, NULL);
+    if (flushStatus < 0) {
+        taption_ffmpeg_set_av_error(errorBuffer, capacity, "FFmpeg failed while draining the decoder", flushStatus);
+        return TaptionFFmpegDecodeBridgeStatusDecodeFailed;
+    }
+    return TaptionFFmpegDecodeBridgeStatusOK;
+}
+
 static int32_t taption_ffmpeg_receive_frames(
     TaptionFFmpegDecodeBridgeContext *context,
     const AVStream *stream,
@@ -611,9 +643,16 @@ static int32_t taption_ffmpeg_decode_bridge_decode_video(
 
     AVStream *stream = context.formatContext->streams[context.videoStreamIndex];
 
+    int readStatus = 0;
     while ((maximumFrameCount <= 0 || context.decodedFrameCount < maximumFrameCount)
-           && av_read_frame(context.formatContext, context.packet) >= 0) {
+           && (readStatus = av_read_frame(context.formatContext, context.packet)) >= 0) {
         if (context.packet->stream_index == context.videoStreamIndex) {
+            if (context.packet->flags & AV_PKT_FLAG_CORRUPT) {
+                taption_ffmpeg_set_error(errorBuffer, errorBufferCapacity, "FFmpeg found a corrupt video packet.");
+                av_packet_unref(context.packet);
+                taption_ffmpeg_close_context(&context);
+                return TaptionFFmpegDecodeBridgeStatusDecodeFailed;
+            }
             int sendStatus = avcodec_send_packet(context.codecContext, context.packet);
             av_packet_unref(context.packet);
             if (sendStatus < 0) {
@@ -640,8 +679,13 @@ static int32_t taption_ffmpeg_decode_bridge_decode_video(
         }
     }
 
-    int flushStatus = avcodec_send_packet(context.codecContext, NULL);
-    if (flushStatus >= 0) {
+    // A bounded probe must not deliver delayed frames beyond the requested count.
+    bool limited = maximumFrameCount > 0 && context.decodedFrameCount >= maximumFrameCount;
+    if (!limited) {
+        status = taption_ffmpeg_finish_input(context.formatContext, context.codecContext, stream, readStatus,
+                                             errorBuffer, errorBufferCapacity);
+    }
+    if (!limited && status == TaptionFFmpegDecodeBridgeStatusOK) {
         status = taption_ffmpeg_receive_frames(
             &context,
             stream,
@@ -1012,8 +1056,15 @@ int32_t taption_ffmpeg_decode_bridge_decode_audio_s16(
     }
 
     AVStream *stream = context.formatContext->streams[context.audioStreamIndex];
-    while (av_read_frame(context.formatContext, context.packet) >= 0) {
+    int readStatus;
+    while ((readStatus = av_read_frame(context.formatContext, context.packet)) >= 0) {
         if (context.packet->stream_index == context.audioStreamIndex) {
+            if (context.packet->flags & AV_PKT_FLAG_CORRUPT) {
+                taption_ffmpeg_set_error(errorBuffer, errorBufferCapacity, "FFmpeg found a corrupt audio packet.");
+                av_packet_unref(context.packet);
+                taption_ffmpeg_close_audio_context(&context);
+                return TaptionFFmpegDecodeBridgeStatusDecodeFailed;
+            }
             int sendStatus = avcodec_send_packet(context.codecContext, context.packet);
             av_packet_unref(context.packet);
             if (sendStatus < 0) {
@@ -1038,8 +1089,9 @@ int32_t taption_ffmpeg_decode_bridge_decode_audio_s16(
         }
     }
 
-    int flushStatus = avcodec_send_packet(context.codecContext, NULL);
-    if (flushStatus >= 0) {
+    status = taption_ffmpeg_finish_input(context.formatContext, context.codecContext, stream, readStatus,
+                                         errorBuffer, errorBufferCapacity);
+    if (status == TaptionFFmpegDecodeBridgeStatusOK) {
         status = taption_ffmpeg_receive_audio_frames(
             &context,
             stream,

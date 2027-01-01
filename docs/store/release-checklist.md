@@ -1,4 +1,8 @@
-# Release checklist — version 1.0 (released, read 2026-12-03)
+# Release checklist · 2027-01-01
+
+App Store Connect returned `READY_FOR_SALE` for 1.0.1 (104) and 1.0 (95). See [build history](../STATUS.md) and [pending checks](../../test.md). The local five-mode editor and instrumented QA apps are outside build 104.
+
+## Version 1.0 release record
 
 Version 1.0 (build 95) is on the App Store (`READY_FOR_SALE` read on 2026-12-03); what is left is below. Items marked **owner** need a person in App Store Connect, on the
 website, or a legal decision; nothing here is done by an agent without the owner's word. The same items, with every

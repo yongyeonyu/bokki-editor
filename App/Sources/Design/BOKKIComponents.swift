@@ -193,6 +193,7 @@ struct BKToolItem: View {
     let systemImage: String
     let title: String
     var isEnabled = true
+    var iconOnly = false
     /// The tool is showing its own state (the eye that hides deleted cuts is off).
     var isOn = false
     /// A shorter name for VoiceOver and the tests, when the visible label is abbreviated.
@@ -205,13 +206,21 @@ struct BKToolItem: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: BKSpacing.xs + 1) {
-                Image(systemName: systemImage).font(.system(size: 20))
-                Text(title).font(BKFont.micro).lineLimit(1).minimumScaleFactor(0.7)
+            VStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconOnly ? 16 : 19, weight: .medium))
+                    .frame(height: 22)
+                if !iconOnly {
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .lineLimit(1).minimumScaleFactor(0.78)
+                        .foregroundStyle(EditorInk.paper.opacity(0.86))
+                }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: metrics.tool)
-            .foregroundStyle(BKColor.onMedia)
+            .frame(minWidth: iconOnly ? 44 : nil, maxWidth: iconOnly ? 44 : .infinity)
+            .frame(height: iconOnly ? 44 : metrics.tool)
+            .foregroundStyle(iconOnly ? EditorInk.muted : EditorInk.paper)
             .background(isOn ? AnyShapeStyle(Color.white.opacity(0.10)) : AnyShapeStyle(Color.clear),
                         in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
             .contentShape(Rectangle())
@@ -234,27 +243,17 @@ struct BKToolItem: View {
 /// One line of guidance above the tools: what can be done in the state the edit is in (docs/UX-MODEL.md). The whole bar
 /// is one button that opens the guide, so its hit area is the bar, not the small question mark.
 struct BKHintBar: View {
-    let symbol: String
     let text: String
-    /// The name of the state, read by the tests as the element's value.
-    var stateID = ""
-    var accessibilityID: String?
+    let stateID: String
+    let accessibilityID: String?
     let onHelp: () -> Void
 
     var body: some View {
         Button(action: onHelp) {
-            HStack(spacing: BKSpacing.sm) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(BKColor.onMediaSecondary)
-                    .frame(width: 18)
-                Text(text).font(BKFont.caption).foregroundStyle(BKColor.onMediaSecondary)
-                    .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "questionmark.circle").font(.system(size: 15)).foregroundStyle(BKColor.onMediaTertiary)
-            }
-            .padding(.horizontal, BKSpacing.md)
-            .frame(height: BKLayout.hintBar)
-            .background(BKColor.stageField, in: RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
-            .contentShape(Rectangle())
+            Label(tr("Editing tips", "편집 도움말"), systemImage: "questionmark.circle")
+                .font(.footnote).foregroundStyle(EditorInk.muted)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.leading, 8).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, BKSpacing.sm)
@@ -282,73 +281,72 @@ struct BKToolRow<Content: View>: View {
     }
 }
 
-/// A tool row whose tools scroll sideways between two ends that stay put: the way back (on a second-level row) at the
-/// left, undo and redo at the right. Each tool is `BKLayout.scrollTool` wide, so the one cut off at the edge shows that
-/// the row goes on. A row that fits does not bounce.
-struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
+/// Keep complete tools beside the fixed control, even when the window resizes.
+struct BKScrollingToolRow<Tools: View>: View {
     /// Which row this is. A different row starts from its first tool: without this the new row kept the old one's
     /// scroll offset and opened with its first tools off-screen.
     var row: String = ""
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var tools: Tools
-    @ViewBuilder var trailing: Trailing
-    /// More tools wait past the right edge: a › says the row slides (test.md 2-9 (g), a beginner did not find them).
-    @State private var moreToTheRight = false
+    let count: Int
+    @ViewBuilder var tools: (CGFloat) -> Tools
+    private struct Edges: Equatable {
+        var atStart = true
+        var moreToTheRight = false
+    }
+    @State private var edges = Edges()
+    @State private var position = ScrollPosition(edge: .leading)
+    @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 66
     @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         HStack(spacing: 0) {
-            leading
-            if metrics.spreadsTools {
-                // a wide window (iPad): every tool in view, nothing to find by scrolling; the scrolling row is the
-                // fallback when the window is too narrow for all of them
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) { tools }.frame(maxWidth: .infinity)
-                    scrollingTools
+            GeometryReader { geo in
+                let minimum = max(metrics.scrollTool, min(labelWidth, 100))
+                let fits = CGFloat(count) * minimum <= geo.size.width
+                let width = max(0, geo.size.width - (fits ? 0 : 16))
+                let columns = max(1, min(count, Int(width / minimum)))
+                let cell = width / CGFloat(columns)
+                HStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        if fits {
+                            HStack(spacing: 0) { tools(cell) }
+                        } else {
+                            LazyHStack(spacing: 0) { tools(cell) }
+                                .scrollTargetLayout()
+                        }
+                    }
+                    // Preserve the scrolling container across dial turns. Each
+                    // row opens at its beginning.
+                    .scrollPosition($position)
+                    .onChange(of: row) {
+                        // A turn at the first tool needs no second scroll pass.
+                        if !edges.atStart { position.scrollTo(edge: .leading) }
+                    }
+                    .frame(width: width)
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .onScrollGeometryChange(for: Edges.self) { g in
+                        Edges(atStart: abs(g.contentOffset.x + g.contentInsets.leading) < 0.5,
+                              moreToTheRight: g.contentOffset.x + g.containerSize.width < g.contentSize.width - 1)
+                    } action: { _, next in
+                        edges = next
+                    }
+                    if !fits {
+                        Image(systemName: "chevron.compact.right")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(BKColor.onMedia.opacity(0.75))
+                            .frame(width: 16)
+                            .opacity(edges.moreToTheRight ? 1 : 0)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
-            } else {
-                scrollingTools
+                .frame(height: metrics.toolRow)
             }
-            trailing
         }
         .padding(.horizontal, BKSpacing.xs + 2)
         .frame(height: metrics.toolRow)
-        .background(BKColor.chrome)
+        .background(EditorInk.dock)
         .bkHairline(.top)
-    }
-
-    private var scrollingTools: some View {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) { tools }
-            }
-            .id(row)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.x + g.containerSize.width < g.contentSize.width - BKLayout.toolFade - 4
-            } action: { _, more in
-                withAnimation(BKMotion.quick) { moreToTheRight = more }
-            }
-            // the tool cut off at the right edge fades out instead of showing a sliver of its label; at the end of the
-            // row the margin keeps the last tool clear of the fade
-            .contentMargins(.trailing, BKLayout.toolFade, for: .scrollContent)
-            .mask(
-                HStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.55)], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: BKLayout.toolFade)
-                }
-            )
-            .overlay(alignment: .trailing) {
-                if moreToTheRight {
-                    Image(systemName: "chevron.compact.right")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(BKColor.onMedia.opacity(0.75))
-                        .padding(.trailing, 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
-                }
-            }
     }
 }
 
@@ -356,7 +354,6 @@ struct BKScrollingToolRow<Leading: View, Tools: View, Trailing: View>: View {
 struct BKBackTool: View {
     var accessibilityID: String?
     let action: () -> Void
-    @Environment(\.bkMetrics) private var metrics
 
     var body: some View {
         Button(action: action) {
@@ -364,7 +361,7 @@ struct BKBackTool: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(BKColor.onMedia)
                 .frame(maxWidth: .infinity)
-                .frame(height: metrics.tool)
+                .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -540,18 +537,19 @@ struct BKClipTile<Thumbnail: View>: View {
                 .padding(BKSpacing.xs)
         }
         .frame(width: metrics.clipTile, height: metrics.clipTile)
+        .contentShape(Rectangle())
         .clipShape(RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous))
         .overlay(alignment: .topLeading) {
             Text("\(number)")
                 .font(BKFont.micro)
                 .foregroundStyle(BKColor.onMedia)
                 .frame(width: 18, height: 18)
-                .background(BKColor.brandFill, in: Circle())
+                .background(Color.black.opacity(0.66), in: Circle())
                 .padding(3)
         }
         .overlay {
             RoundedRectangle(cornerRadius: BKRadius.md, style: .continuous)
-                .stroke(isCurrent ? BKColor.selection : Color.clear, lineWidth: 3)
+                .stroke(isCurrent ? EditorInk.accent : Color.clear, lineWidth: 3)
         }
         .scaleEffect(isFresh ? 1.06 : 1)
         .animation(BKMotion.spring, value: isFresh)

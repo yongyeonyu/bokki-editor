@@ -24,12 +24,32 @@ struct BuiltInSound: Identifiable, Decodable {
     }()
 }
 
+/// Opening a sound can synchronously activate the audio session. Serialize previews off the UI thread.
+private actor EffectPreview {
+    private var current: AVAudioPlayer?
+
+    func listen(to url: URL) async {
+        guard !Task.isCancelled, let player = try? AVAudioPlayer(contentsOf: url), !Task.isCancelled else { return }
+        current?.stop()
+        current = player
+        defer {
+            if current === player {
+                player.stop()
+                current = nil
+            }
+        }
+        guard player.play() else { return }
+        try? await Task.sleep(for: .seconds(max(0.4, player.duration + 0.1)))
+    }
+}
+
 /// Short sounds to put at the playhead: the app's own (tap to hear one, + to put it in) or a file of the user's.
 struct SoundEffectSheet: View {
     let add: (BuiltInSound) -> Void
     let importFile: (() -> Void)?
     private var dismiss = BKDismiss()
-    @State private var player: AVAudioPlayer?
+    @State private var preview = EffectPreview()
+    @State private var audition: Task<Void, Never>?
     @State private var playing: String?
     @State private var search = ""
     @State private var family = ""
@@ -83,7 +103,7 @@ struct SoundEffectSheet: View {
         }
         .background(Color(white: 0.11))
         .preferredColorScheme(.dark)
-        .onDisappear { player?.stop() }
+        .onDisappear { stopPreview() }
         .analyticsScreen(.musicPicker, back: .editor)
     }
 
@@ -100,7 +120,7 @@ struct SoundEffectSheet: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("sfxHear-\(sound.id)")
             .accessibilityLabel(String(format: tr("Hear %@", "%@ 들어 보기"), sound.name))
-            Button { player?.stop(); add(sound); dismiss() } label: {
+            Button { stopPreview(); add(sound); dismiss() } label: {
                 Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 32, height: 32).background(Color.orange, in: Circle())
                     .frame(width: 48, height: 48).contentShape(Rectangle())
@@ -113,12 +133,18 @@ struct SoundEffectSheet: View {
     }
 
     private func hear(_ sound: BuiltInSound) {
-        guard let url = sound.url, let made = try? AVAudioPlayer(contentsOf: url) else { return }
-        player?.stop()
-        player = made
+        guard let url = sound.url else { return }
+        audition?.cancel()
         playing = sound.id
-        made.play()
-        let id = sound.id
-        Task { try? await Task.sleep(for: .seconds(max(sound.seconds, 0.4))); if playing == id { playing = nil } }
+        audition = Task {
+            await preview.listen(to: url)
+            if !Task.isCancelled { playing = nil }
+        }
+    }
+
+    private func stopPreview() {
+        audition?.cancel()
+        audition = nil
+        playing = nil
     }
 }

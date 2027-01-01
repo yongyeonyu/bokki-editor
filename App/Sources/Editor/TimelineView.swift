@@ -32,6 +32,41 @@ struct TimelineProjection {
     func span(_ from: Double, to: Double) -> Double { (mapping.display(to) - mapping.display(from)) * pps }
 }
 
+/// Reused across playhead updates. Transitions and manual track placement can
+/// overlap, so only a simple, ordered strip can be culled by its start times.
+struct StripGeometry {
+    let starts: [CMTime]
+    let groups: [(lo: Double, hi: Double)]
+    let sequential: Bool
+
+    init(_ project: EditProject, starts: [CMTime]) {
+        self.starts = starts
+        sequential = !project.hasExplicitPlacement && project.cuts.allSatisfy { $0.transitionOut == nil }
+        var spans: [UUID: (lo: Double, hi: Double, count: Int)] = [:]
+        for (i, cut) in project.cuts.enumerated() {
+            let lo = starts[i].seconds
+            let hi = lo + cut.timelineDuration.seconds
+            if let g = spans[cut.clipID] { spans[cut.clipID] = (min(g.lo, lo), max(g.hi, hi), g.count + 1) }
+            else { spans[cut.clipID] = (lo, hi, 1) }
+        }
+        groups = spans.values.compactMap { $0.count > 1 ? ($0.lo, $0.hi) : nil }
+    }
+
+    func visible(_ p: TimelineProjection) -> Range<Int> {
+        guard sequential, !starts.isEmpty, p.pps > 0 else { return starts.indices }
+        func after(_ x: Double) -> Int {
+            var lo = 0, hi = starts.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if p.x(starts[mid].seconds) <= x { lo = mid + 1 } else { hi = mid }
+            }
+            return lo
+        }
+        // Include the preceding cut and one point of overscan at either edge.
+        return max(0, after(-1) - 1)..<after(p.width + 1)
+    }
+}
+
 /// One continuous strip of all cuts. The playhead stays in the middle; dragging moves the film under it.
 /// Deleted cuts stay visible but dimmed — unless the timeline is set to close up over them, and then they take no room.
 /// A waveform is drawn inside each cut.
@@ -61,19 +96,42 @@ struct TimelineView: View {
     @State private var laneTouching = false
     @State private var laneEndedByCancel = false
 
+    // Changes in tool ownership and empty lanes move the picture track.
+    // Keep its drawing independent of those controls. SwiftUI still updates
+    // the canvas when its size or any of the drawing inputs change.
+    private struct PictureTrack: View {
+        let model: EditorModel
+        let preview: StripGeometry?
+
+        var body: some View {
+            let mapping = model.timelineMapping
+            let playhead = mapping.display(model.time.seconds)
+            let pps = model.pointsPerSecond
+            let project = model.displayProject
+            let strip = preview ?? model.stripGeometry
+            let selected = model.selectedCutID
+            let selectedGap = model.selectedGapCutID
+            let dragMode = model.dragMode
+            let armedEdge = model.armedHandle
+            let thumbnails = model.thumbnails
+            let peaks = model.peaks
+            let kinds = model.cutKinds
+            Canvas { context, size in
+                let p = TimelineProjection(mapping: mapping, playhead: playhead, width: size.width, pps: pps)
+                TimelineView.draw(&context, size: size, p: p, project: project, strip: strip,
+                                  selected: selected, selectedGap: selectedGap, dragMode: dragMode,
+                                  armedEdge: armedEdge, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
+            }
+        }
+    }
+
     var body: some View {
-        // Read everything the drawing needs here so any change re-renders the Canvas.
         let time = model.time
         let pps = model.pointsPerSecond
         let project = model.displayProject
+        let preview = model.previewProject.map { StripGeometry($0, starts: $0.timelineStarts()) }
         let selected = model.selectedCutID
-        let armedEdge = model.armedHandle
-        let selectedGap = model.selectedGapCutID
-        let dragMode = model.dragMode
-        let thumbnails = model.thumbnails
-        let peaks = model.peaks
-        let kinds = model.cutKinds
-        let helpers = model.selectedCutID != nil
+        let helpers = selected != nil
         // how the timeline is drawn: the deleted cuts in place, or closed up over them
         let mapping = model.timelineMapping
 
@@ -85,9 +143,9 @@ struct TimelineView: View {
             // the rows keep their space when hidden, so selecting a cut does not shift the timeline and shrink the preview
             if helpers {
                 bowTieRow(p)
-                speedLane(p, project: project, selected: selected)
+                speedLane(p, project: project, strip: preview ?? model.stripGeometry, selected: selected)
             } else {
-                Color.clear.frame(width: geo.size.width, height: 0)
+                Color.clear.frame(width: geo.size.width, height: Self.bowTieRowHeight + Self.speedLaneHeight)
             }
             // the + row of empty stretches sits on top of the overlay lanes
             if model.emptyRowCount(.overlay) > 0 { emptyPills(kind: .overlay, p) }
@@ -98,11 +156,8 @@ struct TimelineView: View {
                 }
             }
             ZStack {
-                Canvas { context, size in
-                    Self.draw(&context, size: size, p: p, project: project, selected: selected, selectedGap: selectedGap, dragMode: dragMode, armedEdge: armedEdge, thumbnails: thumbnails, peaks: peaks, kinds: kinds)
-                }
-                .frame(width: geo.size.width, height: stripHeight)
-
+                PictureTrack(model: model, preview: preview)
+                    .frame(width: geo.size.width, height: stripHeight)
             }
             .contentShape(Rectangle())
             .onAppear {
@@ -222,13 +277,13 @@ struct TimelineView: View {
           .overlay(alignment: .topLeading) {
               // the line a dragged piece sticks to
               if let stick = model.snapIndicator {
-                  Rectangle().fill(Color.cyan).frame(width: 1.5)
+                  Rectangle().fill(EditorInk.paper).frame(width: 1.5)
                       .offset(x: p.x(stick) - 0.75)
                       .allowsHitTesting(false)
               }
           }
         }
-        .frame(height: totalHeight(project: project, helpers: helpers))
+        .frame(height: totalHeight())
         // pinch anywhere on the timeline zooms it
         .simultaneousGesture(
             MagnifyGesture()
@@ -247,14 +302,23 @@ struct TimelineView: View {
     /// seconds — and with them in place the deleted stretch carries dimmed ticks but no label.
     private func ruler(_ p: TimelineProjection) -> some View {
         let project = model.project
-        let kept = project.keptTimelineRanges().map { ($0.start.seconds, $0.end.seconds) }
-        func isKept(_ t: Double) -> Bool { kept.contains { t >= $0.0 - 0.0005 && t <= $0.1 + 0.0005 } }
+        let strip = model.stripGeometry
+        let kept = model.rulerRanges
+        let clock = model.playbackIndex
+        func isKept(_ t: Double) -> Bool {
+            var lo = 0, hi = kept.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if kept[mid].upperBound < t - 0.0005 { lo = mid + 1 } else { hi = mid }
+            }
+            return lo < kept.count && kept[lo].lowerBound <= t + 0.0005
+        }
         let grids = model.grids
         return Canvas { context, size in
             // One short line per real frame of the footage under the ruler, once frames are at least 8 pt apart
             // (FINALiER's TimelineRulerTickPolicy). The frames come from each video's own frame grid, so every cut
             // shows its own rate (24/30/60, variable) and the lines sit exactly where the playhead and handles snap.
-            let frameTicks = Self.drawFrameTicks(&context, size: size, p: p, project: project, grids: grids)
+            let frameTicks = Self.drawFrameTicks(&context, size: size, p: p, project: project, strip: strip, grids: grids)
             let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
             let major = steps.first { $0 * p.pps >= 60 } ?? 600
             let minor = major / 5
@@ -272,7 +336,7 @@ struct TimelineView: View {
                 context.fill(Path(CGRect(x: x - 0.4, y: size.height - (isMajor ? 8 : 4), width: 0.8, height: isMajor ? 8 : 4)),
                              with: .color(.secondary.opacity((isMajor ? 0.8 : 0.45) * (shown ? 1 : 0.35))))
                 if isMajor && shown {
-                    let edit = project.keptTime(forTimeline: CMTime(seconds: t, preferredTimescale: 600)).seconds
+                    let edit = clock.keptTime(forTimeline: CMTime(seconds: t, preferredTimescale: 600)).seconds
                     let whole = Int(edit.rounded()), label = major < 1 ? String(format: "%d:%04.1f", Int(edit) / 60, edit.truncatingRemainder(dividingBy: 60)) : String(format: "%d:%02d", whole / 60, whole % 60)
                     context.draw(Text(label).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary), at: CGPoint(x: x + 3, y: 6), anchor: .leading)
                 }
@@ -295,10 +359,11 @@ struct TimelineView: View {
     }
     /// Draws the frame lines at the bottom of the ruler; true when any were drawn.
     static func drawFrameTicks(_ context: inout GraphicsContext, size: CGSize, p: TimelineProjection, project: EditProject,
-                               grids: [UUID: FrameGrid]) -> Bool {
-        let starts = project.timelineStarts()
+                               strip: StripGeometry, grids: [UUID: FrameGrid]) -> Bool {
+        let starts = strip.starts
         var drew = false
-        for (i, cut) in project.cuts.enumerated() {
+        for i in strip.visible(p) {
+            let cut = project.cuts[i]
             guard let grid = grids[cut.clipID], grid.times.count > 1, cut.speed > 0 else { continue }
             let span = cut.end.seconds - cut.start.seconds
             let frame = (grid.times.last!.seconds - grid.times.first!.seconds) / Double(grid.times.count - 1)
@@ -340,9 +405,8 @@ struct TimelineView: View {
 
     /// Everything the timeline stacks: the helper rows (only for a selected cut), up to 3 lanes of overlays above the strip,
     /// the strip, and below it up to 3 lanes of sound and 1 of subtitles.
-    func totalHeight(project: EditProject, helpers: Bool) -> CGFloat {
-        // the dissolve and speed rows take their height only while a cut is selected: no gap under the ruler otherwise
-        var h = stripHeight + 12 + Self.rulerHeight + (helpers ? Self.bowTieRowHeight + Self.speedLaneHeight : 0)
+    private func totalHeight() -> CGFloat {
+        var h = stripHeight + 12 + Self.rulerHeight + Self.bowTieRowHeight + Self.speedLaneHeight
         h += CGFloat(model.laneCount(.overlay) + model.emptyRowCount(.overlay)) * overlayLaneHeight
         h += CGFloat(model.laneCount(.audio) + model.emptyRowCount(.audio)) * audioLaneHeight
         h += CGFloat(model.laneCount(.subtitle) + model.emptyRowCount(.subtitle)) * subtitleLaneHeight
@@ -363,7 +427,7 @@ struct TimelineView: View {
         }
         let held = model.selectedHandles(kind)
         return ZStack(alignment: .topLeading) {
-            ForEach(model.emptyGaps(kind)) { gap in
+            ForEach(model.owns(kind) ? model.emptyGaps(kind) : []) { gap in
                 let chosen = model.selectedEmpty.map { $0.kind == kind && abs($0.start - gap.start) < 0.0005 } ?? false
                 let x0 = p.x(gap.start)
                 let w = p.span(gap.start, to: gap.start + gap.length)
@@ -382,8 +446,7 @@ struct TimelineView: View {
                     .padding(.leading, 6)
                     .frame(width: max(w - 1.5, 4), height: height - 6, alignment: .leading)
                     .background(Color.white.opacity(chosen ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: BKRadius.sm))
-                    // yellow is the selection everywhere on the timeline: a stretch tapped once wears it, and the next tap adds to it
-                    .overlay(RoundedRectangle(cornerRadius: BKRadius.sm).strokeBorder(chosen ? Color.yellow : Color.white.opacity(0.35),
+                    .overlay(RoundedRectangle(cornerRadius: BKRadius.sm).strokeBorder(chosen ? EditorInk.accent : Color.white.opacity(0.35),
                                                                             style: StrokeStyle(lineWidth: chosen ? 2 : 1, dash: chosen ? [] : [4, 3])))
                     // the outer half of a selected piece's handle lies on the pill beside it: that part is the handle's
                     .contentShape(SideInset(left: held.map { abs($0.end - gap.start) < 0.01 ? min($0.grab, w / 2) : 0 } ?? 0,
@@ -413,7 +476,7 @@ struct TimelineView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(name)
                     .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityHint(chosen ? "" : tr("Tap again to add", "한 번 더 탭하면 추가합니다"))
+                    .accessibilityHint(chosen ? tr("Tap again to add", "한 번 더 탭하면 추가합니다") : tr("Select empty section", "빈 구간 선택"))
                     .accessibilityAction { model.tapEmptySegment(kind, gap: gap) }
                     .accessibilityIdentifier("emptySegment-\(kind)")
                 }
@@ -423,17 +486,13 @@ struct TimelineView: View {
     }
 
     /// One lane of a kind of layer: blocks at their place on the timeline. Tap to select, drag to move, drag an end of the selected one to trim.
-    /// Sound is blue with a white waveform, overlays purple (images pink), subtitles teal. Yellow is only ever the selection; cyan the snap guide.
     private func laneRow(kind: LaneKind, lane: Int, _ p: TimelineProjection, project: EditProject) -> some View {
         let items = model.laneItems(kind).filter { $0.lane == lane }
         let selected = model.selectedLayer
         let peaks = model.peaks
         let thumbnails = model.thumbnails
         // deleted footage: the part of a layer over it is skipped in the output, so it is drawn hatched
-        let deleted: [(start: Double, end: Double)] = project.placements().compactMap { place in
-            let cut = project.cuts[place.cutIndex]
-            return cut.isDeleted ? (place.start.seconds, place.start.seconds + cut.timelineDuration.seconds) : nil
-        }
+        let deleted = model.deletedRanges
         return Canvas { context, size in
             for item in items {
                 let x0 = p.x(item.start)
@@ -443,9 +502,8 @@ struct TimelineView: View {
                 let path = Path(roundedRect: rect, cornerRadius: 5)
                 let isSelected = selected?.kind == kind && selected?.id == item.id
                 let isImage = kind == .overlay && (project.overlayList.first { $0.id == item.id }.flatMap { project.clip($0.clipID) }?.isImage ?? false)
-                // a sound effect is orange with a spark, music and a video's sound stay blue with a note
                 let isEffect = kind == .audio && project.audioList.first { $0.id == item.id }?.resolvedKind == .effect
-                let base: Color = switch kind { case .overlay: isImage ? .pink : .purple; case .audio: isEffect ? .orange : .blue; case .subtitle: .teal }
+                let base = Color(white: kind == .audio ? 0.32 : 0.46)
                 context.fill(path, with: .color(base.opacity(kind == .audio ? 0.9 : (isSelected ? 0.6 : 0.42))))
                 if kind == .overlay, !isImage, let overlay = project.overlayList.first(where: { $0.id == item.id }), let clip = project.clip(overlay.clipID),
                    let set = thumbnails[clip.id], !set.images.isEmpty {
@@ -468,7 +526,7 @@ struct TimelineView: View {
                                 }
                             }
                         }
-                        layer.fill(path, with: .color(.purple.opacity(0.18)))
+                        layer.fill(path, with: .color(Color.black.opacity(0.18)))
                     }
                 }
                 if kind == .audio, let clip = project.audioList.first(where: { $0.id == item.id }) {
@@ -488,7 +546,7 @@ struct TimelineView: View {
                         layer.stroke(stripe, with: .color(.white.opacity(0.35)), lineWidth: 1)
                     }
                 }
-                context.stroke(path, with: .color(isSelected ? .yellow : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
+                context.stroke(path, with: .color(isSelected ? EditorInk.accent : base.opacity(0.95)), lineWidth: isSelected ? 2.5 : 1.2)
                 if rect.width > 30 {
                     // the name stays inside its piece: a long one starts at the left edge and is cut off at the right,
                     // instead of spilling over the empty-lane pills beside it
@@ -511,7 +569,7 @@ struct TimelineView: View {
                     for edge in [rect.minX, rect.maxX] {
                         let wide = min(12, max(rect.width / 3, 6))
                         let handle = CGRect(x: edge - wide / 2, y: rect.minY + 2, width: wide, height: rect.height - 4)
-                        context.fill(Path(roundedRect: handle, cornerRadius: 3), with: .color(.yellow))
+                        context.fill(Path(roundedRect: handle, cornerRadius: 3), with: .color(EditorInk.accent))
                         context.fill(Path(CGRect(x: edge - 0.75, y: rect.minY + 8, width: 1.5, height: rect.height - 16)), with: .color(.black.opacity(0.35)))
                     }
                 }
@@ -575,16 +633,16 @@ struct TimelineView: View {
     /// A step graph of each cut's speed (1× on the middle line, faster above, slower below, log scale). Dragging up or
     /// down on a cut changes its speed in the usual steps; the timeline below follows live.
     @State private var speedDragging = false
-    private func speedLane(_ p: TimelineProjection, project: EditProject, selected: UUID?) -> some View {
+    private func speedLane(_ p: TimelineProjection, project: EditProject, strip: StripGeometry, selected: UUID?) -> some View {
         let label = model.speedDragLabel
         return ZStack {
             Canvas { context, size in
                 let mid = size.height / 2
                 context.stroke(Path { $0.move(to: CGPoint(x: 0, y: mid)); $0.addLine(to: CGPoint(x: size.width, y: mid)) },
                                with: .color(.secondary.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                let starts = project.timelineStarts()
-                for (index, cut) in project.cuts.enumerated() {
-                    let start = starts[index].seconds
+                for index in strip.visible(p) {
+                    let cut = project.cuts[index]
+                    let start = strip.starts[index].seconds
                     let x0 = p.x(start)
                     let w = p.span(start, to: start + cut.timelineDuration.seconds)
                     guard x0 + w >= 0, x0 <= size.width, w > 0.5, !cut.isDeleted else { continue }
@@ -592,22 +650,22 @@ struct TimelineView: View {
                     let level = log2(cut.speed) / 4                                   // -1 ... 1
                     let y = mid - CGFloat(level) * (size.height / 2 - 3)
                     let bar = CGRect(x: max(x0, 0) + 0.75, y: min(y, mid), width: min(x0 + w, size.width) - max(x0, 0) - 1.5, height: abs(y - mid))
-                    let tint: Color = cut.speed == 1 ? .secondary.opacity(0.35) : .orange
+                    let tint: Color = cut.speed == 1 ? .secondary.opacity(0.35) : EditorInk.muted
                     if bar.height > 0.5 { context.fill(Path(bar), with: .color(tint.opacity(0.35))) }
                     context.stroke(Path { $0.move(to: CGPoint(x: bar.minX, y: y)); $0.addLine(to: CGPoint(x: bar.maxX, y: y)) },
-                                   with: .color(cut.id == selected ? .yellow : tint), lineWidth: cut.id == selected ? 2.5 : 1.5)
+                                   with: .color(cut.id == selected ? EditorInk.accent : tint), lineWidth: cut.id == selected ? 2.5 : 1.5)
                     // the line alone says nothing to someone who has not met it: the selected cut and any changed one carry their speed
                     if cut.id == selected || cut.speed != 1, bar.width > 34 {
                         let value = cut.speed == cut.speed.rounded() ? String(Int(cut.speed)) : String(format: "%.2g", cut.speed)
-                        context.draw(Text(Image(systemName: "gauge.with.needle")).font(.system(size: 9, weight: .semibold)).foregroundColor(cut.id == selected ? .yellow : .orange)
-                                     + Text(" \(value)×").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(cut.id == selected ? .yellow : .orange),
+                        context.draw(Text(Image(systemName: "gauge.with.needle")).font(.system(size: 9, weight: .semibold)).foregroundColor(cut.id == selected ? EditorInk.accent : EditorInk.muted)
+                                     + Text(" \(value)×").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(cut.id == selected ? EditorInk.accent : EditorInk.muted),
                                      at: CGPoint(x: bar.minX + 4, y: y < mid ? y + 7 : y - 7), anchor: .leading)
                     }
                 }
             }
             if let label {
                 Text(label).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 3).background(Color.orange, in: Capsule())
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(EditorInk.muted, in: Capsule())
                     .position(x: p.width / 2, y: -8)
             }
         }
@@ -642,10 +700,10 @@ struct TimelineView: View {
                     Button { onDissolve?(spot) } label: {
                         HStack(spacing: 3) {
                             BowTie()
-                                .fill(spot.active != nil ? Color.orange : Color.secondary.opacity(0.7))
+                                .fill(spot.active != nil ? EditorInk.muted : Color.secondary.opacity(0.7))
                                 .frame(width: 18, height: 12)
                             if let active = spot.active {
-                                Text(String(format: "%.1fs", active)).font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
+                                Text(String(format: "%.1fs", active)).font(.system(size: 9, weight: .bold)).foregroundStyle(EditorInk.muted)
                             }
                         }
                         .padding(.horizontal, 6).padding(.vertical, 4)
@@ -677,8 +735,8 @@ struct TimelineView: View {
             let rect = CGRect(x: x0, y: originY, width: width, height: height).insetBy(dx: 0.75, dy: 0)
             let path = Path(roundedRect: rect, cornerRadius: 4)
             let isSelected = project.cuts[place.cutIndex].id == selectedGap
-            context.fill(path, with: .color(isSelected ? Color.yellow.opacity(0.22) : Color.black.opacity(0.18)))
-            context.stroke(path, with: .color(isSelected ? .yellow : Color.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1.2, dash: [5, 4]))
+            context.fill(path, with: .color(isSelected ? EditorInk.accent.opacity(0.22) : Color.black.opacity(0.18)))
+            context.stroke(path, with: .color(isSelected ? EditorInk.accent : Color.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1.2, dash: [5, 4]))
             if rect.width > 34 {
                 context.draw(Text(String(format: "%.1fs", gap.seconds)).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary), at: CGPoint(x: rect.midX, y: rect.midY))
             }
@@ -687,34 +745,28 @@ struct TimelineView: View {
 
     /// A thin blue line under the strip that joins all the pieces of one video file, from the first piece to the last.
     /// Drawn only for a video that was cut into more than one piece.
-    static func drawSourceGroups(_ context: inout GraphicsContext, p: TimelineProjection, project: EditProject, starts: [CMTime], originY: CGFloat, height: CGFloat) {
-        var groups: [UUID: (lo: Double, hi: Double, count: Int)] = [:]
-        for (index, cut) in project.cuts.enumerated() {
-            let lo = starts[index].seconds
-            let hi = lo + cut.timelineDuration.seconds
-            if let g = groups[cut.clipID] { groups[cut.clipID] = (min(g.lo, lo), max(g.hi, hi), g.count + 1) }
-            else { groups[cut.clipID] = (lo, hi, 1) }
-        }
+    static func drawSourceGroups(_ context: inout GraphicsContext, p: TimelineProjection, strip: StripGeometry, originY: CGFloat, height: CGFloat) {
         let y = originY + height + 4
-        for (_, g) in groups where g.count > 1 {
+        for g in strip.groups {
             let x0 = p.x(g.lo), x1 = p.x(g.hi)
             guard x1 >= 0, x0 <= p.width else { continue }
-            context.stroke(Path { p in p.move(to: CGPoint(x: x0, y: y)); p.addLine(to: CGPoint(x: x1, y: y)) }, with: .color(.blue.opacity(0.5)), lineWidth: 1)
+            context.stroke(Path { p in p.move(to: CGPoint(x: x0, y: y)); p.addLine(to: CGPoint(x: x1, y: y)) }, with: .color(EditorInk.muted.opacity(0.5)), lineWidth: 1)
         }
     }
 
     static func draw(
         _ context: inout GraphicsContext, size: CGSize, p: TimelineProjection, project: EditProject,
-        selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, armedEdge: EditProject.Edge? = nil, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
+        strip: StripGeometry, selected: UUID?, selectedGap: UUID? = nil, dragMode: TimelineInteraction.Mode, armedEdge: EditProject.Edge? = nil, thumbnails: [UUID: ThumbnailSet], peaks: [UUID: [Float]],
         kinds: [UUID: CutExporter.SegmentKind] = [:]
     ) {
+        let starts = strip.starts
         let h = size.height      // the canvas is exactly the strip's height (`stripHeight`)
         let originY = (size.height - h) / 2
         drawGaps(&context, p: p, project: project, selectedGap: selectedGap, originY: originY, height: h)
-        let starts = project.timelineStarts()
-        drawSourceGroups(&context, p: p, project: project, starts: starts, originY: originY, height: h)
+        drawSourceGroups(&context, p: p, strip: strip, originY: originY, height: h)
         var selectedOutlines: [CGRect] = []
-        for (index, cut) in project.cuts.enumerated() {
+        for index in strip.visible(p) {
+            let cut = project.cuts[index]
             let start = starts[index].seconds
             let startX = p.x(start)
             let width = p.span(start, to: start + cut.timelineDuration.seconds)
@@ -734,7 +786,10 @@ struct TimelineView: View {
             let inner = run.map { $0.count > 1 } == true ? rect : rect.insetBy(dx: 0.75, dy: 0)
             let path = Path(roundedRect: outline, cornerRadius: 4)
 
-            context.drawLayer { layer in
+            // A context copy scopes clipping without allocating a compositing
+            // layer for each visible cut and each thumbnail inside it.
+            do {
+                var layer = context
                 layer.clip(to: path)
                 layer.fill(Path(inner), with: .color(Color(.tertiarySystemFill)))
                 drawThumbnails(&layer, cut: cut, clip: clip, rect: rect, pps: p.pps, canvasWidth: size.width, set: thumbnails[clip.id])
@@ -775,7 +830,7 @@ struct TimelineView: View {
             var activeEdge: EditProject.Edge? = armedEdge
             if case .reorder = dragMode { lifted = true; activeEdge = nil }
             if case .trim(_, let edge, _) = dragMode { activeEdge = edge }
-            let color: Color = lifted ? .accentColor : .yellow
+            let color: Color = EditorInk.accent
             context.stroke(Path(roundedRect: inner.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(color), lineWidth: lifted ? 4 : 3)
             for (edge, x) in [(EditProject.Edge.start, inner.minX + 1.5), (.end, inner.maxX - 1.5)] {
                 let active = activeEdge == edge
@@ -787,24 +842,31 @@ struct TimelineView: View {
         }
     }
 
-    /// The line under a cut says what the export does with it: green = exact copy, green with an orange start = copied but
-    /// the start is re-encoded (a cut inside a group of pictures, or a dissolve), blue = only the sound is re-encoded (blue is
-    /// the colour of sound on the timeline), orange = picture and sound are re-encoded.
+    /// Line patterns keep the export plan readable without colour.
     private static func drawKindLine(_ context: inout GraphicsContext, kind: CutExporter.SegmentKind, rect: CGRect, pps: Double) {
-        let line = CGRect(x: rect.minX + 2, y: rect.maxY - 3, width: max(rect.width - 4, 0), height: 3)
-        guard line.width > 0 else { return }
-        let green = Color(red: 0.0, green: 0.74, blue: 0.3)
+        let width = rect.width - 4
+        guard width > 0 else { return }
+        let x = rect.minX + 2, y = rect.maxY - 2
+        func mark(_ ctx: inout GraphicsContext, _ length: CGFloat, offset: CGFloat = 0, dashed: Bool = false) {
+            guard length > 0 else { return }
+            let line = Path { path in
+                path.move(to: CGPoint(x: x + offset, y: y))
+                path.addLine(to: CGPoint(x: x + offset + length, y: y))
+            }
+            ctx.stroke(line, with: .color(dashed ? EditorInk.accent : EditorInk.paper),
+                       style: StrokeStyle(lineWidth: 2, dash: dashed ? [3, 2] : []))
+        }
         switch kind {
-        case .exact:
-            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(green))
+        case .exact: mark(&context, width)
         case .partial(let seconds):
-            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(green))
-            let head = min(max(CGFloat(seconds * pps), 4), line.width)
-            context.fill(Path(roundedRect: CGRect(x: line.minX, y: line.minY, width: head, height: line.height), cornerRadius: 1.5), with: .color(.orange))
+            let head = min(max(CGFloat(seconds * pps), 4), width)
+            mark(&context, head, dashed: true)
+            mark(&context, width - head, offset: head)
         case .sound:
-            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.blue))
-        case .render:
-            context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(.orange))
+            for delta in [CGFloat(0), 2] {
+                context.fill(Path(CGRect(x: x, y: y - delta, width: width, height: 1)), with: .color(EditorInk.paper))
+            }
+        case .render: mark(&context, width, dashed: true)
         }
     }
 
@@ -812,7 +874,7 @@ struct TimelineView: View {
     private static func drawCurveBadge(_ context: inout GraphicsContext, rect: CGRect) {
         guard rect.width > 30 else { return }
         let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(52, rect.width - 8), height: 16)
-        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(Color(white: 0.24)))
         let curve = Path { c in
             c.move(to: CGPoint(x: badge.minX + 5, y: badge.maxY - 4))
             c.addCurve(to: CGPoint(x: badge.minX + 17, y: badge.minY + 4), control1: CGPoint(x: badge.minX + 11, y: badge.maxY - 4), control2: CGPoint(x: badge.minX + 11, y: badge.minY + 4))
@@ -830,7 +892,7 @@ struct TimelineView: View {
         if cut.look != nil, rect.width > 44 {
             let right = max(min(rect.maxX, canvasWidth), rect.minX + 44)
             let badge = CGRect(x: right - 20, y: rect.minY + 4, width: 16, height: 16)
-            context.fill(Path(ellipseIn: badge), with: .color(.purple.opacity(0.92)))
+            context.fill(Path(ellipseIn: badge), with: .color(Color(white: 0.24)))
             var icon = context.resolve(Image(systemName: "camera.filters"))
             icon.shading = .color(.white)
             context.draw(icon, in: badge.insetBy(dx: 2.5, dy: 2.5))
@@ -843,12 +905,12 @@ struct TimelineView: View {
             let ratioWidth = CGFloat(ratio.count) * 7.2 + 10
             if rect.width - 8 >= ratioWidth {
                 let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: ratioWidth, height: 16)
-                context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+                context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(Color(white: 0.24)))
                 context.draw(Text(ratio).font(.system(size: 11, weight: .bold)).foregroundColor(.white), at: CGPoint(x: badge.midX, y: badge.midY))
             } else {
                 let side = min(16, rect.width - 4)
                 let badge = CGRect(x: rect.midX - side / 2, y: rect.minY + 4, width: side, height: side)
-                context.fill(Path(roundedRect: badge, cornerRadius: side / 2), with: .color(.orange.opacity(0.92)))
+                context.fill(Path(roundedRect: badge, cornerRadius: side / 2), with: .color(Color(white: 0.24)))
                 var icon = context.resolve(Image(systemName: "timelapse"))
                 icon.shading = .color(.white)
                 context.draw(icon, in: badge.insetBy(dx: side * 0.15, dy: side * 0.15))
@@ -864,7 +926,7 @@ struct TimelineView: View {
         let text = Text(parts.joined(separator: " ")).font(.system(size: 11, weight: .bold)).foregroundColor(.white)
         let size = CGSize(width: CGFloat(parts.joined(separator: " ").count) * 7.2 + 10, height: 16)
         let badge = CGRect(x: rect.minX + 4, y: rect.minY + 4, width: min(size.width, rect.width - 8), height: size.height)
-        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(.orange.opacity(0.92)))
+        context.fill(Path(roundedRect: badge, cornerRadius: 7), with: .color(Color(white: 0.24)))
         context.draw(text, at: CGPoint(x: badge.midX, y: badge.midY))
     }
 
@@ -883,7 +945,8 @@ struct TimelineView: View {
             let sourceSeconds = cut.start.seconds + (Double(k) + 0.5) * Double(tileWidth) / pps * cut.playbackRatio
             let index = min(max(Int((sourceSeconds / total) * Double(set.images.count)), 0), set.images.count - 1)
             guard let image = nearestImage(set.images, around: index) else { continue }
-            layer.drawLayer { tl in
+            do {
+                var tl = layer
                 tl.clip(to: Path(tile))
                 let scale = max(tile.width / image.size.width, tile.height / image.size.height)
                 let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -922,15 +985,19 @@ struct TimelineView: View {
         var x = max(rect.minX, 0)
         let endX = min(rect.maxX, canvasWidth)
         var path = Path(), clipped = Path()
+        let startSeconds = cut.start.seconds
+        let ratio = cut.playbackRatio
+        let stepTime = Double(step) / pps * ratio
+        let total = Double(rect.width) / pps
         while x < endX {
-            let t0 = cut.start.seconds + Double(x - rect.minX) / pps * cut.playbackRatio
-            let t1 = t0 + Double(step) / pps * cut.playbackRatio
+            let t0 = startSeconds + Double(x - rect.minX) / pps * ratio
+            let t1 = t0 + stepTime
             let i0 = min(max(Int(t0 * perSecond), 0), peaks.count - 1)
             let i1 = min(max(Int(t1 * perSecond), i0), peaks.count - 1)
             var amp: Float = 0
             for i in i0...i1 { amp = max(amp, peaks[i]) }
             // fades shape the bars: ramp up over fadeIn timeline seconds, down over fadeOut
-            let local = Double(x - rect.minX) / pps, total = Double(rect.width) / pps
+            let local = Double(x - rect.minX) / pps
             var env = 1.0
             if cut.fadeIn > 0 { env = min(env, local / cut.fadeIn) }
             if cut.fadeOut > 0 { env = min(env, (total - local) / cut.fadeOut) }
@@ -941,8 +1008,8 @@ struct TimelineView: View {
             if shaped * Double(gain) > 1 { clipped.addRect(bar) } else { path.addRect(bar) }
             x += step
         }
-        layer.fill(path, with: .color(Color(red: 0.55, green: 0.85, blue: 1)))
-        layer.fill(clipped, with: .color(.orange))
+        layer.fill(path, with: .color(EditorInk.muted))
+        layer.fill(clipped, with: .color(EditorInk.accent))
     }
 }
 

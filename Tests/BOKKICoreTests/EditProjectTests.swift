@@ -3,6 +3,30 @@ import XCTest
 @testable import BOKKICore
 
 final class EditProjectTests: XCTestCase {
+    func testToneCurvePointsAndClamp() {
+        XCTAssertEqual((0...4).map { LookGrader.toneValue(at: $0, adjustments: [:]) }, [0, 0.25, 0.5, 0.75, 1])
+        let values = ["curve": 1.0, "tone1": -0.1, "tone2": 0.125, "tone3": 0.1]
+        XCTAssertEqual(LookGrader.toneValue(at: 1, adjustments: values), 0)
+        XCTAssertEqual(LookGrader.toneValue(at: 2, adjustments: values), 0.625)
+        XCTAssertEqual(LookGrader.toneValue(at: 3, adjustments: values), 1)
+    }
+
+    func testSubtitleShadowRoundTripAndRenderedAlpha() throws {
+        let classic = try JSONDecoder().decode(SubtitleStyle.self, from: Data("{}".utf8))
+        XCTAssertEqual(classic.shadow, 0)
+        let style = SubtitleStyle(background: false, outline: 0.06, shadow: 0.9)
+        XCTAssertEqual(try JSONDecoder().decode(SubtitleStyle.self, from: JSONEncoder().encode(style)), style)
+        func alpha(_ style: SubtitleStyle) throws -> Int {
+            let image = try XCTUnwrap(SubtitleBurn.image(text: "ABC", style: style, size: CGSize(width: 640, height: 480)))
+            let data = try XCTUnwrap(image.dataProvider?.data)
+            let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+            return stride(from: 3, to: CFDataGetLength(data), by: 4).reduce(0) { $0 + Int(bytes[$1]) }
+        }
+        var plain = style
+        plain.shadow = 0
+        XCTAssertGreaterThan(try alpha(style), try alpha(plain))
+    }
+
     // 60 fps grid on a 600 timescale: every frame is 10 ticks.
     func t(_ ticks: Int64) -> CMTime { CMTime(value: ticks, timescale: 600) }
     func snap60(_ c: ClipRef, _ time: CMTime) -> CMTime {
@@ -17,6 +41,113 @@ final class EditProjectTests: XCTestCase {
         var p = EditProject(name: "test"); clips.forEach { p.addClip($0) }; return p
     }
     func url(_ c: ClipRef) -> URL { URL(fileURLWithPath: "/tmp/\(c.filename)") }
+
+    func testRecoveryRejectsAmbiguousOrMissingSourcesAtomically() throws {
+        var p = project(clip("first"), clip("second"))
+        for i in p.cuts.indices { p.cuts[i].isDeleted = true }
+        let ids = Set(p.cuts.map(\.id))
+        let id = p.cuts[0].id
+        var broken = p
+        broken.cuts[1].id = id
+        let duplicate = broken
+        XCTAssertThrowsError(try broken.restoreScenes(ids))
+        XCTAssertThrowsError(try broken.restoreScene(id))
+        XCTAssertEqual(broken, duplicate)
+        p.cuts[0].clipID = UUID()
+        let missing = p
+        XCTAssertThrowsError(try p.restoreScenes(ids))
+        XCTAssertThrowsError(try p.restoreScene(id))
+        XCTAssertEqual(p, missing)
+    }
+
+    func testFramingAndSpeedSurviveSingleFrameRestore() throws {
+        var p = project(clip("source"), clip("next"))
+        let id = p.cuts[0].id
+        let move = ClipAdjust(angle: 24, zoom: 1.5, offsetX: 0.2)
+        p.setFrame(cutID: id, adjust: move, fill: true)
+        p.cuts[0].speed = 2
+        p.cuts[0].fadeIn = 0.2
+        p.cuts[0].fadeOut = 0.3
+        p.cuts[0].transitionOut = 0.2
+        try p.setDeleted(true, cutID: id)
+        let range = CMTimeRange(start: t(600), duration: t(10))
+        var curve = p
+        curve.cuts[0].speedCurve = SpeedCurvePreset.hero.points
+        let before = curve
+        XCTAssertThrowsError(try curve.restoreScene(id, in: range))
+        XCTAssertEqual(curve, before)
+        try p.restoreScene(id, in: range)
+        let saved = try EditProject.decode(p.jsonData())
+        XCTAssertEqual(saved.cuts.map(\.isDeleted), [true, false, true, false])
+        XCTAssertEqual(saved.cuts[1].id, id)
+        XCTAssertEqual(saved.cuts[1].timelineDuration, t(5))
+        XCTAssertEqual(saved.cuts.map(\.fadeIn), [0.2, 0, 0, 0])
+        XCTAssertEqual(saved.cuts.map(\.fadeOut), [0, 0, 0.3, 0])
+        XCTAssertEqual(saved.cuts.map(\.transitionOut), [nil, nil, 0.2, nil])
+        XCTAssertTrue(saved.cuts.prefix(3).allSatisfy { saved.pictureAdjust(for: $0) == move && saved.pictureFill(for: $0) == true })
+    }
+
+    func testPerCutFramingAndExplicitScopes() throws {
+        let a = clip("a"), b = clip("b")
+        var p = project(a, b)
+        let legacy = ClipAdjust(quarterTurns: 1)
+        p.setClipAdjust(clipID: a.id, adjust: legacy)
+        p.setClipFill(clipID: a.id, fill: true)
+        let pair = try p.split(atTimeline: t(3000), snap: snap60)
+        p.setFrame(cutID: pair.right, adjust: ClipAdjust(), fill: false)
+        p = try JSONDecoder().decode(EditProject.self, from: JSONEncoder().encode(p))
+        XCTAssertFalse(p.canJoin(boundary: 0))
+        let plan = try p.editPlan(sourceURL: url)
+        XCTAssertEqual(plan.segments.count, 3)
+        XCTAssertEqual(plan.segments.map { $0.source.adjust }, [legacy, nil, nil])
+        XCTAssertEqual(plan.segments.map { $0.source.fill }, [true, false, nil])
+        let moved = ClipAdjust(angle: 12, zoom: 1.4, offsetX: 0.2, offsetY: -0.1)
+        p.setFrame(cutID: pair.right, adjust: moved)
+        let split = try p.split(atTimeline: t(4500), snap: snap60)
+        XCTAssertEqual(p.cuts.map { p.pictureAdjust(for: $0) }, [legacy, moved, moved, nil])
+        p.setFrame(cutID: split.left, adjust: moved, fill: false, scope: .source)
+        XCTAssertEqual(p.cuts.map { p.pictureAdjust(for: $0) }, [moved, moved, moved, nil])
+        XCTAssertEqual(try p.editPlan(sourceURL: url).segments.count, 2)
+        p.setFrame(cutID: split.left, adjust: legacy, fill: true, scope: .project)
+        XCTAssertTrue(p.cuts.allSatisfy { p.pictureAdjust(for: $0) == legacy && p.pictureFill(for: $0) == true })
+    }
+
+    func testFrameControlsRoundTripAndPortraitPlacement() throws {
+        let source = clip("frame")
+        var edit = project(source)
+        let adjust = ClipAdjust(quarterTurns: 1, zoom: 0.5, offsetX: 0.25, offsetY: -0.25)
+        edit.setClipAdjust(clipID: source.id, adjust: adjust)
+        edit.setClipFill(clipID: source.id, fill: true)
+        let saved = try JSONDecoder().decode(EditProject.self, from: JSONEncoder().encode(edit))
+        XCTAssertEqual(saved.clipAdjusts?[source.id], adjust)
+        XCTAssertEqual(saved.clipFills?[source.id], true)
+        XCTAssertTrue(try JSONDecoder().decode(ClipAdjust.self, from: Data("{}".utf8)).isIdentity)
+        let size = CGSize(width: 1920, height: 1080)
+        let turn = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
+        let transform = JoinLayout.transform(naturalSize: size, preferredTransform: .identity,
+                                             targetNaturalSize: size, targetTransform: turn, fill: true, adjust: adjust)
+        let rect = CGRect(origin: .zero, size: size).applying(transform.concatenating(turn))
+        XCTAssertEqual(rect.midX, 810, accuracy: 0.001)
+        XCTAssertEqual(rect.midY, 480, accuracy: 0.001)
+        XCTAssertEqual(rect.width, 540, accuracy: 0.001)
+        XCTAssertEqual(rect.height, 960, accuracy: 0.001)
+    }
+
+    func testRestorationPreviewSkipsOtherDeletedScenesAndPreservesProject() throws {
+        var p = project(clip("left"), clip("hidden"), clip("target"), clip("right"))
+        p.cuts[1].isDeleted = true
+        p.cuts[2].isDeleted = true
+        let snapshot = p.cuts
+        let one = CMTimeRange(start: t(300), end: t(310))
+        let before = p.restorationPreview(snapshot[2], selection: one, restored: false)
+        let after = p.restorationPreview(snapshot[2], selection: one, restored: true)
+        XCTAssertEqual(before.map { $0.clipID }, [snapshot[0].clipID, snapshot[3].clipID])
+        XCTAssertEqual(after.map { $0.range }, [CMTimeRange(start: t(5400), end: t(6000)), one,
+                                               CMTimeRange(start: t(0), end: t(600))])
+        XCTAssertEqual(p.cuts, snapshot)
+        p.cuts[2].isDeleted = false
+        XCTAssertTrue(p.restorationPreview(snapshot[2], selection: one, restored: true).isEmpty)
+    }
 
     func testAddClipCreatesOneFullCut() {
         let p = project(clip("a"))
@@ -855,15 +986,40 @@ extension EditProjectTests {
         }
     }
 
+    func testScrubIndexMatchesCandidateOrderAndTies() {
+        for points in [[Double](), [5], [0, 8, 4, 8, 2, 0, 2], [8, 4, 2, 0], [0, 0.25, 0.75, 1]] {
+            let index = EditProject.ScrubIndex(points: points)
+            for t in stride(from: -1.0, through: 10, by: 0.125) {
+                XCTAssertEqual(index.nearest(to: t), points.min { abs($0 - t) < abs($1 - t) })
+            }
+        }
+    }
+
+    func testPlainScrubIndexKeepsLastEdgePriorityAfterSpeedChange() throws {
+        var p = project(clip("a"), clip("b"), clip("c"))
+        try p.setSpeed(2, cutID: p.cuts[1].id)
+        p.cuts[1].isDeleted = true
+        let points = p.snapPoints(), index = EditProject.ScrubIndex(p)
+        let edges = p.timelineStarts().map(\.seconds) + [p.timelineDuration.seconds]
+        for (start, end) in zip(edges, edges.dropFirst()) {
+            for time in [start, (start + end) / 2, end] {
+                XCTAssertEqual(index.nearest(to: time), points.min { abs($0 - time) < abs($1 - time) })
+            }
+        }
+    }
+
     func testPlaybackIndexMatchesSequentialMappingAfterRestoration() throws {
         var p = project(clip("a"), clip("b"), clip("c"), clip("d"), clip("e"))
         for i in [0, 2, 4] { p.cuts[i].isDeleted = true }
         try p.setTransition(0.5, afterCutID: p.cuts[1].id)
         func check(_ project: EditProject) {
             let index = EditProject.PlaybackIndex(project)
+            let scrub = EditProject.ScrubIndex(project), points = project.snapPoints()
             let instants = stride(from: -1, through: 30001, by: 113).map { t(Int64($0)) }
             for time in instants + [.zero, t(6000), project.keptDuration, project.timelineDuration] {
                 XCTAssertEqual(index.timelineTime(forKept: time), project.timelineTime(forKept: time))
+                XCTAssertEqual(index.keptTime(forTimeline: time), project.keptTime(forTimeline: time))
+                XCTAssertEqual(scrub.nearest(to: time.seconds), points.min { abs($0 - time.seconds) < abs($1 - time.seconds) })
             }
         }
         check(p)
@@ -974,5 +1130,288 @@ extension EditProjectTests {
         var added = current
         added.addClip(clip("C"))
         XCTAssertNil(try CutHistory.encode(for: added, savedData: added.jsonData(), undo: [current], redo: []))
+    }
+}
+
+extension EditProjectTests {
+    private func sourceLayerFixture() -> EditProject {
+        let source = clip("master")
+        var p = project(source)
+        let at = RationalTime(t(3000)), zero = RationalTime(t(0)), one = RationalTime(t(600))
+        p.subtitles = [SubtitleSegment(start: at, end: RationalTime(t(3600)), text: "line")]
+        p.audioClips = [AudioClip(clipID: source.id, displayName: "voice", start: zero, end: one, timelineStart: at)]
+        p.overlays = [OverlayClip(clipID: source.id, start: zero, end: one, timelineStart: at)]
+        return p
+    }
+
+    func testLayersFollowTrimGhostAndRestore() throws {
+        let original = sourceLayerFixture()
+        var p = original
+        try p.trim(cutID: p.cuts[0].id, edge: .start, to: t(1800), snap: snap60)
+        p.followSourceLayers(from: original)
+        XCTAssertTrue(p.srt().contains("00:00:02,000"))
+        let prev = p
+        try p.trim(cutID: p.cuts[1].id, edge: .start, to: t(4200), snap: snap60)
+        p.followSourceLayers(from: prev)
+        XCTAssertTrue(p.srt().isEmpty)
+        XCTAssertEqual(p.audioList, original.audioList)
+        XCTAssertEqual(p.overlayList, original.overlayList)
+        try p.setDeleted(false, cutID: p.cuts[0].id)
+        XCTAssertEqual(p.srt(), original.srt())
+    }
+
+    func testSourceLayersMirrorDuplicateAndFollowOnlyTheirOccurrence() throws {
+        let original = sourceLayerFixture()
+        var p = original
+        let copy = try p.duplicateCut(cutID: original.cuts[0].id)
+        p.followSourceLayers(from: original)
+        XCTAssertEqual(p.subtitleList.map(\.start.seconds), [5, 15])
+        XCTAssertEqual(p.overlayList.map(\.timelineStart.seconds), [5, 15])
+        XCTAssertEqual(p.audioList.map(\.timelineStart.seconds), [5, 15])
+        XCTAssertEqual(Set(p.audioList.map(\.id)).count, 2)
+        try p.setDeleted(true, cutID: copy)
+        XCTAssertEqual(p.srt(), original.srt())
+        try p.setDeleted(false, cutID: copy)
+        XCTAssertTrue(p.srt().contains("00:00:15,000"))
+        try p.setSubtitleText(id: p.subtitleList[1].id, text: "copy")
+        let before = p
+        try p.moveCut(cutID: copy, toIndex: 0)
+        p.followSourceLayers(from: before)
+        XCTAssertEqual(p.resolvedSubtitles().map(\.segment.text), ["copy", "line"])
+    }
+
+    func testSourceLayersSplitAndReorderAcrossBoundary() throws {
+        var p = sourceLayerFixture()
+        let original = p
+        let ids = try p.split(atTimeline: t(3300), snap: snap60)
+        p.followSourceLayers(from: original)
+        XCTAssertEqual(p.audioList.count, 1)
+        let before = p
+        try p.moveCut(cutID: ids.right, toIndex: 0)
+        p.followSourceLayers(from: before)
+        XCTAssertEqual(p.overlayList.map(\.timelineStart.seconds), [0, 9.5])
+        XCTAssertEqual(p.audioList.map(\.start.seconds), [0.5, 0])
+        XCTAssertEqual(p.subtitleList.map(\.start.seconds), [0, 9.5])
+        XCTAssertEqual(p.subtitleList.map(\.end.seconds), [0.5, 10])
+    }
+}
+
+extension EditProjectTests {
+    func testSourceLayersSurviveSpeedCurveAndRemoval() throws {
+        let original = sourceLayerFixture()
+        var p = original
+        let id = p.cuts[0].id
+        try p.setSpeedCurve([SpeedPoint(0, 2), SpeedPoint(1, 2)], cutID: id, snap: snap60)
+        p.followSourceLayers(from: original)
+        XCTAssertEqual(p.subtitleList.map(\.start.seconds), [2.5])
+        XCTAssertEqual(p.audioList.map(\.timelineStart.seconds), [2.5])
+        XCTAssertEqual(p.overlayList.map(\.timelineStart.seconds), [2.5])
+        let fast = p
+        try p.setSpeedCurve(nil, cutID: id, snap: snap60)
+        p.followSourceLayers(from: fast)
+        XCTAssertEqual(p.subtitleList.map(\.start.seconds), [5])
+        XCTAssertEqual(p.subtitleList.map(\.end.seconds), [6])
+    }
+}
+
+extension EditProjectTests {
+    func testReopenDeletedDuplicateAndRestoreWithLayers() throws {
+        let original = sourceLayerFixture()
+        var edit = original
+        let copy = try edit.duplicateCut(cutID: edit.cuts[0].id)
+        edit.followSourceLayers(from: original)
+        let both = edit
+        try edit.setDeleted(true, cutID: copy)
+        edit.followSourceLayers(from: both)
+        let bytes = try edit.jsonData()
+        let history = try XCTUnwrap(CutHistory.encode(for: edit, savedData: bytes, undo: [both], redo: []))
+        var reopened = try EditProject.decode(bytes)
+        XCTAssertEqual(reopened.srt(), original.srt())
+        XCTAssertEqual(CutHistory.restore(history, for: reopened, savedData: bytes)?.undo.last?.cuts, both.cuts)
+        try reopened.setDeleted(false, cutID: copy)
+        reopened.followSourceLayers(from: edit)
+        XCTAssertEqual(reopened.srt(), both.srt())
+        XCTAssertEqual(reopened.audioList, both.audioList)
+        XCTAssertEqual(reopened.overlayList, both.overlayList)
+        XCTAssertNil(try CutHistory.restore(history, for: reopened, savedData: reopened.jsonData()))
+    }
+}
+
+extension EditProjectTests {
+    func testOverlayMotionUsesSourceClockAfterReopen() throws {
+        var p = sourceLayerFixture()
+        var style = OverlayStyle(opacity: 0, scale: 0.2, centerX: 0.1)
+        style.setMotion([.init(time: 1, style: OverlayStyle(opacity: 1, scale: 1, centerX: 0.9)),
+                         .init(time: 0, style: style)])
+        p.overlays?[0].style = style
+        let loaded = try XCTUnwrap(EditProject.decode(p.jsonData()).overlayList.first?.style)
+        XCTAssertEqual(loaded.evaluated(at: 0.5).centerX, 0.5, accuracy: 0.001)
+        XCTAssertEqual(loaded.evaluated(at: 0.75).opacity, 0.75, accuracy: 0.001)
+        XCTAssertEqual(loaded.evaluated(at: 2).scale, 1, accuracy: 0.001)
+    }
+
+    func testDuckingFollowsCaptionAndPreservesFades() throws {
+        let p = sourceLayerFixture()
+        var clip = try XCTUnwrap(p.audioList.first)
+        clip.kind = .music
+        let range = CMTimeRange(start: .zero, duration: t(6000))
+        XCTAssertNil(p.dialogueGain(for: clip, timeline: range, fadeIn: 1, fadeOut: 1))
+        clip.duckUnderCaptions = true
+        let shape = try XCTUnwrap(p.dialogueGain(for: clip, timeline: range, fadeIn: 1, fadeOut: 1))
+        for (time, gain) in [(0.0, 0.0), (2, 1), (5.5, 0.28), (7, 1), (10, 0)] {
+            XCTAssertEqual(FadeEnvelope.gain(shape, at: time), gain, accuracy: 0.001)
+        }
+    }
+}
+
+extension EditProjectTests {
+    func testDialogueCutIsReversibleAndRejectsRemovingEverything() throws {
+        var p = sourceLayerFixture()
+        let old = p
+        try p.hideReviewedSpeech([CMTimeRange(start: t(3000), end: t(3500)), CMTimeRange(start: t(3400), end: t(3600))], snap: snap60)
+        p.followSourceLayers(from: old)
+        XCTAssertEqual(p.cuts.map(\.isDeleted), [false, true, false])
+        XCTAssertTrue(p.srt().isEmpty)
+        XCTAssertEqual(p.audioList, old.audioList)
+        let hidden = p
+        XCTAssertThrowsError(try p.hideReviewedSpeech([CMTimeRange(start: .zero, end: t(6000))], snap: snap60))
+        XCTAssertEqual(p, hidden)
+        try p.setDeleted(false, cutID: p.cuts[1].id)
+        XCTAssertEqual(p.srt(), old.srt())
+    }
+}
+
+extension EditProjectTests {
+    func testAlternateAngleRequiresCoverageAndKeepsDuration() throws {
+        var first = clip("A"), second = clip("B", seconds: 14)
+        first.creationDate = Date(timeIntervalSince1970: 100)
+        second.creationDate = Date(timeIntervalSince1970: 98)
+        let p = project(first, second)
+        let shot = try XCTUnwrap(p.alternateShot(for: p.cuts[0], camera: second, snap: snap60))
+        XCTAssertEqual(shot.start.seconds, 2)
+        XCTAssertEqual(shot.timelineDuration, p.cuts[0].timelineDuration)
+        second.creationDate = Date(timeIntervalSince1970: 102)
+        XCTAssertNil(p.alternateShot(for: p.cuts[0], camera: second, snap: snap60))
+    }
+
+    func testColorScopeAndGradeCache() throws {
+        let a = clip("A"), b = clip("B")
+        var p = project(a, b)
+        let id = p.cuts[0].id
+        _ = try p.duplicateCut(cutID: id)
+        let look = CutLook(id: "editor-neutral", adjustments: ["warmth": -0.3])
+        try p.setLook(look, cutID: id, sameSource: true)
+        XCTAssertEqual(try EditProject.decode(p.jsonData()).cuts.map(\.look), [look, look, nil])
+        XCTAssertNotEqual(look.renderKey, CutLook(id: look.id).renderKey)
+    }
+
+    func testImportedCubeDomainAndLength() throws {
+        let valid = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1"
+        XCTAssertEqual(try Look(cube: Data(valid.utf8), id: "test").rgba, Look.identity(size: 2).rgba)
+        for invalid in [valid + "\n0 0 0", "DOMAIN_MAX 2 2 2\n" + valid, String(valid.dropLast()), valid.replacingOccurrences(of: "0 0 0", with: "nan 0 0")] {
+            XCTAssertThrowsError(try Look(cube: Data(invalid.utf8), id: "bad"))
+        }
+    }
+}
+
+extension EditProjectTests {
+    func testHSLBandIgnoresNeutralAndOppositeColors() throws {
+        XCTAssertNil(LookGrader.hslTable([:]))
+        let data = try XCTUnwrap(LookGrader.hslTable(["hslS0": -1]))
+        func color(_ r: Int, _ g: Int, _ b: Int) -> [Float] {
+            let index = 4 * (r + 17 * g + 289 * b)
+            return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)[index..<(index + 3)]) }
+        }
+        XCTAssertEqual(color(16, 0, 0), [0.5, 0.5, 0.5])
+        XCTAssertEqual(color(8, 8, 8), [0.5, 0.5, 0.5])
+        XCTAssertEqual(color(0, 16, 16), [0, 1, 1])
+    }
+}
+
+extension EditProjectTests {
+    func testReplacingFootageKeepsSourceAnchoredCaption() throws {
+        let a = clip("A"), b = clip("B")
+        var p = project(a, b)
+        let cut = p.cuts[0]
+        let offset = RationalTime(CMTime(value: 1, timescale: 1))
+        var cue = SubtitleSegment(start: RationalTime(.zero), end: offset, text: "말")
+        cue.anchorClipID = a.id
+        cue.anchorSource = offset
+        p.subtitles = [cue]
+        let shot = try XCTUnwrap(p.alternateShot(for: cut, camera: b, audioOffset: 0, snap: snap60))
+        p.preserveCaptionsBeforeReplacing(cut)
+        p.cuts[0] = shot
+        let loaded = try EditProject.decode(p.jsonData())
+        XCTAssertEqual(loaded.resolvedSubtitles().first?.start, offset.cmTime)
+        XCTAssertEqual(loaded.resolvedSubtitles().first?.segment.text, "말")
+    }
+
+    func testCameraAudioOffsetAndAmbiguity() {
+        var samples = [Float]()
+        for i in 0..<900 {
+            let product: Int = i * i + 151 * i
+            samples.append(Float(product % 1021) / 1021)
+        }
+        let second = Array(repeating: Float.zero, count: 47) + samples.map { $0 * 0.5 }
+        XCTAssertEqual(StudioAnalysis.lag(reference: samples, camera: second, start: 0), 47)
+        XCTAssertEqual(StudioAnalysis.lag(reference: second, camera: samples, start: 50, guess: -47), -47)
+        XCTAssertNil(StudioAnalysis.lag(reference: samples, camera: samples + samples, start: 0))
+        XCTAssertNil(StudioAnalysis.lag(reference: samples, camera: .init(repeating: 0, count: 900), start: 0))
+    }
+
+    func testBeatCandidatesAndTempo() {
+        var rms = Array(repeating: 0.001, count: 400)
+        for i in stride(from: 5, to: 400, by: 50) { rms[i] = 0.7 }
+        XCTAssertEqual(StudioAnalysis.tempo(StudioAnalysis.onsets(rms)), 120)
+        XCTAssertNil(StudioAnalysis.tempo([1, 3]))
+    }
+
+    func testCustomCurveAndInputRoundTrip() throws {
+        let look = CutLook(id: "editor-neutral", adjustments: ["knot36": 0.19], inputLUT: "user-camera")
+        XCTAssertEqual(LookGrader.knots(look.adjustments!), [0,25,36,50,75,100])
+        XCTAssertEqual(LookGrader.level(36, look.adjustments!), 0.55, accuracy: 0.00001)
+        XCTAssertEqual(try JSONDecoder().decode(CutLook.self, from: JSONEncoder().encode(look)), look)
+        XCTAssertNotEqual(look.renderKey, CutLook(id: look.id, adjustments: look.adjustments).renderKey)
+        XCTAssertNil(CutLook(id: "user-camera", inputLUT: "user-camera").inputLUT)
+    }
+
+    func testCaptionWordRangesAndPersistence() throws {
+        let text = "첫   문장\n🇰🇷  둘째"
+        XCTAssertEqual(CaptionWords.ranges(text).map { String(text[$0]) }, ["첫","문장","🇰🇷","둘째"])
+        var style = SubtitleStyle.default
+        style.wordHighlight = true
+        XCTAssertEqual(try JSONDecoder().decode(SubtitleStyle.self, from: JSONEncoder().encode(style)), style)
+    }
+}
+
+extension EditProjectTests {
+    func testIrregularFrameSequenceAndCancelledOutput() async throws {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let times = [0,2,6].map { CMTime(value: Int64($0) * 1001, timescale: 30000) }
+        let end = CMTime(value: 10010, timescale: 30000)
+        do {
+            try await StillMovie.sequence(times: [.zero, end, .zero], duration: end, alpha: false, to: out) { _ in
+                XCTFail("Invalid timestamps should fail before decoding")
+                throw CancellationError()
+            }
+            XCTFail("Non-monotonic timestamps accepted")
+        } catch is CoreError {}
+        let make: (Int) throws -> CGImage = { i in
+            try XCTUnwrap(SubtitleBurn.image(text: "\(i)", style: .default, size: CGSize(width: 320, height: 240)))
+        }
+        do {
+            try await StillMovie.sequence(times: times, duration: end, alpha: false, to: out) { index in
+                if index == 1 { throw CancellationError() }
+                return try make(index)
+            }
+            XCTFail("Cancelled render committed a file")
+        } catch is CancellationError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        try await StillMovie.sequence(times: times, duration: end, alpha: false, to: out) { try make($0) }
+        let grid = try await FrameGrid.load(out)
+        XCTAssertEqual(grid.count, times.count)
+        for (a,b) in zip(grid.times, times) { XCTAssertEqual(a.seconds, b.seconds, accuracy: 0.0001) }
+        XCTAssertEqual(grid.end.seconds, end.seconds, accuracy: 0.0001)
     }
 }

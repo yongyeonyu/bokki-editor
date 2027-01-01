@@ -190,11 +190,8 @@ enum BKLayout {
     /// The line of guidance above the tools (two short lines of caption text fit).
     static let hintBar: CGFloat = 36
     static let tool: CGFloat = 56
-    /// The width of one tool in a row that scrolls sideways: about four and a half fit beside the fixed ends on a
-    /// phone, and the one cut off at the edge says there are more.
+    /// Minimum width before another whole tool fits in the row.
     static let scrollTool: CGFloat = 66
-    /// Width of the fade at the right end of a scrolling tool row: the tool cut off there fades out, it shows no sliver.
-    static let toolFade: CGFloat = 32
     /// The bar at the top of a stage sheet (cancel / title / done).
     static let sheetBar: CGFloat = 52
     static let ruler: CGFloat = 18
@@ -225,15 +222,13 @@ struct BKMetrics: Equatable {
     var tool: CGFloat
     var toolRow: CGFloat
     var scrollTool: CGFloat
-    /// The tool rows show every tool side by side instead of scrolling (they still scroll when the window is too narrow).
-    var spreadsTools: Bool
 
     static let compact = BKMetrics(strip: BKLayout.strip, laneOverlay: BKLayout.laneOverlay, laneSound: BKLayout.laneSound,
                                    laneText: BKLayout.laneText, clipTile: BKLayout.clipTile, clipTileAdd: BKLayout.clipTileAdd,
                                    clipStrip: BKLayout.clipStrip, tool: BKLayout.tool, toolRow: BKLayout.toolRow,
-                                   scrollTool: BKLayout.scrollTool, spreadsTools: false)
+                                   scrollTool: BKLayout.scrollTool)
     static let regular = BKMetrics(strip: 120, laneOverlay: 72, laneSound: 68, laneText: 62, clipTile: 88, clipTileAdd: 112,
-                                   clipStrip: 124, tool: 64, toolRow: 74, scrollTool: 80, spreadsTools: true)
+                                   clipStrip: 124, tool: 64, toolRow: 74, scrollTool: 80)
 }
 
 extension EnvironmentValues {

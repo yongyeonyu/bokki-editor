@@ -22,11 +22,12 @@ struct RemovedScenes: View {
         _path = State(initialValue: review.map { [$0] } ?? [])
     }
 
-    private func restoreChecked() {
+    private func restoreChecked(visible: Set<UUID>) {
         let ids = Set(selected.keys)
         let cuts = model.project.cuts.filter { ids.contains($0.id) }
         var first = 0
-        guard cuts.allSatisfy({ selected[$0.id] == $0 && model.videos[$0.clipID] != nil }),
+        guard !ids.isEmpty, ids.isSubset(of: visible), cuts.count == ids.count,
+              cuts.allSatisfy({ selected[$0.id] == $0 && model.videos[$0.clipID] != nil }),
               model.perform({ first = try $0.restoreScenes(ids) }) else {
             selectionFailed = true
             return
@@ -109,10 +110,10 @@ struct RemovedScenes: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if selecting {
-                    Button { restoreChecked() } label: {
+                    Button { restoreChecked(visible: available) } label: {
                         Text(tr("Restore selected (\(selected.count))", "선택한 장면 \(selected.count)개 복원"))
                             .frame(maxWidth: .infinity, minHeight: 34)
-                    }.buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+                    }.buttonStyle(.borderedProminent).disabled(selected.isEmpty || !Set(selected.keys).isSubset(of: available))
                         .accessibilityIdentifier("restoreCheckedScenes").padding().background(.bar)
                 }
             }
@@ -147,12 +148,15 @@ private struct SceneReview: View {
     let model: EditorModel
     let cut: Cut
     let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var player = AVPlayer()
     @State private var boundaries: [CMTime] = []
     @State private var lower = 0
     @State private var upper = 0
     @State private var preparing = true
     @State private var failed = false
+    @State private var canCompare = false
+    @State private var comparing = false
     @State private var playing = false
     @State private var pausedAt: CMTime?
     @State private var details = ""
@@ -167,7 +171,7 @@ private struct SceneReview: View {
     @State private var previous = (0, 0)
 
     private var canTrim: Bool {
-        !failed && cut.timelapse == nil && cut.speedGroup == nil && boundaries.count > 2
+        !failed && cut.timelapse == nil && cut.speedGroup == nil && cut.speedCurve == nil && boundaries.count > 2
     }
 
     private func suggest() {
@@ -291,8 +295,9 @@ private struct SceneReview: View {
             else { lower = max(0, min(upper - 1, Int(new.rounded()))) }
             scrub(end: end, dragging: true)
         })
-        return HStack(spacing: 2) {
-            Text(name).font(.subheadline).frame(minWidth: 42, alignment: .leading)
+        let stamp = Text(sceneTime(end ? range.end.seconds : range.start.seconds))
+            .font(.caption.monospacedDigit())
+        let controls = HStack(spacing: 2) {
             nudge(end, -1)
             Slider(value: value, in: 0...Double(max(1, boundaries.count - 1)), step: 1) { editing in
                 if !editing { scrub(end: end) }
@@ -300,8 +305,17 @@ private struct SceneReview: View {
                 .accessibilityLabel(name)
                 .accessibilityValue(String(format: "%.2f s", end ? range.end.seconds : range.start.seconds))
             nudge(end, 1)
-            Text(sceneTime(end ? range.end.seconds : range.start.seconds))
-                .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                Text(name).font(.subheadline).frame(minWidth: 42, alignment: .leading)
+                controls.frame(minWidth: 210)
+                stamp.fixedSize()
+            }
+            VStack(spacing: 0) {
+                LabeledContent(name) { stamp }.font(.subheadline)
+                controls
+            }
         }
     }
 
@@ -347,25 +361,39 @@ private struct SceneReview: View {
                 VideoPlayer(player: player).aspectRatio(16/9, contentMode: .fit).frame(maxHeight: 290)
                     .background(.black).clipShape(RoundedRectangle(cornerRadius: 14)).allowsHitTesting(false)
             }
-            Button {
-                if playing {
-                    player.pause()
-                    pausedAt = player.currentTime()
-                    playing = false
-                } else {
-                    pendingSeek?.cancel()
-                    pendingSeek = nil
-                    player.currentItem?.forwardPlaybackEndTime = range.end
-                    let start = pausedAt.flatMap { range.containsTime($0) ? $0 : nil } ?? range.start
-                    player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
-                    player.play()
-                    playing = true
+            let actions = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 16))
+            actions {
+                Button {
+                    if playing {
+                        player.pause()
+                        pausedAt = player.currentTime()
+                        playing = false
+                    } else {
+                        pendingSeek?.cancel()
+                        pendingSeek = nil
+                        player.currentItem?.forwardPlaybackEndTime = range.end
+                        let start = pausedAt.flatMap { range.containsTime($0) ? $0 : nil } ?? range.start
+                        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+                        player.play()
+                        playing = true
+                    }
+                } label: {
+                    Label(playing ? tr("Pause", "일시 정지") : tr("Play selection", "이 구간만 재생"),
+                          systemImage: playing ? "pause.fill" : "play.fill").frame(minHeight: 44)
+                }.disabled(failed || range.duration.seconds <= 0)
+                .accessibilityIdentifier("playRemovedSelection")
+                if !failed && !preparing && canCompare {
+                    Button {
+                        pendingSeek?.cancel()
+                        player.pause()
+                        playing = false
+                        comparing = true
+                    } label: {
+                        Label(tr("Compare before and after", "복원 전후 비교"), systemImage: "rectangle.split.2x1")
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("compareRestoration")
                 }
-            } label: {
-                Label(playing ? tr("Pause", "일시 정지") : tr("Play selection", "이 구간만 재생"),
-                      systemImage: playing ? "pause.fill" : "play.fill").frame(minHeight: 44)
-            }.disabled(failed || range.duration.seconds <= 0)
-            .accessibilityIdentifier("playRemovedSelection")
+            }.font(.subheadline)
             if computedFor == selection && !details.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(tr("This plays the original. Restoring also brings back", "지금은 원본만 재생해요. 복원하면 함께 나와요."))
@@ -426,7 +454,7 @@ private struct SceneReview: View {
                         entireButton
                     } else {
                         entireButton.buttonStyle(.borderedProminent)
-                        if canTrim { selectionButton.disabled(true) }
+                        if canTrim && !typeSize.isAccessibilitySize { selectionButton.disabled(true) }
                     }
                 }.padding(.horizontal).padding(.top, 8).background(.bar)
             }
@@ -443,6 +471,9 @@ private struct SceneReview: View {
                     Label(tr("Describe range", "범위 입력"), systemImage: "text.bubble")
                 }.accessibilityIdentifier("agentRestoreRequest")
             }
+        }
+        .sheet(isPresented: $comparing) {
+            RestorationComparison(model: model, cut: cut, selection: selection)
         }
         .alert(tr("Which part?", "어느 구간을 복원할까요?"), isPresented: $asking) {
             TextField(tr("First 2 seconds", "앞 2초만 복원"), text: $request)
@@ -468,7 +499,9 @@ private struct SceneReview: View {
         }
         .task(id: cut.id) {
             defer { preparing = false }
-            guard boundaries.isEmpty, cut.timelapse == nil, cut.speedGroup == nil,
+            let context = model.project.restorationPreview(cut, selection: range, restored: false)
+            canCompare = !context.isEmpty && context.allSatisfy { model.videos[$0.clipID] != nil }
+            guard boundaries.isEmpty, cut.timelapse == nil, cut.speedGroup == nil, cut.speedCurve == nil,
                   let grid = model.grids[cut.clipID] else { return }
             let source = CMTimeRange(start: cut.start.cmTime, end: cut.end.cmTime)
             let edges = await Task.detached(priority: .userInitiated) {
@@ -528,6 +561,90 @@ private struct RemovedThumbnail: View {
             generator.requestedTimeToleranceAfter = .zero
             let result = try? await generator.image(at: start)
             if !Task.isCancelled { image = result?.image }
+        }
+    }
+}
+
+
+/// Play bounded, silent source segments without changing the project or the main player.
+private struct RestorationComparison: View {
+    let model: EditorModel
+    let cut: Cut
+    let selection: CMTimeRange
+    @Environment(\.dismiss) private var dismiss
+    @State private var restored = false
+    @State private var queue = AVQueuePlayer()
+    @State private var failed = false
+    @State private var loading = true
+    @State private var replay = 0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Picker(tr("Compare", "비교"), selection: $restored) {
+                    Text(tr("Before", "복원 전")).tag(false)
+                    Text(tr("After", "복원 후")).tag(true)
+                }.pickerStyle(.segmented)
+                if failed {
+                    ContentUnavailableView(tr("Check the original clips", "앞뒤 원본을 확인해 주세요"),
+                                           systemImage: "video.slash")
+                } else if loading {
+                    ProgressView().frame(maxHeight: .infinity)
+                } else {
+                    VideoPlayer(player: queue).allowsHitTesting(false)
+                    Button { replay += 1 } label: {
+                        Label(tr("Play again", "다시 재생"), systemImage: "arrow.counterclockwise")
+                    }.accessibilityIdentifier("repeatComparison")
+                }
+                Text(tr("Up to one second on each side. Original footage without sound, effects or speed changes.",
+                        "앞뒤 최대 1초씩 이어 봅니다. 소리와 효과 없이 원본 속도로 재생해요."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }.padding()
+            .navigationTitle(tr("Compare", "복원 전후 비교")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button(tr("Close", "닫기")) { dismiss() }.accessibilityIdentifier("closeComparison")
+            }
+        }
+        .task(id: replay) { await play() }
+        .onChange(of: restored) { replay += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)) { event in
+            guard let item = event.object as? AVPlayerItem, queue.items().contains(where: { $0 === item }) else { return }
+            queue.pause()
+            failed = true
+        }
+        .onDisappear { queue.pause(); queue.removeAllItems() }
+    }
+
+    @MainActor private func play() async {
+        queue.pause()
+        queue.removeAllItems()
+        failed = false
+        loading = true
+        let parts = model.project.restorationPreview(cut, selection: selection, restored: restored)
+        do {
+            guard !parts.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            var items: [AVPlayerItem] = []
+            for part in parts {
+                try Task.checkCancellation()
+                guard let asset = model.videos[part.clipID],
+                      let source = try await asset.loadTracks(withMediaType: .video).first else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                let clip = AVMutableComposition()
+                guard let track = clip.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else { throw CocoaError(.fileReadUnknown) }
+                try track.insertTimeRange(part.range, of: source, at: .zero)
+                track.preferredTransform = try await source.load(.preferredTransform)
+                items.append(AVPlayerItem(asset: clip))
+            }
+            try Task.checkCancellation()
+            queue = AVQueuePlayer(items: items)
+            loading = false
+            queue.play()
+        } catch {
+            guard !Task.isCancelled else { return }
+            loading = false
+            failed = true
         }
     }
 }

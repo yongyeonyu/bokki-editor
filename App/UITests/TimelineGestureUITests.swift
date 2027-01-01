@@ -79,22 +79,14 @@ final class TimelineGestureUITests: XCTestCase {
 
     func splitAtPlayhead() { clipTools(); app.buttons["Split"].tap() }
 
-    /// True once `button` is enabled (within 2 s): SwiftUI enables the add button a moment after a cell is tapped.
-    func waitEnabled(_ button: XCUIElement) -> Bool {
-        XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)], timeout: 2) == .completed
-    }
-
-    /// What the touch handlers saw, as name -> seconds on the app's clock (the first of each name).
-    func touchTimes() -> [String: Double] {
-        var times: [String: Double] = [:]
-        for part in cutlist.label.split(separator: ";") where part.hasPrefix("touches=") {
-            for entry in part.dropFirst("touches=".count).split(separator: " ") {
-                let pair = entry.split(separator: "@")
-                guard pair.count == 2, let name = pair[0].first.map(String.init), let at = Double(pair[1]), times[name] == nil else { continue }
-                times[name] = at
-            }
-        }
-        return times
+    /// Select exactly one available video. A slow Photos response must not lead to another tap.
+    private func addOneVideo() {
+        let available = app.buttons.matching(identifier: "asset-cell").matching(NSPredicate(format: "isEnabled == true")).firstMatch
+        XCTAssertTrue(available.waitForExistence(timeout: 20), "the album has another video")
+        available.tap()
+        let add = app.buttons["mergeVideos"]
+        XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        add.tap()
     }
 
     // MARK: tests
@@ -105,9 +97,9 @@ final class TimelineGestureUITests: XCTestCase {
     func testASwipeMovesTheTimelineWithoutWaiting() {
         waitForTimeline()
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.3), withVelocity: .fast, thenHoldForDuration: 0.2)
-        let times = touchTimes()
+        let times = touchTimes(in: cutlist.label)
         guard let down = times["D"], let scrub = times["S"] else { return XCTFail("no touch was logged: \(times)") }
-        XCTAssertLessThan(scrub - down, 0.25, "the timeline waited \(scrub - down) s before it followed the finger")
+        XCTAssertLessThan(scrub - down, 0.25, "the timeline waited \(scrub - down) s before it followed the finger: \(cutlist.label)")
     }
 
     func testScrubSplitDeleteAndUndo() {
@@ -201,8 +193,9 @@ final class TimelineGestureUITests: XCTestCase {
     /// long press stayed armed into the next touch, and the swipe picked the cut up again (drawn blue) and moved it instead.
     func testASwipeAfterALongPressMovesTheFilmAndNotTheCut() {
         waitForTimeline()
-        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45), withVelocity: .slow, thenHoldForDuration: 0.2)
         splitAtPlayhead()
+        XCTAssertEqual(state().cuts.count, 2, cutlist.label)
         point(width * 0.3).press(forDuration: 0.8)                     // lift the left cut and put it back down
         let before = state()
         XCTAssertEqual(before.cuts.count, 2)
@@ -286,13 +279,23 @@ final class TimelineGestureUITests: XCTestCase {
         for _ in 0..<4 where !clip.waitForExistence(timeout: 2) { cutPoint().tap() }
         XCTAssertTrue(clip.exists, "the cut is selected: \(cutlist.label)")
         let before = state().total
+        app.goToEditorPage("color")
         let tool = app.buttons["lookTool"]
-        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the clip row offers Filter")
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the Color page offers Filter")
         if !tool.isHittable { app.scrollViews.containing(.button, identifier: "lookTool").firstMatch.swipeLeft() }
         tool.tap()
         let tile = app.buttons["look-hanoi_90s"]
         XCTAssertTrue(app.buttons["lookNone"].waitForExistence(timeout: 10), "the filter panel opened")
-        for _ in 0..<6 where !tile.isHittable { app.scrollViews.containing(.button, identifier: "lookNone").firstMatch.swipeLeft() }
+        // Drag the horizontal strip, not the vertical panel containing it. Avoid skipping
+        // over the target during deceleration on faster simulators.
+        let strip = app.scrollViews["lookStrip"].firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 10))
+        for _ in 0..<18 {
+            if tile.exists && tile.isHittable { break }
+            let from = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            let to = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
         XCTAssertTrue(tile.isHittable, "Hanoi is in the row")
         tile.tap()
         app.buttons["lookApply"].tap()
@@ -302,6 +305,7 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(probe("look").hasPrefix("hanoi_90s@100"), "the first cut has the look: \(cutlist.label)")
         XCTAssertEqual(probe("lookready"), "Y", "the made clip plays in the preview: \(cutlist.label)")
         XCTAssertEqual(state().total, before, accuracy: 0.001, "a filter does not change the length")
+        app.goToEditorPage("cuts")
         // a split after the filter went on plays both pieces from the clip already made: nothing new to wait for
         // (making a clip takes 20 s or more here; the pieces must be ready well inside that)
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))
@@ -313,21 +317,24 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertEqual(probe("lookready"), "Y", "both pieces play from the clip made before the split: \(cutlist.label)")
         let undo = app.buttons["Undo"]
         let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
-        for _ in 0..<2 {                                              // the split, then the filter
-            XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 10), .completed)
-            undo.tap()
-            Thread.sleep(forTimeInterval: 0.6)
-        }
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 10), .completed)
+        undo.tap()
+        XCTAssertEqual(state().cuts.count, 1, "the split was undone")
+        XCTAssertFalse(undo.isEnabled, "Cuts cannot undo a color edit")
+        app.goToEditorPage("color")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: undo)], timeout: 10), .completed)
+        undo.tap()
         let back = Date().addingTimeInterval(5)
         while Date() < back && probe("look").contains("@") { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertFalse(probe("look").contains("@"), "no filter after Undo: \(cutlist.label)")
     }
 
-    /// "Effects" in the main row lists the app's own sounds; + puts one on the sound lane at the playhead, selected.
+    /// "Effects" on the Sound page lists the app's own sounds; + puts one on the sound lane at the playhead, selected.
     func testAddingABuiltInSoundEffectPutsItAtThePlayhead() {
         waitForTimeline()
+        app.goToEditorPage("sound")
         let tool = app.buttons["soundEffectsTool"]
-        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the main row offers sound effects: \(cutlist.label)")
+        XCTAssertTrue(tool.waitForExistence(timeout: 5), "the Sound page offers sound effects: \(cutlist.label)")
         if !tool.isHittable { app.scrollViews.containing(.button, identifier: "soundEffectsTool").firstMatch.swipeLeft() }
         let playhead = state().playhead
         tool.tap()
@@ -369,7 +376,10 @@ final class TimelineGestureUITests: XCTestCase {
         let share = app.otherElements["ActivityListView"]
         let shareShown = share.waitForExistence(timeout: 15) || app.navigationBars["UIActivityContentView"].waitForExistence(timeout: 5)
         XCTAssertTrue(shareShown, "the share sheet opened with the log")
-        for close in [app.buttons["Close"], app.buttons["닫기"]] where close.exists { close.tap(); break }
+        for close in [app.buttons["Close"], app.buttons["닫기"]] where close.exists && close.isHittable {
+            close.tap()
+            break
+        }
         let gone = NSPredicate(format: "exists == false")
         if XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: share)], timeout: 3) != .completed, share.exists {
             share.swipeDown(velocity: .fast)
@@ -556,15 +566,7 @@ final class TimelineGestureUITests: XCTestCase {
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // playhead inside the clip
         XCTAssertFalse(app.buttons["dissolveSpot"].exists, "one continuous clip has no boundary to dissolve on")
         openAddVideosAtThePlayhead()
-        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-        XCTAssertGreaterThan(cells.count, 1)
-        var picked = false
-        for i in 0..<cells.count where !picked {
-            cells.element(boundBy: i).tap()
-            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
-        }
-        XCTAssertTrue(picked)
-        app.buttons["mergeVideos"].tap()
+        addOneVideo()
         let deadline0 = Date().addingTimeInterval(40)
         while Date() < deadline0 && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
         XCTAssertEqual(state().cuts.count, 3, "the inserted video splits the cut under the playhead")
@@ -606,19 +608,13 @@ final class TimelineGestureUITests: XCTestCase {
     /// beginner taps the + behind the film to add "more", and the playhead in the middle used to split the cut there).
     func testPlusAtTheEndAddsAfterTheLastCutNotAtThePlayhead() {
         waitForTimeline()
-        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // park the playhead inside the clip
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45), withVelocity: .slow, thenHoldForDuration: 0.2)
         let before = state()
         XCTAssertEqual(before.cuts.count, 1)
+        XCTAssertGreaterThan(before.playhead, 0, cutlist.label)
+        XCTAssertLessThan(before.playhead, before.total, cutlist.label)
         app.buttons["addVideosTile"].firstMatch.tap()
-        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "the + opens the album")
-        var picked = false
-        for i in 0..<cells.count where !picked {
-            cells.element(boundBy: i).tap()
-            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
-        }
-        XCTAssertTrue(picked, "no video could be selected")
-        app.buttons["mergeVideos"].tap()
+        addOneVideo()
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline && state().cuts.count < 2 { Thread.sleep(forTimeInterval: 0.5) }
         let after = state()
@@ -669,46 +665,50 @@ final class TimelineGestureUITests: XCTestCase {
 
     func testInsertAnotherVideoAtThePlayhead() {
         waitForTimeline()
-        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45))        // park the playhead inside the clip
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.45), withVelocity: .slow, thenHoldForDuration: 0.2)
         let before = state()
         XCTAssertEqual(before.cuts.count, 1)
+        XCTAssertGreaterThan(before.playhead, 0, cutlist.label)
+        XCTAssertLessThan(before.playhead, before.total, cutlist.label)
 
         openAddVideosAtThePlayhead()                                                             // Media → Videos inserts at the playhead
         // any other video of the library (the one being edited is dimmed and ignored); the first enabled cell is fine
-        let cells = app.descendants(matching: .any).matching(identifier: "asset-cell")
-        XCTAssertGreaterThan(cells.count, 1)
-        var picked = false
-        for i in 0..<cells.count where !picked {
-            let cell = cells.element(boundBy: i)
-            cell.tap()
-            if waitEnabled(app.buttons["mergeVideos"]) { picked = true }
-        }
-        XCTAssertTrue(picked, "no video could be selected")
-        app.buttons["mergeVideos"].tap()
+        addOneVideo()
 
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline && state().cuts.count < 3 { Thread.sleep(forTimeInterval: 0.5) }
         let after = state()
-        XCTAssertEqual(after.cuts.count, 3, "the cut under the playhead should split around the new video")
+        XCTAssertEqual(after.cuts.count, 3, "the cut under the playhead should split around the new video: \(cutlist.label)")
         XCTAssertEqual(after.cuts[0].1, after.cuts[2].0, accuracy: 1e-6, "the two halves of the original meet at the split point")
         XCTAssertTrue(app.descendants(matching: .any)["clipStrip"].waitForExistence(timeout: 5), "added videos appear as album-style tiles")
         // album-style paging: swipe the preview to the next video, then back; the timeline follows the playhead
         let preview = app.descendants(matching: .any)["preview"].firstMatch
-        let start = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)), end = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        func pagePreview(right: Bool) {
+            XCTAssertTrue(preview.waitForExistence(timeout: 15))
+            let start = preview.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.2 : 0.8, dy: 0.5))
+            let end = preview.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.8 : 0.2, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            XCTAssertEqual(probe("sel"), "none", "paging must not arm picture adjustment: \(cutlist.label)")
+        }
         let inserted = state()                                        // the playhead sits on the inserted video
         XCTAssertEqual(inserted.clip, 1)
-        end.press(forDuration: 0.05, thenDragTo: start)                // swipe right: previous video
+        pagePreview(right: true)
         XCTAssertEqual(state().clip, 0, "swiping right shows the previous video")
         XCTAssertEqual(state().playhead, 0, accuracy: 0.01, "and its timeline position")
-        start.press(forDuration: 0.05, thenDragTo: end)                // swipe left: next video again
+        pagePreview(right: false)
         XCTAssertEqual(state().clip, 1, "swiping left shows the next video")
         XCTAssertEqual(state().playhead, inserted.playhead, accuracy: 0.05)
-        // the X on the inserted video's tile (2nd) removes it with its cuts; the original's two halves remain
+        // Remove hides just the inserted scene. Preserve both original halves and the recoverable cut.
+        let order = probe("order")
         app.buttons["removeClip2"].tap()
-        XCTAssertEqual(state().cuts.count, 2, "the X removes the inserted video")
-        XCTAssertFalse(app.buttons["removeClip2"].exists, "a single video left has no X")
+        XCTAssertTrue(app.buttons["removeClip2"].waitForNonExistence(timeout: 10))
+        XCTAssertEqual(state().cuts.map { $0.2 }, [false, true, false], cutlist.label)
+        XCTAssertEqual(probe("order"), order)
+        XCTAssertTrue(app.buttons["removedScenes"].waitForExistence(timeout: 10))
         app.buttons["Undo"].tap()
-        XCTAssertEqual(state().cuts.count, 3, "undo brings the removed video back")
+        XCTAssertTrue(app.buttons["removeClip2"].waitForExistence(timeout: 10))
+        XCTAssertEqual(state().cuts.map { $0.2 }, [false, false, false], cutlist.label)
+        XCTAssertEqual(probe("order"), order)
         // a tile moves with the finger at once, no press and hold: the second video dragged onto the first comes first
         let inOrder = state()
         let tile = { (n: Int) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Video \(n),")).firstMatch }
@@ -756,8 +756,23 @@ final class TimelineGestureUITests: XCTestCase {
         XCTAssertTrue(media.waitForExistence(timeout: 10), "the main row has Media")
         media.tap()
         XCTAssertTrue(app.buttons["mediaAddVideos"].firstMatch.waitForExistence(timeout: 5), "Media shows its row")
-        XCTAssertFalse(app.buttons["addOverlayTool"].firstMatch.exists, "the main row is gone meanwhile")
+        XCTAssertFalse(app.buttons["mediaTool"].firstMatch.exists, "the main row is gone meanwhile")
         app.buttons["Back"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["addOverlayTool"].firstMatch.waitForExistence(timeout: 5), "back to the main row")
+        XCTAssertTrue(app.buttons["mediaTool"].firstMatch.waitForExistence(timeout: 5), "back to the main row")
+    }
+}
+
+extension XCTestCase {
+    /// What the touch handlers saw, as name -> seconds on the app's clock (the first of each name).
+    func touchTimes(in label: String) -> [String: Double] {
+        var times: [String: Double] = [:]
+        for part in label.split(separator: ";") where part.hasPrefix("touches=") {
+            for entry in part.dropFirst("touches=".count).split(separator: " ") {
+                let pair = entry.split(separator: "@")
+                guard pair.count == 2, let name = pair[0].first.map(String.init), let at = Double(pair[1]), times[name] == nil else { continue }
+                times[name] = at
+            }
+        }
+        return times
     }
 }

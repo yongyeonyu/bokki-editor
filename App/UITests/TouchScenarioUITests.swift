@@ -53,18 +53,6 @@ final class TouchScenarioUITests: XCTestCase {
     func pill(_ lane: String) -> XCUIElement { app.buttons["emptySegment-\(lane)"].firstMatch }
     func tile(_ n: Int) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Video \(n),")).firstMatch }
 
-    func touchTimes() -> [String: Double] {
-        var times: [String: Double] = [:]
-        for part in cutlist.label.split(separator: ";") where part.hasPrefix("touches=") {
-            for entry in part.dropFirst("touches=".count).split(separator: " ") {
-                let pair = entry.split(separator: "@")
-                guard pair.count == 2, let name = pair[0].first.map(String.init), let at = Double(pair[1]), times[name] == nil else { continue }
-                times[name] = at
-            }
-        }
-        return times
-    }
-
     func closePicker() {
         let close = app.buttons["closePicker"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 10))
@@ -104,6 +92,7 @@ final class TouchScenarioUITests: XCTestCase {
     /// finger starting on the slot, and nothing has opened. The next tap on the slot opens the album.
     func testAPickedSlotStillLetsTheTimelineMoveAndOpensOnTheNextTap() {
         waitForTimeline()
+        app.goToEditorPage("sound")
         point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.6))          // off the very start, room both ways
         let slot = pill("audio")
         XCTAssertTrue(slot.waitForExistence(timeout: 10))
@@ -114,7 +103,7 @@ final class TouchScenarioUITests: XCTestCase {
         let start = slot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.2)
         XCTAssertGreaterThan(playhead, from + 0.2, "a drag that starts on the picked slot moves the film (\(from) -> \(playhead))")
-        let times = touchTimes()
+        let times = touchTimes(in: cutlist.label)
         if let down = times["D"], let scrub = times["S"] {
             XCTAssertLessThan(scrub - down, 0.25, "and it moves without waiting (\(scrub - down) s)")
         } else { XCTFail("the drag was not logged: \(times)") }
@@ -133,13 +122,16 @@ final class TouchScenarioUITests: XCTestCase {
     /// Going from one lane's slot to the other's only moves the pick; each slot opens on its own second tap.
     func testTappingTheOtherLanesSlotMovesThePickWithoutOpening() {
         waitForTimeline()
+        app.goToEditorPage("sound")
         XCTAssertTrue(pill("audio").waitForExistence(timeout: 10))
         pill("audio").tap()
         XCTAssertTrue(waitForSelection("empty"))
+        app.goToEditorPage("captions")
         pill("subtitle").tap()
         XCTAssertFalse(subtitleField.waitForExistence(timeout: 2), "the subtitle slot's first tap opens nothing, though a slot was already picked")
         XCTAssertFalse(cells.firstMatch.exists, "and the album did not open either")
         XCTAssertEqual(selection(), "empty")
+        app.goToEditorPage("sound")
         pill("audio").tap()
         XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "back on the music slot: picked again, not opened")
         pill("audio").tap()
@@ -199,11 +191,14 @@ final class TouchScenarioUITests: XCTestCase {
     /// A slot that was picked and then left (a cut was tapped instead) starts over: its next tap picks, not opens.
     func testASlotLeftForACutStartsOver() {
         waitForTimeline()
+        app.goToEditorPage("captions")
         XCTAssertTrue(pill("subtitle").waitForExistence(timeout: 10))
         pill("subtitle").tap()
         XCTAssertTrue(waitForSelection("empty"), "the first tap picks the slot: \(cutlist.label)")
+        app.goToEditorPage("cuts")
         point(width * 0.7).tap()
         XCTAssertTrue(waitForSelection("cut"), "tapping the film picks the cut and lets go of the slot (sel=\(selection()))")
+        app.goToEditorPage("captions")
         pill("subtitle").tap()
         XCTAssertTrue(waitForSelection("empty"), "the slot is picked again (sel=\(selection()))")
         XCTAssertFalse(subtitleField.waitForExistence(timeout: 2), "and nothing opened: the earlier tap does not count")
@@ -214,16 +209,20 @@ final class TouchScenarioUITests: XCTestCase {
     /// A placed subtitle: one tap picks it and opens nothing; a slot elsewhere is not opened by the tap that leaves it.
     func testAPlacedSubtitleIsPickedByOneTapAndNotOpened() {
         waitForTimeline()
+        app.goToEditorPage("captions")
         app.buttons["Text"].firstMatch.tap()
         XCTAssertTrue(waitForSelection("subtitle"))
+        app.goToEditorPage("cuts")
         point(width * 0.7).tap()                                                             // leave it for the cut
         XCTAssertTrue(waitForSelection("cut"), "sel=\(selection())")
+        app.goToEditorPage("captions")
         let piece = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'lane-subtitle'")).firstMatch
         XCTAssertTrue(piece.waitForExistence(timeout: 10), "the subtitle sits on its lane")
         // the lane runs the whole film; the subtitle was put at the playhead, which is the middle of the timeline
         timeline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width / 2 + 6, dy: piece.frame.midY - timeline.frame.minY)).tap()
         XCTAssertTrue(waitForSelection("subtitle"), "one tap picks the subtitle: \(cutlist.label)")
         XCTAssertFalse(subtitleField.waitForExistence(timeout: 2), "and does not open it")
+        app.goToEditorPage("sound")
         pill("audio").tap()
         XCTAssertTrue(waitForSelection("empty"), "the music slot takes the pick from the subtitle: \(cutlist.label)")
         XCTAssertFalse(cells.firstMatch.waitForExistence(timeout: 2), "without opening")
@@ -241,6 +240,7 @@ final class TouchScenarioUITests: XCTestCase {
         tile(1).tap()
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(field("clip"), "0", "a tap on the first tile goes to the first video")
+        XCTAssertEqual(field("sel"), "cut", "a deliberate tile tap still selects the cut")
         tile(3).tap()
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(field("clip"), "2", "a tap on the third tile goes to the third video")

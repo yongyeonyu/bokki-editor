@@ -101,9 +101,19 @@ public enum CutVerifier {
             fail(String(format: tr("Total length mismatch: output %.6f s / plan %.6f s", "총 길이 불일치: 결과 %.6f초 / 계획 %.6f초"), outDuration.seconds, plan.totalDuration.seconds))
         }
 
-        let join = try await Compatibility.analyse(plan.originalSources, weights: plan.sourceWeights, provider: provider)
+        let originals = plan.originalSources
+        let join = try await Compatibility.analyse(originals, weights: plan.sourceWeights, provider: provider)
         let inventoryReference = join?.reference
-        try await inventory(plan: plan, reference: inventoryReference, sources: sources, output: outAsset, ok: ok, note: note, fail: fail)
+        // Reuse track metadata only within this verification. Payloads are still checked per cut.
+        var timings = [SourceRef: SoundWindow]()
+        for segment in plan.segments where timings[segment.source] == nil {
+            try Task.checkCancellation()
+            let asset = try await sources.asset(for: segment.source)
+            timings[segment.source] = try await SoundWindow(asset)
+        }
+        let audible = plan.segments.map { timings[$0.source]?.overlaps($0.range) == true }
+        try await inventory(plan: plan, reference: inventoryReference, sources: sources, output: outAsset,
+                            soundExpected: audible.contains(true), ok: ok, note: note, fail: fail)
 
         let starts = plan.outputStarts
         // Conformed cuts are checked against the reference clip (the format with the most kept footage), as the exporter chose it.
@@ -151,8 +161,8 @@ public enum CutVerifier {
             let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
 
             // Video
-            let srcVideo = try await src.loadTracks(withMediaType: .video)
-            if let sv = srcVideo.first, let ov = outVideo.first {
+            let video = segment.source == reference ? srcFirstVideoTrack : try await src.loadTracks(withMediaType: .video).first
+            if let sv = video, let ov = outVideo.first {
                 // Both sides are mapped through their own edit list, so a source that stores a B-frame
                 // delay as an edit-list offset is compared on the same (movie) timeline as the output.
                 let srcMapping = segment.source == reference ? referenceMapping : MediaEditIndex(segments: try await sv.load(.segments))
@@ -193,21 +203,22 @@ public enum CutVerifier {
                         .map { CMTimeSubtract($0, head.start) }
                     // Variable-rate footage is re-encoded onto its frame grid (see Reencoder.renderOnGrid): the picture times
                     // are the grid times from the start of the head, not the source's own frame times.
-                    if grids[segment.source]!.isVariableRate, let v = try await src.loadTracks(withMediaType: .video).first {
+                    if grids[segment.source]!.isVariableRate {
+                        let v = sv
                         let rate = Double(try await v.load(.nominalFrameRate))
                         let count = max(1, Int((head.duration.seconds * rate + 1e-6).rounded(.down)))
                         // the expected grid times are exact to 1/90000 s: a coarser grid would add its own rounding to the comparison
                         expected = (0..<count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 90000) }
                     }
-                    let b = try await videoFrames(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
+                    let b = try await videoTiming(asset: outAsset, track: ov, range: outHead, origin: outHead.start, mapping: outMapping)
                     if b.shown.isEmpty {
                         fail("\(videoLabel): " + tr("the re-encoded start has no picture", "재인코딩한 시작 부분에 영상이 없습니다"))
                     } else if b.shown.count != expected.count {
                         fail("\(videoLabel): " + tr("re-encoded start has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 시작 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
-                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1.time).seconds) > renderedTimeTolerance }) {
-                        fail("\(videoLabel): " + String(format: tr("re-encoded frame %d display time is off by %+.4f ms", "재인코딩한 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))
-                    } else if !b.hiddenHashes.isEmpty {
-                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenHashes.count)프레임)"))
+                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1).seconds) > renderedTimeTolerance }) {
+                        fail("\(videoLabel): " + String(format: tr("re-encoded frame %d display time is off by %+.4f ms", "재인코딩한 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1, bad.element.0).seconds * 1000))
+                    } else if b.hiddenCount > 0 {
+                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenCount) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenCount)프레임)"))
                     } else {
                         if grids[segment.source]!.isVariableRate {
                             // grid pictures are not the source's own frames, so they cannot be compared one by one
@@ -229,13 +240,13 @@ public enum CutVerifier {
                     let outTail = CMTimeRange(start: CMTimeAdd(starts[i], CMTimeAdd(item.headDuration, item.copy?.duration ?? .zero)), duration: tail.duration)
                     let expected = grids[segment.source]!.frameTimes(in: tail)
                         .map { CMTimeSubtract($0, tail.start) }
-                    let b = try await videoFrames(asset: outAsset, track: ov, range: outTail, origin: outTail.start, mapping: outMapping)
+                    let b = try await videoTiming(asset: outAsset, track: ov, range: outTail, origin: outTail.start, mapping: outMapping)
                     if b.shown.count != expected.count {
                         fail("\(videoLabel): " + tr("re-encoded end has \(b.shown.count) frames, expected \(expected.count)", "재인코딩한 끝 부분의 프레임이 \(b.shown.count)개입니다 (예상 \(expected.count)개)"))
-                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1.time).seconds) > renderedTimeTolerance }) {
-                        fail("\(videoLabel): " + String(format: tr("re-encoded end frame %d display time is off by %+.4f ms", "재인코딩한 끝 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1.time, bad.element.0).seconds * 1000))
-                    } else if !b.hiddenHashes.isEmpty {
-                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenHashes.count) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenHashes.count)프레임)"))
+                    } else if let bad = zip(expected, b.shown).enumerated().first(where: { abs(CMTimeSubtract($0.element.0, $0.element.1).seconds) > renderedTimeTolerance }) {
+                        fail("\(videoLabel): " + String(format: tr("re-encoded end frame %d display time is off by %+.4f ms", "재인코딩한 끝 %d번째 프레임 표시 시각이 %+.4fms 어긋남"), bad.offset, CMTimeSubtract(bad.element.1, bad.element.0).seconds * 1000))
+                    } else if b.hiddenCount > 0 {
+                        fail("\(videoLabel): " + tr("deleted footage remains hidden in the file (\(b.hiddenCount) frames)", "지운 장면이 파일에 숨은 채 남아 있습니다 (\(b.hiddenCount)프레임)"))
                     } else {
                         let stats = try await QualityVerifier.psnr(source: src, sourceRange: tail, output: outAsset, outputRange: outTail)
                         let text = "\(videoLabel): " + String(format: tr(
@@ -279,8 +290,7 @@ public enum CutVerifier {
             let label = String(format: tr("Segment %d (%.4f–%.4f s)", "구간 %d (%.4f~%.4f초)"), i + 1, segment.start.seconds, segment.end.seconds)
 
             // Audio
-            let srcAudio = try await src.loadTracks(withMediaType: .audio)
-            if try await !hasSound(in: src, range: segment.range) {
+            if !audible[i] {
                 if segment.source.id.hasPrefix(ClipRef.imagePrefix), let track = outAudio.first {
                     if try await hasSilentSamples(asset: outAsset, track: track, range: outRange) {
                         ok(label + tr(" • Photo scene is silent.", " • 사진·지도 장면의 무음을 확인했어요."))
@@ -290,10 +300,11 @@ public enum CutVerifier {
                 }
                 return results
             }
+            let srcAudio = try await src.loadTracks(withMediaType: .audio)
             if srcAudio.count != outAudio.count {
                 // A join gives the output the reference clip's tracks: another clip's extra tracks (spatial sound) are dropped, and a
                 // clip without one leaves a silent gap on it, so a different count is by design there (the notes say so).
-                if plan.originalSources.count > 1 {
+                if originals.count > 1 {
                     note("\(label) \(tr("audio track count differs (this clip \(srcAudio.count), the output \(outAudio.count)); the output follows the first clip's tracks", "오디오 트랙 수가 다릅니다 (이 영상 \(srcAudio.count)개, 출력 \(outAudio.count)개). 출력은 첫 영상의 트랙을 따릅니다"))")
                 } else {
                     fail("\(label) \(tr("audio track count mismatch", "오디오 트랙 수 불일치")) \(srcAudio.count)/\(outAudio.count)")
@@ -384,26 +395,38 @@ public enum CutVerifier {
         return VerifyReport(findings: findings)
     }
 
-    /// Whether the source has any sound inside `range` (a screen recording's sound may end before its picture does).
-    static func hasSound(in asset: AVAsset, range: CMTimeRange) async throws -> Bool {
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return false }
-        let mapped = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
-        let present = mapped.isEmpty ? try await track.load(.timeRange) : CMTimeRange(start: mapped.first!.start, end: mapped.last!.end)
-        let overlap = range.intersection(present)
-        return !overlap.isEmpty && CMTimeCompare(overlap.duration, CMTime(value: 1, timescale: 1000)) > 0
+    private struct SoundWindow {
+        let present: CMTimeRange?
+
+        init(_ asset: AVAsset) async throws {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+                present = nil
+                return
+            }
+            let edits = try await track.load(.segments)
+            if let first = edits.first(where: { !$0.isEmpty }), let last = edits.last(where: { !$0.isEmpty }) {
+                present = CMTimeRange(start: first.timeMapping.target.start, end: last.timeMapping.target.end)
+            } else {
+                present = try await track.load(.timeRange)
+            }
+        }
+
+        func overlaps(_ range: CMTimeRange) -> Bool {
+            guard let present else { return false }
+            let overlap = range.intersection(present)
+            return !overlap.isEmpty && CMTimeCompare(overlap.duration, CMTime(value: 1, timescale: 1000)) > 0
+        }
     }
 
     // MARK: - Track inventory
 
     /// Reports tracks the output does not carry (or carries in a different form) compared with the reference source.
     private static func inventory(
-        plan: EditPlan, reference: SourceRef?, sources: SourceAssets, output: AVURLAsset,
+        plan: EditPlan, reference: SourceRef?, sources: SourceAssets, output: AVURLAsset, soundExpected: Bool,
         ok: (String) -> Void, note: (String) -> Void, fail: (String) -> Void
     ) async throws {
         guard let first = reference ?? plan.sources.first else { return }
         let src = try await sources.asset(for: first)
-        var soundExpected = false
-        for segment in plan.segments { if try await hasSound(in: try await sources.asset(for: segment.source), range: segment.range) { soundExpected = true } }
         for (type, name) in [(AVMediaType.video, tr("video", "영상")), (.audio, tr("audio", "오디오")), (.metadata, tr("metadata", "메타데이터"))] {
             if type == .audio, !soundExpected {
                 let b = try await output.loadTracks(withMediaType: .audio).count
@@ -438,24 +461,81 @@ public enum CutVerifier {
     static func videoFrames(
         asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, origin: CMTime, mapping: MediaEditIndex?, startSlack: Double = 0
     ) async throws -> VideoRead {
+        try await scanVideo(asset, track, range, origin, mapping, startSlack,
+                            references: false, initial: VideoRead(shown: [], hiddenHashes: [])) { result, sample, time in
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { throw CoreError(readFailure) }
+            let digest = try hash(of: block)
+            if let time { result.shown.append(Frame(hash: digest, time: time)) }
+            else { result.hiddenHashes.append(digest) }
+        }
+    }
+
+    // A rendered frame is checked against its expected time and decoded picture.
+    // Keep this type separate: it cannot be passed to byte-for-byte copy verification.
+    struct VideoTiming: Sendable {
+        var shown: [CMTime] = []
+        var hiddenCount = 0
+    }
+
+    static func videoTiming(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange,
+                            origin: CMTime, mapping: MediaEditIndex?, startSlack: Double = 0) async throws -> VideoTiming {
+        // File-backed renders have already been decoded for quality checks or
+        // will be decoded next. Read only timing and flags on this pass.
+        func read(references: Bool) async throws -> VideoTiming {
+            try await scanVideo(asset, track, range, origin, mapping, startSlack,
+                                references: references, initial: VideoTiming()) { result, _, time in
+                if let time { result.shown.append(time) }
+                else { result.hiddenCount += 1 }
+            }
+        }
+        if let url = (asset as? AVURLAsset)?.url, url.isFileURL {
+            do {
+                let times = try await read(references: true)
+                if !times.shown.isEmpty { return times }
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+        return try await read(references: false)
+    }
+
+    // A compressed sample's first attachment describes display eligibility.
+    // Avoid copying all keys into Swift dictionaries on every frame.
+    private static func isDecodeOnly(_ sample: CMSampleBuffer) -> Bool {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false),
+              let first = (attachments as NSArray).firstObject as? NSDictionary else { return false }
+        return first[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
+    }
+
+    private static func scanVideo<Result: Sendable>(
+        _ asset: AVAsset, _ track: AVAssetTrack, _ range: CMTimeRange, _ origin: CMTime,
+        _ mapping: MediaEditIndex?, _ startSlack: Double, references: Bool, initial: Result,
+        record: @escaping @Sendable (inout Result, CMSampleBuffer, CMTime?) throws -> Void
+    ) async throws -> Result {
         try await readChecked {
             let reader = try AVAssetReader(asset: asset)
             // `startSlack`: a render placed in the file starts a movie tick or so before its first picture (times are stored in 1/600 s);
             // asking the reader for that sliver would make it decode from the previous cut's keyframe and report its frames as hidden
             reader.timeRange = startSlack > 0 ? CMTimeRange(start: CMTimeAdd(range.start, CMTime(seconds: startSlack, preferredTimescale: 90000)), end: range.end) : range
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            output.alwaysCopiesSampleData = false
+            let output: AVAssetReaderOutput
+            if references {
+                output = AVAssetReaderSampleReferenceOutput(track: track)
+            } else {
+                output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+                output.alwaysCopiesSampleData = false
+            }
+            guard reader.canAdd(output) else { throw CoreError(readFailure) }
             reader.add(output)
             guard reader.startReading() else { throw reader.error ?? CoreError(readFailure) }
 
-            var shown: [Frame] = [], hidden: [Data] = []
+            var result = initial
+            let limit = CMTimeSubtract(range.duration, CMTime(seconds: 0.001, preferredTimescale: 90000))
             while let sample = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
-                guard CMSampleBufferGetNumSamples(sample) > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-                let hash = try Self.hash(of: block)
-                let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
-                    as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
-                if notShown { hidden.append(hash); continue }
+                let count = CMSampleBufferGetNumSamples(sample)
+                guard count > 0 else { continue }
+                if references && count != 1 { throw CoreError(readFailure) }
+                if isDecodeOnly(sample) { try record(&result, sample, nil); continue }
 
                 var t = CMSampleBufferGetPresentationTimeStamp(sample)
                 if let mapping { // map media time -> movie time through the edit list
@@ -464,11 +544,11 @@ public enum CutVerifier {
                 }
                 // a picture that starts at the very end of the range belongs to the next part (the reader can hand it over here)
                 let relative = CMTimeSubtract(t, origin)
-                if CMTimeCompare(relative, CMTimeSubtract(range.duration, CMTime(seconds: 0.001, preferredTimescale: 90000))) >= 0 { continue }
-                shown.append(Frame(hash: hash, time: relative))
+                if CMTimeCompare(relative, limit) >= 0 { continue }
+                try record(&result, sample, relative)
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
-            return VideoRead(shown: shown, hiddenHashes: hidden)
+            return result
         }
     }
 
@@ -485,9 +565,7 @@ public enum CutVerifier {
             while let sample = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
                 guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
-                let notShown = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
-                    as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool ?? false
-                if notShown { hidden += 1 }
+                if isDecodeOnly(sample) { hidden += 1 }
             }
             if reader.status == .failed { throw reader.error ?? CoreError(readFailure) }
             return hidden

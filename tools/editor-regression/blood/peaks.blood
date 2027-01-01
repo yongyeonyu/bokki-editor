@@ -1,0 +1,32 @@
+namespace editorqa
+
+// The Swift decoder supplies 8 kHz mono Int16 PCM. Neither buffer escapes.
+// Carry the unfinished bucket across AVAssetReader blocks.
+@export("editorqa_peaks")
+pub fn peaks(input: [i16], width: u64, mut peak: i16, mut used: u64, mut output: [f32]) -> bool {
+    if width == 0 || width > 8000 || used >= width || peak < 0 { return false }
+    if (input.len() + used) / width != output.len() { return false }
+    let index: u64 = 0
+    for sample in input {
+        let level = if sample == std.i16.MIN { std.i16.MAX } else { std.i16.abs(sample) }
+        if level > peak { peak = level }
+        used += 1
+        if used == width {
+            output[index] = peak.to_f32() / std.i16.MAX.to_f32()
+            index += 1
+            peak = 0
+            used = 0
+        }
+    }
+    true
+}
+
+test "partial audio bucket saturates negative full scale" {
+    let peak: i16 = 7
+    let used: u64 = 1
+    let samples: Vec<i16> = [std.i16.MIN, -4, 9]
+    let out: Vec<f32> = [0.0]
+    assert peaks(samples, 3, mut peak, mut used, mut out)
+    assert out[0] == 1.0 && peak == 9 && used == 1
+    assert !peaks(samples, 1, mut peak, mut used, mut out)
+}

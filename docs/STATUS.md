@@ -1,14 +1,33 @@
-# BOKKI Editor — status (2026-12-27)
+# BOKKI Editor · 개발 현황 · 2027-01-01
 
-The one current-state document: what the product is, the builds, the decisions in force. **What is left to do and every
-check is in `test.md`**; **the prompt to start the next session with is `docs/NEXT-PROMPT.md`**. Engine design:
-`docs/ENGINE.md`. Test commands and results: `docs/TESTING.md`. Store submission: `docs/store/release-checklist.md`.
-Working rules: `CLAUDE.md`. Finished rounds and plans: `docs/archive/` (rounds of builds 82–87 and 94–95 are in
-`STATUS-history-builds-82-87.md` and `STATUS-history-builds-94-95.md`).
+## 현재 기준
+
+- **출시본** — App Store Connect에서 1.0.1과 104, 1.0과 95의 연결 및 두 버전의 `READY_FOR_SALE`을 읽기 전용으로 확인했다. 최신 업로드는 104(`VALID`)다. 국가별 상품 페이지 노출은 별도 확인 대상이다.
+- **로컬 개발본** — `ed7dbeb` 이후 미커밋 변경이다. 왼쪽 카메라 다이얼로 컷·자막·꾸밈·소리·색감을 전환한다. [앱 구조](../App/README.md)와 [12월 변경 이력](archive/editor-dial-2026-12.md)을 참고한다.
+- **검증 범위** — QA01H는 별도 서명한 개발 앱이다. iPad 가로에서 미리보기 고정을 확인했다. 정지 첫 전환 지연과 실행 취소 편차는 열려 있다. 일반 앱의 파형 계산은 Swift를 유지한다.
+- [우선순위와 완료 기준](../test.md) · [기기별 결과](TESTING.md) · [다음 작업 인계](NEXT-PROMPT.md) · [출시 체크리스트](store/release-checklist.md)
+
+## 이전 개발 및 제출 이력
+
+아래 날짜별 제출 상태와 시험 결과는 당시 기록이다.
+
+## Local development after 104 · 2026-12-28
+
+- The ruler and playhead share a bidirectional playback index. The editor caches snap points and source visibility and reuses full-strip timing on plain deletion and undo. The Mac regression selection passed 205 tests.
+- On iPhone 11 Pro, two repositioned ranges from numbered 1080p footage were saved five times for each combination of 120/240 fps and MOV/MP4. All 3,600 output frames and 40 audio markers matched. This covers synthetic app-local files. Camera footage, sustained multilayer use and Photos delivery remain open.
+
+- iPhone allows rotation in the framing sheet and restores portrait on exit. Launch activates audio off the main thread.
+- The timeline also caches strip geometry and visible ruler ranges. Thumbnail and waveform generation share two worker slots per editor. The framing sheet lists affected cuts, including removed ones. Recovery checks source references and guards partial edits on speed curves. See `App/README.md` and `docs/ENGINE.md` for high-rate rendering and verification.
+- The timeline caches mapping, cut starts and transition locations. Plain visibility edits reuse the full preview and defer kept playback preparation. Short lists of holes in plain footage can be removed from a composition copy. Explicit placement, fades, mixed layers and other timed edits retain the normal builder where needed. See the 11 Pro measurements in TESTING.md.
+- Saves during live property edits use the last committed snapshot. Done schedules a fresh save with its undo step. Undo and redo each retain up to 100 steps and 12,000 total clips, cuts and layer entries, always keeping at least the newest step when present. Interrupted frame gestures roll back. Reset clears inherited Fit/Fill for the shown sources. FINALiER omission notes include Fit/Fill, position and size.
+
+- Local after 104 — Frame in both tool rows controls fit/fill, zoom, canvas offsets, rotation and mirror per cut. Frame opens on This cut. Same source and All cuts copy the frame on Done. Select a cut to drag, pinch and turn in the preview. With no cut selected, horizontal swipes page between videos. Preview and render share JoinLayout. Older clip-wide values are inherited until overridden. Simple uncropped previews update the player layer during a drag and commit once on release. Composited previews still use throttled updates. Pinch and rotation lock to the dominant gesture until release.
+
+Recovery now offers a silent source-only comparison with up to one second of kept footage on either side. Explicit gaps are excluded. Batch restore validates visible selections again at commit. The verifier reuses source sound windows during one verification. Both FFmpeg 8.1.1 libraries were rebuilt to reject failed reads, corrupt packets, truncated indexed MOV and drain errors and to respect frame limits. These changes are **not** in submission 104. See TESTING.md for host and simulator coverage.
 
 ## App Review · 2026-12-27
 
-1.0.1 (104) supports iPhone and iPad. TestFlight VALID. Submission 3d0c0891-6921-4f59-a013-c0bfdcd95da7 is WAITING_FOR_REVIEW with automatic release after approval. The previous submission for 103 was withdrawn. No physical-device run of 104 yet.
+1.0.1 (104) supports iPhone and iPad. TestFlight VALID. Submission 3d0c0891-6921-4f59-a013-c0bfdcd95da7 was WAITING_FOR_REVIEW with automatic release after approval. The previous submission for 103 was withdrawn. No physical-device run of 104 yet.
 
 ## Code review · local development after 102
 
@@ -20,7 +39,7 @@ The primary workflow is to review excluded footage, choose the exact part to ret
 
 ## BYOA integration · post-102 development
 
-The app registers `bokki-byoa-editor://connect` and opens Settings → Editing assistant only for that exact URL. The link carries no credentials or edit command. The editor's Swift package dependency is pinned to the `bokki-byoa-swift` 1.0.0 commit `7e39d4d2a1ab7150f10613b46e47fa7ef4755a0b` in the current working tree. Authentication, registration, and applying a proposed restore remain separate user actions. See `docs/TESTING.md` for verification and remaining gates.
+The app registers `bokki-byoa-editor://connect` and opens Settings → Editing assistant only for that exact URL. The link carries no credentials or edit command. The editor's Swift package dependency is pinned to the `bokki-byoa-swift` 1.0.1 release `ce54ac7145f9438af4bbacdb42cc4beaf59ca562`. The query scheme `bokkibyoa` lets the shared settings view offer an App Store link if the manager is missing. Authentication, registration, and applying a proposed restore remain separate user actions. See `docs/TESTING.md` for verification and remaining gates.
 
 ## Editor assistant · post-102 development
 
@@ -207,9 +226,9 @@ because seeing it is what makes re-editing easy. Put the effort into the cut-edi
 | 101 | Working tree based on `ceb38fb`, no release commit | VALID (2026-12-15, delivery `3c788693`). Version 1.0.1 for iPhone and iPad. Includes Creator v1 import, camera look handling, timeline recovery, captions, narration and Beginner icon. PostHog disabled. No new tester groups, App Store attachment or review submission. No LGPL pair yet. Build 101 has not been run on a device. See TESTING.md for the signed IPA and source hashes. |
 | 102 | Working tree based on `ceb38fb`, no release commit | TestFlight 1.0.1 for iPhone and iPad. VALID (2026-12-18, delivery `56f06381`). Release IPA from `local-102.ZESwSZ`. No App Store submission. |
 | 103 | `dff2577` | 1.0.1 iPhone Release. Recovery, media safety, optional connections. VALID. Submitted 2026-12-27. Withdrawn for 104. |
-| 104 | `23adadd` | Universal iPhone and iPad 1.0.1. VALID, submitted 2026-12-27. |
+| 104 | `23adadd` | Universal iPhone and iPad 1.0.1. VALID, submitted 2026-12-27. READY_FOR_SALE verified 2027-01-01. |
 
-**Version 1.0 (build 95) is on the App Store**: submitted by the owner on 2026-12-02, approved and released automatically
+**Version 1.0 (build 95) release history**: submitted by the owner on 2026-12-02, approved and released automatically
 (`READY_FOR_SALE` read on 2026-12-03). Approved 1.0 takes no more builds, so the generator is at 1.0.1. What each round of 2026-11-29 to 12-01 changed (builds 94 and 95) is in
 `docs/archive/STATUS-history-builds-94-95.md`.
 
@@ -249,13 +268,7 @@ A package checkout on that drive gets `._*` files that break the PostHog build: 
 
 ## Open
 
-All in **`test.md`** (updated 2026-12-14): the owner's steps (§1: monitor 1.0.1 (104) and check M1/M2 on a device, the
-PostHog key and privacy label, LGPL legal call), development (§2: device-free items done — H6/V5 iPad fixes in
-`ProjectsTab.swift`·`ExportViews.swift`·UI tests and bridge 2-14 moved to `done/`, uploaded in build 100;
-2-2, 2-3, 2-5 wait for a device), verification the agent runs (§3: V3; V4 verified in build 100) and device checks (§4).
-**No device check of builds 95–100 themselves is recorded.** What has been seen on a device: filter, sound-effect, sound-mixing
-and preview runs with Debug builds (iPhone 11 Pro and iPhone 18 Pro Max, 2026-11-30 to 12-02) and automatic UI tests on
-iPhone 11 Pro with build 99's code (2026-12-05), all in `docs/TESTING.md`.
+[작업표](../test.md)에서 현재 우선순위, 대표 결정 사항(§1), 구현(§2), 자동 검증(§3), 실기기 확인(§4)을 관리한다.
 
 ## Commands
 

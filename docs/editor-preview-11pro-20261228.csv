@@ -1,0 +1,13 @@
+run,samples,span_s,missed,backwards,cuts
+phone2b-watch1,56,2.2917,0,0,30
+phone2b-watch1,56,2.2917,0,0,120
+phone2b-watch1,55,2.2500,0,0,300
+phone2b-watch2,56,2.2917,0,0,30
+phone2b-watch2,56,2.2917,0,0,120
+phone2b-watch2,55,2.2500,0,0,300
+phone2b-watch3,56,2.2917,0,0,30
+phone2b-watch3,56,2.2917,0,0,120
+phone2b-watch3,55,2.2500,0,0,300
+phone3-watch1,55,2.2500,0,0,30
+phone3-watch1,55,2.2500,0,0,120
+phone3-watch1,54,2.2083,0,0,300

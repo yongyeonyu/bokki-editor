@@ -28,6 +28,7 @@ Commands:
                             Information as plain text; the field is limited to 4000 characters
 """
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -249,6 +250,35 @@ def groups(directory):
     return out
 
 
+def screenshot_snapshot(c, set_id):
+    page = c.get(f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
+    if page.get("links", {}).get("next"):
+        die("Incomplete screenshot list, leaving the set untouched.")
+    for item in page["data"]:
+        state = (item["attributes"].get("assetDeliveryState") or {}).get("state")
+        if state != "COMPLETE":
+            die(f"Screenshot {item['id']} is {state}. Resolve it before retrying.")
+    return page["data"]
+
+
+def screenshot_plan(current, files):
+    # Resume only an ordered, byte-identical suffix of a previous attempt.
+    expected = []
+    for path in files:
+        with open(path, "rb") as stream:
+            checksum = hashlib.md5(stream.read(), usedforsecurity=False).hexdigest()
+        expected.append((os.path.basename(path), checksum))
+    actual = [(x["attributes"]["fileName"], x["attributes"].get("sourceFileChecksum"))
+              for x in current]
+    reused = next((n for n in range(min(len(actual), len(files)), 0, -1)
+                   if actual[-n:] == expected[:n]), 0)
+    pending = files[reused:]
+    if len(current) + len(pending) > 10:
+        die(f"Cannot stage {len(pending)} screenshots with {len(current)} already present. "
+            "No screenshots changed. Review the slot before replacing it.")
+    return [x["id"] for x in current[:len(current) - reused]], pending
+
+
 def shots(c, rest):
     """Put the screenshots in a folder on the editable App Store version, replacing what is there."""
     directory, want_version, locale, dry = "docs/store/shots", None, "en-US", False
@@ -297,23 +327,21 @@ def shots(c, rest):
     print(f"version {version['attributes']['versionString']} ({state})  locale {loc['attributes']['locale']}")
     existing = c.get(f"/v1/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets?limit=50"
                      "&fields%5BappScreenshotSets%5D=screenshotDisplayType")["data"]
+    plans = []
     for kind, files in by_kind.items():
-        print(f"\n{kind}  ({len(files)} file(s))")
-        for f in files:
-            print(f"    {os.path.basename(f):<22} {os.path.getsize(f) / 1024:>8.0f} KB")
+        old = next((s for s in existing if s["attributes"]["screenshotDisplayType"] == kind), None)
+        set_id = old["id"] if old else None
+        current = screenshot_snapshot(c, set_id) if old else []
+        previous, pending = screenshot_plan(current, files)
+        print(f"{kind}: {len(pending)} uploads, {len(files)-len(pending)} reused, {len(previous)} replacements")
+        plans.append((kind, set_id, [x["id"] for x in current], previous, pending))
+
+    # Check every display size before writing. Keep all old assets through verification.
+    staged = []
+    for kind, set_id, expected, previous, files in plans:
         if dry:
             continue
-        old = next((s for s in existing if s["attributes"]["screenshotDisplayType"] == kind), None)
-        # Preserve existing assets if a new reservation or upload fails. When
-        # the slot has insufficient space, stop rather than clearing it first.
-        previous = []
-        if old:
-            set_id = old["id"]
-            before = c.get(f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
-            if before.get("links", {}).get("next"):
-                die("incomplete screenshot list, leaving this set untouched")
-            previous = [shot["id"] for shot in before["data"]]
-        else:
+        if not set_id:
             set_id = c.request("POST", "/v1/appScreenshotSets", {
                 "data": {"type": "appScreenshotSets",
                          "attributes": {"screenshotDisplayType": kind},
@@ -325,14 +353,22 @@ def shots(c, rest):
                          "attributes": {"fileSize": os.path.getsize(f), "fileName": os.path.basename(f)},
                          "relationships": {"appScreenshotSet": {
                              "data": {"type": "appScreenshotSets", "id": set_id}}}}})["data"]
+            expected.append(shot["id"])
             for op in shot["attributes"].get("uploadOperations") or []:
                 c.put(op, f)
             c.request("PATCH", f"/v1/appScreenshots/{shot['id']}",
                       {"data": {"type": "appScreenshots", "id": shot["id"], "attributes": {"uploaded": True}}})
             state_ = c.wait_asset(f"/v1/appScreenshots/{shot['id']}?fields%5BappScreenshots%5D=assetDeliveryState")
             print(f"    {os.path.basename(f):<22} {state_}")
+        staged.append((set_id, expected, previous))
+    for set_id, expected, _ in staged:
+        if [x["id"] for x in screenshot_snapshot(c, set_id)] != expected:
+            die("Screenshot order or membership changed. No old assets removed.")
+    for set_id, expected, previous in staged:
         for previous_id in previous:
             c.delete(f"/v1/appScreenshots/{previous_id}")
+        if [x["id"] for x in screenshot_snapshot(c, set_id)] != expected[len(previous):]:
+            die("Screenshot replacement needs inspection. Re-read the listing before retrying.")
     if dry:
         print("\ndry run — nothing was uploaded")
     return 0

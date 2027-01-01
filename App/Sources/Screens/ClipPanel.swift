@@ -10,6 +10,7 @@ struct ClipPanel: View {
     enum Tab: String, CaseIterable, Identifiable { case speed, volume, fade; var id: String { rawValue } }
     enum SpeedMode { case constant, curve }
 
+    let soundOnly: Bool
     let cut: Cut
     /// speed, curve (nil: constant), volume, muted, fade in, fade out
     let apply: (Double, [SpeedPoint]?, Double, Bool, Double, Double) -> Void
@@ -29,10 +30,12 @@ struct ClipPanel: View {
 
     static let quickSpeeds: [Double] = [0.5, 1, 1.5, 2, 3, 4]
 
-    init(cut: Cut, curve: [SpeedPoint]?, fadeIn: Double, fadeOut: Double,
+    init(cut: Cut, soundOnly: Bool = false, curve: [SpeedPoint]?, fadeIn: Double, fadeOut: Double,
          apply: @escaping (Double, [SpeedPoint]?, Double, Bool, Double, Double) -> Void,
          cancel: @escaping () -> Void = {}, done: @escaping () -> Void = {}) {
         self.cut = cut
+        self.soundOnly = soundOnly
+        _tab = State(initialValue: soundOnly ? .volume : .speed)
         self.apply = apply
         self.cancel = cancel
         self.done = done
@@ -81,7 +84,7 @@ struct ClipPanel: View {
 
     private var tabBar: some View {
         HStack(spacing: 22) {
-            ForEach(Tab.allCases) { t in
+            ForEach(soundOnly ? [Tab.volume, .fade] : [.speed]) { t in
                 Button { tab = t } label: {
                     VStack(spacing: 5) {
                         Text(title(t)).font(.subheadline.weight(tab == t ? .semibold : .regular))

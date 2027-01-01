@@ -55,6 +55,13 @@ struct ConformTarget {
         return lcm <= 1_000_000 ? Int32(lcm) : timescale
     }
 
+    // The default movie clock (600) cannot represent 240 fps. When a render
+    // inherits a high rate, give it the same exact clock as an explicit choice.
+    static func renderClock(chosen: Double?, nominal: Double, source: Int32) -> Int32 {
+        let rate = chosen ?? (nominal >= 100 && nominal <= 240.1 ? nominal : nil)
+        return clock(holding: rate, from: source)
+    }
+
     /// 29.97 -> 1001/30000 and so on; anything else to the nearest millisecond-ish rational.
     /// The CLOSEST standard rate wins: 30 and 29.97 are both within 0.2 % of each other, and taking the first match
     /// used to render 30 fps material at 29.97, a drift of a frame every 33 s.
@@ -94,7 +101,8 @@ public enum JoinLayout {
         return sourceTransform
             .concatenating(CGAffineTransform(translationX: -sourceRect.minX, y: -sourceRect.minY))
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
-            .concatenating(CGAffineTransform(translationX: dx, y: dy))
+            .concatenating(CGAffineTransform(translationX: dx + targetRect.width * (adjust?.offsetX ?? 0),
+                                              y: dy + targetRect.height * (adjust?.offsetY ?? 0)))
             .concatenating(CGAffineTransform(translationX: targetRect.minX, y: targetRect.minY))
             .concatenating(transform.inverted())
     }
@@ -279,7 +287,7 @@ public enum Renderer {
         // a retimed render's movie length is kept exact (the default 600-tick movie scale would round a piece's length, and
         // the next piece would then start up to a tick early)
         if retime != nil { writer.movieTimeScale = Renderer.retimedTimescale }
-        else if conform?.output?.frameRate != nil { writer.movieTimeScale = fine }   // the piece's length on the chosen rate's clock
+        else if let conform, conform.output?.frameRate != nil || conform.frameDuration.seconds <= 0.01 { writer.movieTimeScale = fine }   // the piece's length on the chosen rate's clock
         let videoIn = config.makeInput(timescale: retime != nil ? Renderer.retimedTimescale : fine)
         if includeVideo { writer.add(videoIn) }
         if let audioInput { audioInput.expectsMediaDataInRealTime = false; writer.add(audioInput) }

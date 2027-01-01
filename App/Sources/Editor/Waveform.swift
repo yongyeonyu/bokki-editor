@@ -26,8 +26,7 @@ enum Waveform {
         guard reader.startReading() else { return [] }
 
         let bucket = 8000 / bucketsPerSecond
-        var result: [Float] = []
-        var peak: Int16 = 0, count = 0
+        var waveform = EditorWavePeaks(width: bucket)
         var chunk: [Int16] = []
         while let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
             if Task.isCancelled {
@@ -42,13 +41,8 @@ enum Waveform {
                 CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
             }
             guard status == noErr else { return [] }
-            for value in chunk.prefix(samples) {
-                peak = max(peak, value == Int16.min ? Int16.max : abs(value))
-                count += 1
-                if count == bucket { result.append(Float(peak) / Float(Int16.max)); peak = 0; count = 0 }
-            }
+            waveform.append(chunk.prefix(samples))
         }
-        if count > 0 { result.append(Float(peak) / Float(Int16.max)) }
-        return result
+        return waveform.finish()
     }
 }

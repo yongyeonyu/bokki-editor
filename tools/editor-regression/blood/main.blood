@@ -1,0 +1,220 @@
+namespace editorqa
+
+// Milliseconds. Class 2 denotes invalid data, not a smooth frame.
+@export("editorqa_gap_class")
+pub fn gap_class(ms: f64) -> u8 {
+    if !std.f64.is_finite(ms) || ms < 0.0 { return 2 }
+    if ms > 34.0 { 1 } else { 0 }
+}
+
+// Synthetic one-second numbered fixture. Native checks still verify audio cues,
+// dimensions, duration, and the decoded pictures.
+@export("editorqa_rate_ok")
+pub fn rate_ok(rate: u64, frames: u64, wrong: u64, unreadable: u64, pts: f64, skew: f64) -> bool {
+    accepts_rate(rate, frames, wrong, unreadable, pts, skew)
+}
+
+priv fn accepts_rate(rate: u64, frames: u64, wrong: u64, unreadable: u64, pts: f64, skew: f64) -> bool {
+    (rate == 120 || rate == 240) && frames == rate && wrong == 0 && unreadable == 0 &&
+        pts >= 0.0 && pts <= 0.1 && skew >= 0.0 && skew <= 2.0
+}
+
+priv fn value(row: str, key: str) -> str {
+    let prefix = key.clone()
+    prefix.push("=")
+    let result = ""
+    let found = false
+    for word in row.split(" ") {
+        if word.starts_with(prefix) {
+            if found { return "" }
+            found = true
+            result = word[prefix.len()..word.len()].clone()
+        }
+    }
+    result
+}
+
+priv fn number(s: str) -> f64 {
+    let n = std.num.parse_f64(s) ?? -1.0
+    if std.f64.is_finite(n) { n } else { -1.0 }
+}
+
+priv fn integer(row: str, key: str) -> u64 {
+    std.num.parse_u64(value(row, key)) ?? std.u64.MAX
+}
+
+// Reports round maxima to tenths. A displayed 34.0 may straddle the threshold.
+priv fn timing(row: str) -> bool {
+    let n = integer(row, "n")
+    let over = integer(row, "over34")
+    let high = number(value(row, "max"))
+    n > 0 && n < std.u64.MAX && over <= n && high >= 0.0 &&
+        (high >= 34.0 || over == 0) && (high <= 34.0 || over > 0)
+}
+
+priv fn meter(row: str) -> bool {
+    let mem = value(row, "MiB").split("/")
+    if mem.len() != 3 { return false }
+    let start = number(mem[0])
+    let peak = number(mem[1])
+    let end = number(mem[2])
+    let p = number(value(row, "p95"))
+    let high = number(value(row, "max"))
+    start > 0.0 && end > 0.0 && peak >= start && peak >= end &&
+        timing(row) &&
+        p >= 0.0 && high >= p && number(value(row, "actionMax")) >= 0.0 &&
+        integer(row, "thermal") <= 3
+}
+
+priv fn cues(row: str) -> bool {
+    let pair = value(row, "tones").split(",")
+    if pair.len() != 2 || !pair[0].starts_with("3.0@") || !pair[1].starts_with("3.2@") { return false }
+    let start = number(pair[0][4..pair[0].len()])
+    let half = number(pair[1][4..pair[1].len()])
+    std.f64.abs(start) <= 0.008 && half >= 0.492 && half <= 0.508
+}
+
+priv fn rate_row(row: str, rate: u64) -> bool {
+    if !(row.starts_with("pass ${rate}fps mov ") || row.starts_with("pass ${rate}fps mp4 ")) { return false }
+    accepts_rate(rate, integer(row, "frames"), integer(row, "wrong"), integer(row, "unreadable"),
+            number(value(row, "maxPTS_ms")), number(value(row, "AV_ms"))) &&
+        number(value(row, "saveVerify_s")) > 0.0 && cues(row)
+}
+
+priv fn rates(body: str) -> bool {
+    let rows = body.split(" | ")
+    if rows.len() != 4 { return false }
+    rate_row(rows[0], 120) && rows[1].starts_with("save120 ") && meter(rows[1]) &&
+        rate_row(rows[2], 240) && rows[3].starts_with("save240 ") && meter(rows[3]) &&
+        rows[0].starts_with("pass 120fps mov ") == rows[2].starts_with("pass 240fps mov ")
+}
+
+test "frame budgets" {
+    assert gap_class(34.0) == 0
+    assert gap_class(34.1) == 1
+    assert gap_class(-1.0) == 2
+    assert rate_ok(120, 120, 0, 0, 0.1, 2.0)
+    assert !rate_ok(240, 239, 0, 0, 0.0, 0.0)
+    assert !rate_ok(240, 240, 1, 0, 0.0, 0.0)
+}
+
+priv fn cuts(body: str) -> bool {
+    let rows = body.split(" | ")
+    if rows.len() < 16 || (rows[0] != "UHD" && rows[0] != "standard") { return false }
+    let at: u64 = 1
+    let groups: u64 = 0
+    let video = body.contains(" | video24 ")
+    while at < rows.len() && !rows[at].starts_with("skipPlayer=") {
+        let count = if groups == 0 { "30" } else if groups == 1 { "120" } else { "300" }
+        if rows.len() - at < 4 { return false }
+        if !rows[at].starts_with("${count}-seek ") || !meter(rows[at]) { return false }
+        if number(value(rows[at+1], "settle_ms")) < 0.0 { return false }
+        if !rows[at+2].starts_with("${count}-edit ") || !meter(rows[at+2]) { return false }
+        at += 3
+        if video {
+            let row = rows[at]
+            let samples = integer(row, "samples")
+            if !row.starts_with("video24 ") || samples < 2 || samples == std.u64.MAX ||
+                number(value(row, "span")) < 1.0 || integer(row, "missed") != 0 ||
+                integer(row, "backwards") != 0 { return false }
+            at += 1
+        }
+        if at >= rows.len() || !rows[at].starts_with("${count}-play ") || !meter(rows[at]) { return false }
+        groups += 1
+        at += 1
+    }
+    if (groups != 3 && groups != 8) || rows.len() - at != 3 { return false }
+    number(value(rows[at], "skipPlayer")) >= 2.0 && number(value(rows[at], "timeline")) >= 3.0 &&
+        rows[at+1] == "seconds=299.0/300.0" && number(value(rows[at+2], "playAfterDeleteMS")) >= 0.0
+}
+
+// One line per run. Use the intended gesture sequence, not just the number of turns.
+priv fn dial(row: str) -> bool {
+    let seq = value(row, "expected")
+    let count = seq.len()
+    let playing = integer(row, "play")
+    if count == 0 || count != integer(row, "turns") || value(row, "trace") != seq { return false }
+    for i in 0..count {
+        if seq.byte(i) < 49 || seq.byte(i) > 53 { return false }
+    }
+    timing(row) &&
+        (playing == 0 || playing == count) && playing == integer(row, "expectedPlay") &&
+        integer(row, "stop") == 0 && integer(row, "swap") == 0 && integer(row, "thermal") == 0
+}
+
+priv fn valid(line: str) -> bool {
+    if line.contains("INVALID") { return false }
+    if line.starts_with("RATEQA ") { return rates(line[7..line.len()]) }
+    if line.starts_with("CUTPROBE ") { return cuts(line[9..line.len()]) }
+    if line.starts_with("DIAL ") { return dial(line) }
+    false
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let data = std.sys.Stdio.read_all_bytes(4194304)?.to_str()?
+        let seen: u64 = 0
+        let failed = false
+        let warning = false
+        for line in data.lines() {
+            if line.is_empty() || line == "REVIEW5 pass" { continue }
+            seen += 1
+            if !valid(line) {
+                std.sys.Stdio.write_out("FAIL report $seen\n")?
+                failed = true
+                continue
+            }
+            for row in line.split(" | ") {
+                if row.starts_with("DIAL ") || row.contains(" MiB=") {
+                    let high = value(row, "max")
+                    let mem = value(row, "MiB")
+                    let hot = integer(row, "thermal") > 0
+                    let slow = gap_class(number(high)) != 0 || integer(row, "over34") > 0
+                    let label = row.split(" ")[0]
+                    std.sys.Stdio.write_out("$seen $label max_ms=$high MiB=$mem slow=$slow thermalWarning=$hot\n")?
+                    if slow || hot { warning = true }
+                }
+            }
+        }
+        if seen == 0 || failed { return 1 }
+        if warning { return 2 }
+        0
+    }
+}
+
+test "invalid reports fail closed" {
+    assert !valid("RATEQA pass 120fps mov frames=120")
+    assert !valid("CUTPROBE UHD | INVALID clock")
+    assert !meter("MiB=10/5/10 n=2 p95=5 max=7 over34=0 actionMax=1 thermal=0")
+    let ok = "DIAL expected=21 trace=21 turns=2 play=2 expectedPlay=2 stop=0 swap=0 n=5 max=20 over34=0 thermal=0"
+    assert valid(ok)
+    assert !valid(ok.replace("trace=21", "trace=22"))
+    assert !valid(ok.replace("stop=0", "stop=1"))
+    assert !valid(ok.replace("n=5", "n=0"))
+    assert !valid(ok.replace("max=20", "max=NaN"))
+}
+
+test "numbered containers and cue alignment" {
+    let m = "MiB=8/15/10 n=20 p95=16 max=34 over34=1 actionMax=103 thermal=0"
+    let q = "wrong=0 unreadable=0 maxPTS_ms=0.1 AV_ms=2 saveVerify_s=2 tones=3.0@-0.0004,3.2@0.5004"
+    let line = "RATEQA pass 120fps mov frames=120 $q | save120 $m | pass 240fps mov frames=240 $q | save240 $m"
+    assert valid(line)
+    assert valid(line.replace("mov", "mp4"))
+    assert !valid(line.replace("0.5004", "0.51"))
+    assert !valid(line.replace("AV_ms=2", "AV_ms=2.1"))
+    assert !valid(line.replace("frames=120", "frames=120 frames=120"))
+    assert !valid(line.replace("frames=240", "frames=239"))
+    assert !valid(line.replace("240fps mov", "240fps mp4"))
+}
+
+test "cut groups require complete phases and restore" {
+    let m = "MiB=8/15/10 n=20 p95=16 max=20 over34=0 actionMax=103 thermal=0"
+    let group = "30-seek $m | settle_ms=0 | 30-edit $m | video24 samples=55 span=2.25 missed=0 backwards=0 | 30-play $m"
+    let medium = group.replace("30-", "120-")
+    let large = group.replace("30-", "300-")
+    let line = "CUTPROBE UHD | $group | $medium | $large | skipPlayer=2.1 timeline=3.1 | seconds=299.0/300.0 | playAfterDeleteMS=10"
+    assert valid(line)
+    assert !valid(line.replace("missed=0", "missed=1"))
+    assert !valid(line.replace("300-play", "300-edit"))
+    assert !valid(line.replace("300.0", "299.0"))
+}

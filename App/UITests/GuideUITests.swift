@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The guidance for a first-time editor (docs/UX-MODEL.md): the start screen instead of an empty editor, the hint bar that
@@ -11,6 +12,10 @@ final class GuideUITests: XCTestCase {
     }
 
     private func launch(open: Bool) {
+        if app.state != .notRunning {
+            app.terminate()
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
+        }
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"] + (open ? ["-open", "0"] : [])
         app.launch()
     }
@@ -265,15 +270,306 @@ final class GuideUITests: XCTestCase {
         XCTAssertTrue(app.buttons["removedScenes"].firstMatch.waitForNonExistence(timeout: 15))
     }
 
+    private func switchPage(_ id: String) {
+        let page = app.buttons["page-" + id].firstMatch
+        if !page.waitForExistence(timeout: 2) {
+            let current = ["cuts", "captions", "finish", "sound", "color"].map { app.buttons["page-" + $0].firstMatch }
+                .first { $0.exists && $0.isSelected }
+            guard let current else { return XCTFail("Missing active mode") }
+            current.tap()
+            // Some system action sheets expose only the localized action title.
+            let names = ["cuts": "Cuts", "captions": "Captions", "finish": "Decor", "sound": "Sound", "color": "Color"]
+            let action = app.buttons["mode-" + id].firstMatch
+            if action.waitForExistence(timeout: 3) {
+                action.tap()
+            } else {
+                let titledAction = app.sheets.buttons[names[id] ?? id].firstMatch
+                XCTAssertTrue(titledAction.waitForExistence(timeout: 5))
+                titledAction.tap()
+            }
+        }
+        XCTAssertTrue(page.waitForExistence(timeout: 15), editState)
+        if !page.isSelected { page.tap() }
+        if !page.isSelected { captureSample("Unselected " + id) }
+        XCTAssertTrue(page.wait(for: \.isSelected, toEqual: true, timeout: 10), editState)
+        XCTAssertTrue(editState.contains(";page=" + id + ";"), editState)
+    }
+
+    private func selectFirstSource() {
+        let source = app.buttons["sourceTile-0"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 15), editState)
+        // A batch can scroll its first thumbnail entirely off the phone screen.
+        guard source.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+            captureSample("First source unreachable")
+            return XCTFail("First thumbnail must be tappable without scrolling: \(source.frame)")
+        }
+        source.tap()
+    }
+
+    // Unlike the library-based test, this also runs on a phone without Photos access.
+    func testSampleTimelineSwipeResponse() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        XCTAssertTrue(timeline.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
+        let width = timeline.frame.width
+        point(width * 0.8).press(forDuration: 0.05, thenDragTo: point(width * 0.3), withVelocity: .fast, thenHoldForDuration: 0.2)
+        let state = editState
+        let times = touchTimes(in: state)
+        guard let down = times["D"], let scrub = times["S"] else { return XCTFail(state) }
+        print("SAMPLE-SCRUB seconds", scrub - down)
+        XCTAssertLessThan(scrub - down, 0.25, state)
+        XCTAssertFalse(state.contains(";playhead=0.0000;"), state)
+    }
+
+    func testPageDialRotation() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        for (from, to, dy) in [("cuts", "captions", -47), ("captions", "finish", -47),
+                               ("finish", "sound", -47), ("sound", "color", -47),
+                               ("color", "cuts", -47), ("cuts", "color", 47)] {
+            let active = app.buttons["page-" + from].firstMatch
+            XCTAssertTrue(active.wait(for: \.isSelected, toEqual: true, timeout: 10))
+            XCTAssertTrue(active.wait(for: \.isEnabled, toEqual: true, timeout: 30), editState)
+            XCTAssertTrue(active.wait(for: \.isHittable, toEqual: true, timeout: 30), editState)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let frame = active.frame
+            XCTAssertLessThanOrEqual(frame.maxX - app.frame.minX, 52, "Dial stays at the left edge")
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            let center = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+            center.press(forDuration: 0.12, thenDragTo: center.withOffset(CGVector(dx: 0, dy: CGFloat(dy))),
+                      withVelocity: .slow, thenHoldForDuration: 0.12)
+            captureSample("Dial release " + from + " to " + to)
+            XCTAssertTrue(app.buttons["page-" + to].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 10), editState)
+        }
+    }
+
+    func testCameraDialHomeInKorean() {
+        app.launchArguments = ["-lang", "ko", "-ui-test", "-pro"]
+        app.launch()
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        let cuts = app.buttons["page-cuts"].firstMatch
+        XCTAssertTrue(cuts.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertEqual(cuts.label, "컷")
+        XCTAssertEqual(cuts.frame.width, 48, accuracy: 1)
+        XCTAssertEqual(cuts.frame.height, 44, accuracy: 1)
+        captureSample("Camera dial lesson")
+        app.buttons["skipLesson"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["toolDirectory"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let home = app.screenshot()
+        let full = XCTAttachment(screenshot: home)
+        full.name = "Camera dial home"
+        full.lifetime = .keepAlways
+        add(full)
+        // Keep a native-pixel detail for checking the tiny dial markings.
+        if let image = home.image.cgImage {
+            let scale = CGFloat(image.width) / app.frame.width
+            let region = CGRect(x: 0, y: (cuts.frame.midY - app.frame.minY - 57) * scale,
+                                width: 140 * scale, height: 114 * scale)
+            if let detail = image.cropping(to: region.integral) {
+                let rim = XCTAttachment(image: UIImage(cgImage: detail), quality: .original)
+                rim.name = "Camera dial detail"
+                rim.lifetime = .keepAlways
+                add(rim)
+            }
+        }
+        // Start inside the exposed rim, not in the invisible part of the hit target.
+        let start = cuts.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -24)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        let captions = app.buttons["page-captions"].firstMatch
+        XCTAssertTrue(captions.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertEqual(captions.label, "자막")
+        captureSample("Camera dial captions")
+    }
+
+    func testDialKeepsPlayingUntilAnEditingToolIsOpened() throws {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        let play = app.buttons["playPause"].firstMatch
+        let cuts = app.buttons["page-cuts"].firstMatch
+        XCTAssertTrue(cuts.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let start = cuts.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let probe = app.descendants(matching: .any)["cutlist"].firstMatch
+        func field(_ prefix: String) throws -> String {
+            String(try XCTUnwrap(editState.split(separator: ";").first { $0.hasPrefix(prefix) }))
+        }
+        let initialCuts = try field("cuts=")
+        play.tap()
+        XCTAssertTrue(play.wait(for: \.label, toEqual: "Pause", timeout: 5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -26)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        let ratio = app.buttons["pageRatio"].firstMatch
+        XCTAssertTrue(ratio.wait(for: \.isHittable, toEqual: true, timeout: 5), editState)
+        XCTAssertEqual(play.label, "Pause")
+        XCTAssertFalse(app.buttons["sourceTile-0"].exists, "The hidden cut strip must leave the accessibility tree")
+        let playhead = try field("playhead=")
+        let advancing = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "NOT (label CONTAINS %@)", playhead + ";"), object: probe)
+        XCTAssertEqual(XCTWaiter.wait(for: [advancing], timeout: 4), .completed, editState)
+        XCTAssertEqual(play.label, "Pause")
+        XCTAssertEqual(try field("cuts="), initialCuts)
+        ratio.tap()
+        let choice = app.buttons["ratio-fourFive"].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        choice.tap()
+        XCTAssertTrue(play.wait(for: \.label, toEqual: "Play", timeout: 10))
+        XCTAssertEqual(try field("cuts="), initialCuts)
+        switchPage("cuts")
+        let clip = String(try field("clip=").dropFirst("clip=".count))
+        let current = app.buttons["sourceTile-" + clip].firstMatch
+        XCTAssertTrue(current.wait(for: \.isSelected, toEqual: true, timeout: 5), editState)
+        XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 5), editState)
+    }
+
+    func testShortDialTurnsAndHorizontalRejection() {
+        startSampleEdit()
+        let cuts = app.buttons["page-cuts"].firstMatch
+        let captions = app.buttons["page-captions"].firstMatch
+        XCTAssertTrue(cuts.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertTrue(cuts.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let center = cuts.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // A sideways move towards the toolbar must not rotate or open the mode menu.
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 67, dy: -18)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(cuts.isSelected)
+        XCTAssertFalse(app.buttons["mode-captions"].exists)
+        for (source, destination, dy) in [(cuts, captions, -24), (captions, cuts, 24),
+                                          (cuts, captions, -15), (captions, cuts, 15)] {
+            let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 4, dy: CGFloat(dy))),
+                        withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 5), editState)
+            XCTAssertFalse(source.isSelected)
+        }
+    }
+
+    func testDialEdgeDoesNotActivateToolsAndResetsScrolledRow() {
+        startSampleEdit()
+        switchPage("captions")
+        let ratio = app.buttons["pageRatio"].firstMatch
+        XCTAssertTrue(ratio.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let row = app.scrollViews.containing(.button, identifier: "pageRatio").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let tile = app.buttons["sourceTile-0"].firstMatch
+        XCTAssertFalse(tile.exists && tile.isHittable)
+        if !app.buttons["speechStudio"].firstMatch.isHittable {
+            row.swipeLeft()
+            XCTAssertTrue(ratio.wait(for: \.isHittable, toEqual: false, timeout: 5))
+        }
+        switchPage("cuts")
+        XCTAssertTrue(app.buttons["Split"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let cuts = app.buttons["page-cuts"].firstMatch
+        func snapshot() -> String? {
+            let parts = editState.components(separatedBy: ";cuts=")
+            return parts.count == 2 ? parts[1].components(separatedBy: ";").first : nil
+        }
+        let before = snapshot()
+        XCTAssertNotNil(before)
+        let edge = cuts.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8))
+        for distance in [56, 126] {
+            edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: CGFloat(distance), dy: 2)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(cuts.isSelected)
+            XCTAssertFalse(app.buttons["mode-captions"].exists)
+            XCTAssertEqual(before, snapshot())
+        }
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 31, dy: -53)),
+                   withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(ratio.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
+        XCTAssertTrue(app.buttons["page-captions"].firstMatch.isSelected)
+        XCTAssertFalse(app.buttons["ratio-fourFive"].exists)
+        XCTAssertEqual(before, snapshot())
+    }
+
+    func testThreePageToolsAndCutLock() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        switchPage("cuts")
+        captureSample("Cuts page")
+        selectFirstSource()
+        XCTAssertTrue(app.buttons["frameTool"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["videoWorkshop"].firstMatch.exists)
+        switchPage("captions")
+        XCTAssertTrue(app.buttons["pageRatio"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["pageRatio"].firstMatch.tap()
+        let ratio = app.buttons["ratio-fourFive"].firstMatch
+        XCTAssertTrue(ratio.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["ratio-landscape"].exists)
+        XCTAssertTrue(app.buttons["ratio-threeFour"].exists)
+        ratio.tap()
+        XCTAssertTrue(ratio.waitForNonExistence(timeout: 10))
+        captureSample("Captions page 4x5")
+        XCTAssertFalse(app.buttons["frameTool"].exists)
+        XCTAssertFalse(app.buttons["mediaTool"].exists)
+        let state = editState.components(separatedBy: ";").first
+        timeline.tap()
+        XCTAssertFalse(app.buttons["frameTool"].exists)
+        switchPage("finish")
+        XCTAssertTrue(app.buttons["stickersTool"].firstMatch.waitForExistence(timeout: 10))
+        captureSample("Finish page")
+        XCTAssertFalse(app.buttons["clipSound"].exists)
+        switchPage("sound")
+        XCTAssertTrue(app.buttons["clipSound"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["lookTool"].exists)
+        captureSample("Sound page")
+        switchPage("color")
+        XCTAssertTrue(app.buttons["lookTool"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["clipSound"].exists)
+        XCTAssertTrue(app.buttons["matchCamera"].firstMatch.exists)
+        captureSample("Color page")
+        XCTAssertFalse(app.buttons["pageRatio"].exists)
+        XCTAssertFalse(app.buttons["mediaTool"].exists)
+        XCTAssertEqual(editState.components(separatedBy: ";").first, state)
+        switchPage("cuts")
+        XCTAssertTrue(app.buttons["mediaTool"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["stickersTool"].exists)
+    }
+
+    func testSearchForReverseOpensVideoTools() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        selectFirstSource()
+        app.buttons["toolDirectory"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertEqual(search.placeholderValue, "Search cut tools")
+        search.tap()
+        search.typeText("Reverse ")
+        let workshop = app.buttons["directory-workshop"].firstMatch
+        XCTAssertTrue(workshop.waitForExistence(timeout: 15))
+        workshop.tap()
+        XCTAssertTrue(app.buttons["applyVideoCopy"].firstMatch.waitForExistence(timeout: 20))
+    }
+
     func testToolSearchOpensFilter() {
         launch(open: false)
         let sample = app.buttons["trySamples"].firstMatch
         XCTAssertTrue(sample.waitForExistence(timeout: 120))
         sample.tap()
         XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        switchPage("color")
         app.buttons["toolDirectory"].firstMatch.tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertEqual(search.placeholderValue, "Search color tools")
         captureSample("Editing tools")
         search.tap()
         search.typeText("Filter")
@@ -282,6 +578,134 @@ final class GuideUITests: XCTestCase {
         XCTAssertFalse(app.buttons["directory-split"].exists)
         filter.tap()
         XCTAssertTrue(app.buttons["lookNone"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    private func startSampleEdit() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        selectFirstSource()
+    }
+
+    private func openDirectoryTool(_ id: String) {
+        let directory = app.buttons["toolDirectory"].firstMatch
+        XCTAssertTrue(directory.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
+        directory.tap()
+        // A partially visible row can report hittable while the list is still decelerating.
+        // Filter the directory to a single stable result before activating it.
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 15), editState)
+        search.tap()
+        let title = ["workshop": "Video tools", "matchCamera": "Match color", "detachSound": "Detach sound"]
+        search.typeText(title[id] ?? id)
+        let tool = app.buttons["directory-" + id].firstMatch
+        XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
+        tool.tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForNonExistence(timeout: 15), "Tool directory did not close")
+    }
+
+    private func tapListAction(_ id: String) {
+        let action = app.buttons[id].firstMatch
+        // Do not scroll the new sheet past its first row during the presentation animation.
+        if id == "makeProxy" || id == "removeProxy" || id == "matchReference" {
+            XCTAssertTrue(action.waitForExistence(timeout: 20), editState)
+        } else {
+            for _ in 0..<5 {
+                if action.waitForExistence(timeout: 2) && action.isHittable { break }
+                app.swipeUp()
+            }
+        }
+        guard action.wait(for: \.isHittable, toEqual: true, timeout: 20) else {
+            captureSample("Unavailable " + id)
+            return XCTFail("Cannot tap \(id): \(editState)")
+        }
+        action.tap()
+    }
+
+    private func waitForEdit(_ fragment: String, timeout: TimeInterval = 30) {
+        let state = app.descendants(matching: .any)["cutlist"].firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", fragment), object: state)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed, editState)
+    }
+
+    func testVideoProxyReverseAndUndo() {
+        startSampleEdit()
+        openDirectoryTool("workshop")
+        tapListAction("makeProxy")
+        XCTAssertTrue(app.navigationBars["Video tools"].firstMatch.waitForNonExistence(timeout: 120))
+        waitForEdit(";rendered=0;preview=proxy;", timeout: 60)
+        openDirectoryTool("workshop")
+        tapListAction("removeProxy")
+        XCTAssertTrue(app.navigationBars["Video tools"].firstMatch.waitForNonExistence(timeout: 30))
+        waitForEdit(";rendered=0;preview=original;", timeout: 60)
+        openDirectoryTool("workshop")
+        captureSample("Video tools")
+        tapListAction("applyVideoCopy")
+        waitForEdit(";rendered=1;", timeout: 180)
+        app.buttons["Undo"].firstMatch.tap()
+        waitForEdit(";rendered=0;")
+    }
+
+    func testDetachedAudioCleanupAndUndo() throws {
+        startSampleEdit()
+        switchPage("sound")
+        openDirectoryTool("detachSound")
+        waitForEdit(";audioSources=clip;")
+        let original = try XCTUnwrap(editState.split(separator: ";").first { $0.hasPrefix("aus=") })
+        let analysis = app.buttons["Level & beats"].firstMatch
+        XCTAssertTrue(analysis.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
+        analysis.tap()
+        let apply = app.buttons["Apply to selected audio"].firstMatch
+        XCTAssertTrue(apply.wait(for: \.isHittable, toEqual: true, timeout: 45), editState)
+        apply.tap()
+        waitForEdit(";audioSources=file;", timeout: 90)
+        XCTAssertTrue(editState.split(separator: ";").contains(original), "Cleanup moved or trimmed the audio: \(editState)")
+        app.buttons["Undo"].firstMatch.tap()
+        waitForEdit(";audioSources=clip;")
+        XCTAssertTrue(editState.split(separator: ";").contains(original), editState)
+        app.buttons["Undo"].firstMatch.tap()
+        waitForEdit(";audioSources=;")
+    }
+
+    func testCameraMatchApplyAndUndo() {
+        startSampleEdit()
+        switchPage("color")
+        let original = editState.components(separatedBy: ";").first { $0.hasPrefix("look=") }
+        guard let original else { return XCTFail(editState) }
+        openDirectoryTool("matchCamera")
+        tapListAction("matchReference")
+        tapListAction("applyMatch")
+        waitForEdit(";look=editor-neutral@")
+        let changed = editState.components(separatedBy: ";").first { $0.hasPrefix("look=") }
+        XCTAssertEqual(changed?.split(separator: ",").dropFirst().map(String.init),
+                       original.split(separator: ",").dropFirst().map(String.init), editState)
+        app.buttons["Undo"].firstMatch.tap()
+        waitForEdit(";" + original + ";")
+    }
+
+    func testFiveModeDirectSelectionAndAdjustments() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        switchPage("finish")
+        XCTAssertTrue(app.buttons["stickersTool"].firstMatch.waitForExistence(timeout: 12))
+        switchPage("color")
+        let adjust = app.buttons["gradeTool"].firstMatch
+        XCTAssertTrue(adjust.waitForExistence(timeout: 12))
+        adjust.tap()
+        let slider = app.sliders["grade-light"].firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 12))
+        slider.adjust(toNormalizedSliderPosition: 0.62)
+        captureSample("Grade preview")
+        app.buttons["Cancel"].firstMatch.tap()
+        switchPage("sound")
+        XCTAssertFalse(app.buttons["gradeTool"].exists)
+        switchPage("cuts")
+        XCTAssertTrue(app.buttons["mediaTool"].firstMatch.waitForExistence(timeout: 12))
     }
 
     func testReopenAndUndoPartialRestore() {
@@ -295,6 +719,10 @@ final class GuideUITests: XCTestCase {
         app.buttons["Delete"].firstMatch.tap()
         let removed = app.buttons["removedScenes"].firstMatch
         XCTAssertTrue(removed.waitForExistence(timeout: 15))
+        let badge = app.descendants(matching: .any)["timeBadge"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertEqual(badge.value as? String, "Deleted")
+        captureSample("Deleted time and left dial")
         removed.tap()
         app.buttons["reviewRemovedScene"].firstMatch.tap()
         app.buttons["middleSelection"].firstMatch.tap()
@@ -366,9 +794,9 @@ final class GuideUITests: XCTestCase {
         for value in ["0", "1"] {
             XCTAssertTrue(row.wait(for: \.isEnabled, toEqual: true, timeout: 25), editState)
             if row.value as? String != value {
-                let knob = row.switches.firstMatch.exists ? row.switches.firstMatch : row
-                // Target the requested side of the switch, not the centre of the list row.
-                knob.coordinate(withNormalizedOffset: CGVector(dx: value == "1" ? 0.8 : 0.2, dy: 0.5)).tap()
+                let knob = row.switches.firstMatch
+                if knob.exists { knob.tap() }
+                else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap() }
             }
             let changed = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@", "creatorPhotos", value))
             XCTAssertTrue(changed.firstMatch.waitForExistence(timeout: 10), row.debugDescription)
@@ -387,9 +815,11 @@ final class GuideUITests: XCTestCase {
         let remove = app.descendants(matching: .any)["excludeCreatorPhotos"].firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 12), editState)
         remove.tap()
-        XCTAssertTrue(probe.label.contains("ovs=;") && probe.label.contains("total=7.0000;"), editState)
+        waitForEdit(";ovs=;")
+        XCTAssertTrue(probe.label.contains(";page=finish;") && probe.label.contains("total=7.0000;"), editState)
         app.buttons["Undo"].firstMatch.tap()
-        XCTAssertTrue(probe.label.contains("ovs=2.000+1.000;"), editState)
+        waitForEdit(";ovs=2.000+1.000;")
+        XCTAssertTrue(probe.label.contains("cuts=0.000-3.000,0.000-4.000;"), editState)
         guard ProcessInfo.processInfo.environment["BOKKI_CREATOR_SAVE"] == "1" else { return }
         app.buttons["exportVideo"].firstMatch.tap()
         let save = app.buttons["startExport"].firstMatch
@@ -469,6 +899,7 @@ final class GuideUITests: XCTestCase {
         XCTAssertTrue(sample.waitForExistence(timeout: 120))
         sample.tap()
         XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        switchPage("color")
         app.buttons["More"].firstMatch.tap()
         let details = app.descendants(matching: .any)["cameraInfo"].firstMatch
         XCTAssertTrue(details.waitForExistence(timeout: 12), editState)
@@ -518,23 +949,27 @@ final class GuideUITests: XCTestCase {
         XCTAssertTrue(editState.contains("look=-,-,-,-,-,-;"), editState)
     }
 
-    private func openSpeech(fixture: Bool) {
+    private func openSpeech(fixture: Bool, narration: Bool = false) {
         app.launchArguments = ["-lang", "en", "-ui-test", "-pro"] + (fixture ? ["-speech-fixture"] : [])
         app.launch()
         let sample = app.buttons["trySamples"].firstMatch
         XCTAssertTrue(sample.waitForExistence(timeout: 120))
         sample.tap()
         XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        switchPage(narration ? "sound" : "captions")
         let speech = app.buttons["speechStudio"].firstMatch
         XCTAssertTrue(speech.waitForExistence(timeout: 10), editState)
+        if !speech.isHittable { app.scrollViews.containing(.button, identifier: "speechStudio").firstMatch.swipeLeft() }
         speech.tap()
+        if narration { return }
         XCTAssertTrue(app.buttons["prepareCaptionAudio"].firstMatch.waitForExistence(timeout: 10), editState)
     }
 
     private func tapSpeech(_ name: String) {
         let button = app.descendants(matching: .any)[name].firstMatch
-        var appeared = button.waitForExistence(timeout: name == "listenSpeech" ? 45 : 10)
-        if !appeared, name == "listenSpeech", app.descendants(matching: .any)["preparingCaptionAudio"].firstMatch.exists {
+        let waitsForAudio = name == "listenSpeech" || name == "generateSpeech"
+        var appeared = button.waitForExistence(timeout: waitsForAudio ? 45 : 10)
+        if !appeared, waitsForAudio, app.descendants(matching: .any)["preparingCaptionAudio"].firstMatch.exists {
             // Report slow preparation separately from a missing button or a failed export.
             print("Caption audio preparation exceeded 45 seconds")
             appeared = button.waitForExistence(timeout: 75)
@@ -586,8 +1021,7 @@ final class GuideUITests: XCTestCase {
     }
 
     func testOfflineNarrationAtPlayhead() {
-        openSpeech(fixture: true)
-        tapSpeech("Narrator")
+        openSpeech(fixture: true, narration: true)
         tapSpeech("loadVoices")
         let field = app.descendants(matching: .any)["speechText"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), editState)
@@ -678,7 +1112,8 @@ final class GuideUITests: XCTestCase {
         XCTAssertFalse(app.buttons["confirmPlaceCard"].exists)
     }
 
-    private func addArrowWithDing() {
+    private func addArrowWithDing(cancel: Bool = false) {
+        switchPage("finish")
         let tool = app.buttons["stickersTool"].firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), editState)
         if !tool.isHittable { app.scrollViews.containing(.button, identifier: "stickersTool").firstMatch.swipeLeft() }
@@ -690,12 +1125,24 @@ final class GuideUITests: XCTestCase {
         XCTAssertTrue(listen.waitForExistence(timeout: 12), editState)
         listen.tap()
         let add = app.buttons["sfxAdd-ding"].firstMatch
+        XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 15), editState)
+        XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
         add.tap()
         XCTAssertTrue(add.waitForNonExistence(timeout: 15), editState)
         XCTAssertTrue(app.buttons["clearStickerSound"].firstMatch.waitForExistence(timeout: 10), editState)
         let arrow = app.buttons["sticker-arrow-up"].firstMatch
         XCTAssertTrue(arrow.wait(for: \.isHittable, toEqual: true, timeout: 15), editState)
         arrow.tap()
+        if cancel {
+            let stop = app.buttons["cancelStickerInsertion"]
+            XCTAssertTrue(stop.waitForExistence(timeout: 20))
+            stop.tap()
+            XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
+            XCTAssertTrue(choose.isEnabled)
+            let close = app.buttons["closeStickerShelf"]
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 15))
+            close.tap()
+        }
         XCTAssertTrue(choose.waitForNonExistence(timeout: 60), editState)
         XCTAssertTrue(timeline.waitForExistence(timeout: 15), editState)
     }
@@ -703,6 +1150,7 @@ final class GuideUITests: XCTestCase {
     func testFreezeKeepsStickerAndSoundWithScene() throws {
         openSpeech(fixture: true)
         tapSpeech("prepareCaptionAudio")
+        XCTAssertTrue(app.buttons["listenSpeech"].firstMatch.waitForExistence(timeout: 120), editState)
         tapSpeech("generateSpeech")
         tapSpeech("Send to ElevenLabs")
         XCTAssertTrue(app.buttons["listenSpeech"].firstMatch.waitForNonExistence(timeout: 15), editState)
@@ -775,6 +1223,206 @@ final class GuideUITests: XCTestCase {
         XCTAssertEqual(seconds, 36.25, accuracy: 0.07)
     }
 
+    func testMainPreviewGestures() throws {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        app.buttons["Split"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-2"].firstMatch.waitForExistence(timeout: 30))
+        let surface = app.descendants(matching: .any)["framePreview"].firstMatch
+        let preview = surface.waitForExistence(timeout: 3) ? surface : app.descendants(matching: .any)["preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20))
+        XCTAssertGreaterThan(preview.frame.width, 100)
+        XCTAssertGreaterThan(preview.frame.height, 80)
+        func state(_ label: String) throws -> [Double] {
+            let probe = editState
+            let frame = try XCTUnwrap(probe.components(separatedBy: ";framing=").dropFirst().first?.components(separatedBy: ";").first)
+            let values = frame.split(separator: ",").compactMap { Double($0) }
+            guard values.count == 4 else { throw NSError(domain: "frameProbe", code: 1) }
+            print("FRAME-TEST", label, frame, probe.components(separatedBy: ";perf=").dropFirst().first?.components(separatedBy: ";").first ?? "")
+            let shot = XCTAttachment(screenshot: preview.screenshot())
+            shot.name = label; shot.lifetime = .keepAlways
+            add(shot)
+            return values
+        }
+        let original = try state("original")
+        let center = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.2, thenDragTo: center.withOffset(CGVector(dx: 36, dy: 22)),
+                     withVelocity: .slow, thenHoldForDuration: 0.25)
+        let moved = try state("move")
+        XCTAssertGreaterThan(moved[0], original[0])
+        XCTAssertGreaterThan(moved[1], original[1])
+        preview.pinch(withScale: 1.45, velocity: 0.8)
+        let larger = try state("enlarge")
+        XCTAssertGreaterThan(larger[2], moved[2] + 0.08)
+        XCTAssertEqual(larger[3], moved[3], accuracy: 0.01)
+        preview.pinch(withScale: 0.62, velocity: -0.8)
+        let smaller = try state("shrink")
+        XCTAssertLessThan(smaller[2], larger[2] - 0.08)
+        XCTAssertEqual(smaller[3], larger[3], accuracy: 0.01)
+        preview.rotate(0.4, withVelocity: 0.8)
+        let rotated = try state("rotate")
+        XCTAssertGreaterThan(abs(rotated[3] - smaller[3]), 4)
+        XCTAssertEqual(rotated[2], smaller[2], accuracy: 0.001)
+        XCTAssertEqual(rotated[0], moved[0], accuracy: 0.025)
+        XCTAssertEqual(rotated[1], moved[1], accuracy: 0.025)
+        app.buttons["Undo"].firstMatch.tap()
+        let undone = try state("undo")
+        XCTAssertEqual(undone[3], smaller[3], accuracy: 0.01)
+        XCTAssertEqual(undone[2], smaller[2], accuracy: 0.01)
+    }
+
+    func testKoreanLargeTypeFrameAndRecovery() {
+        app.launchArguments = ["-lang", "ko", "-ui-test", "-pro", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        selectFirstSource()
+        app.buttons["frameTool"].firstMatch.tap()
+        let cancel = app.buttons["frameCancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(app.buttons["frameDone"].firstMatch.isHittable)
+        captureSample("Large Korean frame controls")
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        func waitForLayout(landscape: Bool) {
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+                let size = app.frame.size
+                return size.width > 0 && size.height > 0 && (size.width > size.height) == landscape
+            }, object: app)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, editState)
+        }
+        device.orientation = .landscapeLeft
+        waitForLayout(landscape: true)
+        XCTAssertTrue(cancel.isHittable)
+        let fit = app.buttons["frameFit"].firstMatch
+        XCTAssertTrue(fit.isHittable)
+        XCTAssertTrue(app.buttons["frameDone"].firstMatch.isHittable)
+        XCTAssertGreaterThan(fit.frame.midX, app.frame.midX)
+        fit.tap()
+        let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        landscape.name = "Large Korean landscape"
+        landscape.lifetime = .keepAlways
+        add(landscape)
+        device.orientation = .portrait
+        waitForLayout(landscape: false)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        app.buttons["분할"].firstMatch.tap()
+        app.buttons["삭제"].firstMatch.tap()
+        let review = app.buttons["reviewTarget"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 15))
+        review.tap()
+        let arrow = app.buttons["startNextFrame"].firstMatch
+        XCTAssertTrue(arrow.waitForExistence(timeout: 15))
+        for _ in 0..<4 where !arrow.isHittable { app.swipeUp() }
+        XCTAssertTrue(arrow.isHittable)
+        arrow.tap()
+        let restore = app.buttons["restoreSelection"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        XCTAssertTrue(restore.isHittable)
+        captureSample("Large Korean restore selection")
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 10))
+    }
+
+    func testFrameScopeCancelAndCommit() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        let frame = app.buttons["frameTool"].firstMatch
+        let summary = app.staticTexts["frameScopeSummary"].firstMatch
+        let slider = app.sliders["Size"].firstMatch
+        func openFrame() {
+            if !frame.exists { selectFirstSource() }
+            XCTAssertTrue(frame.waitForExistence(timeout: 10))
+            frame.tap()
+            XCTAssertTrue(slider.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["This cut"].firstMatch.isSelected)
+        }
+        openFrame()
+        let before = slider.value as? String
+        slider.adjust(toNormalizedSliderPosition: 0.45)
+        XCTAssertNotEqual(before, slider.value as? String)
+        app.buttons["All cuts"].firstMatch.tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        captureSample("Frame apply range")
+        app.buttons["frameCancel"].firstMatch.tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 10))
+        openFrame()
+        XCTAssertEqual(before, slider.value as? String)
+        slider.adjust(toNormalizedSliderPosition: 0.4)
+        let changed = slider.value as? String
+        app.buttons["Same source"].firstMatch.tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        app.buttons["frameDone"].firstMatch.tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 10))
+        openFrame()
+        XCTAssertEqual(changed, slider.value as? String)
+        app.buttons["frameCancel"].firstMatch.tap()
+    }
+
+    func testFrameControlsOnSample() {
+        launch(open: false)
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        selectFirstSource()
+        let tool = app.buttons["frameTool"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 10))
+        tool.tap()
+        let fit = app.buttons["frameFit"].firstMatch
+        XCTAssertTrue(fit.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["This cut"].firstMatch.isSelected)
+        let preview = app.descendants(matching: .any)["framePreview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let start = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        func value(_ name: String) -> String {
+            let slider = app.sliders[name].firstMatch
+            XCTAssertTrue(slider.exists)
+            return slider.value as? String ?? ""
+        }
+        let x = value("Left / right"), zoom = value("Size"), angle = value("Rotation")
+        XCTAssertGreaterThan(preview.frame.width, 100)
+        XCTAssertGreaterThan(preview.frame.height, 80)
+        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertNotEqual(value("Left / right"), x)
+        preview.pinch(withScale: 1.4, velocity: 1)
+        XCTAssertNotEqual(value("Size"), zoom)
+        preview.rotate(0.3, withVelocity: 1)
+        XCTAssertNotEqual(value("Rotation"), angle)
+        app.buttons["Same source"].firstMatch.tap()
+        app.buttons["All cuts"].firstMatch.tap()
+        app.buttons["This cut"].firstMatch.tap()
+        app.buttons["frameFill"].firstMatch.tap()
+        fit.tap()
+        app.buttons["Turn 90°"].firstMatch.tap()
+        app.sliders["Size"].firstMatch.adjust(toNormalizedSliderPosition: 0.1)
+        app.buttons["frameDone"].firstMatch.tap()
+        XCTAssertTrue(fit.waitForNonExistence(timeout: 10))
+    }
+
+    func testCancelStickerWithSoundLeavesNoLayers() {
+        app.launchArguments = ["-lang", "en", "-ui-test", "-pro", "-hold-sticker"]
+        app.launch()
+        let sample = app.buttons["trySamples"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 120))
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["sampleStep-1"].firstMatch.waitForExistence(timeout: 150))
+        addArrowWithDing(cancel: true)
+        XCTAssertTrue(editState.contains("ovs=;aus=;"), editState)
+        XCTAssertTrue(editState.contains(";stills=0;"), editState)
+    }
+
     func testStickerWithSoundIsOneEdit() throws {
         launch(open: false)
         let sample = app.buttons["trySamples"].firstMatch
@@ -843,12 +1491,16 @@ final class GuideUITests: XCTestCase {
         let all = app.buttons["See all"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 20))
         all.tap()
-        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'project-'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        // A row can appear in the accessibility tree before the sheet has finished presenting.
+        XCTAssertTrue(app.buttons["closeProjects"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let newest = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'project-'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 15))
+        let row = app.buttons[newest.identifier].firstMatch
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), editState)
-        row.press(forDuration: 1.2)
-        let handoff = app.buttons["Export as FINALiER project"].firstMatch
-        XCTAssertTrue(handoff.waitForExistence(timeout: 10))
+        row.press(forDuration: 1.5)
+        let handoff = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label CONTAINS %@",
+                                                       "projectExportFinalier", "Export as FINALiER project")).firstMatch
+        XCTAssertTrue(handoff.waitForExistence(timeout: 15), app.buttons.allElementsBoundByIndex.map(\.label).description)
         handoff.tap()
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'full originals'")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 10))
@@ -1038,7 +1690,14 @@ extension GuideUITests {
         let restore = editor.buttons["restoreScene"]
         XCTAssertTrue(restore.waitForExistence(timeout: 8))
         editor.buttons["playRemovedSelection"].tap()
-        XCTAssertTrue(restore.exists)
+        let compare = editor.buttons["compareRestoration"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 10))
+        compare.tap()
+        XCTAssertTrue(editor.buttons["repeatComparison"].waitForExistence(timeout: 20))
+        editor.buttons["After"].tap()
+        XCTAssertTrue(editor.buttons["After"].isSelected)
+        editor.buttons["closeComparison"].tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
         restore.tap()
         XCTAssertTrue(removed.waitForNonExistence(timeout: 8))
     }

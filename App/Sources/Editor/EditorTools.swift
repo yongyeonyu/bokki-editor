@@ -13,7 +13,7 @@ enum EditorSheet: Identifiable {
     case subtitleTime(SubtitleTimeRequest)
     case subtitleSplit(SubtitleSplitRequest)
     case audio, overlay, gap, timelapse, adjust, help
-    case look, soundEffects
+    case look, soundEffects, framing
 
     var id: String {
         switch self {
@@ -36,6 +36,7 @@ enum EditorSheet: Identifiable {
         case .overlay: "overlay"
         case .gap: "gap"
         case .timelapse: "timelapse"
+        case .framing: "framing"
         case .adjust: "adjust"
         case .help: "help"
         case .look: "look"
@@ -45,7 +46,7 @@ enum EditorSheet: Identifiable {
 
     /// The sheet edits the selected piece as one undo step (`beginSheetEdit` … `endSheetEdit`).
     var isPropertyEdit: Bool {
-        switch self { case .subtitle, .subtitleList, .audio, .overlay, .adjust, .look: true; default: false }
+        switch self { case .subtitle, .subtitleList, .audio, .overlay, .adjust, .framing, .look: true; default: false }
     }
     /// Closing it lets go of the selected piece, and the main tool row is back.
     var leavesSelection: Bool {
@@ -74,8 +75,10 @@ final class EditorUI {
     var showImagePicker = false
     var chooseScenes = false
     var showAudioMenu = false
+    var colorTab = 0
     /// The media submenu of the main row (videos, photo, image file, empty space), VLLO-style.
     var mediaMenu = false
+    var pagePanel: PagePanel?
 
     init(sheet: EditorSheet? = nil) { self.sheet = sheet }
 }
@@ -96,7 +99,7 @@ struct EditorTool: Identifiable {
 }
 
 /// Which row of tools the editor shows: the row of what is selected, the media submenu, or the main row.
-enum EditorToolContext { case subtitle, audio, overlay, gap, cut, media, main }
+enum EditorToolContext: String { case subtitle, audio, overlay, gap, cut, media, main }
 
 /// The tool rows as data. To add a tool: add an `EditorTool` to the row it belongs to here (and an `EditorSheet` case
 /// when it opens a sheet). `EditorView.toolbar` draws the row; it does not know the tools.
@@ -110,6 +113,8 @@ struct EditorToolbox {
 
     var context: EditorToolContext {
         if hasSelection {
+            if let layer = model.selectedLayer, !model.owns(layer.kind, id: layer.id) { return .main }
+            if model.selectedLayer == nil && model.page != .cuts { return .main }
             if model.selectedSubtitleID != nil { return .subtitle }
             if model.selectedAudioID != nil { return .audio }
             if model.selectedOverlayID != nil { return .overlay }
@@ -153,12 +158,21 @@ struct EditorToolbox {
         ui.sheet = .subtitleSplit(SubtitleSplitRequest(text: line.segment.text, at: at.seconds, start: line.start.seconds, end: line.end.seconds))
     }
 
+    private var framing: EditorTool {
+        EditorTool(id: "framing", symbol: "arrow.up.left.and.arrow.down.right", title: tr("Frame", "화면 조정"),
+                   disabled: model.targetCut == nil || model.targetCut?.isDeleted == true,
+                   accessibilityID: "frameTool") { model.pause(); ui.sheet = .framing }
+    }
+
     var tools: [EditorTool] { tools(for: context) }
 
     func tools(for context: EditorToolContext) -> [EditorTool] {
         let model = model, ui = ui
         let empty = model.project.cuts.isEmpty
-        let target = model.targetCut
+        // Caption and decoration commands don't depend on the cut under
+        // the playhead. Reading it here redraws these rows on every tick.
+        let usesCut = context != .main || (model.page != .captions && model.page != .finish)
+        let target = usesCut ? model.targetCut : nil
         let targetDeleted = target?.isDeleted == true
         let deleteOrRestore = EditorTool(id: "delete", symbol: targetDeleted ? "arrow.uturn.backward.circle" : "trash",
                                          title: targetDeleted ? tr("Restore", "복원") : tr("Delete", "삭제"), disabled: target == nil,
@@ -186,6 +200,18 @@ struct EditorToolbox {
         case .audio:
             return [
                 EditorTool(id: "audioLook", symbol: "slider.horizontal.3", title: tr("Volume·Fade", "볼륨·페이드"), label: tr("Sound", "소리")) { ui.sheet = .audio },
+                EditorTool(id: "audioAnalysis", symbol: "waveform.and.magnifyingglass", title: tr("Level & beats", "음량·박자")) {
+                    model.pause()
+                    ui.pagePanel = .audioAnalysis
+                },
+                EditorTool(id: "duck", symbol: "waveform.badge.minus", title: model.selectedAudio?.duckUnderCaptions == true ? tr("Unduck", "감소 해제") : tr("Duck by captions", "자막 때 줄이기"),
+                           disabled: model.selectedAudio?.resolvedKind != .music || (model.selectedAudio?.duckUnderCaptions != true && model.project.subtitleList.isEmpty)) {
+                    guard let clip = model.selectedAudio else { return }
+                    model.perform { project in
+                        guard let i = project.audioList.firstIndex(where: { $0.id == clip.id }) else { return }
+                        project.audioClips?[i].duckUnderCaptions = clip.duckUnderCaptions == true ? nil : true
+                    }
+                },
                 EditorTool(id: "audioSplit", symbol: "scissors", title: tr("Split", "분할")) { model.split() },
                 EditorTool(id: "audioAdd", symbol: "music.note", title: tr("Add music", "음악 추가"), accessibilityID: "addMusicTool") { addFlow { ui.showAudioMenu = true } },
                 EditorTool(id: "audioAddEffect", symbol: "sparkles", title: tr("Effects", "효과음"), label: tr("Sound effects", "효과음")) { addFlow { ui.sheet = .soundEffects } },
@@ -194,6 +220,14 @@ struct EditorToolbox {
         case .overlay:
             return [
                 EditorTool(id: "overlayLook", symbol: "slider.horizontal.3", title: tr("Overlay", "오버레이")) { ui.sheet = .overlay },
+                EditorTool(id: "trackFace", symbol: "face.dashed", title: tr("Track", "추적"), accessibilityID: "trackFace") {
+                    model.pause()
+                    ui.pagePanel = .tracking
+                },
+                EditorTool(id: "overlayVideo", symbol: "person.crop.rectangle", title: tr("Video mask", "영상 마스크"), accessibilityID: "videoMask") {
+                    model.pause()
+                    ui.pagePanel = .overlayVideo
+                },
                 EditorTool(id: "overlaySplit", symbol: "scissors", title: tr("Split", "분할")) { model.split() },
                 EditorTool(id: "overlayDelete", symbol: "trash", title: tr("Delete", "삭제")) { model.removeSelectedOverlay() },
             ]
@@ -210,15 +244,12 @@ struct EditorToolbox {
             var row = [
                 EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할")) { model.split() },
                 // right after Split: split, then delete is the whole job, and the hint for a picked cut says "Tap Delete"
-                deleteOrRestore,
-                // Speed, volume and mute live in their own sheet (labelled Clip for the tests and VoiceOver)
-                EditorTool(id: "adjust", symbol: "gauge.with.needle", title: tr("Speed/Volume", "속도·볼륨"),
+                deleteOrRestore, framing,
+                // Only timing controls are editable here.
+                EditorTool(id: "adjust", symbol: "gauge.with.needle", title: tr("Speed", "속도"),
                            disabled: target == nil || targetDeleted || target?.timelapse != nil,
                            why: target?.timelapse != nil ? tr("A timelapse has its own speed: change it in Timelapse.", "타임랩스 컷의 속도는 타임랩스에서 바꿉니다.") : offReason,
                            label: tr("Clip", "클립")) { ui.sheet = .adjust },
-                // Filter before Timelapse: it is used more, and the first four tools are the ones seen without scrolling
-                EditorTool(id: "look", symbol: "camera.filters", title: tr("Filter", "필터"), disabled: target == nil || targetDeleted,
-                           why: offReason, accessibilityID: "lookTool") { ui.sheet = .look },
                 EditorTool(id: "timelapse", symbol: "timelapse", title: tr("Timelapse", "타임랩스"), disabled: target == nil || targetDeleted,
                            why: offReason, accessibilityID: "timelapseTool") { ui.sheet = .timelapse },
                 // the dissolve into the next cut: the same sheet the bow tie above the strip opens
@@ -244,21 +275,22 @@ struct EditorToolbox {
                                       title: tr("Trim right", "오른쪽 지우기"), disabled: !canTrim, why: why,
                                       label: tr("Remove this scene after the playhead", "이 장면에서 흰 선 뒷부분 지우기"),
                                       accessibilityID: "removeRight") { model.removeSide(before: false) })
-                row.append(EditorTool(id: "mute", symbol: target.isMuted ? "speaker.wave.2" : "speaker.slash",
-                                      title: target.isMuted ? tr("Unmute", "음소거 해제") : tr("Mute", "음소거"),
-                                      accessibilityID: "toggleClipMute") {
-                    guard model.targetCut == target else { return }
-                    model.perform { _ = try $0.setMuted(!target.isMuted, cutID: target.id) }
+
+            }
+            row.append(EditorTool(id: "workshop", symbol: "film.stack", title: tr("Video tools", "영상 처리"), disabled: targetDeleted, accessibilityID: "videoWorkshop") {
+                model.pause()
+                ui.pagePanel = .workshop
+            })
+            if model.selectedCutID != nil && model.project.cuts.count - model.stripClips.removed >= 2 {
+                row.append(EditorTool(id: "angle", symbol: "video.badge.ellipsis", title: tr("Angle", "앵글"), disabled: targetDeleted) {
+                    model.pause()
+                    ui.pagePanel = .angle
                 })
-            }
-            if model.selectedCutID != nil && model.project.cuts.filter({ !$0.isDeleted }).count >= 2 {
                 row.append(EditorTool(id: "toOverlay", symbol: "arrow.up.square", title: tr("To overlay", "오버레이로")) { model.moveTargetCutToOverlay() })
-            }
-            if model.selectedCutID != nil && target?.isMuted != true {
-                row.append(EditorTool(id: "detachSound", symbol: "speaker.wave.2.circle", title: tr("Detach sound", "소리 분리")) { model.detachTargetCutSound() })
             }
             return row
         case .media:
+            guard model.page == .cuts else { return [] }
             // VLLO's media tab: everything that goes onto the picture track
             return [
                 EditorTool(id: "mixed", symbol: "photo.on.rectangle.angled", title: tr("Scenes", "영상·사진")) { ui.mediaMenu = false; addFlow { ui.chooseScenes = true } },
@@ -272,33 +304,100 @@ struct EditorToolbox {
                     addFlow { model.freezeFrame() }
                 },
                 EditorTool(id: "mediaVideos", symbol: "video.badge.plus", title: tr("Videos", "영상"), label: tr("Add videos", "영상 추가"), accessibilityID: "mediaAddVideos") { ui.mediaMenu = false; addFlow { ui.sheet = .addClips } },
-                EditorTool(id: "mediaPhoto", symbol: "photo", title: tr("Photo overlay", "사진 겹치기"), disabled: empty) { ui.mediaMenu = false; addFlow { ui.showImagePicker = true } },
-                EditorTool(id: "mediaImageFile", symbol: "doc.richtext", title: tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { ui.mediaMenu = false; addFlow { ui.filePick = .image } },
                 EditorTool(id: "mediaEmpty", symbol: "rectangle.dashed", title: tr("Empty", "빈 구간"), disabled: empty, label: tr("Add empty space", "빈 구간 추가")) { ui.mediaMenu = false; addFlow { ui.sheet = .gap } },
             ]
         case .main:
-            // VLLO's order, cut editing first: split and delete act on the cut under the playhead (a deleted cut
-            // stays in place, hatched, and comes back with Restore), then media, music, subtitles and overlay
-            var row = [
-                EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할"), disabled: empty) { model.split() },
-                deleteOrRestore,
-                EditorTool(id: "media", symbol: "photo.on.rectangle", title: tr("Add", "추가"), accessibilityID: "mediaTool") { model.clearSelection(); ui.mediaMenu = true },
-                EditorTool(id: "speech", symbol: "waveform.badge.mic", title: tr("Voice & AI", "음성·AI"), accessibilityID: "speechStudio") { addFlow { model.pause(); ui.sheet = .speechStudio } },
-                EditorTool(id: "stickers", symbol: "face.smiling", title: tr("Stickers", "꾸미기"), disabled: empty,
-                           accessibilityID: "stickersTool") { addFlow { model.pause(); ui.sheet = .stickers } },
-                EditorTool(id: "music", symbol: "music.note", title: tr("Music", "음악"), disabled: empty) { addFlow { ui.showAudioMenu = true } },
-                EditorTool(id: "soundEffects", symbol: "sparkles", title: tr("Effects", "효과음"), disabled: empty, label: tr("Sound effects", "효과음"),
-                           accessibilityID: "soundEffectsTool") { addFlow { ui.sheet = .soundEffects } },
-                // Text goes in at the playhead and takes the selection (EditorModel.insertSubtitle); the old piece is let go first.
+            func panel(_ id: String, _ symbol: String, _ title: String, _ panel: PagePanel) -> EditorTool {
+                EditorTool(id: id, symbol: symbol, title: title, accessibilityID: id) {
+                    model.pause()
+                    addFlow { ui.pagePanel = panel }
+                }
+            }
+            switch model.page {
+            case .captions:
+                var row = [
+                    EditorTool(id: "ratio", symbol: "aspectratio", title: tr("Ratio", "비율"), accessibilityID: "pageRatio") {
+                        model.pause(); ui.pagePanel = .ratio
+                    },
                 EditorTool(id: "text", symbol: "textformat", title: tr("Text", "자막"), disabled: empty, label: tr("Text", "자막 추가")) { addFlow { _ = model.addSubtitle() } },
+                panel("speechDraft", "captions.bubble", tr("From speech", "대사로 자막"), .transcript),
+                panel("translate", "globe", tr("Translate", "번역 자막"), .translate),
+                EditorTool(id: "autoCaptions", symbol: "waveform", title: tr("ElevenLabs", "ElevenLabs"), disabled: empty, accessibilityID: "speechStudio") {
+                    addFlow { model.pause(); ui.sheet = .speechStudio }
+                },
                 EditorTool(id: "subtitleFile", symbol: "captions.bubble", title: tr("Subtitle file", "자막 파일"), disabled: empty, label: tr("Import subtitles", "자막 가져오기")) { addFlow { ui.filePick = .srt } },
-            ]
-            if targetDeleted { row.insert(review, at: 0) }
+                panel("proofread", "text.badge.checkmark", tr("Proofread", "맞춤법 검사"), .proofread),
+                ]
             if !model.project.subtitleList.isEmpty {
                 row.append(EditorTool(id: "subtitleListMain", symbol: "list.bullet.rectangle", title: tr("Subtitles", "자막 목록"), label: tr("Subtitle list", "자막 목록"), accessibilityID: "subtitleListMainTool") { ui.sheet = .subtitleList })
             }
+                return row
+            case .finish:
+                return [
+                panel("decoration", "textformat.size.larger", tr("Title", "제목"), .title),
+                EditorTool(id: "stickers", symbol: "face.smiling", title: tr("Stickers", "스티커"), disabled: empty,
+                           accessibilityID: "stickersTool") { addFlow { model.pause(); ui.sheet = .stickers } },
+                EditorTool(id: "pip", symbol: "rectangle.on.rectangle", title: tr("Overlay", "오버레이"), disabled: empty, accessibilityID: "decorOverlay") {
+                    addFlow { ui.sheet = .addOverlay }
+                },
+                panel("photoEffects", "person.crop.rectangle", tr("Photo effects", "사진 효과"), .photoEffects),
+                EditorTool(id: "mediaPhoto", symbol: "photo", title: tr("Photo overlay", "사진 겹치기"), disabled: empty) { ui.mediaMenu = false; addFlow { ui.showImagePicker = true } },
+                EditorTool(id: "mediaImageFile", symbol: "doc.richtext", title: tr("Image file", "이미지 파일"), disabled: empty, label: tr("Add picture from Files", "파일 앱 이미지 추가")) { ui.mediaMenu = false; addFlow { ui.filePick = .image } },
+                ]
+            case .sound:
+                return [
+                EditorTool(id: "clipSound", symbol: "speaker.wave.2", title: tr("Clip audio", "원본 소리"),
+                           disabled: target == nil || targetDeleted || target?.timelapse != nil,
+                           accessibilityID: "clipSound") { model.pause(); ui.sheet = .adjust },
+                EditorTool(id: "music", symbol: "music.note", title: tr("Music", "음악"), disabled: empty) { addFlow { ui.showAudioMenu = true } },
+                EditorTool(id: "soundEffects", symbol: "sparkles", title: tr("Effects", "효과음"), disabled: empty, label: tr("Sound effects", "효과음"),
+                           accessibilityID: "soundEffectsTool") { addFlow { ui.sheet = .soundEffects } },
+                EditorTool(id: "detachSound", symbol: "speaker.wave.2.circle", title: tr("Detach sound", "소리 분리"),
+                           disabled: target == nil || targetDeleted || target?.isMuted == true) { model.detachTargetCutSound() },
+                EditorTool(id: "speech", symbol: "waveform.badge.mic", title: tr("Voice & AI", "음성·AI"), accessibilityID: "speechStudio") { addFlow { model.pause(); ui.sheet = .speechStudio } },
+                ]
+            case .color:
+                return [
+                EditorTool(id: "look", symbol: "camera.filters", title: tr("Filter", "필터"), disabled: target == nil || targetDeleted,
+                           why: offReason, accessibilityID: "lookTool") { ui.colorTab = 0; ui.sheet = .look },
+                EditorTool(id: "grade", symbol: "slider.horizontal.3", title: tr("Adjust", "색보정"), disabled: target == nil || targetDeleted,
+                           why: offReason, accessibilityID: "gradeTool") { ui.colorTab = 1; ui.sheet = .look },
+                EditorTool(id: "matchCamera", symbol: "eyedropper", title: tr("Match color", "색 맞춤"),
+                           disabled: target == nil || targetDeleted, accessibilityID: "matchCamera") {
+                    model.pause()
+                    ui.pagePanel = .matchCamera
+                },
+                EditorTool(id: "compare", symbol: "rectangle.split.2x1", title: tr("Compare", "비교"), disabled: target?.look == nil || targetDeleted,
+                           accessibilityID: "compareTool") { ui.colorTab = 2; ui.sheet = .look },
+                ]
+            case .cuts: break
+            }
+            let spot = targetDissolveSpot
+            var row = [
+                EditorTool(id: "split", symbol: "scissors", title: tr("Split", "분할"), disabled: empty) { model.split() },
+                deleteOrRestore,
+                EditorTool(id: "transition", symbol: "square.righthalf.filled", title: tr("Transition", "전환"),
+                           disabled: spot == nil, why: EditorGuide.Why.noNextPiece) {
+                    if let spot { ui.sheet = .dissolve(spot) }
+                },
+                EditorTool(id: "media", symbol: "plus.rectangle", title: tr("Add", "추가"), accessibilityID: "mediaTool") {
+                    model.clearSelection(); ui.mediaMenu = true
+                },
+                panel("analyzeScenes", "waveform", tr("AI draft", "AI 컷 초안"), .analyze),
+                panel("silence", "waveform.slash", tr("Silence", "무음 찾기"), .silence),
+                panel("safeGuide", "viewfinder", tr("Safe area", "안전영역"), .safeArea),
+            ]
+            if targetDeleted {
+                row.insert(review, at: 0)
+            } else if model.stripClips.removed > 0 {
+                row.insert(EditorTool(id: "recover", symbol: "arrow.uturn.backward.circle", title: tr("Restore", "복원"),
+                                      accessibilityID: "restoreFromCuts") {
+                    model.pause()
+                    ui.sheet = .removedScenes
+                }, at: 2)
+            }
             row.append(EditorTool(id: "overlayAdd", symbol: "rectangle.on.rectangle", title: tr("Overlay", "오버레이"), disabled: empty, accessibilityID: "addOverlayTool") {
-                addFlow { model.pendingEmptySeconds = nil; model.pendingEmptyStart = nil; ui.sheet = .addOverlay }
+                addFlow { model.switchPage(to: .finish); ui.sheet = .addOverlay }
             })
             return row
         }
@@ -312,6 +411,17 @@ struct EditorToolDirectory: View {
     let choose: (EditorTool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // Results stay within the active mode, including while a clip is selected.
+    private var searchPrompt: String {
+        switch toolbox.model.page {
+        case .cuts: tr("Search cut tools", "컷 도구 검색")
+        case .captions: tr("Search caption tools", "자막 도구 검색")
+        case .finish: tr("Search decor tools", "꾸밈 도구 검색")
+        case .sound: tr("Search sound tools", "소리 도구 검색")
+        case .color: tr("Search color tools", "색감 도구 검색")
+        }
+    }
     @State private var category: String?
 
     private struct Grouping: Identifiable {
@@ -322,23 +432,22 @@ struct EditorToolDirectory: View {
 
     private var groups: [Grouping] {
         let main = toolbox.tools(for: .main)
-        let sound = ["speech", "music", "soundEffects"]
-        let captions = ["text", "subtitleFile", "subtitleListMain", "stickers", "overlayAdd"]
+
         var result: [Grouping] = []
         switch toolbox.context {
         case .audio, .subtitle, .overlay, .gap:
             result.append(Grouping(tr("Edit selection", "선택한 항목 편집"), toolbox.tools))
         default:
-            if toolbox.model.targetCut != nil {
+            if toolbox.model.page == .cuts, toolbox.model.targetCut != nil {
                 let scene = toolbox.tools(for: .cut)
-                let primary = ["review", "split", "removeLeft", "removeRight", "delete", "mute"]
+                let primary = ["review", "split", "removeLeft", "removeRight", "delete"]
                 result.append(Grouping(tr("Edit this scene", "현재 장면 편집"), primary.compactMap { id in
                     scene.first { $0.id == id }
                 }))
                 result.append(Grouping(tr("More clip tools", "효과·속도·기타"), scene.filter { !primary.contains($0.id) }))
             }
         }
-        if toolbox.model.project.cuts.contains(where: \.isDeleted) {
+        if toolbox.model.page == .cuts, toolbox.model.project.cuts.contains(where: \.isDeleted) {
             result.append(Grouping(tr("Recovery", "복원"), [
                 EditorTool(id: "removed", symbol: "clock.arrow.circlepath", title: tr("Removed scenes", "지운 장면")) {
                     toolbox.ui.sheet = .removedScenes
@@ -346,11 +455,14 @@ struct EditorToolDirectory: View {
             ]))
         }
         result.append(Grouping(tr("Add video or photo", "영상·사진 추가"), toolbox.tools(for: .media)))
-        result.append(Grouping(tr("Text and decoration", "자막·꾸미기"), main.filter { captions.contains($0.id) }))
-        result.append(Grouping(tr("Voice, music and effects", "음성·음악·효과음"), main.filter { sound.contains($0.id) }))
+        result.append(Grouping(toolbox.model.page.title, main.filter { !["split", "delete", "transition", "review", "recover", "media"].contains($0.id) }))
+        let term = searchTerm
+        if term.isEmpty { return result.filter { !$0.items.isEmpty } }
         return result.compactMap { group in
-            let tools = group.items.filter {
-                query.isEmpty || [group.id, $0.title, $0.label ?? "", $0.id].contains { $0.localizedCaseInsensitiveContains(query) }
+            let tools = group.items.filter { tool in
+                var names = [group.id, tool.title, tool.label ?? "", tool.id]
+                if tool.id == "workshop" { names += VideoWorkshop.searchTerms }
+                return names.contains { $0.localizedCaseInsensitiveContains(term) }
             }
             return tools.isEmpty ? nil : Grouping(group.id, tools)
         }
@@ -358,7 +470,7 @@ struct EditorToolDirectory: View {
 
     var body: some View {
         let sections = groups
-        let results = sections.filter { category == nil || !query.isEmpty || category == $0.id }
+        let results = sections.filter { category == nil || !searchTerm.isEmpty || category == $0.id }
         NavigationStack {
             List {
                 ForEach(results) { group in
@@ -390,7 +502,7 @@ struct EditorToolDirectory: View {
                 }
             }
             .safeAreaInset(edge: .top) {
-                if query.isEmpty {
+                if searchTerm.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             categoryButton(tr("All", "전체"), id: nil)
@@ -400,9 +512,9 @@ struct EditorToolDirectory: View {
                 }
             }
             .onChange(of: query) { category = nil }
-            .overlay { if results.isEmpty { ContentUnavailableView.search(text: query) } }
+            .overlay { if results.isEmpty { ContentUnavailableView.search(text: searchTerm) } }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: tr("Try Text, Music or Crop", "자막, 음악, 자르기 등 검색"))
+                        prompt: searchPrompt)
             .navigationTitle(tr("Editing tools", "편집 도구"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Close", "닫기")) { dismiss() } }

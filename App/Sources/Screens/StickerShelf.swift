@@ -2,7 +2,11 @@ import BOKKICore
 import SwiftUI
 import CoreText
 
-private struct Sticker: Decodable, Identifiable {
+struct Sticker: Decodable, Identifiable {
+    private static let names = Set(library.map(\.id))
+    static func isDecoration(_ name: String) -> Bool {
+        name.hasPrefix("BOKKI-Title-") || names.contains(name)
+    }
     let id, ko, en, glyph, nameKO: String
     var name: String { tr(id.replacingOccurrences(of: "-", with: " "), nameKO) }
     var category: String { tr(en, ko) }
@@ -153,7 +157,7 @@ struct StickerShelf: View {
             }
             .navigationTitle(tr("Stickers", "스티커와 화살표")).navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: tr("Name or category", "이름 또는 분류 검색"))
-            .toolbar { Button(tr("Close", "닫기")) { dismiss() } }
+            .toolbar { Button(tr("Close", "닫기")) { dismiss() }.accessibilityIdentifier("closeStickerShelf") }
         }
         .disabled(insertion != nil)
         .interactiveDismissDisabled(insertion != nil)

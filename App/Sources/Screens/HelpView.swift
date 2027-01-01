@@ -5,11 +5,12 @@ import SwiftUI
 /// what the marks on the screen mean, and what every tool does. Opened from the start screen, the More menu, the hint
 /// bar and Settings. The wording names things as they look on screen and uses the tools' own labels in quotes.
 struct HelpView: View {
+    var currentTip: String? = nil
     var onClose: (() -> Void)?
 
     var body: some View {
         NavigationStack {
-            HelpContent()
+            HelpContent(currentTip: currentTip)
                 .navigationTitle(tr("How to use", "사용법"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -25,8 +26,12 @@ struct HelpView: View {
 
 /// The guide's list, without a navigation stack of its own (Settings pushes it).
 struct HelpContent: View {
+    var currentTip: String? = nil
     var body: some View {
         List {
+            if let currentTip {
+                Section(tr("For this edit", "지금 편집할 때")) { Text(currentTip) }
+            }
             Section {
                 ForEach(Array(HelpText.overview.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: BKSpacing.md) {
@@ -42,8 +47,8 @@ struct HelpContent: View {
             } header: {
                 Text(tr("The whole job, in order (step 3 only if you like)", "편집 순서 (3번은 원할 때만)"))
             } footer: {
-                BKSectionFooter(text: tr("Your original video is never changed, a deleted part stays (hatched) and can be restored, and every step can be undone.",
-                                         "원본 영상은 바뀌지 않고, 지운 부분은 빗금으로 남아 언제든 되살릴 수 있으며, 모든 동작은 되돌릴 수 있습니다."))
+                BKSectionFooter(text: tr("Your original video is never changed and hatched scenes can be restored. Return to the tab you edited to undo the last change.",
+                                         "원본 영상은 바뀌지 않아요. 빗금으로 남은 장면은 다시 살릴 수 있어요. 마지막 편집은 해당 탭에서 되돌리세요."))
             }
 
             Section(tr("How do I…", "이럴 땐 이렇게")) {
@@ -129,9 +134,9 @@ enum HelpText {
                  detail: tr("Split where the unwanted part begins and ends, then delete that piece.",
                             "빼고 싶은 부분의 시작과 끝에서 분할하고, 그 조각을 삭제합니다.")),
             Line(title: tr("Add a subtitle or music (if you like)", "자막·음악 넣기 (원할 때만)"),
-                 detail: tr("Subtitle and Music are in the tools at the bottom.", "아래 메뉴의 자막, 음악으로 넣습니다.")),
+                 detail: tr("Use Captions for text and translation. Use Decor for graphics, Sound for audio and Color for filters.", "‘자막’에서 자막과 번역을, ‘꾸밈’에서 제목을 넣어요. 음악은 ‘소리’, 필터는 ‘색감’에 있어요.")),
             Line(title: tr("Save", "저장"),
-                 detail: tr("Export at the top right saves a new video to your library.", "오른쪽 위 내보내기를 누르면 새 영상이 앨범에 저장됩니다.")),
+                 detail: tr("You can export right from Cuts. Tap Export at the top right to save a new video.", "‘컷’에서 바로 저장할 수 있어요. 오른쪽 위 내보내기를 누르면 새 영상이 앨범에 저장됩니다.")),
         ]
     }
 
@@ -145,8 +150,8 @@ enum HelpText {
                    ]),
             Recipe(id: "trim", symbol: "arrow.left.and.right.square", title: tr("Cut off the beginning or the end", "앞부분이나 뒷부분 잘라내기"),
                    steps: [
-                    tr("Tap the video on the timeline. It gets a yellow frame.", "타임라인에서 영상을 누릅니다. 노란 테두리가 생깁니다."),
-                    tr("Drag the front or back end of the yellow frame inwards.", "노란 테두리의 앞쪽 끝이나 뒤쪽 끝을 안쪽으로 끕니다."),
+                    tr("Tap the video on the timeline. It gets a selection frame.", "타임라인에서 영상을 누릅니다. 선택 테두리가 생깁니다."),
+                    tr("Drag the front or back end of the selection frame inwards.", "선택 테두리의 앞쪽 끝이나 뒤쪽 끝을 안쪽으로 끕니다."),
                     tr("What you cut off stays as a hatched piece and is left out of the saved video.", "줄인 만큼은 빗금 조각으로 남고, 저장한 영상에는 들어가지 않습니다."),
                    ]),
             Recipe(id: "restore", symbol: "arrow.uturn.backward.circle", title: tr("Bring back a deleted part", "지운 부분 되살리기"),
@@ -171,12 +176,12 @@ enum HelpText {
                    note: tr("When you export, \"Burn into the video\" puts the words into the picture.", "내보낼 때 '영상에 입히기'가 켜져 있으면 글자가 영상에 들어갑니다.")),
             Recipe(id: "speech", symbol: "waveform.badge.mic", title: tr("Make captions or add narration", "말소리로 자막 만들기와 내레이션 넣기"),
                    steps: [
-                    tr("Open Voice & AI and choose Captions. Prepare the audio and listen. Turn on Include added audio if you want recordings and music too.",
-                       "‘음성·AI’에서 ‘자동 자막’을 선택하고 ‘기기에서 소리 준비하기’를 눌러 들어보세요. 녹음과 음악도 필요하면 ‘추가한 소리도 포함’을 켜세요."),
-                    tr("Enter your ElevenLabs key, tap Create captions and confirm the upload. You can edit the words on the timeline.",
-                       "ElevenLabs 키를 입력하고 ‘자동 자막 만들기’를 누른 뒤 전송을 확인하세요. 만든 자막은 타임라인에서 고칠 수 있어요."),
-                    tr("To narrate, place the white line first. In Narrator, load voices, choose one and enter your text. Generate, listen and insert.",
-                       "내레이션을 시작할 곳에 흰 선을 놓으세요. ‘AI 내레이션’에서 목소리를 불러와 고르고 글을 입력하세요. 음성을 만든 뒤 들어보고 현재 위치에 넣으세요."),
+                    tr("For on-device speech, open AI draft in Cuts. Review the lines in Captions → From speech before inserting.",
+                       "‘컷’의 ‘AI 컷 초안’에서 기기 내 음성 인식을 실행하세요. ‘자막’의 ‘대사로 자막’에서 검토한 뒤 넣을 수 있어요."),
+                    tr("To use ElevenLabs, open it in Captions. Check the audio, enter your key and confirm the upload.",
+                       "외부 음성 인식은 ‘자막’에서 ‘ElevenLabs’를 고르세요. 소리를 확인한 뒤 키를 입력하고 전송을 승인하세요."),
+                    tr("To narrate, place the white line first. In Sound → Voice & AI, load voices, choose one and enter your text. Generate, listen and insert.",
+                       "내레이션을 시작할 곳에 흰 선을 놓으세요. ‘소리’의 ‘음성·AI’에서 목소리를 불러와 고르고 글을 입력하세요. 음성을 만든 뒤 들어보고 현재 위치에 넣으세요."),
                    ],
                    note: tr("ElevenLabs may charge your account. Record uses your microphone without an API key.",
                             "ElevenLabs 사용료가 발생할 수 있어요. ‘직접 녹음’은 키 없이 마이크로 녹음해요.")),
@@ -194,11 +199,11 @@ enum HelpText {
                    steps: [
                     tr("Tap Music and choose \"Add music from Files\". The music file has to be in the Files app.", "'음악'을 누르고 '파일 앱에서 음악 추가'를 고릅니다. 음악 파일이 파일 앱에 있어야 합니다."),
                     tr("Tap the music, then Volume·Fade to set how loud it is and how it fades in and out.", "음악을 누르고 '볼륨·페이드'로 크기와 서서히 커지고 작아지는 길이를 맞춥니다."),
-                    tr("To turn the video's own sound down, tap the video, then Speed/Volume.", "영상의 원래 소리를 줄이려면 영상을 누르고 '속도·볼륨'에서 볼륨을 내립니다."),
+                    tr("Move to the scene, then open Sound → Clip audio to turn down its volume.", "해당 장면으로 이동하고 ‘소리’에서 ‘원본 소리’를 눌러 볼륨을 낮추세요."),
                    ]),
             Recipe(id: "speed", symbol: "gauge.with.needle", title: tr("Make it faster or slower", "빠르게, 느리게"),
                    steps: [
-                    tr("Tap the piece, then Speed/Volume.", "조각을 누르고 '속도·볼륨'을 누릅니다."),
+                    tr("Tap the piece, then Speed.", "조각을 누르고 '속도'을 누릅니다."),
                     tr("Pick a speed under Constant, or a shape under Curve.", "'일정'에서 배속을 고르거나 '곡선'에서 모양을 고릅니다."),
                     tr("Tap Done.", "'완료'를 누릅니다."),
                    ]),
@@ -212,6 +217,12 @@ enum HelpText {
                     tr("Tap the size above the preview. Automatic framing fits the source footage.", "미리보기 위의 크기를 누르세요. 자동 맞춤은 기준 영상의 비율을 써요."),
                     tr("Turn off automatic framing to choose a vertical, square or horizontal frame.", "자동 맞춤을 끄면 세로, 정사각, 가로를 선택할 수 있어요."),
                     tr("Tap any thumbnail to keep its edges or fill the frame. Check the crop percentage, then tap Apply.", "각 미리보기를 눌러 여백을 두거나 화면을 채워 보세요. 잘리는 비율을 확인하고 ‘적용’을 누르세요."),
+                   ]),
+            Recipe(id: "framing", symbol: "arrow.up.left.and.arrow.down.right", title: tr("Fit, move or rotate a video", "화면 맞춤·크기·위치·회전"),
+                   steps: [
+                    tr("Tap Frame. Fit keeps the edges. Fill covers the canvas.", "‘화면 조정’을 누르세요. 전체를 보려면 ‘화면 맞춤’, 여백을 없애려면 ‘채우기’를 고르세요."),
+                    tr("Adjust size and position, then turn or mirror the picture.", "크기와 좌우·상하 위치를 조절하세요. 회전하거나 좌우를 뒤집을 수도 있어요."),
+                    tr("Drag to move. Pinch or rotate with two fingers. Choose This cut, Same source or All cuts, then tap Done.", "한 손가락으로 이동하고 두 손가락으로 크기와 각도를 조절하세요. 이 컷만, 같은 원본, 전체 컷 중 고르고 ‘완료’를 누르세요."),
                    ]),
             Recipe(id: "crop", symbol: "crop.rotate", title: tr("Crop or turn the picture", "화면 자르기, 돌리기"),
                    steps: [
@@ -235,15 +246,15 @@ enum HelpText {
             Entry(symbol: "poweron", name: tr("The white line", "흰 세로선"),
                   meaning: tr("Where you are in the video. It stays in the middle; slide the timeline to move the video under it.",
                               "지금 보고 있는 자리입니다. 선은 가운데에 있고, 타임라인을 밀면 영상이 그 아래로 지나갑니다.")),
-            Entry(symbol: "square", name: tr("The yellow frame", "노란 테두리"),
+            Entry(symbol: "square", name: tr("The selection frame", "선택 테두리"),
                   meaning: tr("What you selected. The tools at the bottom change to its tools; the arrow on the left goes back.",
-                              "고른 것입니다. 아래 메뉴가 그것의 메뉴로 바뀌고, 왼쪽 화살표로 돌아갑니다."), tint: .yellow),
+                              "고른 것입니다. 아래 메뉴가 그것의 메뉴로 바뀌고, 왼쪽 화살표로 돌아갑니다."), tint: .accentColor),
             Entry(symbol: "square.slash", name: tr("Hatched", "빗금"),
                   meaning: tr("A deleted part. It is left out of the saved video; tap it and Restore to bring it back.",
                               "지운 부분입니다. 저장한 영상에는 들어가지 않고, 누른 뒤 '복원'하면 돌아옵니다.")),
-            Entry(symbol: "minus", name: tr("The coloured line under a piece", "조각 아래의 색 줄"),
-                  meaning: tr("Green: copied exactly from the original. Blue: only the sound is made again. Orange: that part is made again (after a speed change, a transition, a crop).",
-                              "초록: 원본을 그대로 복사합니다. 파랑: 소리만 다시 만듭니다. 주황: 그 부분을 다시 만듭니다(속도, 전환, 자르기를 쓴 곳).")),
+            Entry(symbol: "minus", name: tr("The line under a piece", "조각 아래의 선"),
+                  meaning: tr("A solid line means the original is copied. Two lines mean only audio changes. Dashes show where video is encoded again.",
+                              "실선은 원본 복사, 두 줄은 소리만 다시 만드는 구간입니다. 점선 구간은 영상을 다시 인코딩합니다.")),
             Entry(symbol: "rectangle.stack", name: tr("The small numbered pictures", "번호가 붙은 작은 그림"),
                   meaning: tr("The videos in this edit. Drag one to reorder, ✕ to take it out.", "이 편집에 넣은 영상들입니다. 끌어서 순서를 바꾸고 ✕로 뺍니다.")),
             Entry(symbol: "plus.rectangle", name: tr("The dashed + rows", "점선 + 줄"),
@@ -269,8 +280,8 @@ enum HelpText {
 
     static var clipTools: [Entry] {
         [
-            Entry(symbol: "gauge.with.needle", name: tr("Speed/Volume", "속도·볼륨"),
-                  meaning: tr("How fast it plays, how loud it is, and fades at its ends.", "빠르기, 소리 크기, 처음과 끝의 페이드를 정합니다.")),
+            Entry(symbol: "gauge.with.needle", name: tr("Speed", "속도"),
+                  meaning: tr("Set a steady speed or choose a speed curve.", "일정한 배속이나 속도 곡선을 선택합니다.")),
             Entry(symbol: "square.righthalf.filled", name: tr("Transition", "전환"),
                   meaning: tr("The effect that leads into the next piece.", "다음 조각으로 넘어갈 때의 효과입니다.")),
             Entry(symbol: "crop.rotate", name: tr("Crop", "자르기"),

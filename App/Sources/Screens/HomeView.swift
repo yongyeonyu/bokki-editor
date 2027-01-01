@@ -34,6 +34,10 @@ struct HomeView: View {
         VStack(spacing: 0) {
             topBar
             controls
+            if filter == .today, displayedFilter == .today, group == .none, displayedGroup == .some(.none),
+               purpose == .clips, let today = sections.first {
+                todayActions(today)
+            }
             if group != .none, !shownSections.isEmpty { tabBar }
             if group == .trip, let trip = shownSections.first, trip.id.hasPrefix("trip-"),
                trip.assets.first?.creationDate != nil {
@@ -107,6 +111,25 @@ struct HomeView: View {
         return (0..<all.count).map { all.object(at: $0) }
     }
 
+    private func todayActions(_ section: AssetSection) -> some View {
+        let chosen = Set(selection)
+        let available = section.assets.reversed().map(\.localIdentifier).filter { !excluded.contains($0) && !chosen.contains($0) }
+        return HStack {
+            Text(available.isEmpty ? tr("No more videos from today.", "오늘 촬영한 영상 중 더 고를 영상이 없어요.") :
+                    tr("Oldest first. Review before adding.", "촬영 순서로 선택한 뒤 확인하고 추가하세요."))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if !available.isEmpty {
+                Button(tr("Select \(available.count)", "\(available.count)개 선택")) {
+                    selection.append(contentsOf: available)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("selectToday")
+                .accessibilityInputLabels([Text(tr("Select today's videos", "오늘 영상 선택"))])
+            }
+        }.padding(.horizontal).padding(.bottom, 6)
+    }
+
     private func tripActions(_ trip: AssetSection) -> some View {
         let chosen = Set(selection)
         let available = trip.assets.map(\.localIdentifier).filter { !excluded.contains($0) && !chosen.contains($0) }
@@ -142,6 +165,9 @@ struct HomeView: View {
                 HStack(spacing: BKSpacing.sm) {
                     ForEach(VideoFilter.allCases) { f in
                         BKChip(title: f.title, style: .solid, isSelected: filter == f) { filter = f }
+                            .accessibilityInputLabels(f == .today
+                                ? [Text(f.title), Text(tr("Today's videos", "오늘 영상")), Text(tr("Filmed today", "오늘 찍은 영상"))]
+                                : [Text(f.title)])
                     }
                 }
             }

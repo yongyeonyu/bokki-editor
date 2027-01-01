@@ -361,11 +361,12 @@ extension CreatorInbox {
     func openSample(store: ProjectStore, library: PhotoLibrary) async {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.fetchLimit = 32
+        // Export tests can push the three named inputs beyond the first page of the QA library.
         let result = PHAsset.fetchAssets(with: options)
         let times: [String: Double] = ["bk7-portrait.mov": 1, "cam-still.jpg": 3, "bk7-landscape.mov": 10]
         var found: [String: [String: Any]] = [:]
         for index in 0..<result.count {
+            if found.count == times.count { break }
             let asset = result.object(at: index)
             guard let name = PHAssetResource.assetResources(for: asset).first?.originalFilename,
                   let time = times[name], found[name] == nil else { continue }

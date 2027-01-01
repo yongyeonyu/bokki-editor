@@ -1,0 +1,6 @@
+// Opt-in via xcodebuild -xcconfig ... EDITOR_BLOOD_DIR=<absolute path to run.*>
+EDITOR_BLOOD_SLICE[sdk=iphoneos*] = ios-arm64
+EDITOR_BLOOD_SLICE[sdk=iphonesimulator*] = ios-sim-arm64
+SWIFT_INCLUDE_PATHS = $(inherited) "$(EDITOR_BLOOD_DIR)/$(EDITOR_BLOOD_SLICE)"
+OTHER_LDFLAGS = $(inherited) "$(EDITOR_BLOOD_DIR)/$(EDITOR_BLOOD_SLICE)/libeditorqa.a"
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) EDITOR_BLOOD_REQUIRED

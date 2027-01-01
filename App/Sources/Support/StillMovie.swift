@@ -11,7 +11,7 @@ enum StillMovie {
     }
 
     /// The image, no larger than `maxSide` on its long side, from picture data (any format ImageIO reads).
-    static func image(from data: Data, maxSide: CGFloat = 1920) -> CGImage? {
+    nonisolated static func image(from data: Data, maxSide: CGFloat = 1920) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxSide]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)

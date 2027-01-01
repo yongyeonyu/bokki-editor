@@ -24,7 +24,7 @@ public struct SubtitleCue: Codable, Hashable, Sendable {
 /// the style puts it) and goes through the overlay path, so only the seconds a subtitle shows are re-encoded.
 enum SubtitleBurn {
     /// The frame-sized transparent picture with the subtitle in it, `size` in display pixels.
-    static func image(text: String, style: SubtitleStyle, size: CGSize) -> CGImage? {
+    static func image(text: String, style: SubtitleStyle, size: CGSize, emphasis: NSRange? = nil) -> CGImage? {
         let width = Int(size.width.rounded()), height = Int(size.height.rounded())
         guard width > 8, height > 8, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
@@ -45,7 +45,12 @@ enum SubtitleBurn {
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1),
             NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
         ]
-        let framesetter = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let styled = NSMutableAttributedString(string: text, attributes: attributes)
+        if let emphasis {
+            styled.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                                value: CGColor(red: 1, green: 0.82, blue: 0.2, alpha: 1), range: emphasis)
+        }
+        let framesetter = CTFramesetterCreateWithAttributedString(styled)
         let maxWidth = CGFloat(width) * 0.92 - fontSize
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: 0), nil, CGSize(width: maxWidth, height: .greatestFiniteMagnitude), nil)
         let boxWidth = ceil(fit.width + fontSize), boxHeight = ceil(fit.height + fontSize * 0.5)
@@ -60,6 +65,11 @@ enum SubtitleBurn {
         }
         let textRect = box.insetBy(dx: fontSize / 2, dy: fontSize * 0.25)
         let path = CGPath(rect: textRect, transform: nil)
+        if style.shadow > 0 {
+            context.setShadow(offset: CGSize(width: 0, height: -fontSize * 0.08), blur: fontSize * 0.12,
+                              color: CGColor(gray: 0, alpha: style.shadow))
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
         if style.outline > 0 {
             // Draw the outline first, then the styled letters.
             var stroked = attributes
@@ -70,6 +80,7 @@ enum SubtitleBurn {
         }
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
         CTFrameDraw(frame, context)
+        if style.shadow > 0 { context.endTransparencyLayer() }
         return context.makeImage()
     }
 
@@ -95,10 +106,21 @@ enum SubtitleBurn {
     static func overlays(for cues: [SubtitleCue], style: SubtitleStyle, canvas: CGSize, files: inout [URL]) async throws -> [OverlaySegment] {
         var result: [OverlaySegment] = []
         for cue in cues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && CMTimeCompare(cue.duration, .zero) > 0 {
-            guard let picture = image(text: cue.text, style: cue.style ?? style, size: canvas) else { continue }
+            let resolved = cue.style ?? style
+            let words = resolved.wordHighlight == true ? CaptionWords.ranges(cue.text) : []
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("bokki-subtitle-\(UUID().uuidString).mov")
             files.append(url)
-            try await StillMovie.write(picture, seconds: Int(cue.duration.seconds.rounded(.up)) + 1, to: url)
+            if words.isEmpty {
+                guard let picture = image(text: cue.text, style: resolved, size: canvas) else { throw CoreError("Subtitle image") }
+                try await StillMovie.write(picture, seconds: Int(cue.duration.seconds.rounded(.up)) + 1, to: url)
+            } else {
+                let times = words.indices.map { CMTime(seconds: cue.duration.seconds * Double($0) / Double(words.count), preferredTimescale: 600000) }
+                try await StillMovie.sequence(times: times, duration: cue.duration, alpha: true, to: url) { i in
+                    guard let frame = image(text: cue.text, style: resolved, size: canvas, emphasis: NSRange(words[i], in: cue.text))
+                    else { throw CoreError("Subtitle image") }
+                    return frame
+                }
+            }
             result.append(OverlaySegment(source: SourceRef(url: url), start: RationalTime(.zero), end: RationalTime(cue.duration), outputStart: cue.start,
                                          style: OverlayStyle(opacity: 1, scale: 1, centerX: 0.5, centerY: 0.5), volume: 0, lane: 3))
         }

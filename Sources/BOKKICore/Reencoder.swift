@@ -201,7 +201,7 @@ struct VideoEncoderConfig {
         let fps = try await video.load(.nominalFrameRate)
         let sourceRate = try await video.load(.estimatedDataRate)
         // a chosen frame rate gets a clock that holds it (29.97 on a 600-tick clip came out 20/20/20/21 ticks apart)
-        let timescale = ConformTarget.clock(holding: output?.frameRate, from: try await video.load(.naturalTimeScale))
+        let timescale = ConformTarget.renderClock(chosen: output?.frameRate, nominal: Double(fps), source: try await video.load(.naturalTimeScale))
 
         let subtype = CMFormatDescriptionGetMediaSubType(format)
         let codec: AVVideoCodecType

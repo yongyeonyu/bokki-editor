@@ -113,3 +113,56 @@ final class MixedCanvasTests: XCTestCase {
         XCTAssertGreaterThan(rgb[mid + 20 * 4], 180)
     }
 }
+
+extension MixedCanvasTests {
+    func testResetInheritedFillAfterFramingOneSplitCut() throws {
+        var project = EditProject(name: "Split")
+        let a = clip("a", size: wide, seconds: 4), b = clip("b", size: tall)
+        project.addClip(a)
+        project.addClip(b)
+        let parts = try project.split(atTimeline: CMTime(value: 2, timescale: 1), snap: { _, t in t })
+        project.setClipFill(clipID: a.id, fill: true)
+        project.setClipFill(clipID: b.id, fill: false)
+        let framing = ClipAdjust(angle: 12, zoom: 1.5, offsetX: 0.2)
+        project.setFrame(cutID: parts.left, adjust: framing)
+        var draft = project.frameOverrides
+        let examples = project.frameGuides(target: tall, fill: false, overrides: draft) {
+            $0 == a.id ? self.wide : self.tall
+        }.filter { $0.percent > 0 }
+        let keys = FrameGuide.resetKeys(for: examples)
+        XCTAssertEqual(keys, Set([a.id, parts.left, parts.right]))
+        XCTAssertTrue(keys.contains { draft[$0] != nil })
+        for key in keys { draft[key] = nil }
+        project.applyFrameOverrides(draft)
+        let saved = try EditProject.decode(project.jsonData())
+        XCTAssertNil(saved.pictureFill(for: saved.cuts[0]))
+        XCTAssertNil(saved.pictureFill(for: saved.cuts[1]))
+        XCTAssertEqual(saved.pictureAdjust(for: saved.cuts[0]), framing)
+        XCTAssertEqual(saved.pictureFill(for: saved.cuts[2]), false)
+    }
+
+    func testSourceResetPreservesUnchangedCutOverride() {
+        var project = EditProject(name: "Frame")
+        let source = clip("a", size: wide)
+        project.addClip(source)
+        project.setClipFill(clipID: source.id, fill: true)
+        let id = project.cuts[0].id
+        project.setFrame(cutID: id, adjust: ClipAdjust(), fill: false)
+        project.applyFrameOverrides([id: false])
+        XCTAssertEqual(project.frameOverrides, [id: false])
+    }
+
+    func testFinalierWarnsForFitOrFillAlone() {
+        var project = EditProject(name: "Transfer")
+        let source = clip("a", size: wide)
+        project.addClip(source)
+        XCTAssertTrue(FinalierExport.editNotes(project).isEmpty)
+        for fill in [false, true] {
+            project.setClipFill(clipID: source.id, fill: fill)
+            XCTAssertFalse(FinalierExport.editNotes(project).isEmpty)
+            project.setClipFill(clipID: source.id, fill: nil)
+            project.setFrame(cutID: project.cuts[0].id, adjust: ClipAdjust(), fill: fill)
+            XCTAssertFalse(FinalierExport.editNotes(project).isEmpty)
+        }
+    }
+}

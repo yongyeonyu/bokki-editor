@@ -22,6 +22,7 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
     public var lane: Int
     /// What the sound is for. nil in projects saved before version 7: see `resolvedKind`.
     public var kind: Kind?
+    public var duckUnderCaptions: Bool?
     /// Keys of the saved sound this build does not know, written back unchanged.
     public var extra: [String: ProjectJSON]?
 
@@ -44,7 +45,7 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
         self.volume = volume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.lane = lane; self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, fileName, displayName, start, end, timelineStart, volume, fadeIn, fadeOut, lane, kind }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, clipID, fileName, displayName, start, end, timelineStart, volume, fadeIn, fadeOut, lane, kind, duckUnderCaptions }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -57,6 +58,7 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
         fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
         fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
         lane = try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0
+        duckUnderCaptions = try c.decodeIfPresent(Bool.self, forKey: .duckUnderCaptions)
         kind = try? c.decodeIfPresent(Kind.self, forKey: .kind)
         var kept = UnknownKeys.read(from: decoder, known: CodingKeys.allCases.map(\.stringValue)) ?? [:]
         if kind == nil, let raw = UnknownKeys.raw("kind", from: decoder), raw != .null { kept["kind"] = raw }   // a kind a newer build added
@@ -75,6 +77,7 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
         try c.encode(fadeIn, forKey: .fadeIn)
         try c.encode(fadeOut, forKey: .fadeOut)
         try c.encode(lane, forKey: .lane)
+        try c.encodeIfPresent(duckUnderCaptions, forKey: .duckUnderCaptions)
         try c.encodeIfPresent(kind, forKey: .kind)
         try UnknownKeys.write(extra, to: encoder, skipping: kind != nil ? ["kind"] : [])
     }
@@ -87,6 +90,7 @@ public struct AudioClip: Codable, Hashable, Identifiable, Sendable {
 
 /// A sound layer of the output as the plan carries it: where it plays, how loud, with which fades. Several can lie over one another.
 public struct AudioSegment: Codable, Hashable, Sendable {
+    public var speechEnvelope: [FadePoint]?
     public var source: SourceRef
     public var start: RationalTime
     public var end: RationalTime
@@ -213,4 +217,34 @@ extension EditProject {
 
     /// Where an audio clip plays in the OUTPUT (the base closes up over deleted cuts).
     public func outputStart(of audio: AudioClip) -> CMTime { keptTime(forTimeline: audio.timelineStart.cmTime) }
+}
+
+extension EditProject {
+    /// Subtitles supply dialogue timing. Do not open a microphone or send sound to a service.
+    public func dialogueGain(for clip: AudioClip, timeline: CMTimeRange, fadeIn: Double, fadeOut: Double) -> [FadePoint]? {
+        guard clip.duckUnderCaptions == true, clip.resolvedKind == .music else { return nil }
+        let length = timeline.duration.seconds
+        var spans = [(Double, Double)]()
+        for cue in resolvedSubtitles() where !cue.segment.isGap && !cue.segment.text.isEmpty {
+            let a = (cue.start - timeline.start).seconds
+            let b = (cue.end - timeline.start).seconds
+            guard b > 0, a < length, b > a else { continue }
+            if let last = spans.last, a - last.1 <= 0.45 {
+                spans[spans.count - 1].1 = max(last.1, b)
+            } else { spans.append((a, b)) }
+        }
+        guard !spans.isEmpty else { return nil }
+        let base = FadeEnvelope.points(fadeIn: fadeIn, fadeOut: fadeOut, duration: length)
+        var keys = Set(base.map(\.time))
+        for (a, b) in spans {
+            for time in [a - 0.15, a, b, b + 0.3] where time > 0 && time < length { keys.insert(time) }
+        }
+        var index = 0
+        return keys.sorted().map { t in
+            while index < spans.count - 1 && t >= spans[index].1 + 0.3 { index += 1 }
+            let (a, b) = spans[index]
+            let relief = min(1, max(0, max((a - t) / 0.15, (t - b) / 0.30)))
+            return FadePoint(time: t, gain: (0.28 + 0.72 * relief) * FadeEnvelope.gain(base, at: t))
+        }
+    }
 }

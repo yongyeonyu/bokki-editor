@@ -4,6 +4,7 @@
 <dict>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>bokkibyoa</string>
 		<string>bokkicam</string>
 		<string>bokkifilter</string>
 		<string>bokkiencoder</string>

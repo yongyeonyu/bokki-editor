@@ -1,0 +1,63 @@
+Swift
+QA01F
+preview Loading 4K (0.0, 80.0, 1006.0, 427.0)
+PCM median=0.8251249964814633 signature=26813.3275244236
+preview Dial paused (0.0, 80.0, 1006.0, 537.0)
+preview Dial paused (0.0, 80.0, 1006.0, 527.0)
+preview Dial paused (0.0, 80.0, 1006.0, 531.0)
+preview Dial paused (0.0, 80.0, 1006.0, 599.0)
+preview Dial paused (0.0, 80.0, 1006.0, 427.0)
+preview Dial paused (0.0, 80.0, 1006.0, 599.0)
+preview Dial paused (0.0, 80.0, 1006.0, 531.0)
+preview Dial paused (0.0, 80.0, 1006.0, 527.0)
+preview Dial paused (0.0, 80.0, 1006.0, 537.0)
+preview Dial paused (0.0, 80.0, 1006.0, 427.0)
+Dial paused MiB=42.3/50.2/49.8 n=202 p95=12.7 max=31.4 over34=0 actionMax=0.0 thermal=0
+2345154321 #10 w1 min106 f28.9 s0.2
+n178 med8.3 max34.5 >34:1 pre8.6
+play0 stop0 swap0 dt0.00
+cross34.5 after13.6
+waits_ms=28.86,16.40,17.22,16.54,19.93,14.46,18.81,16.52,26.52,22.42
+preview Dial playing (0.0, 80.0, 1006.0, 537.0)
+preview Dial playing (0.0, 80.0, 1006.0, 527.0)
+preview Dial playing (0.0, 80.0, 1006.0, 531.0)
+preview Dial playing (0.0, 80.0, 1006.0, 599.0)
+preview Dial playing (0.0, 80.0, 1006.0, 427.0)
+preview Dial playing (0.0, 80.0, 1006.0, 599.0)
+preview Dial playing (0.0, 80.0, 1006.0, 531.0)
+preview Dial playing (0.0, 80.0, 1006.0, 527.0)
+preview Dial playing (0.0, 80.0, 1006.0, 537.0)
+preview Dial playing (0.0, 80.0, 1006.0, 427.0)
+Dial playing MiB=58.6/64.5/62.1 n=208 p95=11.4 max=22.4 over34=0 actionMax=0.0 thermal=0
+2345154321 #10 w1 min105 f20.7 s0.1
+n185 med8.3 max22.4 >34:0 pre8.5
+play10 stop0 swap0 dt1.62
+cross22.4 after12.7
+waits_ms=15.90,12.79,12.90,11.37,20.72,9.15,11.00,12.43,15.33,16.70
+batch=30
+batch=120
+batch=300
+CUTPROBE UHD | 30-seek MiB=50.3/67.7/63.0 n=183 p95=10.7 max=24.8 over34=0 actionMax=0.4 thermal=0 | settle_ms=0.00 | 30-edit MiB=63.0/63.0/51.0 n=213 p95=13.0 max=27.3 over34=0 actionMax=0.8 thermal=0 | 30-restore MiB=51.0/51.1/51.0 n=216 p95=11.9 max=24.0 over34=0 actionMax=1.4 thermal=0 | 30-play MiB=51.0/64.3/57.0 n=365 p95=9.5 max=21.3 over34=0 actionMax=0.1 thermal=0 | 120-seek MiB=51.5/68.9/58.3 n=185 p95=10.4 max=17.0 over34=0 actionMax=0.4 thermal=0 | settle_ms=0.00 | 120-edit MiB=58.3/58.3/51.1 n=212 p95=12.7 max=32.6 over34=0 actionMax=1.2 thermal=0 | 120-restore MiB=51.1/51.2/51.0 n=215 p95=13.5 max=23.3 over34=0 actionMax=1.2 thermal=0 | 120-play MiB=51.0/60.1/57.0 n=368 p95=8.4 max=35.9 over34=1 actionMax=0.1 thermal=0 | 300-seek MiB=51.5/68.9/55.9 n=185 p95=10.8 max=25.1 over34=0 actionMax=0.7 thermal=0 | settle_ms=0.00 | 300-edit MiB=55.9/56.1/51.1 n=212 p95=12.4 max=26.0 over34=0 actionMax=1.5 thermal=0 | 300-restore MiB=51.1/51.2/51.1 n=218 p95=12.7 max=26.2 over34=0 actionMax=1.4 thermal=0 | 300-play MiB=51.1/67.9/56.8 n=365 p95=8.6 max=50.0 over34=1 actionMax=0.1 thermal=0 | skipPlayer=2.684 timeline=3.683 | seconds=299.0/300.0 | playAfterDeleteMS=3.1
+120 edit.apply=0.9722916875034571
+120 play.save=24.58816667785868
+120 restore.apply=0.9184999798890203
+120 setup.apply=46.96141666499898
+120 setup.rebuild=46.407708345213905
+120 setup.save=18.344916665228084
+30 edit.apply=0.5501249979715794
+30 play.save=14.443000021856278
+30 restore.apply=1.003374985884875
+30 setup.apply=19.4631666818168
+30 setup.rebuild=19.113166665192693
+30 setup.save=12.320916663156822
+300 edit.apply=1.3120833318680525
+300 play.apply=0.4229166661389172
+300 play.save=43.62737500923686
+300 restore.apply=1.0967916459776461
+300 setup.apply=81.84487500693649
+300 setup.rebuild=81.48349999100901
+300 setup.save=34.05558332451619
+Loading 4K.apply=2.776124980300665
+Loading 4K.rebuild=2.7272916631773114
+Loading 4K.save=5.332541681127623
+swift=2675 native=0 failed=0 T0

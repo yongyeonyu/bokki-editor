@@ -23,6 +23,7 @@ struct ClipStrip: View {
     @State private var drag: (id: UUID, from: Int, dx: CGFloat, scroll0: CGFloat, fingerX: CGFloat)?
     @State private var stripFrame: CGRect = .zero
     @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var highlighted: UUID?
     /// How far the strip is scrolled, and how far it can be.
     @State private var scrollX: CGFloat = 0
     @State private var maxScroll: CGFloat = 0
@@ -85,15 +86,14 @@ struct ClipStrip: View {
     }
 
     var body: some View {
-        let project = model.project
-        let order = model.clipOrder
-        let current = model.cutAtPlayhead?.clipID
+        let project = model.sourceRail
+        let order = project.order
         if order.count > 1 || onAdd != nil {
             let fits = fits(order.count)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: BKSpacing.sm) {
                     ForEach(Array(order.enumerated()), id: \.element) { index, id in
-                        tile(index: index, id: id, project: project, isCurrent: id == current, order: order)
+                        tile(index: index, id: id, project: project, isCurrent: id == highlighted, order: order)
                             .id(id)
                     }
                     if let onAdd {
@@ -111,44 +111,55 @@ struct ClipStrip: View {
                 if edgeScroll == nil { scrollX = now[0] }
                 maxScroll = now[1]
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stripFrame = $0 }
+            // Only horizontal bounds affect reordering. Collapsing the strip
+            // and resizing the preview must not invalidate the tile hierarchy.
+            .onGeometryChange(for: CGRect.self) { proxy in
+                let frame = proxy.frame(in: .global)
+                return CGRect(x: frame.minX, y: 0, width: frame.width, height: 0)
+            } action: { stripFrame = $0 }
             .onChange(of: model.lastAddedClipID) { _, id in
-                guard let id else { return }
+                guard model.page == .cuts, let id else { return }
                 withAnimation { position.scrollTo(id: id, anchor: .center) }
-            }
-            // the video under the playhead stays in the middle: when it changes (the playhead crosses into another video)
-            // or when the strip appears, the strip moves it to the centre; not while a tile is being dragged
-            .onChange(of: current) { _, id in
-                guard let id, drag == nil else { return }
-                withAnimation(BKMotion.standard) { position.scrollTo(id: id, anchor: .center) }
-            }
-            .onAppear {
-                guard let current else { return }
-                position.scrollTo(id: current, anchor: .center)
             }
             .frame(height: metrics.clipStrip)
             .accessibilityIdentifier("clipStrip")
+            .modifier(ClipStripVisibility(model: model, height: metrics.clipStrip, onHide: {
+                edgeScroll?.cancel()
+                edgeScroll = nil
+                drag = nil
+            }, follow: { id, animate in
+                guard highlighted != id else { return }
+                highlighted = id
+                guard let id, drag == nil else { return }
+                withAnimation(animate ? BKMotion.standard : nil) {
+                    position.scrollTo(id: id, anchor: .center)
+                }
+            }))
         }
     }
 
-    private func tile(index: Int, id: UUID, project: EditProject, isCurrent: Bool, order: [UUID]) -> some View {
-        let clip = project.clip(id)
-        let allDeleted = project.cuts.filter { $0.clipID == id }.allSatisfy(\.isDeleted)
+    private func tile(index: Int, id: UUID, project: EditorModel.SourceRail, isCurrent: Bool, order: [UUID]) -> some View {
+        let clip = project.clips.first { $0.id == id }
+        let allDeleted = !project.kept.contains(id)
         let fresh = model.lastAddedClipID == id
         let duration = formatDuration(clip?.duration.seconds ?? 0)
         return Button {
+            guard model.page == .cuts else { return }
             model.jumpToClip(id)
             // the playhead may already be in this video, and then `current` does not change: move the strip here too
             withAnimation(BKMotion.standard) { position.scrollTo(id: id, anchor: .center) }
         } label: {
             BKClipTile(number: index + 1, duration: duration, isCurrent: isCurrent, isDeleted: allDeleted, isFresh: fresh) {
-                if let image = model.thumbnails[id]?.images.compactMap({ $0 }).first {
+                if let image = model.thumbnails[id]?.images.lazy.compactMap({ $0 }).first {
                     Image(uiImage: image).resizable().scaledToFill()
                 }
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("sourceTile-\(index)")
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .modifier(MoveByDrag(changed: { dx, fingerX in
+                                 guard model.page == .cuts else { return }
                                  if drag?.id != id {
                                      UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                      drag = (id, index, dx, scrollX, fingerX)
@@ -163,7 +174,7 @@ struct ClipStrip: View {
                              ended: {
                                  edgeScroll?.cancel()
                                  edgeScroll = nil
-                                 guard let done = drag, done.id == id else { return }
+                                 guard model.page == .cuts, let done = drag, done.id == id else { return }
                                  let to = Self.landing(from: done.from, dx: travelled(done), count: order.count, step: step)
                                  let others = order.filter { $0 != id }
                                  withAnimation(BKMotion.spring) {
@@ -177,9 +188,12 @@ struct ClipStrip: View {
         .accessibilityAction(named: tr("Move later", "뒤로 옮기기")) { if index + 1 < order.count { model.moveClip(id, before: index + 2 < order.count ? order[index + 2] : nil) } }
         .overlay(alignment: .topTrailing) {
             // the last video can't be removed (an edit needs at least one); undo brings a removed one back
-            if project.clips.count > 1 && project.cuts.contains(where: { $0.clipID == id && !$0.isDeleted }) {
+            if project.clips.count > 1 && !allDeleted {
                 BKRemoveBadge(accessibilityLabel: tr("Remove video \(index + 1)", "영상 \(index + 1) 삭제"),
-                              accessibilityID: "removeClip\(index + 1)") { model.removeClip(id) }
+                              accessibilityID: "removeClip\(index + 1)") {
+                    guard model.page == .cuts else { return }
+                    model.removeClip(id)
+                }
                     .padding(.trailing, -BKSpacing.xs)
                     .padding(.top, -BKSpacing.xs)
             }
@@ -190,6 +204,37 @@ struct ClipStrip: View {
         .zIndex(drag?.id == id ? 1 : 0)
         .animation(BKMotion.quick, value: aside(index, count: order.count))
         .animation(BKMotion.quick, value: drag?.id == id)
+    }
+}
+
+/// Observe the clock and dial outside the scroll content. Keep the last
+/// highlight while hidden, then reconcile once if playback crossed a clip.
+private struct ClipStripVisibility: ViewModifier {
+    let model: EditorModel
+    let height: CGFloat
+    let onHide: () -> Void
+    let follow: (UUID?, Bool) -> Void
+
+    private struct Focus: Equatable {
+        let visible: Bool
+        let clip: UUID?
+    }
+
+    func body(content: Content) -> some View {
+        let visible = model.page == .cuts
+        let focus = Focus(visible: visible, clip: visible ? model.cutAtPlayhead?.clipID : nil)
+        content
+            .frame(height: visible ? height : 0)
+            .opacity(visible ? 1 : 0)
+            .accessibilityHidden(!visible)
+            .allowsHitTesting(visible)
+            .onChange(of: focus, initial: true) { old, new in
+                if new.visible {
+                    follow(new.clip, old.visible && old.clip != nil && old != new)
+                } else if old.visible {
+                    onHide()
+                }
+            }
     }
 }
 

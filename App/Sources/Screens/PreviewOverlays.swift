@@ -13,7 +13,7 @@ struct StillLayers: View {
                     if model.time >= layer.timelineStart.cmTime, model.time < layer.timelineEnd,
                        let image = model.stillPictures[layer.clipID], let size = model.displaySize(of: layer.clipID) {
                         let layout = OverlayHandles.Layout(canvas: canvas, picture: size, area: area.size)
-                        let style = layer.style
+                        let style = layer.style.evaluated(at: layer.start.seconds + (model.time - layer.timelineStart.cmTime).seconds)
                         let frame = layout.frame(for: style)
                         let clipped = CGRect(x: frame.minX + frame.width * style.cropLeft,
                                              y: frame.minY + frame.height * style.cropTop,
@@ -67,15 +67,15 @@ struct OverlayHandles: View {
         GeometryReader { geo in
             if let overlay = model.selectedOverlay, let canvas = model.canvasDisplaySize, let size = model.displaySize(of: overlay.clipID),
                model.time.seconds >= overlay.timelineStart.seconds - 0.001, model.time.seconds <= overlay.timelineEnd.seconds {
-                let style = live ?? overlay.style
+                let style = live ?? overlay.style.evaluated(at: overlay.start.seconds + (model.time - overlay.timelineStart.cmTime).seconds)
                 let layout = Layout(canvas: canvas, picture: size, area: geo.size)
                 let frame = layout.frame(for: style)
                 ZStack {
-                    if let guideX { Rectangle().fill(Color.cyan).frame(width: 1, height: layout.canvasRect.height).position(x: guideX, y: layout.canvasRect.midY) }
-                    if let guideY { Rectangle().fill(Color.cyan).frame(width: layout.canvasRect.width, height: 1).position(x: layout.canvasRect.midX, y: guideY) }
+                    if let guideX { Rectangle().fill(EditorInk.paper).frame(width: 1, height: layout.canvasRect.height).position(x: guideX, y: layout.canvasRect.midY) }
+                    if let guideY { Rectangle().fill(EditorInk.paper).frame(width: layout.canvasRect.width, height: 1).position(x: layout.canvasRect.midX, y: guideY) }
                     Rectangle()
-                        .strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                        .background(Color.yellow.opacity(0.08))
+                        .strokeBorder(EditorInk.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .background(EditorInk.accent.opacity(0.08))
                         .frame(width: frame.width, height: frame.height)
                         .contentShape(Rectangle())
                         .position(x: frame.midX, y: frame.midY)
@@ -83,8 +83,8 @@ struct OverlayHandles: View {
                             DragGesture(minimumDistance: 2, coordinateSpace: .named("overlayArea"))
                                 .updating($moving) { _, state, _ in state = true }
                                 .onChanged { value in
-                                    if dragStart == nil { dragStart = overlay.style; if model.isPlaying { model.pause() } }
-                                    let base = dragStart ?? overlay.style
+                                    if dragStart == nil { dragStart = style; if model.isPlaying { model.pause() } }
+                                    let base = dragStart ?? style
                                     // the move keeps the size a pinch may have set (live), and changes only the position
                                     var next = live ?? base
                                     next.centerX = base.centerX + Double(value.translation.width / layout.canvasRect.width)
@@ -99,8 +99,8 @@ struct OverlayHandles: View {
                         .simultaneousGesture(
                             MagnifyGesture()
                                 .onChanged { value in
-                                    if pinchStart == nil { pinchStart = overlay.style; if model.isPlaying { model.pause() } }
-                                    let base = pinchStart ?? overlay.style
+                                    if pinchStart == nil { pinchStart = style; if model.isPlaying { model.pause() } }
+                                    let base = pinchStart ?? style
                                     var next = live ?? base
                                     next.scale = base.scale * Double(value.magnification)
                                     live = next
@@ -114,14 +114,14 @@ struct OverlayHandles: View {
                     ForEach(0..<handles.count, id: \.self) { index in
                         let h = handles[index]
                         let point = CGPoint(x: frame.midX + CGFloat(h.dx) * frame.width / 2, y: frame.midY + CGFloat(h.dy) * frame.height / 2)
-                        Circle().fill(Color.white).overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                        Circle().fill(Color.white).overlay(Circle().stroke(EditorInk.accent, lineWidth: 2))
                             .frame(width: 14, height: 14)
                             .frame(width: 34, height: 34).contentShape(Rectangle())
                             .position(point)
                             .highPriorityGesture(
                                 DragGesture(minimumDistance: 1, coordinateSpace: .named("overlayArea"))
                                     .onChanged { value in
-                                        if handleStart == nil { handleStart = (overlay.style, layout.frame(for: overlay.style)); if model.isPlaying { model.pause() } }
+                                        if handleStart == nil { handleStart = (style, layout.frame(for: style)); if model.isPlaying { model.pause() } }
                                         guard let start = handleStart else { return }
                                         let startPoint = CGPoint(x: start.frame.midX + CGFloat(h.dx) * start.frame.width / 2, y: start.frame.midY + CGFloat(h.dy) * start.frame.height / 2)
                                         live = layout.resized(start.style, from: start.frame, handle: h, to: layout.snappedPoint(value.location, guideX: &guideX, guideY: &guideY), startPoint: startPoint)
@@ -241,7 +241,8 @@ struct SubtitleOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let subtitle = model.subtitleAtPlayhead, !subtitle.isGap, !subtitle.text.isEmpty, let canvas = model.canvasDisplaySize {
+            if let cue = model.activeSubtitle, !cue.segment.isGap, !cue.segment.text.isEmpty, let canvas = model.canvasDisplaySize {
+                let subtitle = cue.segment
                 let style = live ?? model.subtitleStyle(for: subtitle)
                 let fit = min(geo.size.width / canvas.width, geo.size.height / canvas.height)
                 let width = canvas.width * fit, height = canvas.height * fit
@@ -250,13 +251,13 @@ struct SubtitleOverlay: View {
                 let lines = model.gridLines
                 ZStack {
                     if !lines.isEmpty { gridCanvas(in: rect, lines: lines) }
-                    if let guideX { Rectangle().fill(Color.cyan).frame(width: 1, height: rect.height).position(x: guideX, y: rect.midY) }
-                    if let guideY { Rectangle().fill(Color.cyan).frame(width: rect.width, height: 1).position(x: rect.midX, y: guideY) }
-                    SubtitleText(text: subtitle.text, style: style, height: height)
+                    if let guideX { Rectangle().fill(EditorInk.paper).frame(width: 1, height: rect.height).position(x: guideX, y: rect.midY) }
+                    if let guideY { Rectangle().fill(EditorInk.paper).frame(width: rect.width, height: 1).position(x: rect.midX, y: guideY) }
+                    SubtitleText(text: subtitle.text, style: style, height: height, fraction: cue.fraction)
                         .frame(maxWidth: width * 0.92)
                         .fixedSize()
                         .overlay {
-                            if selected { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])).padding(-3) }
+                            if selected { RoundedRectangle(cornerRadius: 4).strokeBorder(EditorInk.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])).padding(-3) }
                         }
                         .position(x: rect.minX + rect.width * CGFloat(style.centerX), y: rect.minY + rect.height * CGFloat(style.centerY))
                         .allowsHitTesting(selected)
@@ -345,6 +346,18 @@ struct SubtitleText: View {
     let style: SubtitleStyle
     /// Height of the canvas in preview points (the letter size is a fraction of it).
     let height: CGFloat
+    var fraction: Double = 0
+    private var highlighted: Text {
+        guard style.wordHighlight == true, fraction.isFinite else { return Text(text) }
+        let words = CaptionWords.ranges(text)
+        guard !words.isEmpty else { return Text(text) }
+        let range = words[min(words.count - 1, Int(max(0, fraction) * Double(words.count)))]
+        var string = AttributedString(text)
+        if let r = Range(range, in: string) {
+            string[r].foregroundColor = Color(red: 1, green: 0.82, blue: 0.2)
+        }
+        return Text(string)
+    }
 
     var body: some View {
         let size = max(height * style.size, 8)
@@ -362,8 +375,9 @@ struct SubtitleText: View {
                         .offset(x: outline * CGFloat(cos(angle)), y: outline * CGFloat(sin(angle)))
                 }
             }
-            Text(text).font(font).fontWeight(weight).italic(style.italic).multilineTextAlignment(.center).foregroundStyle(color)
+            highlighted.font(font).fontWeight(weight).italic(style.italic).multilineTextAlignment(.center).foregroundStyle(color)
         }
+        .shadow(color: .black.opacity(style.shadow), radius: style.shadow > 0 ? size * 0.12 : 0, y: size * 0.08)
         .padding(.horizontal, size * 0.5).padding(.vertical, size * 0.25)
         .background(style.background ? Color.black.opacity(0.6) : Color.clear, in: RoundedRectangle(cornerRadius: size * 0.25))
     }

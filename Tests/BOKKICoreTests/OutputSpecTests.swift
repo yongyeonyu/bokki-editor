@@ -43,11 +43,30 @@ final class OutputSpecTests: XCTestCase {
 }
 
 final class FrameRateSpecTests: XCTestCase {
+    func testInheritedHighRatesKeepExactFrameSteps() {
+        for (fps, ticks) in [(120000.0 / 1001, Int32(120000)), (120.0, 600), (240.0, 1200)] {
+            XCTAssertEqual(ConformTarget.renderClock(chosen: nil, nominal: fps, source: 600), ticks)
+        }
+        XCTAssertEqual(ConformTarget.renderClock(chosen: 30, nominal: 240, source: 600), 600)
+        XCTAssertEqual(ConformTarget.renderClock(chosen: nil, nominal: 24, source: 600), 600)
+    }
+
     func testFrameRateAloneMakesASpec() {
         let reference = CGSize(width: 1080, height: 1920)
         XCTAssertNil(OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: reference))
         let spec = OutputSpec.make(canvas: .original, preset: .original, fit: .fit, reference: reference, frameRate: 29.97)
         XCTAssertEqual(spec?.frameRate, 29.97)
         XCTAssertEqual(spec?.width, 1080); XCTAssertEqual(spec?.height, 1920)
+    }
+}
+
+extension OutputSpecTests {
+    func testSocialFrameRatios() throws {
+        let reference = CGSize(width: 1920, height: 1080)
+        for (shape, height) in [(OutputSpec.Canvas.fourFive, 1350), (.threeFour, 1440), (.portrait, 1920)] {
+            let output = try XCTUnwrap(OutputSpec.make(canvas: shape, preset: .hd1080, fit: .fit, reference: reference))
+            XCTAssertEqual(output.width, 1080)
+            XCTAssertEqual(output.height, height)
+        }
     }
 }

@@ -114,6 +114,85 @@ final class StickerRecoveryTests: XCTestCase {
         XCTAssertEqual(reopened.keptSubtitleCues.first?.start.cmTime, time(35))
     }
 
+    func testOnlyAStalledStillGetsOneFreshWriter() async throws {
+        var attempts = 0
+        try await StillMovie.retryStalledPicture {
+            attempts += 1
+            if attempts == 1 { throw StillMovie.InputStall() }
+        }
+        XCTAssertEqual(attempts, 2)
+
+        attempts = 0
+        do {
+            try await StillMovie.retryStalledPicture {
+                attempts += 1
+                throw StillMovie.InputStall()
+            }
+            XCTFail("A second stall must reach the caller")
+        } catch is StillMovie.InputStall { }
+        XCTAssertEqual(attempts, 2)
+
+        attempts = 0
+        do {
+            try await StillMovie.retryStalledPicture {
+                attempts += 1
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            XCTFail("A disk failure must reach the caller")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteOutOfSpace)
+        }
+        XCTAssertEqual(attempts, 1)
+
+        let cancelled = Task {
+            var started = 0
+            do {
+                try await StillMovie.retryStalledPicture {
+                    started += 1
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw StillMovie.InputStall()
+                }
+                XCTFail("Cancellation must stop the retry")
+            } catch is CancellationError { }
+            return started
+        }
+        let count = try await cancelled.value
+        XCTAssertEqual(count, 1)
+    }
+
+    func testFullStickerMovieAndCancelledWriteLeaveNoPartialFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("sticker.mov")
+        let context = try XCTUnwrap(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.clear(CGRect(x: 0, y: 0, width: 512, height: 512))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 128, y: 128, width: 256, height: 256))
+        let image = try XCTUnwrap(context.makeImage())
+        let write = Task { try await StillMovie.write(image, seconds: 3600, fps: 30, to: url) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        defer { write.cancel() }
+        while try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let staged = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertTrue(staged.contains { $0.hasPrefix("photo-") })
+        write.cancel()
+        do {
+            try await write.value
+            XCTFail("Cancelled write published a file")
+        }
+        catch is CancellationError { }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        try await StillMovie.write(image, seconds: 60, to: url)
+        let grid = try await FrameGrid.load(url)
+        XCTAssertEqual(grid.count, 60)
+        XCTAssertEqual(grid.end, CMTime(value: 60, timescale: 1))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["sticker.mov"])
+    }
+
     func testReopenedPartialRestoreRendersTransparencyAndCorrectSoundSlice() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

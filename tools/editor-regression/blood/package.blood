@@ -1,0 +1,6 @@
+Package {
+    name: "editorqa"
+    version: "0.1.0"
+    entry: "editorqa.main"
+    ffi: Ffi { symbols: ["editorqa_rate_ok", "editorqa_gap_class", "editorqa_peaks"] }
+}

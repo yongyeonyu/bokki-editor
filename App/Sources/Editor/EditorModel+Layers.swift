@@ -113,7 +113,7 @@ extension EditorModel {
         guard let id = targetCut?.id else { return }
         var newID: UUID?
         perform { newID = try $0.detachSound(cutID: id) }
-        if let newID { selectedAudioID = newID; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil; flash(tr("Sound moved to the audio track", "소리를 오디오 트랙으로 옮겼습니다")) }
+        if let newID { switchPage(to: .sound); selectedAudioID = newID; selectedCutID = nil; selectedGapCutID = nil; selectedOverlayID = nil; flash(tr("Sound moved to the audio track", "소리를 오디오 트랙으로 옮겼습니다")) }
     }
 
     func applyAudioLook(volume: Double, fadeIn: Double, fadeOut: Double) {
@@ -172,7 +172,7 @@ extension EditorModel {
         guard let id = targetCut?.id else { return }
         var newID: UUID?
         perform { newID = try $0.moveCutToOverlay(cutID: id) }
-        if let newID { selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
+        if let newID { switchPage(to: .finish); selectedOverlayID = newID; selectedCutID = nil; selectedGapCutID = nil; flash(tr("Moved to the overlay track", "오버레이 트랙으로 옮겼습니다")) }
     }
 
     /// The picture frame everything is drawn in: the encoder reference's display size (its natural size with its rotation).
@@ -191,7 +191,14 @@ extension EditorModel {
     /// Sets only the look of the selected overlay (the preview's drag and pinch end here: one undo step).
     func applyOverlayStyle(_ style: OverlayStyle) {
         guard let id = selectedOverlayID else { return }
-        perform { try $0.setOverlayStyle(style, overlayID: id) }
+        var adjusted = style
+        if let overlay = selectedOverlay, var frames = style.keyframes {
+            let position = min(overlay.end.seconds, max(overlay.start.seconds, overlay.start.seconds + (time - overlay.timelineStart.cmTime).seconds))
+            frames.removeAll { abs($0.time - position) < 0.001 }
+            frames.append(.init(time: position, style: style))
+            adjusted.setMotion(frames)
+        }
+        perform { try $0.setOverlayStyle(adjusted, overlayID: id) }
     }
 
     func applyOverlaySettings(_ style: OverlayStyle, muted: Bool, volume: Double) {
@@ -223,8 +230,43 @@ extension EditorModel {
         var label: String
     }
 
+    // A mode change can move the same lanes and reveal their insertion
+    // controls. Resolve their geometry once per edit or drag preview.
+    struct LaneSnapshot {
+        let items: [LaneItem]
+        let count: Int
+        var gaps: [EmptyGap]?
+    }
+
+    private func laneSnapshot(_ kind: LaneKind) -> LaneSnapshot {
+        let snapshot = displayProject
+        if let current = cachedLaneItems[kind] { return current }
+        let items = laneItems(kind, in: snapshot)
+        let count = items.reduce(0) { max($0, $1.lane + 1) }
+        let value = LaneSnapshot(items: items, count: count)
+        cachedLaneItems[kind] = value
+        return value
+    }
+
     /// The pieces of a kind as the timeline draws them (the drag preview included).
-    func laneItems(_ kind: LaneKind) -> [LaneItem] { laneItems(kind, in: displayProject) }
+    func laneItems(_ kind: LaneKind) -> [LaneItem] {
+        laneSnapshot(kind).items
+    }
+
+    /// All six possible rows share the same hatching. A playhead change
+    /// must not rebuild the track placements or resolve every cue again.
+    var deletedRanges: [(start: Double, end: Double)] {
+        let snapshot = displayProject
+        if let cachedDeletedRanges { return cachedDeletedRanges }
+        let ranges: [(start: Double, end: Double)] = snapshot.cuts.contains(where: \.isDeleted)
+            ? snapshot.placements().compactMap { place in
+                let cut = snapshot.cuts[place.cutIndex]
+                guard cut.isDeleted else { return nil }
+                return (place.start.seconds, place.start.seconds + cut.timelineDuration.seconds)
+            } : []
+        cachedDeletedRanges = ranges
+        return ranges
+    }
 
     private func laneItems(_ kind: LaneKind, in p: EditProject) -> [LaneItem] {
         switch kind {
@@ -253,12 +295,12 @@ extension EditorModel {
     }
 
     func laneCount(_ kind: LaneKind) -> Int {
-        (laneItems(kind).map(\.lane).max() ?? -1) + 1
+        laneSnapshot(kind).count
     }
 
     /// The row of + that shows a kind's empty stretches: one once there is footage, none before. Every kind gets one,
     /// overlays too (owner, after build 85: the overlay line should be there from the start, not only once there is one).
-    func emptyRowCount(_ kind: LaneKind) -> Int { project.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
+    func emptyRowCount(_ kind: LaneKind) -> Int { !owns(kind) || sourceRail.clips.isEmpty || laneCount(kind) > 0 ? 0 : 1 }
 
     var selectedLayer: (kind: LaneKind, id: UUID)? {
         if let id = selectedOverlayID { return (.overlay, id) }
@@ -272,15 +314,16 @@ extension EditorModel {
     /// sheet is the plain one and a dismissed sheet never comes back to another segment's half-finished selection.
     /// (`selectLayer(nil)` is not this: it keeps the cut selection on purpose, for the clip row's own back arrow.)
     func clearSelection() {
-        selectedCutID = nil
-        selectedGapCutID = nil
-        selectedOverlayID = nil
-        selectedAudioID = nil
-        selectedSubtitleID = nil
-        tappedEmpty = nil
+        if selectedCutID != nil { selectedCutID = nil }
+        if selectedGapCutID != nil { selectedGapCutID = nil }
+        if selectedOverlayID != nil { selectedOverlayID = nil }
+        if selectedAudioID != nil { selectedAudioID = nil }
+        if selectedSubtitleID != nil { selectedSubtitleID = nil }
+        if tappedEmpty != nil { tappedEmpty = nil }
     }
 
     func selectLayer(_ kind: LaneKind?, _ id: UUID? = nil) {
+        if let kind, !owns(kind, id: id) { return }
         selectedOverlayID = kind == .overlay ? id : nil
         selectedAudioID = kind == .audio ? id : nil
         selectedSubtitleID = kind == .subtitle ? id : nil
@@ -320,7 +363,7 @@ extension EditorModel {
             return
         }
         // anything else: a tap selects (or clears the selection on empty space), a drag scrubs
-        pendingLaneTap = hit.map { (kind, $0.id) }
+        pendingLaneTap = hit.flatMap { owns(kind, id: $0.id) ? (kind, $0.id) : nil }
         laneScrub = (x, time.seconds, false)
     }
 
@@ -424,7 +467,7 @@ extension EditorModel {
         // a tap on the selected piece, its ends included
         if let touch = laneTouch, !touch.moved { laneTapped(touch.kind, touch.id); return }
         guard let touch = laneTouch, touch.moved, let preview = previewProject, preview != project else { return }
-        undoStack.append(project)
+        undoStack.append(project, page: page)
         redoStack.removeAll()
         commit(preview)
     }
@@ -557,7 +600,14 @@ extension EditorModel {
             if sticker, let sound {
                 guard let url = sound.url else { throw PhotoError.unsupported(tr("Sound unavailable.", "효과음을 불러오지 못했어요.")) }
                 effect = try await prepareSound(from: url, kind: .effect, named: sound.name, at: at)
+                #if DEBUG
+                // Exercise cancellation after both temporary files exist, before committing the edit.
+                if CommandLine.arguments.contains("-ui-test") && CommandLine.arguments.contains("-hold-sticker") {
+                    try await Task.sleep(for: .seconds(45))
+                }
+                #endif
             }
+            try Task.checkCancellation()
             videos[ref.id] = video
             grids[ref.id] = try await FrameGrid.load(video.url)
             guard let track = try await video.loadTracks(withMediaType: .video).first else { throw EditError.cutNotFound }
@@ -590,7 +640,7 @@ extension EditorModel {
         } catch is CancellationError {
             return false
         } catch {
-            errorMessage = error.localizedDescription
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
             return false
         }
     }
@@ -598,9 +648,7 @@ extension EditorModel {
     var selectedSubtitle: SubtitleSegment? { selectedSubtitleID.flatMap { id in project.subtitleList.first { $0.id == id } } }
 
     /// The playhead in the edit: the time with the deleted footage taken out.
-    var editTime: CMTime { project.keptTime(forTimeline: time) }
-    /// The length of the edit (deleted footage and dissolve overlaps taken out).
-    var editDuration: CMTime { project.keptDuration }
+    var editTime: CMTime { playbackIndex.keptTime(forTimeline: time) }
 
     /// A stretch of a lane's timeline where no piece of that kind lies (seconds).
     struct EmptyGap: Identifiable {
@@ -612,15 +660,18 @@ extension EditorModel {
 
     /// The empty stretches of a kind, from the start of the timeline to its end: the whole timeline while the lane is empty.
     func emptyGaps(_ kind: LaneKind) -> [EmptyGap] {
-        let total = displayProject.timelineDuration.seconds
+        let snapshot = laneSnapshot(kind)
+        if let gaps = snapshot.gaps { return gaps }
+        let total = (previewProject?.timelineDuration ?? baseTimelineDuration).seconds
         guard total.isFinite, total > 0.05 else { return [] }
         var gaps: [EmptyGap] = []
         var cursor = 0.0
-        for item in laneItems(kind).sorted(by: { $0.start < $1.start }) {
+        for item in snapshot.items.sorted(by: { $0.start < $1.start }) {
             if item.start > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: min(item.start, total))) }
             cursor = max(cursor, item.end)
         }
         if total > cursor + 0.02 { gaps.append(EmptyGap(start: cursor, end: total)) }
+        cachedLaneItems[kind]?.gaps = gaps
         return gaps
     }
 
@@ -634,6 +685,7 @@ extension EditorModel {
     /// nothing opens, so a tap that was meant to move on from a cut does not land in the album. A tap on the stretch
     /// that is already selected is the one that adds to it.
     func tapEmptySegment(_ kind: LaneKind, gap: EmptyGap) {
+        guard owns(kind) else { return }
         if let chosen = selectedEmpty, chosen.kind == kind, abs(chosen.start - gap.start) < 0.0005 {
             _ = insertEmptySegment(kind, gap: gap)
             return
@@ -784,8 +836,13 @@ extension EditorModel {
     }
 
     /// The subtitle shown at the playhead, if any (the preview draws it).
-    var subtitleAtPlayhead: SubtitleSegment? {
+    var activeSubtitle: (segment: SubtitleSegment, fraction: Double)? {
         let t = time
-        return project.resolvedSubtitles().first { CMTimeCompare(t, $0.start) >= 0 && CMTimeCompare(t, $0.end) < 0 }?.segment
+        guard let cue = caption(at: t) else { return nil }
+        return (cue.segment, (t - cue.start).seconds / (cue.end - cue.start).seconds)
+    }
+
+    var subtitleAtPlayhead: SubtitleSegment? {
+        activeSubtitle?.segment
     }
 }

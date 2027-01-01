@@ -71,7 +71,53 @@ public struct Look: Sendable {
 
 /// Where the app's look files are. The app sets `folder` at launch (its bundled `Looks` folder); the engine has no
 /// resources of its own.
+extension Look {
+    /// 3D .cube with a unit input domain. Reject 1D shapers and nonstandard domains explicitly.
+    public init(cube: Data, id: String) throws {
+        guard cube.count <= 20 * 1024 * 1024, let text = String(data: cube, encoding: .utf8) else { throw ReadError.notALook }
+        var side = 0, values = [Float]()
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let row = raw.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
+            guard let first = row.first else { continue }
+            switch first {
+            case "TITLE": continue
+            case "LUT_3D_SIZE":
+                guard side == 0, row.count == 2, let size = Int(row[1]), (2...65).contains(size) else { throw ReadError.badSize }
+                side = size
+                values.reserveCapacity(side * side * side * 4)
+            case "DOMAIN_MIN", "DOMAIN_MAX":
+                let expected: Float = first == "DOMAIN_MIN" ? 0 : 1
+                guard row.count == 4, row.dropFirst().allSatisfy({ Float($0) == expected }) else { throw ReadError.notALook }
+            default:
+                guard row.count == 3, values.count < side * side * side * 4 else { throw ReadError.wrongLength }
+                for token in row {
+                    guard let value = Float(token), value.isFinite, abs(value) <= 64 else { throw ReadError.notALook }
+                    values.append(value)
+                }
+                values.append(1)
+            }
+        }
+        guard side > 0, values.count == side * side * side * 4 else { throw ReadError.wrongLength }
+        self.init(id: id, title: nil, size: side, rgba: values.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+}
+
 public enum LookLibrary {
+    private static var imported: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("BOKKI/ImportedLooks", isDirectory: true)
+    }
+    public static func importCube(from url: URL) throws -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let id = "user-" + UUID().uuidString
+        let look = try Look(cube: file.read(upToCount: 20 * 1024 * 1024 + 1) ?? Data(), id: id)
+        try FileManager.default.createDirectory(at: imported, withIntermediateDirectories: true)
+        try look.cubebin().write(to: imported.appendingPathComponent(id + ".cubebin"), options: .atomic)
+        return id
+    }
     public nonisolated(unsafe) static var folder: URL?
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cache: [String: Look] = [:]
@@ -79,7 +125,17 @@ public enum LookLibrary {
     public static func look(id: String) -> Look? {
         lock.lock(); defer { lock.unlock() }
         if let look = cache[id] { return look }
-        guard let folder, let look = try? Look(contentsOf: folder.appendingPathComponent("\(id).cubebin")) else { return nil }
+        if id == "editor-neutral" { return .identity(id: id, size: 2) }
+        guard !id.contains("/"), !id.contains("\\"), id.count < 200 else { return nil }
+        let directory = id.hasPrefix("user-") ? imported : folder
+        guard let directory, let look = try? Look(contentsOf: directory.appendingPathComponent("\(id).cubebin")) else { return nil }
+        // Limit the resident tables as the user scrolls past many look thumbnails.
+        let budget = 24 * 1024 * 1024
+        guard look.rgba.count <= budget else { return look }
+        var used = cache.values.reduce(look.rgba.count) { $0 + $1.rgba.count }
+        while used > budget, let key = cache.keys.first {
+            used -= cache.removeValue(forKey: key)?.rgba.count ?? 0
+        }
         cache[id] = look
         return look
     }
@@ -97,7 +153,53 @@ public final class LookGrader: @unchecked Sendable {
     public let intensity: Double
     private let context: CIContext
 
-    public init(look: Look, intensity: Double) {
+    private let values: [String: Double]
+    private let bands: Data?
+    private let inputTable: Look?
+    private let customCurve: Data?
+    public static func knots(_ values: [String: Double]) -> [Int] {
+        (0...100).filter { $0 % 25 == 0 || values["knot\($0)"] != nil }
+    }
+    public static func level(_ x: Int, _ values: [String: Double]) -> Double {
+        if x % 25 == 0 { return toneValue(at: x / 25, adjustments: values) }
+        return min(1, max(0, Double(x) / 100 + (values["knot\(x)"] ?? 0)))
+    }
+    private static func curveData(_ values: [String: Double]) -> Data? {
+        let points = knots(values)
+        guard points.count > 5 else { return nil }
+        var rgb = [Float]()
+        var j = 1
+        for i in 0...255 {
+            let x = Double(i) * 100 / 255
+            while j < points.count - 1 && Double(points[j]) < x { j += 1 }
+            let a = points[j - 1], b = points[j]
+            let t = (x - Double(a)) / Double(b - a)
+            let y = Float(level(a, values) * (1 - t) + level(b, values) * t)
+            rgb.append(contentsOf: [y, y, y])
+        }
+        return rgb.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+    private let tonePoints: [String: CIVector]?
+
+    // Store deltas from the diagonal. No adjustment is an identity curve.
+    public static func toneValue(at index: Int, adjustments: [String: Double]) -> Double {
+        let s = (adjustments["curve"] ?? 0) * 0.2
+        let offset = index == 1 ? -s : (index == 3 ? s : 0)
+        return max(0, min(1, Double(index) / 4 + offset + (adjustments["tone" + String(index)] ?? 0)))
+    }
+    public init(look: Look, intensity: Double, adjustments: [String: Double]? = nil, inputTable: Look? = nil) {
+        let values = adjustments ?? [:]
+        self.inputTable = inputTable
+        self.customCurve = Self.curveData(values)
+        self.values = values
+        if values["curve"] != nil || (0...4).contains(where: { values["tone" + String($0)] != nil }) {
+            var points: [String: CIVector] = [:]
+            for index in 0...4 {
+                points["inputPoint" + String(index)] = CIVector(x: Double(index) / 4, y: Self.toneValue(at: index, adjustments: values))
+            }
+            tonePoints = points
+        } else { tonePoints = nil }
+        self.bands = Self.hslTable(adjustments ?? [:])
         self.look = look
         self.intensity = min(max(intensity, 0), 1)
         // no intermediate caching: a video is thousands of pictures that are each drawn once
@@ -107,6 +209,62 @@ public final class LookGrader: @unchecked Sendable {
     /// The picture with the look. The table is read in sRGB coordinates whatever the picture's own colour space is;
     /// values over 1 (HDR highlights) are carried past the table's end instead of being clipped.
     public func graded(_ image: CIImage) -> CIImage {
+        let source = inputTable.map { filtered(image, table: $0, amount: 1) } ?? image
+        var result = look.id == "editor-neutral" ? source : filtered(source, table: look, amount: intensity)
+        guard !values.isEmpty else { return result }
+        func v(_ name: String) -> Double { min(1, max(-1, values[name] ?? 0)) }
+        result = result.applyingFilter("CIColorControls", parameters: [
+            "inputBrightness": v("light") * 0.3, "inputContrast": 1 + v("contrast") * 0.8, "inputSaturation": 1 + v("saturation")
+        ])
+        if v("warmth") != 0 {
+            result = result.applyingFilter("CITemperatureAndTint", parameters: [
+                "inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 6500 - v("warmth") * 2600, y: 0)
+            ])
+        }
+        if v("shadows") != 0 || v("highlights") != 0 {
+            result = result.applyingFilter("CIHighlightShadowAdjust", parameters: [
+                "inputShadowAmount": v("shadows"), "inputHighlightAmount": 1 + v("highlights")
+            ])
+        }
+        if v("hue") != 0 { result = result.applyingFilter("CIHueAdjust", parameters: ["inputAngle": v("hue") * Double.pi]) }
+        if let customCurve {
+            result = result.applyingFilter("CIColorCurves", parameters: [
+                "inputCurvesData": customCurve, "inputCurvesDomain": CIVector(x: 0, y: 1),
+                "inputColorSpace": CGColorSpace(name: CGColorSpace.sRGB)!
+            ])
+        } else if let tonePoints { result = result.applyingFilter("CIToneCurve", parameters: tonePoints) }
+        if let bands {
+            result = result.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+                "inputCubeDimension": 17, "inputCubeData": bands, "inputColorSpace": CGColorSpace(name: CGColorSpace.sRGB)!
+            ])
+        }
+        if v("red") != 0 || v("green") != 0 || v("blue") != 0 {
+            func channel(_ key: String) -> CIVector {
+                let d = 0.9 * v(key)
+                return CIVector(x: 0, y: 1 + d, z: -d, w: 0)
+            }
+            result = result.applyingFilter("CIColorPolynomial", parameters: [
+                "inputRedCoefficients": channel("red"), "inputGreenCoefficients": channel("green"),
+                "inputBlueCoefficients": channel("blue")
+            ])
+        }
+        let unit = max(image.extent.width, image.extent.height) / 1080
+        if v("blur") > 0 {
+            result = result.clampedToExtent().applyingGaussianBlur(sigma: v("blur") * 15 * unit).cropped(to: image.extent)
+        }
+        if v("glow") > 0 {
+            result = result.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputIntensity": v("glow"), "inputRadius": 12 * unit]).cropped(to: image.extent)
+        }
+        if v("film") > 0 {
+            result = result.applyingFilter("CISepiaTone", parameters: ["inputIntensity": 0.55 * v("film")])
+        }
+        if v("mosaic") > 0 {
+            result = result.applyingFilter("CIPixellate", parameters: ["inputScale": max(2, v("mosaic") * 70 * unit)]).cropped(to: image.extent)
+        }
+        return result
+    }
+
+    private func filtered(_ image: CIImage, table look: Look, amount intensity: Double) -> CIImage {
         guard intensity > 0, let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
         filter.setValue(image, forKey: kCIInputImageKey)
         filter.setValue(look.size, forKey: "inputCubeDimension")
@@ -202,7 +360,7 @@ public enum LookBaker {
 
     public static func cacheURL(source: SourceRef, range: CMTimeRange, look: CutLook) -> URL {
         func t(_ x: CMTime) -> String { "\(x.value)/\(x.timescale)" }
-        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(look.id)|\(look.intensity.bitPattern)|\(source.adjust.map { "\($0)" } ?? "")|v2"
+        let key = "\(source.id)|\(t(range.start))|\(t(range.end))|\(look.renderKey)|\(look.intensity.bitPattern)|\(source.adjust.map { "\($0)" } ?? "")|v2"
         var hash: UInt64 = 0xcbf29ce484222325                    // FNV-1a: stable across launches
         for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return cacheDirectory.appendingPathComponent(String(format: "look-%016llx.mov", hash))
@@ -218,7 +376,9 @@ public enum LookBaker {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let temp = cacheDirectory.appendingPathComponent("making-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: temp) }
-        let grader = LookGrader(look: table, intensity: look.intensity)
+        let input = look.inputLUT.flatMap { LookLibrary.look(id: $0) }
+        guard look.inputLUT == nil || input != nil else { throw CoreError(tr("Missing camera LUT.", "카메라 변환 LUT가 없어요.")) }
+        let grader = LookGrader(look: table, intensity: look.intensity, adjustments: look.adjustments, inputTable: input)
         // a little more bitrate than a plain re-encode: the made clip may be encoded once more (speed, a transition)
         let plain = CutSegment(source: SourceRef(id: source.id, url: source.url), start: RationalTime(range.start), end: RationalTime(range.end))
         _ = try await Renderer.renderSegment(asset: asset, segment: plain, to: temp, bitrateScale: 1.25, transformVideo: { grader.graded($0) })
@@ -265,10 +425,13 @@ public enum LookBaker {
 
 extension EditProject {
     /// The look of one cut (`nil` removes it), or of every cut that is not deleted when `allCuts` is set.
-    public mutating func setLook(_ look: CutLook?, cutID: UUID, allCuts: Bool = false) throws {
+    public mutating func setLook(_ look: CutLook?, cutID: UUID, allCuts: Bool = false, sameSource: Bool = false) throws {
         guard let index = cuts.firstIndex(where: { $0.id == cutID }) else { throw EditError.cutNotFound }
         if allCuts { for i in cuts.indices where !cuts[i].isDeleted { cuts[i].look = look } }
-        else { cuts[index].look = look }
+        else if sameSource {
+            let source = cuts[index].clipID
+            for i in cuts.indices where !cuts[i].isDeleted && cuts[i].clipID == source { cuts[i].look = look }
+        } else { cuts[index].look = look }
     }
 }
 
@@ -308,7 +471,7 @@ extension LookBaker {
     nonisolated(unsafe) private static var index: [String: Made]?
 
     private static func made(source: SourceRef, range: CMTimeRange, look: CutLook) -> Made {
-        Made(source: "\(source.id)", look: look.id, strengthBits: look.intensity.bitPattern, adjust: source.adjust.map { "\($0)" } ?? "",
+        Made(source: "\(source.id)", look: look.renderKey, strengthBits: look.intensity.bitPattern, adjust: source.adjust.map { "\($0)" } ?? "",
              start: RationalTime(range.start), end: RationalTime(range.end))
     }
 
@@ -350,5 +513,47 @@ extension LookBaker {
             return MadeLook(url: url, offset: CMTimeSubtract(range.start, entry.start.cmTime))
         }
         return nil
+    }
+}
+
+extension LookGrader {
+    // Once per grade, never per video frame. Blend adjacent hue bands through the red wrap.
+    static func hslTable(_ values: [String: Double]) -> Data? {
+        guard values.keys.contains(where: { $0.hasPrefix("hsl") }) else { return nil }
+        let channels = ["hslH", "hslS", "hslL"].map { key in
+            (0..<6).map { min(1.0, max(-1.0, values[key + String($0)] ?? 0)) }
+        }
+        var rgba = [Float]()
+        rgba.reserveCapacity(17 * 17 * 17 * 4)
+        for blue in 0...16 { for green in 0...16 { for red in 0...16 {
+            let r = Double(red) / 16, g = Double(green) / 16, b = Double(blue) / 16
+            let high = max(r, g, b), low = min(r, g, b), delta = high - low
+            guard delta > 0 else {
+                rgba.append(contentsOf: [Float(r), Float(r), Float(r), 1])
+                continue
+            }
+            var h: Double
+            if high == r { h = (g - b) / delta }
+            else if high == g { h = 2 + (b - r) / delta }
+            else { h = 4 + (r - g) / delta }
+            if h < 0 { h += 6 }
+            let i = Int(h) % 6
+            func amount(_ k: Int) -> Double {
+                let a = channels[k][i], next = channels[k][(i + 1) % 6]
+                return a + (next - a) * (h - floor(h))
+            }
+            let luma = (high + low) / 2
+            let saturation = delta / (1 - abs(2 * luma - 1))
+            let hue = h + amount(0) * 0.5 + 6
+            let light = min(1, max(0, luma + amount(2) * 0.25 * saturation))
+            let chroma = (1 - abs(2 * light - 1)) * min(1, saturation * (1 + amount(1)))
+            for offset in [0.0, 4.0, 2.0] {
+                let k = (hue + offset).truncatingRemainder(dividingBy: 6)
+                let wave = min(1, max(0, abs(k - 3) - 1))
+                rgba.append(Float(light + chroma * (wave - 0.5)))
+            }
+            rgba.append(1)
+        } } }
+        return rgba.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 }

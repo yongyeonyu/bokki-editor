@@ -183,7 +183,7 @@ public enum DissolvePlan {
             files += applied.files
             overlaySeconds = applied.seconds
             if overlaySeconds > 0 {
-                notes.append(String(format: tr("Overlays and subtitles: %.2f s re-encoded; the rest of the picture is still copied.", "오버레이·자막: %.2f초만 재인코딩했고, 나머지 영상은 그대로 복사합니다."), overlaySeconds))
+                notes.append(String(format: tr("Re-encoded %.2f s for overlays and subtitles.", "오버레이와 자막을 적용하기 위해 %.2f초를 재인코딩했습니다."), overlaySeconds))
             }
         }
         if skipped > 0 {

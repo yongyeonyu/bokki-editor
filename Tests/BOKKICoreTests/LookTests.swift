@@ -78,6 +78,10 @@ final class LookTests: XCTestCase {
             let c = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             c.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1)); return p
         }
+        let custom = try XCTUnwrap(LookGrader(look: .identity(), intensity: 1, adjustments: ["knot45": 0.35, "tone2": 0.3]).graded(orange))
+        XCTAssertGreaterThan(pixel(custom)[1], 130)
+        let converted = try XCTUnwrap(LookGrader(look: .identity(), intensity: 0, inputTable: swapLook()).graded(orange))
+        XCTAssertGreaterThan(pixel(converted)[2], 210)
         let same = try XCTUnwrap(LookGrader(look: .identity(), intensity: 1).graded(orange))
         XCTAssertEqual(Double(pixel(same)[0]), 0.9 * 255, accuracy: 3, "the identity table changes nothing")
         XCTAssertEqual(Double(pixel(same)[2]), 0.1 * 255, accuracy: 3)

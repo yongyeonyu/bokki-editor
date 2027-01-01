@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// One point of a segment's sound gain: `time` in output seconds from the segment's start, `gain` a fraction of its volume.
-public struct FadePoint: Hashable, Sendable {
+public struct FadePoint: Codable, Hashable, Sendable {
     public var time: Double
     public var gain: Double
     public init(time: Double, gain: Double) { self.time = time; self.gain = gain }
@@ -39,11 +39,15 @@ public enum FadeEnvelope {
     public static func gain(_ points: [FadePoint], at t: Double) -> Double {
         guard let first = points.first else { return 1 }
         if t <= first.time { return first.gain }
-        for (p, q) in zip(points, points.dropFirst()) where t <= q.time {
-            let span = q.time - p.time
-            return span > 0 ? p.gain + (q.gain - p.gain) * (t - p.time) / span : q.gain
+        guard let last = points.last, t < last.time else { return points.last?.gain ?? 1 }
+        var left = 0, right = points.count - 1
+        while right - left > 1 {
+            let middle = (left + right) / 2
+            if points[middle].time < t { left = middle } else { right = middle }
         }
-        return points.last!.gain
+        let p = points[left], q = points[right]
+        let span = q.time - p.time
+        return span > 0 ? p.gain + (q.gain - p.gain) * (t - p.time) / span : q.gain
     }
 
     /// The slice [from, to] of `points`, moved to start at zero: its end values and every corner inside it.

@@ -238,3 +238,24 @@ extension EditProject {
         touchModified()
     }
 }
+
+extension EditProject {
+    /// A replacement is only offered when the whole shot is covered by the other camera.
+    public func alternateShot(for cut: Cut, camera: ClipRef, audioOffset: Double? = nil, snap: (ClipRef, CMTime) -> CMTime) -> Cut? {
+        guard cut.clipID != camera.id, !cut.isDeleted, cut.timelapse == nil, cut.speedGroup == nil,
+              !camera.isImage, let source = clip(cut.clipID), !source.isImage else { return nil }
+        let offset = audioOffset ?? source.creationDate.flatMap { base in camera.creationDate.map { base.timeIntervalSince($0) } }
+        guard let offset, offset.isFinite else { return nil }
+        let time = cut.start.seconds + offset
+        guard time >= 0, time + cut.duration.seconds <= camera.duration.seconds + 0.00001 else { return nil }
+        let start = snap(camera, CMTime(seconds: time, preferredTimescale: 60000))
+        let end = start + cut.duration
+        guard start >= .zero, end <= camera.duration.cmTime,
+              abs((snap(camera, end) - end).seconds) < 0.00001 else { return nil }
+        var replacement = cut
+        replacement.clipID = camera.id
+        replacement.start = RationalTime(start)
+        replacement.end = RationalTime(end)
+        return replacement
+    }
+}

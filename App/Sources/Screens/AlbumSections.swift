@@ -21,20 +21,24 @@ enum GroupMode: String, CaseIterable, Identifiable {
 
 /// A quick filter above the grid: pick the videos to use without scrolling through all of them.
 enum VideoFilter: String, CaseIterable, Identifiable {
-    case all, landscape, portrait, fourK, slowMotion
+    case all, today, landscape, portrait, fourK, slowMotion
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: tr("All", "전체")
+        case .today: tr("Filmed today", "오늘 촬영한 영상")
         case .landscape: tr("Landscape", "가로")
         case .portrait: tr("Portrait", "세로")
         case .fourK: "4K"
         case .slowMotion: tr("Slow-mo", "슬로모")
         }
     }
-    @MainActor func matches(_ asset: PHAsset, shapes: ShapeCache) -> Bool {
+    @MainActor func matches(_ asset: PHAsset, shapes: ShapeCache, today: DateInterval?) -> Bool {
         switch self {
         case .all: true
+        case .today:
+            if let date = asset.creationDate, let today { date >= today.start && date < today.end }
+            else { false }
         case .landscape: shapes.isLandscape(asset)
         case .portrait: !shapes.isLandscape(asset)
         case .fourK: max(asset.pixelWidth, asset.pixelHeight) >= 3840
@@ -53,7 +57,8 @@ struct AssetSection: Identifiable {
 enum AlbumSections {
     /// Filters first, then groups; sections keep the newest-first order of the library.
     @MainActor static func make(_ assets: [PHAsset], group: GroupMode, filter: VideoFilter, places: PlaceNames, shapes: ShapeCache) -> [AssetSection] {
-        let shown = filter == .all ? assets : assets.filter { filter.matches($0, shapes: shapes) }
+        let today = filter == .today ? Calendar.current.dateInterval(of: .day, for: Date()) : nil
+        let shown = filter == .all ? assets : assets.filter { filter.matches($0, shapes: shapes, today: today) }
         switch group {
         case .none:
             return [AssetSection(id: "all", title: nil, assets: shown)]

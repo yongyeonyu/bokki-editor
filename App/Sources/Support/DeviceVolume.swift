@@ -13,7 +13,7 @@ final class DeviceVolume {
     @ObservationIgnored fileprivate weak var slider: UISlider?
 
     init() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // AppDelegate activates playback. Observing the volume should not reactivate it on each view init.
         observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, change in
             guard let volume = change.newValue else { return }
             Task { @MainActor in self?.value = volume }

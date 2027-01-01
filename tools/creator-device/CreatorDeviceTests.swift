@@ -1,9 +1,32 @@
 import BOKKICore
+import CoreMedia
 import XCTest
 
 /// Runs in the disposable test host. The project directory, defaults and mock
 /// Photos IDs are all independent of the installed Editor and real library.
 final class CreatorDeviceTests: XCTestCase {
+    func testRestoreOneFrameKeepsHiddenScenesOutOfPreview() throws {
+        var edit = EditProject(name: "Synthetic")
+        for i in 0..<4 {
+            edit.addClip(ClipRef(assetIdentifier: "test-\(i)", filename: "synthetic.mov",
+                                 creationDate: nil, pixelWidth: 1920, pixelHeight: 1080,
+                                 duration: RationalTime(value: 90, timescale: 30)))
+        }
+        edit.cuts[1].isDeleted = true
+        edit.cuts[2].isDeleted = true
+        let target = edit.cuts[2]
+        let selection = CMTimeRange(start: CMTime(value: 15, timescale: 30),
+                                    duration: CMTime(value: 1, timescale: 30))
+        let before = edit.restorationPreview(target, selection: selection, restored: false)
+        let after = edit.restorationPreview(target, selection: selection, restored: true)
+        XCTAssertEqual(before.map { $0.clipID }, [edit.cuts[0].clipID, edit.cuts[3].clipID])
+        XCTAssertEqual(after.map { $0.range.duration.seconds }, [1, 1.0/30, 1])
+        XCTAssertTrue(edit.cuts[2].isDeleted)
+        try edit.restoreScene(target.id, in: selection)
+        XCTAssertEqual(edit.cuts.filter { !$0.isDeleted }.count, 3)
+        XCTAssertThrowsError(try edit.restoreScene(target.id, in: selection))
+    }
+
     @MainActor func testScopedImportAndManualEditsSurviveRefresh() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = temp.appendingPathComponent("BOKKI Creator", isDirectory: true)
@@ -205,20 +228,32 @@ extension CreatorDeviceTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first(where: { $0.isKeyWindow }))
         let previous = window.rootViewController
-        window.rootViewController = host
+        let container = UIViewController()
+        window.rootViewController = container
         defer { window.rootViewController = previous }
-        host.view.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(500))
-        let bounds = host.view.bounds
-        XCTAssertGreaterThan(bounds.width, 0)
-        XCTAssertLessThan(bounds.width, bounds.height)
-        let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in
-            XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        container.addChild(host)
+        container.view.addSubview(host.view)
+        host.didMove(toParent: container)
+        container.view.layoutIfNeeded()
+        let full = container.view.bounds.size
+        let narrow = CGSize(width: min(375, full.width), height: full.height)
+        for size in [narrow, full] {
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(500))
+            let bounds = host.view.bounds
+            XCTAssertEqual(bounds.size, size)
+            XCTAssertGreaterThan(bounds.width, 0)
+            if size == narrow { XCTAssertLessThanOrEqual(bounds.width, 375) }
+            let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in
+                XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+            }
+            let shotView = XCTAttachment(image: image)
+            shotView.name = "CreatorPanel-Synthetic-\(Int(bounds.width))"
+            shotView.lifetime = .keepAlways
+            add(shotView)
         }
-        let shotView = XCTAttachment(image: image)
-        shotView.name = "CreatorPanel-Synthetic"
-        shotView.lifetime = .keepAlways
-        add(shotView)
         XCTAssertEqual(PHAsset.albumReads, 0)
     }
 }

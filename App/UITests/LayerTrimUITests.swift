@@ -35,6 +35,7 @@ final class LayerTrimUITests: XCTestCase {
         while Date() < deadline && range(key) == nil { Thread.sleep(forTimeInterval: 0.3) }
         XCTAssertNotNil(range(key), "no piece: \(cutlist.label)")
         Thread.sleep(forTimeInterval: 2)
+        app.goToEditorPage(kind == "subtitle" ? "captions" : kind == "audio" ? "sound" : "finish")
         let row = app.descendants(matching: .any)[lane].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "\(lane) is not shown")
 
