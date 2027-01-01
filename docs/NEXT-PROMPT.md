@@ -3,11 +3,14 @@
 ```text
 /Users/u_mo_c/Documents/BOKKI Editor에서 한국어로 작업해줘. CLAUDE.md, docs/STATUS.md, test.md의 다음 작업 순서, docs/TESTING.md, App/README.md와 git status 및 최근 커밋을 먼저 확인해줘. 기존 미커밋 변경과 원본, 서명본, 시험 자료를 보존해줘.
 
-2027-01-01 ASC 기준 1.0.1(104)과 1.0(95)은 READY_FOR_SALE이다. ed7dbeb 이후 로컬 개발본은 컷·자막·꾸밈·소리·색감 다섯 모드를 쓴다. QA01H는 격리된 Swift -O 앱이다. iPad 가로에서 프레임 고정은 확인했고 정지 첫 전환 지연과 실행 취소 편차가 남아 있다.
+2027-01-01 ASC 기준 1.0.1(104)과 1.0(95)은 READY_FOR_SALE이다. main의 42c83e7에 반영한 편집기는 컷·자막·꾸밈·소리·색감 다섯 모드를 쓴다. QA01H는 격리된 Swift -O 앱이다. iPad 가로에서 프레임 고정은 확인했고 정지 첫 전환 지연과 실행 취소 편차가 남아 있다.
+
+세션을 시작하면
+git status -sb와 git log -3, python3 tools/asc.py builds를 확인해줘. 2027-01-01 TestFlight 1.0.2(105)는 VALID 및 내부 IN_BETA_TESTING을 확인했다. 외부는 READY_FOR_BETA_SUBMISSION이며 심사 제출은 하지 않았다. 105 설치 후 사용자 프로젝트를 보존하고 합성 사본으로 먼저 회귀를 확인해줘. 처리 상태, 테스터 배정, 실기기 통과, App Store 출시는 각각 구분해줘. 105가 처리 중이거나 이미 등록돼 있으면 다시 업로드하지 마. 이번 빌드에만 허용된 내부 저장소 예외를 다음 빌드에 적용하지 마.
 
 지금 할 일
 1. docs/qa/2027-01-01/ipad/README.md의 명령으로 F/G/H 기록을 비교해줘. waits_ms 첫 값과 전환 전후 최장 간격을 구분하고 첫 콜백을 실제 화면 표시로 간주하지 마. EditorPages.swift, EditorView.swift, TimelineView.swift와 EditorModel.swift에서 원인을 좁혀줘.
-2. test.md P0-1~3 순서로 정지 첫 전환, 삭제·실행 취소와 직접 복원, 화면 고정 회귀를 확인해줘. 11 Pro의 01E는 이전 코드다. 현재 iPad 결과를 다른 기기의 결과로 인용하지 마.
+2. 300컷 타임라인에서 한 컷을 삭제한 뒤 실행 취소와 직접 복원을 각각 최소 3쌍 교차 측정해줘. p95, 최대, 34ms 초과 횟수, 메모리와 299초→300초 복귀를 기록해줘. 300컷 일괄 삭제와 구분해줘. test.md P0-1~3 순서로 정지 첫 전환, 삭제·실행 취소와 직접 복원, 화면 고정 회귀를 확인해줘. 11 Pro의 01E는 이전 코드다. 현재 iPad 결과를 다른 기기의 결과로 인용하지 마.
 3. P0-4 저장·복원과 기능별 연동을 이어가되 실촬영과 합성 영상, 개발본과 출시본을 구분해줘. Creator는 CAM이 작성하고 Editor는 지정된 항목만 읽어. 일반 앱의 파형 처리는 Swift를 유지해줘.
 
 실행 조건

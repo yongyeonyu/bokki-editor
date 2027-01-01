@@ -2,8 +2,9 @@
 
 ## 현재 기준
 
-- **출시본** — App Store Connect에서 1.0.1과 104, 1.0과 95의 연결 및 두 버전의 `READY_FOR_SALE`을 읽기 전용으로 확인했다. 최신 업로드는 104(`VALID`)다. 국가별 상품 페이지 노출은 별도 확인 대상이다.
-- **로컬 개발본** — `ed7dbeb` 이후 미커밋 변경이다. 왼쪽 카메라 다이얼로 컷·자막·꾸밈·소리·색감을 전환한다. [앱 구조](../App/README.md)와 [12월 변경 이력](archive/editor-dial-2026-12.md)을 참고한다.
+- **출시본** — App Store Connect에서 1.0.1과 104, 1.0과 95의 연결 및 두 버전의 `READY_FOR_SALE`을 읽기 전용으로 확인했다. 국가별 상품 페이지 노출은 별도 확인 대상이다.
+- **TestFlight** — 2027-01-01 KST [1.0.2(105)](https://appstoreconnect.apple.com/apps/6823811975/testflight/ios/e0ceac0a-0ffb-451d-9762-daf625fd25e8) 업로드 후 `VALID`, 내부 `IN_BETA_TESTING`, 외부 `READY_FOR_BETA_SUBMISSION` 확인. 105 실기기 설치·회귀는 미확인.
+- **개발 기준** — 편집기 변경은 `main`의 `42c83e7`에 반영했다. 왼쪽 카메라 다이얼로 컷·자막·꾸밈·소리·색감을 전환한다. [앱 구조](../App/README.md)와 [12월 변경 이력](archive/editor-dial-2026-12.md)을 참고한다.
 - **검증 범위** — QA01H는 별도 서명한 개발 앱이다. iPad 가로에서 미리보기 고정을 확인했다. 정지 첫 전환 지연과 실행 취소 편차는 열려 있다. 일반 앱의 파형 계산은 Swift를 유지한다.
 - [우선순위와 완료 기준](../test.md) · [기기별 결과](TESTING.md) · [다음 작업 인계](NEXT-PROMPT.md) · [출시 체크리스트](store/release-checklist.md)
 
